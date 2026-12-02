@@ -80,7 +80,7 @@ enum SettingsPage: Int, CaseIterable {
             ("Permissions and shortcut setup", "Accessibility allows window tiling and paste; Screen Recording allows screenshots and Mac audio. Microphone is needed for meetings and dictation. Fn dictation also needs Input Monitoring. Grant access in System Settings. If macOS already uses the screenshot shortcuts, follow Mysli's shortcut setup instructions to turn those system shortcuts off. Registration warnings appear in the Mysli menu. You can use this window without these permissions.")
         ]
         case .dictation: [
-            ("Dictate and paste", "Hold Fn or Control + Option + D for at least 0.3 seconds. Release to transcribe and polish the words with Claude Haiku. Escape cancels. A hold stops after two minutes. A triangle means local text was pasted without Claude polish; a cross means an error. Paste last dictation again in the menu uses the last text in memory. Dictation never sends Return. During a meeting, the meeting microphone also records your dictated words.")
+            ("Dictate and paste", "Hold Fn or Control + Option + D for at least 0.3 seconds. Release to transcribe and polish the words with Claude Haiku. Escape cancels. A hold stops after two minutes. A triangle means local text was pasted without Claude polish; a cross means an error. A crossed-out microphone means that Mysli heard no speech; choose a different microphone above or in the menu. Paste last dictation again in the menu uses the last text in memory. Dictation never sends Return. During a meeting, the meeting microphone also records your dictated words.")
         ]
         case .general, .help: []
         }

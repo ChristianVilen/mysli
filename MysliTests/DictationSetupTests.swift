@@ -33,7 +33,7 @@ final class DictationSetupTests: XCTestCase {
         await permissions.refreshAndWait()
         setup.refresh()
         f.keys.receive?(.pressed)
-        XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false))
+        XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false, microphone: nil))
         granted = false
         await permissions.refreshAndWait()
         setup.refresh()
@@ -69,7 +69,7 @@ final class DictationSetupTests: XCTestCase {
         oldKeys?(.pressed)
         XCTAssertTrue(f.recorder.captures.isEmpty)
         f.keys.receive?(.pressed)
-        XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false))
+        XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false, microphone: nil))
         f.controller.shutdown()
     }
 

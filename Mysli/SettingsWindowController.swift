@@ -15,6 +15,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let dictationEnabled = NSSwitch()
     let dictationNearbyText = NSSwitch()
     let dictationKey = NSPopUpButton()
+    let dictationMicrophone = NSPopUpButton()
     let dictationKeyboard = NSButton(title: "Open Keyboard Settings…", target: nil, action: nil)
     let keepScreenOn = NSSwitch()
     let calendarReminders = NSSwitch()
@@ -36,6 +37,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let sidebar = SettingsSidebarController()
     private let onboarding: Onboarding?
     private let permissionActions: PermissionActions
+    private let microphones: any DictationMicrophoneListing
+    /// Read when the Dictation page is shown. A refresh uses this copy and does not read CoreAudio again.
+    private var microphoneDevices = DictationInputDevices(all: [], systemDefault: nil)
     private let content = NSViewController()
     private let settingsContent = NSSplitViewController()
     private let pageContainer = SettingsBackground()
@@ -65,6 +69,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     init(settings: Settings,
          onboarding: Onboarding? = nil,
          permissionActions: PermissionActions = .inert,
+         microphones: any DictationMicrophoneListing = FixedMicrophones(),
          openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
          chooseFolder: @escaping Picker = SettingsWindowController.folderPicker,
          chooseContext: @escaping Picker = SettingsWindowController.contextPicker,
@@ -74,6 +79,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         self.settings = settings
         self.onboarding = onboarding
         self.permissionActions = permissionActions
+        self.microphones = microphones
         permissionsPage = SettingsPermissionsView(actions: permissionActions)
         helpPage = SettingsHelpView(openURL: openURL)
         self.chooseFolder = chooseFolder
@@ -240,6 +246,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         dictationEnabled.state = settings.dictationEnabled ? .on : .off
         dictationNearbyText.state = settings.dictationNearbyText ? .on : .off
         dictationKey.selectItem(at: settings.dictationKeyMode == .fn ? 0 : 1)
+        showMicrophones()
         calendarReminders.isEnabled = settings.meetingsEnabled
         keepScreenOn.state = settings.keepDisplayAwake ? .on : .off
         calendarReminders.state = settings.calendarRecordingRemindersEnabled ? .on : .off
@@ -280,7 +287,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             (clearBackground, #selector(clearClicked)), (thumbnailDuration, #selector(durationChanged)),
             (summaryTool, #selector(toolChanged)),
             (dictationEnabled, #selector(dictationChanged)), (dictationNearbyText, #selector(nearbyTextChanged)),
-            (dictationKey, #selector(dictationKeyChanged)), (dictationKeyboard, #selector(openDictationKeyboard))
+            (dictationKey, #selector(dictationKeyChanged)), (dictationKeyboard, #selector(openDictationKeyboard)),
+            (dictationMicrophone, #selector(dictationMicrophoneChanged))
         ] as [(NSControl, Selector)] {
             control.target = self
             control.action = action
@@ -297,6 +305,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         dictationKey.setAccessibilityLabel("Dictation key")
         dictationKeyboard.setAccessibilityLabel("Open Keyboard Settings for Fn")
         dictationKey.addItems(withTitles: ["Fn / Globe", "Control + Option + D"])
+        dictationMicrophone.setAccessibilityLabel("Dictation microphone")
+        // An unplugged choice keeps the disabled state that DictationMicrophoneOption gives it.
+        dictationMicrophone.autoenablesItems = false
         keepScreenOn.setAccessibilityLabel("Keep screen on")
         calendarReminders.setAccessibilityLabel("Calendar recording reminders")
         teamsSpeakerNames.setAccessibilityLabel("Teams speaker names")
@@ -424,6 +435,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                     row(.dictation, "Dictation", detail: "Send dictated words to Claude Haiku for polish, then paste them.",
                                        control: dictationEnabled, keywords: ["voice speech microphone"]),
                     row(.dictation, "Hold to dictate", control: dictationKey, keywords: ["fn globe key keyboard shortcut hotkey"]),
+                    row(.dictation, "Microphone", control: dictationMicrophone, keywords: ["input device headset usb audio"]),
                     row(.dictation, "Send text near the cursor", detail: "Share up to 500 characters before the cursor with Claude. Secure fields are excluded.",
                                        control: dictationNearbyText, keywords: ["preceding nearby context privacy"])
                 ]),
@@ -487,6 +499,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             if candidate != page { scroll.removeFromSuperview() }
         }
         if let scroll = pages[page], scroll.superview !== pageContainer { SettingsLayout.fill(scroll, in: pageContainer) }
+        if page == .dictation {
+            microphoneDevices = microphones.inputDevices()
+            showMicrophones()
+        }
         if changed { applyDisplayOptions(.current) }
         sidebar.select(page)
         updateKeyViewLoop()
@@ -530,7 +546,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         case .windows: [windowTiling]
         case .keepAwake: [keepAwakeEnabled, keepScreenOn]
         case .meetings: [meetingsEnabled, chooseMeetingsFolder, summaryTool, chooseBackground, clearBackground, calendarReminders, calendarReminderTime, calendarReminderEvents, teamsSpeakerNames]
-        case .dictation: [dictationEnabled, dictationKey, dictationNearbyText, dictationKeyboard]
+        case .dictation: [dictationEnabled, dictationKey, dictationMicrophone, dictationNearbyText, dictationKeyboard]
         case .permissions: permissionsPage.controls
         case .help: helpPage.controls
         }
@@ -588,6 +604,21 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func openDictationKeyboard() { onDictationKeyboardSettings?() }
+
+    @objc private func dictationMicrophoneChanged() {
+        guard let option = dictationMicrophone.selectedItem.flatMap(DictationMicrophoneOption.init(menuItem:)) else { return }
+        settings.dictationMicrophone = option.device
+        showMicrophones()
+    }
+
+    private func showMicrophones() {
+        let items = DictationMicrophoneOption.menuItems(selected: settings.dictationMicrophone, devices: microphoneDevices)
+        // Find the choice first. Adding the first item makes the pop-up select it and check it.
+        let current = items.first { $0.state == .on }
+        dictationMicrophone.removeAllItems()
+        items.forEach { dictationMicrophone.menu?.addItem($0) }
+        dictationMicrophone.select(current)
+    }
 
     @objc private func tilingChanged() {
         onToolChanged?(.windows, windowTiling.state == .on)

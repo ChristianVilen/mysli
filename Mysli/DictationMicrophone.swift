@@ -1,25 +1,32 @@
+import AudioToolbox
 import AVFoundation
 import os
 
 protocol DictationAudioSource: AnyObject {
-    func start(receive: @escaping (AVAudioPCMBuffer) -> Void, failed: @escaping () -> Void) throws
+    /// `device` is a CoreAudio UID. Nil leaves the input that macOS chooses.
+    func start(device: String?, receive: @escaping (AVAudioPCMBuffer) -> Void, failed: @escaping () -> Void) throws
     func stop()
 }
 
 @MainActor
 final class DictationMicrophone: DictationCapturing {
     typealias StartMeter = (@escaping @Sendable () -> Void) -> () -> Void
+    private let microphones: any DictationMicrophoneListing
+    private let selectedMicrophone: () -> DictationInputDevice?
     private let authorized: () -> Bool
     private let makeSource: () -> any DictationAudioSource
     private let queue: DispatchQueue
     private let startMeter: StartMeter
     private let now: @Sendable () -> Double
 
-    init(authorized: @escaping () -> Bool = { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized },
+    init(microphones: any DictationMicrophoneListing, selectedMicrophone: @escaping () -> DictationInputDevice?,
+         authorized: @escaping () -> Bool = { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized },
          makeSource: @escaping () -> any DictationAudioSource = { EngineMicrophone() },
          queue: DispatchQueue = DispatchQueue(label: "Mysli.dictation.audio", qos: .userInitiated),
          now: @escaping @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime },
          startMeter: @escaping StartMeter = DictationMicrophone.startMeter) {
+        self.microphones = microphones
+        self.selectedMicrophone = selectedMicrophone
         self.authorized = authorized
         self.makeSource = makeSource
         self.queue = queue
@@ -30,9 +37,13 @@ final class DictationMicrophone: DictationCapturing {
     func begin(level: @escaping @MainActor (Float) -> Void,
                failed: @escaping @MainActor (DictationCaptureFailure) -> Void) throws -> any DictationCapture {
         guard authorized() else { throw DictationCaptureFailure.permission }
+        let choice = DictationMicrophoneChoice(selected: selectedMicrophone(), devices: microphones.inputDevices())
+        if choice.selectionMissing {
+            Log.dictation.notice("The chosen microphone is not connected, so dictation uses the system default")
+        }
         let storage = CaptureStorage(queue: queue, now: now, level: level, failed: failed)
-        storage.start(makeSource: makeSource, startMeter: startMeter)
-        return Capture(storage)
+        storage.start(device: choice.engineDeviceUID, makeSource: makeSource, startMeter: startMeter)
+        return Capture(storage, microphoneName: choice.device?.name)
     }
 
     private nonisolated static func startMeter(_ tick: @escaping @Sendable () -> Void) -> () -> Void {
@@ -45,7 +56,11 @@ final class DictationMicrophone: DictationCapturing {
 
     private final class Capture: DictationCapture {
         private let storage: CaptureStorage
-        init(_ storage: CaptureStorage) { self.storage = storage }
+        let microphoneName: String?
+        init(_ storage: CaptureStorage, microphoneName: String?) {
+            self.storage = storage
+            self.microphoneName = microphoneName
+        }
         func seal() { storage.seal() }
         func cancel() { storage.cancel() }
         func audio() async throws -> DictationAudio { try await storage.audio() }
@@ -81,13 +96,14 @@ private final class CaptureStorage: @unchecked Sendable {
         self.failed = failed
     }
 
-    func start(makeSource: @escaping () -> any DictationAudioSource, startMeter: @escaping DictationMicrophone.StartMeter) {
+    func start(device: String?, makeSource: @escaping () -> any DictationAudioSource,
+               startMeter: @escaping DictationMicrophone.StartMeter) {
         queue.async { [self] in
             guard isOpen else { return }
             let source = makeSource()
             self.source = source
             do {
-                try source.start(receive: { [weak self] in self?.receive($0) },
+                try source.start(device: device, receive: { [weak self] in self?.receive($0) },
                                  failed: { [weak self] in self?.fail(.device) })
                 guard isOpen else { stop(); return }
                 stopMeter = startMeter { [weak self] in
@@ -206,8 +222,10 @@ private final class EngineMicrophone: DictationAudioSource {
     private var observation: NSObjectProtocol?
     private var installed = false
 
-    func start(receive: @escaping (AVAudioPCMBuffer) -> Void, failed: @escaping () -> Void) throws {
+    func start(device: String?, receive: @escaping (AVAudioPCMBuffer) -> Void, failed: @escaping () -> Void) throws {
         let input = engine.inputNode
+        if let device { try use(device, for: input) }
+        // Read the format after the device change. A tap in a format that differs from the device raises an exception.
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw DictationCaptureFailure.device }
         input.installTap(onBus: 0, bufferSize: 1_024, format: format) { buffer, _ in receive(buffer) }
@@ -215,6 +233,14 @@ private final class EngineMicrophone: DictationAudioSource {
         try engine.start()
         observation = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
                                                               object: engine, queue: nil) { _ in failed() }
+    }
+
+    /// Sets the device of this engine's own input unit only. The macOS default input does not change.
+    private func use(_ uid: String, for input: AVAudioInputNode) throws {
+        guard var id = CoreAudioInput.deviceID(uid: uid), let unit = input.audioUnit else { throw DictationCaptureFailure.device }
+        let status = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                          &id, UInt32(MemoryLayout<AudioDeviceID>.size))
+        guard status == noErr else { throw DictationCaptureFailure.device }
     }
 
     func stop() {

@@ -45,7 +45,7 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertTrue(f.recorder.captures.isEmpty)
         f.controller.setAccess(true)
         f.keys.receive?(.pressed)
-        XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false))
+        XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false, microphone: nil))
         f.controller.setAccess(false)
         XCTAssertEqual(f.controller.presentation, .idle)
         XCTAssertTrue(f.recorder.captures[0].cancelled)
@@ -56,7 +56,10 @@ final class DictationControllerTests: XCTestCase {
     func testReplayAvailabilitySeparatesStartupErrorFromReadyNoticeAndCleanup() async {
         let f = DictationFixture()
         let menu = NSMenu()
-        let section = DictationMenuSection(controller: f.controller)
+        let defaults = UserDefaults(suiteName: "DictationControllerTests.menu")!
+        defer { defaults.removePersistentDomain(forName: "DictationControllerTests.menu") }
+        let section = DictationMenuSection(controller: f.controller, settings: Settings(defaults: defaults, loginItem: FakeLoginItem()),
+                                           microphones: DictationTestMicrophones(), onMicrophoneChanged: {})
         section.buildMenuSection(into: menu)
         menu.update()
         XCTAssertFalse(section.replay.isEnabled)
@@ -89,7 +92,7 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertTrue(f.controller.canPasteLast)
         f.controller.shutdown()
     }
-    func testNoContentReturnsIdleAndKeepsLastDictation() async {
+    func testNoContentShowsNoSpeechUntilItExpiresAndKeepsLastDictation() async {
         let f = DictationFixture()
         await f.enable()
         f.hold()
@@ -99,17 +102,17 @@ final class DictationControllerTests: XCTestCase {
         f.speech.session.result = .text("um.")
         let completed = DictationTestGate<Void>()
         f.controller.onChange = {
-            if f.controller.presentation == .idle || f.controller.presentation == .error {
-                completed.resume(())
-            }
+            if [.idle, .error, .noSpeech(microphone: nil)].contains(f.controller.presentation) { completed.resume(()) }
         }
         f.hold()
         await completed.value()
-        XCTAssertEqual(f.controller.presentation, .idle)
+        f.controller.onChange = nil
+        XCTAssertEqual(f.controller.presentation, .noSpeech(microphone: nil))
         XCTAssertEqual(f.controller.lastDictation, last)
         XCTAssertEqual(f.paste.texts.map(\.value), ["polished"])
         XCTAssertEqual(f.polisher.requests.count, 1)
-        f.controller.onChange = nil
+        f.clock.advance(to: f.clock.now + 2)
+        XCTAssertEqual(f.controller.presentation, .idle)
         f.controller.shutdown()
     }
 
@@ -124,7 +127,7 @@ final class DictationControllerTests: XCTestCase {
         f.clock.advance(to: 2)
         f.controller.receive(.pressed)
         oldFailure?(.device)
-        XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false))
+        XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false, microphone: nil))
         XCTAssertEqual(f.recorder.captures.map(\.cancelled), [true, false])
         f.controller.shutdown()
     }
@@ -212,7 +215,7 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertTrue(f.keys.cancellable)
         f.recorder.level?(0.6)
         f.clock.advance(to: 110)
-        XCTAssertEqual(f.controller.presentation, .listening(level: 0.6, warning: true))
+        XCTAssertEqual(f.controller.presentation, .listening(level: 0.6, warning: true, microphone: nil))
         f.clock.advance(to: 120)
         f.controller.receive(.released)
         f.controller.receive(.pressed)
@@ -252,21 +255,27 @@ final class DictationControllerTests: XCTestCase {
         f.controller.receive(.pressed)
         oldLevel?(1)
         oldCallbacks.forEach { $0() }
-        XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false))
+        XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false, microphone: nil))
         XCTAssertEqual(f.paste.texts, [])
         f.controller.shutdown()
     }
 
-    func testNoSpeechSkipsContextPolishAndPaste() async {
+    func testNoSpeechNamesTheMicrophoneUntilItExpiresAndSkipsContextPolishAndPaste() async {
         let f = DictationFixture()
         f.speech.session.result = .noSpeech
+        f.recorder.next.microphoneName = "Desk Mic"
         await f.enable()
-        f.hold()
-        await f.waitFor(.idle)
+        f.controller.receive(.pressed)
+        XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false, microphone: "Desk Mic"))
+        f.clock.now += 0.3
+        f.controller.receive(.released)
+        await f.waitFor(.noSpeech(microphone: "Desk Mic"))
         XCTAssertEqual(f.preparedHeard, [])
         XCTAssertTrue(f.polisher.requests.isEmpty)
         XCTAssertTrue(f.paste.texts.isEmpty)
         XCTAssertNil(f.controller.lastDictation)
+        f.clock.advance(to: f.clock.now + 2)
+        XCTAssertEqual(f.controller.presentation, .idle)
         f.controller.shutdown()
     }
 
@@ -280,7 +289,7 @@ final class DictationControllerTests: XCTestCase {
         let expiry = f.clock.callbacks.last!.work
         f.controller.receive(.pressed)
         expiry()
-        XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false))
+        XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false, microphone: nil))
         f.controller.cancel()
         f.hold()
         await f.waitFor(.unpolished)
@@ -335,7 +344,7 @@ final class DictationControllerTests: XCTestCase {
             if disable { await f.enable() }
             f.speech.session.result = .noSpeech
             f.hold()
-            await f.waitFor(.idle)
+            await f.waitFor(.noSpeech(microphone: nil))
             XCTAssertEqual(f.controller.lastDictation, last)
             XCTAssertEqual(f.paste.texts.map(\.value), ["polished"])
             f.controller.shutdown()
@@ -352,7 +361,7 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertEqual(f.controller.presentation, .idle)
         XCTAssertTrue(f.recorder.captures.isEmpty)
         f.keys.receive?(.pressed)
-        XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false))
+        XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false, microphone: nil))
         XCTAssertEqual(f.recorder.captures.count, 1)
         f.controller.shutdown()
         XCTAssertTrue(f.recorder.captures[0].cancelled)
@@ -451,7 +460,7 @@ final class DictationControllerTests: XCTestCase {
         f.keys.fails = false
         f.controller.setAccess(true)
         f.keys.receive?(.pressed)
-        XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false))
+        XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false, microphone: nil))
         f.controller.shutdown()
     }
 }

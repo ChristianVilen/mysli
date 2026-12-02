@@ -71,6 +71,7 @@ enum DictationTestError: Error { case failed }
 final class DictationTestCapture: DictationCapture {
     var sealed = false
     var cancelled = false
+    var microphoneName: String?
     var gate: DictationTestGate<DictationAudio>?
     func seal() { sealed = true }
     func cancel() { cancelled = true }
@@ -94,6 +95,18 @@ final class DictationTestRecorder: DictationCapturing {
         captures.append(capture)
         next = DictationTestCapture()
         return capture
+    }
+}
+
+@MainActor
+final class DictationTestMicrophones: DictationMicrophoneListing {
+    static let builtIn = DictationInputDevice(uid: "built-in", name: "MacBook Pro Microphone")
+    static let desk = DictationInputDevice(uid: "desk", name: "Desk Mic")
+    var devices = DictationInputDevices(all: [builtIn, desk], systemDefault: builtIn)
+    private(set) var reads = 0
+    func inputDevices() -> DictationInputDevices {
+        reads += 1
+        return devices
     }
 }
 

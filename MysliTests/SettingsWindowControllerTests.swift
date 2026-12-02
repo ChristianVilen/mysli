@@ -73,6 +73,7 @@ final class SettingsWindowControllerTests: XCTestCase {
     private var activations = 0
     private var tools: ToolController!
     private var toolEffects: [Bool] = []
+    private var microphones: DictationTestMicrophones!
 
     override func setUp() {
         super.setUp()
@@ -83,7 +84,8 @@ final class SettingsWindowControllerTests: XCTestCase {
         settings.meetingsFolder = URL(fileURLWithPath: "/Users/example/Meetings")
         policies = []
         activations = 0
-        sut = SettingsWindowController(settings: settings,
+        microphones = DictationTestMicrophones()
+        sut = SettingsWindowController(settings: settings, microphones: microphones,
             chooseFolder: { [unowned self] _, _, completion in completion(picked) },
             chooseContext: { [unowned self] _, _, completion in completion(picked) },
             present: { _ in },
@@ -231,6 +233,35 @@ final class SettingsWindowControllerTests: XCTestCase {
         defaults.removeObject(forKey: "teamsSpeakerNamesEnabled")
         XCTAssertEqual(defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary, before)
         XCTAssertEqual(login.setCalls, [])
+    }
+
+    func testMicrophoneRowReadsDevicesOnItsPageSavesTheChoiceAndShowsAnUnpluggedOneWithoutWriting() throws {
+        let usb = DictationInputDevice(uid: "usb", name: "USB Mic")
+        settings.dictationMicrophone = usb
+        let saved = defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary
+        sut.show()
+        XCTAssertEqual(microphones.reads, 0, "the list is read when the Dictation page is shown")
+        sut.sidebar.searchField.stringValue = "headset"
+        fire(sut.sidebar.searchField)
+        fire(sut.sidebar.tableView)
+        XCTAssertEqual(sut.selectedPage, .dictation)
+        XCTAssertTrue(sut.window?.firstResponder === sut.dictationMicrophone)
+        XCTAssertEqual(microphones.reads, 1)
+        let unplugged = try XCTUnwrap(sut.dictationMicrophone.selectedItem)
+        XCTAssertEqual(DictationMicrophoneOption(menuItem: unplugged)?.device, usb)
+        XCTAssertFalse(unplugged.isEnabled)
+        XCTAssertEqual(defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary, saved)
+
+        func index(of device: DictationInputDevice) -> Int? {
+            sut.dictationMicrophone.itemArray.firstIndex { DictationMicrophoneOption(menuItem: $0)?.device == device }
+        }
+        sut.dictationMicrophone.selectItem(at: try XCTUnwrap(index(of: DictationTestMicrophones.desk)))
+        fire(sut.dictationMicrophone)
+        XCTAssertEqual(settings.dictationMicrophone, DictationTestMicrophones.desk)
+        XCTAssertNil(index(of: usb))
+        sut.dictationMicrophone.selectItem(at: 0)
+        fire(sut.dictationMicrophone)
+        XCTAssertNil(settings.dictationMicrophone)
     }
 
     func testReopeningAfterExternalLoginApprovalClearsPreviousError() {
@@ -453,7 +484,8 @@ final class SettingsWindowControllerTests: XCTestCase {
                         sut.calendarReminders, sut.calendarReminderTime, sut.calendarReminderEvents,
                         sut.teamsSpeakerNames] + guides(.meetings),
             .permissions: sut.permissionsPage.controls + guides(.permissions),
-            .dictation: [sut.dictationEnabled, sut.dictationKey, sut.dictationNearbyText, sut.dictationKeyboard] + guides(.dictation),
+            .dictation: [sut.dictationEnabled, sut.dictationKey, sut.dictationMicrophone, sut.dictationNearbyText,
+                         sut.dictationKeyboard] + guides(.dictation),
             .help: sut.helpPage.controls
         ]
         for page in SettingsPage.allCases {

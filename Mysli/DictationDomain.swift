@@ -40,6 +40,7 @@ struct DictationAudio: Sendable {
     /// Mono samples at 16 kHz. The capture adapter owns conversion.
     let samples: [Float]
     let evidence: AcousticEvidence
+    var seconds: Double { Double(samples.count) / 16_000 }
 
     struct AcousticEvidence: Sendable {
         let voicedSeconds: Double
@@ -105,6 +106,8 @@ enum DictationCaptureFailure: Error { case permission, device, conversion }
 
 @MainActor
 protocol DictationCapture: AnyObject {
+    /// The name of the microphone that this capture opens. Nil when the Mac has no input device.
+    var microphoneName: String? { get }
     /// Closes sample admission synchronously, including while startup is pending.
     func seal()
     /// Discards audio and prevents pending startup from reopening admission.
@@ -148,6 +151,7 @@ struct LastDictation: Equatable {
 
 enum DictationPresentation: Equatable {
     case disabled, loading, idle
-    case listening(level: Float, warning: Bool)
+    case listening(level: Float, warning: Bool, microphone: String?)
+    case noSpeech(microphone: String?)
     case transcribing, polishing, unpolished, error
 }

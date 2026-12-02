@@ -266,10 +266,21 @@ Polish needs Claude Code (`claude`) in `/opt/homebrew/bin`, `/usr/local/bin`, or
 ### Dictate
 
 - A hold under 0.3 seconds does nothing. Escape cancels. A hold stops after two minutes.
-- A pill near the bottom of the screen shows the microphone level. It shows a triangle during the last ten seconds.
+- A pill near the bottom of the screen shows the microphone level and the name of the microphone. It shows a triangle during the last ten seconds.
 - After the paste, a triangle means that the text has no Claude polish. A cross means an error.
+- **Didn't hear anything** means that Mysli found no speech, so it pastes nothing. The notice names the microphone that it used.
 - **Paste last dictation again** in the menu pastes the last text again without a new request.
 - Mysli restores your previous clipboard after the paste, unless you copied something new. Dictation adds nothing to clipboard history.
+
+### Choose the microphone
+
+Dictation uses the default input of macOS. To use a different microphone, choose it in **Microphone** in the Dictation part of the menu, or on the Dictation page of Settings.
+
+- The choice applies to dictation only. Meeting recording keeps the macOS default input.
+- Mysli does not change the input in macOS Sound settings.
+- If the chosen microphone is not connected, dictation uses the macOS default until the microphone comes back.
+
+### Spoken formatting
 
 These spoken words become formatting, with or without Claude:
 

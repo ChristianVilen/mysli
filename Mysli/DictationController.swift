@@ -120,7 +120,8 @@ final class DictationController {
         case .ready(_, let phase):
             switch phase {
             case .idle: return .idle
-            case .listening(let hold): return .listening(level: hold.level, warning: hold.warning)
+            case .listening(let hold):
+                return .listening(level: hold.level, warning: hold.warning, microphone: hold.work.capture?.microphoneName)
             case .transcribing: return .transcribing
             case .polishing: return .polishing
             case .notice(let notice): return notice.presentation
@@ -298,14 +299,13 @@ final class DictationController {
             guard owns(work) else { return }
             switch result {
             case .noSpeech:
-                state = .ready(ready, .idle)
-                publish()
+                showNotice(.noSpeech(microphone: capture.microphoneName), ready: ready)
             case .text(let heard):
                 let preparation = try await prepareText(heard)
                 guard owns(work) else { return }
                 guard let preparation else {
-                    state = .ready(ready, .idle)
-                    publish()
+                    Log.dictation.notice("Nothing to paste: the heard text was empty after local cleaning")
+                    showNotice(.noSpeech(microphone: capture.microphoneName), ready: ready)
                     return
                 }
                 let selected: PasteText
@@ -334,6 +334,7 @@ final class DictationController {
             }
         } catch {
             guard owns(work) else { return }
+            Log.dictation.error("Failed before the paste (\(String(describing: type(of: error)), privacy: .public)): \(String(describing: error))")
             showNotice(.error, ready: ready)
         }
     }
@@ -343,10 +344,13 @@ final class DictationController {
         do {
             try await paster.paste(text)
             guard owns(work) else { return }
+            Log.dictation.info("Paste sent")
             if unpolished { showNotice(.unpolished, ready: ready) }
             else { state = .ready(ready, .idle); publish() }
         } catch {
             guard owns(work) else { return }
+            let step = (error as? DictationPasteError).map { String(describing: $0) } ?? String(describing: type(of: error))
+            Log.dictation.error("Paste failed (\(step, privacy: .public))")
             showNotice(.error, ready: ready)
         }
     }

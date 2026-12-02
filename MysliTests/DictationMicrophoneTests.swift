@@ -8,10 +8,12 @@ final class DictationMicrophoneTests: XCTestCase {
     func testSealRetainsTheFinalSignalAtANonIntegralRate() async throws {
         let source = FakeDictationAudioSource()
         let queue = DispatchQueue(label: "dictation.test")
-        let microphone = DictationMicrophone(authorized: { true }, makeSource: { source }, queue: queue,
+        let microphone = DictationMicrophone(microphones: DictationTestMicrophones(), selectedMicrophone: { nil },
+                                             authorized: { true }, makeSource: { source }, queue: queue,
                                              startMeter: { _ in {} })
         let capture = try microphone.begin(level: { _ in }, failed: { _ in XCTFail("Unexpected failure") })
         await source.started.value()
+        XCTAssertNil(source.device)
         for index in 0..<10 {
             let buffer = try Self.pcm(frames: 1_024, rate: 44_100, channels: [0])
             if index == 9 {
@@ -44,7 +46,8 @@ final class DictationMicrophoneTests: XCTestCase {
         let queue = DispatchQueue(label: "dictation.test")
         let timer = ManualAudioMeter()
         let values = DictationTestGate<Float>()
-        let microphone = DictationMicrophone(authorized: { true }, makeSource: { source }, queue: queue,
+        let microphone = DictationMicrophone(microphones: DictationTestMicrophones(), selectedMicrophone: { nil },
+                                             authorized: { true }, makeSource: { source }, queue: queue,
                                              now: { timer.now }, startMeter: timer.start)
         let capture = try microphone.begin(level: { values.resume($0) }, failed: { _ in XCTFail("Unexpected failure") })
         await withCheckedContinuation { continuation in queue.async { continuation.resume() } }
@@ -90,7 +93,8 @@ final class DictationMicrophoneTests: XCTestCase {
         let source = FakeDictationAudioSource()
         let queue = DispatchQueue(label: "dictation.test")
         queue.suspend()
-        let microphone = DictationMicrophone(authorized: { true }, makeSource: { source }, queue: queue,
+        let microphone = DictationMicrophone(microphones: DictationTestMicrophones(), selectedMicrophone: { nil },
+                                             authorized: { true }, makeSource: { source }, queue: queue,
                                              startMeter: { _ in {} })
         let capture = try microphone.begin(level: { _ in }, failed: { _ in XCTFail("Unexpected failure") })
         capture.seal()
@@ -106,7 +110,8 @@ final class DictationMicrophoneTests: XCTestCase {
             let source = FakeDictationAudioSource()
             source.failsDuringStart = failsDuringStart
             let failure = DictationTestGate<DictationCaptureFailure>()
-            let microphone = DictationMicrophone(authorized: { true }, makeSource: { source }, startMeter: { _ in {} })
+            let microphone = DictationMicrophone(microphones: DictationTestMicrophones(), selectedMicrophone: { nil },
+                                                 authorized: { true }, makeSource: { source }, startMeter: { _ in {} })
             let capture = try microphone.begin(level: { _ in }, failed: { failure.resume($0) })
             if !failsDuringStart {
                 await source.started.value()
@@ -122,8 +127,24 @@ final class DictationMicrophoneTests: XCTestCase {
     }
 
     @MainActor
+    func testCaptureOpensTheResolvedMicrophoneAndNamesIt() async throws {
+        let source = FakeDictationAudioSource()
+        let microphones = DictationTestMicrophones()
+        let microphone = DictationMicrophone(microphones: microphones, selectedMicrophone: { DictationTestMicrophones.desk },
+                                             authorized: { true }, makeSource: { source }, startMeter: { _ in {} })
+        XCTAssertEqual(microphones.reads, 0)
+        let capture = try microphone.begin(level: { _ in }, failed: { _ in XCTFail("Unexpected failure") })
+        await source.started.value()
+        XCTAssertEqual(microphones.reads, 1)
+        XCTAssertEqual(source.device, "desk")
+        XCTAssertEqual(capture.microphoneName, "Desk Mic")
+        capture.cancel()
+    }
+
+    @MainActor
     func testMissingGrantDoesNotCreateASource() throws {
-        let microphone = DictationMicrophone(authorized: { false }, makeSource: {
+        let microphone = DictationMicrophone(microphones: DictationTestMicrophones(), selectedMicrophone: { nil },
+                                             authorized: { false }, makeSource: {
             XCTFail("Permission check opened microphone")
             return FakeDictationAudioSource()
         })
@@ -136,7 +157,8 @@ final class DictationMicrophoneTests: XCTestCase {
     func testSealPreservesAcceptedBuffersAndRejectsLaterBuffers() async throws {
         let source = FakeDictationAudioSource()
         let queue = DispatchQueue(label: "dictation.test")
-        let microphone = DictationMicrophone(authorized: { true }, makeSource: { source }, queue: queue,
+        let microphone = DictationMicrophone(microphones: DictationTestMicrophones(), selectedMicrophone: { nil },
+                                             authorized: { true }, makeSource: { source }, queue: queue,
                                              startMeter: { _ in {} })
         let capture = try microphone.begin(level: { _ in }, failed: { _ in XCTFail("Unexpected capture failure") })
         await source.started.value()
@@ -158,7 +180,8 @@ final class DictationMicrophoneTests: XCTestCase {
     func testCancellationDiscardsAcceptedAudioBeforeConversion() async throws {
         let source = FakeDictationAudioSource()
         let queue = DispatchQueue(label: "dictation.test")
-        let microphone = DictationMicrophone(authorized: { true }, makeSource: { source }, queue: queue,
+        let microphone = DictationMicrophone(microphones: DictationTestMicrophones(), selectedMicrophone: { nil },
+                                             authorized: { true }, makeSource: { source }, queue: queue,
                                              startMeter: { _ in {} })
         let capture = try microphone.begin(level: { _ in }, failed: { _ in XCTFail("Unexpected failure") })
         await source.started.value()
@@ -175,7 +198,8 @@ final class DictationMicrophoneTests: XCTestCase {
         let source = FakeDictationAudioSource()
         let queue = DispatchQueue(label: "dictation.test")
         queue.suspend()
-        let microphone = DictationMicrophone(authorized: { true }, makeSource: { source }, queue: queue,
+        let microphone = DictationMicrophone(microphones: DictationTestMicrophones(), selectedMicrophone: { nil },
+                                             authorized: { true }, makeSource: { source }, queue: queue,
                                              startMeter: { _ in {} })
         let capture = try microphone.begin(level: { _ in }, failed: { _ in XCTFail("Unexpected capture failure") })
         capture.cancel()
@@ -215,10 +239,12 @@ private final class FakeDictationAudioSource: DictationAudioSource, @unchecked S
     let started = AudioTestSignal()
     var starts = 0
     var stops = 0
+    var device: String?
     var failsDuringStart = false
     var failed: (() -> Void)?
-    func start(receive: @escaping (AVAudioPCMBuffer) -> Void, failed: @escaping () -> Void) throws {
+    func start(device: String?, receive: @escaping (AVAudioPCMBuffer) -> Void, failed: @escaping () -> Void) throws {
         starts += 1
+        self.device = device
         self.receive = receive
         self.failed = failed
         if failsDuringStart { throw DictationCaptureFailure.device }

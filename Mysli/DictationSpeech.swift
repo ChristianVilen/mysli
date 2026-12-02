@@ -30,11 +30,15 @@ final class DictationSpeech: DictationSpeechPreparing {
             guard let session = retained else { throw CancellationError() }
             try Task.checkCancellation()
             guard !audio.samples.isEmpty, audio.evidence.voicedSeconds >= 0.12, audio.evidence.peak >= 0.01 else {
+                Log.dictation.notice("No speech: \(audio.seconds) s of audio, voiced \(audio.evidence.voicedSeconds) s, peak \(audio.evidence.peak)")
                 return .noSpeech
             }
             let text = try await session.transcribe(samples: audio.samples)
             try Task.checkCancellation()
-            guard text.rangeOfCharacter(from: .alphanumerics) != nil else { return .noSpeech }
+            guard text.rangeOfCharacter(from: .alphanumerics) != nil else {
+                Log.dictation.notice("No speech: Whisper found no words in \(audio.seconds) s of audio")
+                return .noSpeech
+            }
             return .text(text)
         }
 

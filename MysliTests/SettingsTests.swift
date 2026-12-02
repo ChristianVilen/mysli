@@ -41,6 +41,25 @@ final class SettingsTests: XCTestCase {
         XCTAssertFalse(Settings(defaults: defaults, loginItem: loginItem).teamsSpeakerNamesEnabled)
     }
 
+    func testDictationMicrophoneSavesTheUIDAndNameTogetherAndSystemDefaultRemovesBoth() {
+        XCTAssertNil(sut.dictationMicrophone)
+        XCTAssertNil(defaults.object(forKey: "dictationMicrophoneUID"))
+        let desk = DictationInputDevice(uid: "AppleUSBAudioEngine:Desk:1", name: "Desk Mic")
+        sut.dictationMicrophone = desk
+        XCTAssertEqual(defaults.string(forKey: "dictationMicrophoneUID"), desk.uid)
+        XCTAssertEqual(defaults.string(forKey: "dictationMicrophoneName"), desk.name)
+        let saved = defaults.persistentDomain(forName: "SettingsTests") as NSDictionary?
+        XCTAssertEqual(Settings(defaults: defaults, loginItem: loginItem).dictationMicrophone, desk)
+        XCTAssertEqual(defaults.persistentDomain(forName: "SettingsTests") as NSDictionary?, saved)
+        sut.dictationMicrophone = nil
+        XCTAssertNil(defaults.object(forKey: "dictationMicrophoneUID"))
+        XCTAssertNil(defaults.object(forKey: "dictationMicrophoneName"))
+        // A choice saved before Mysli saved names.
+        defaults.set(desk.uid, forKey: "dictationMicrophoneUID")
+        XCTAssertEqual(sut.dictationMicrophone?.uid, desk.uid)
+        XCTAssertNil(defaults.object(forKey: "dictationMicrophoneName"))
+    }
+
     func testThumbnailDurationDefaultsToFiveAndRoundTrips() {
         XCTAssertEqual(sut.thumbnailDuration, 5.0)
         sut.thumbnailDuration = 15

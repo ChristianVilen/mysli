@@ -10,13 +10,13 @@ final class DictationPanelTests: XCTestCase {
         let panel = DictationPanel(screenFrame: { reads += 1; return screen },
                                    reduceTransparency: { true }, reduceMotion: { true })
         defer { panel.close() }
-        panel.show(.listening(level: 0.1, warning: false))
+        panel.show(.listening(level: 0.1, warning: false, microphone: nil))
         panel.show(.unpolished)
         screen = NSRect(x: 1200, y: 40, width: 1000, height: 800)
-        panel.show(.listening(level: 0.2, warning: false))
+        panel.show(.listening(level: 0.2, warning: false, microphone: nil))
         XCTAssertEqual(panel.frame.midX, 1700)
         XCTAssertEqual(panel.frame.minY, 64)
-        panel.show(.listening(level: 0.8, warning: true))
+        panel.show(.listening(level: 0.8, warning: true, microphone: nil))
         XCTAssertEqual(reads, 2)
         XCTAssertEqual(panel.frame.midX, 1700)
     }
@@ -25,7 +25,7 @@ final class DictationPanelTests: XCTestCase {
         let panel = DictationPanel(screenFrame: { NSRect(x: 900, y: 40, width: 1200, height: 800) },
                                    reduceTransparency: { true })
         defer { panel.close() }
-        panel.show(.listening(level: 0.6, warning: false))
+        panel.show(.listening(level: 0.6, warning: false, microphone: nil))
         XCTAssertFalse(panel.canBecomeKey)
         XCTAssertFalse(panel.canBecomeMain)
         XCTAssertTrue(panel.ignoresMouseEvents)
@@ -37,18 +37,43 @@ final class DictationPanelTests: XCTestCase {
         XCTAssertFalse(panel.isVisible)
     }
 
-    func testNoticesDifferByShapeAndHaveNoVisibleText() {
+    func testNoticesDifferByShapeAndEachShowsAMessage() {
         let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
                                    reduceTransparency: { true })
         defer { panel.close() }
-        panel.show(.unpolished)
-        let unpolished = panel.stateSymbol
-        panel.show(.error)
-        XCTAssertNotEqual(panel.stateSymbol, unpolished)
-        func labels(_ view: NSView) -> [NSTextField] {
-            view.subviews.flatMap { ($0 as? NSTextField).map { [$0] } ?? labels($0) }
+        var symbols: Set<String> = []
+        for notice in [DictationPresentation.unpolished, .error, .noSpeech(microphone: nil)] {
+            panel.show(notice)
+            symbols.insert(panel.stateSymbol)
+            XCTAssertEqual(visibleText(panel).filter { !$0.isEmpty }.count, 1, "\(notice)")
         }
-        XCTAssertTrue(labels(panel.contentView!).isEmpty)
+        XCTAssertEqual(symbols.count, 3)
+        let noticeWidth = panel.frame.width
+        panel.show(.transcribing)
+        panel.layoutIfNeeded()
+        XCTAssertLessThan(panel.frame.width, noticeWidth, "the hidden message keeps the pill wide")
+    }
+
+    func testListeningAndNoSpeechShowAndSpeakTheMicrophoneInUse() {
+        let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true })
+        defer { panel.close() }
+        for state in [DictationPresentation.listening(level: 0.2, warning: false, microphone: "Desk Mic"),
+                      .listening(level: 0.2, warning: true, microphone: "Desk Mic"), .noSpeech(microphone: "Desk Mic")] {
+            panel.show(state)
+            XCTAssertTrue(visibleText(panel).contains { $0.contains("Desk Mic") }, "\(state)")
+            XCTAssertTrue(descendants(panel.contentView!).contains {
+                !($0 is NSTextField) && $0.accessibilityLabel()?.contains("Desk Mic") == true
+            }, "\(state)")
+        }
+        panel.show(.listening(level: 0.2, warning: false, microphone: nil))
+        XCTAssertTrue(visibleText(panel).isEmpty)
+    }
+
+    private func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+
+    private func visibleText(_ panel: DictationPanel) -> [String] {
+        descendants(panel.contentView!).compactMap { $0 as? NSTextField }.filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.stringValue)
     }
 
     // Opt-in native renders use only synthetic state. Set TEST_RUNNER_MYSLI_DICTATION_SNAPSHOTS for xcodebuild.
@@ -62,9 +87,10 @@ final class DictationPanelTests: XCTestCase {
             let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
                                        reduceTransparency: { solid })
             defer { panel.close() }
-            for (name, state) in [("listen", DictationPresentation.listening(level: 0.6, warning: false)),
-                                  ("limit", .listening(level: 0.8, warning: true)), ("progress", .polishing),
-                                  ("fallback", .unpolished), ("error", .error)] {
+            for (name, state) in [("listen", DictationPresentation.listening(level: 0.6, warning: false, microphone: "MacBook Pro Microphone")),
+                                  ("limit", .listening(level: 0.8, warning: true, microphone: "MacBook Pro Microphone")),
+                                  ("progress", .polishing), ("fallback", .unpolished),
+                                  ("quiet", .noSpeech(microphone: "MacBook Pro Microphone")), ("error", .error)] {
                 panel.show(state)
                 for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                     panel.appearance = NSAppearance(named: appearance)

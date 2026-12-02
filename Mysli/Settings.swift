@@ -89,6 +89,25 @@ final class Settings {
         set { defaults.set(newValue, forKey: "dictationNearbyText") }
     }
 
+    /// The dictation microphone that the user chose. Nil means the macOS default input. The name is the one
+    /// at the time of the choice, and it is empty for a choice saved before Mysli saved names.
+    var dictationMicrophone: DictationInputDevice? {
+        get {
+            defaults.string(forKey: "dictationMicrophoneUID").map {
+                DictationInputDevice(uid: $0, name: defaults.string(forKey: "dictationMicrophoneName") ?? "")
+            }
+        }
+        set {
+            if let newValue {
+                defaults.set(newValue.uid, forKey: "dictationMicrophoneUID")
+                defaults.set(newValue.name, forKey: "dictationMicrophoneName")
+            } else {
+                defaults.removeObject(forKey: "dictationMicrophoneUID")
+                defaults.removeObject(forKey: "dictationMicrophoneName")
+            }
+        }
+    }
+
     var enabledTools: Set<MysliTool> {
         var tools: Set<MysliTool> = []
         if screenshotShortcutsEnabled { tools.insert(.screenshots) }

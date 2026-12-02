@@ -37,8 +37,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         nearbyText: { [settings] in settings.dictationNearbyText })
     private lazy var dictationPasteboard = DictationPasteboard(schedule: { DictationTimer.schedule($0, $1) },
         adoptOwnWrite: { [clipboardHistory] in clipboardHistory.adoptOwnWrite($0) })
+    private lazy var microphones = CoreAudioMicrophones()
     private lazy var dictation = DictationController(
-        keys: dictationKeys, recorder: DictationMicrophone(), speech: DictationSpeech(transcriber: whisperTranscriber),
+        keys: dictationKeys,
+        recorder: DictationMicrophone(microphones: microphones,
+                                      selectedMicrophone: { [settings] in settings.dictationMicrophone }),
+        speech: DictationSpeech(transcriber: whisperTranscriber),
         polisher: DictationPolisher(), paster: dictationPasteboard,
         now: { ProcessInfo.processInfo.systemUptime }, schedule: { DictationTimer.schedule($0, $1) },
         prepareText: { [dictationContext] in await dictationContext.prepareText($0) })
@@ -89,7 +93,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var statusMenu = StatusMenu(sections: [
         EnabledMenuSection(keepAwake, isEnabled: { [settings] in settings.keepAwakeEnabled }),
         EnabledMenuSection(meetingNotes, isEnabled: { [settings] in settings.meetingsEnabled }),
-        EnabledMenuSection(DictationMenuSection(controller: dictation), isEnabled: { [settings] in settings.dictationEnabled })
+        EnabledMenuSection(DictationMenuSection(controller: dictation, settings: settings, microphones: microphones,
+                                                onMicrophoneChanged: { [weak self] in self?.settingsWindow.refresh() }),
+                           isEnabled: { [settings] in settings.dictationEnabled })
     ])
     private lazy var onboarding = Onboarding(settings: settings, defaults: .standard)
     private lazy var settingsWindow = SettingsWindowController(settings: settings, onboarding: onboarding, permissionActions: .init(
@@ -99,7 +105,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         calendar: { [weak self] in Task { await self?.permissions.requestCalendar() } },
         notifications: { [weak self] in Task { await self?.permissions.requestNotifications() } },
         keyboardSettings: { [weak self] in self?.permissions.openSettings(.keyboardShortcuts) },
-        inputMonitoring: { [weak self] in self?.requestDictationAccess() }))
+        inputMonitoring: { [weak self] in self?.requestDictationAccess() }), microphones: microphones)
     private lazy var calendarSource = EventKitCalendarSource()
     private lazy var permissions = PermissionsManager(
         calendarAccess: { [unowned self] in calendarSource.authorization },
