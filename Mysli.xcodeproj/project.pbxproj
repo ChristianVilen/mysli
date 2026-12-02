@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		C30000011 /* WhisperKit in Frameworks */ = {isa = PBXBuildFile; productRef = C30000010 /* WhisperKit */; };
 		C30000013 /* SpeakerKit in Frameworks */ = {isa = PBXBuildFile; productRef = C30000012 /* SpeakerKit */; };
+		C30000015 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = C30000014 /* Sparkle */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -59,6 +60,7 @@
 			files = (
 				C30000011 /* WhisperKit in Frameworks */,
 				C30000013 /* SpeakerKit in Frameworks */,
+				C30000015 /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -113,6 +115,7 @@
 			packageProductDependencies = (
 				C30000010 /* WhisperKit */,
 				C30000012 /* SpeakerKit */,
+				C30000014 /* Sparkle */,
 			);
 			productName = Mysli;
 			productReference = A10000010 /* Mysli.app */;
@@ -159,6 +162,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				C30000001 /* XCRemoteSwiftPackageReference "argmax-oss-swift" */,
+				C30000002 /* XCRemoteSwiftPackageReference "Sparkle" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A10000032 /* Products */;
@@ -245,8 +249,13 @@
 				ENABLE_TESTABILITY = YES;
 				ENABLE_TESTING_SEARCH_PATHS = YES;
 				INFOPLIST_FILE = Mysli/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = "0.0.0-local";
+				MYSLI_UPDATE_FEED_URL = "";
 				OTHER_SWIFT_FLAGS = "$(inherited) -enable-upcoming-feature IsolatedDefaultValues";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.christianvilen.mysli;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -268,8 +277,13 @@
 				DEFINES_MODULE = YES;
 				ENABLE_TESTING_SEARCH_PATHS = YES;
 				INFOPLIST_FILE = Mysli/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = "0.0.0-local";
+				MYSLI_UPDATE_FEED_URL = "";
 				OTHER_SWIFT_FLAGS = "$(inherited) -enable-upcoming-feature IsolatedDefaultValues";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.christianvilen.mysli;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -439,6 +453,14 @@
 				version = 1.1.1;
 			};
 		};
+		C30000002 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = exactVersion;
+				version = 2.10.1;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -451,6 +473,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = C30000001 /* XCRemoteSwiftPackageReference "argmax-oss-swift" */;
 			productName = SpeakerKit;
+		};
+		C30000014 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C30000002 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

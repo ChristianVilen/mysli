@@ -87,6 +87,45 @@ jobs:
           NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
         run: scripts/notarize.sh --apple-id "$NOTARY_APPLE_ID" --password "$NOTARY_PASSWORD" --team-id AYBZ665Q8U
 
+      - name: Make the appcast
+        env:
+          SPARKLE_VERSION: 2.10.1
+          SPARKLE_SHA256: 1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
+            echo "The SPARKLE_PRIVATE_KEY secret is empty. Add it in the repository settings." >&2
+            exit 1
+          fi
+
+          TARBALL="$RUNNER_TEMP/Sparkle-$SPARKLE_VERSION.tar.xz"
+          curl -fsSL -o "$TARBALL" \
+            "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
+          echo "$SPARKLE_SHA256  $TARBALL" | shasum -a 256 -c -
+          SPARKLE_DIR="$RUNNER_TEMP/sparkle"
+          mkdir "$SPARKLE_DIR"
+          tar -xf "$TARBALL" -C "$SPARKLE_DIR"
+
+          # generate_appcast embeds the notes file that has the zip's base name.
+          FEED_DIR="$RUNNER_TEMP/appcast-input"
+          mkdir "$FEED_DIR"
+          cp Mysli.zip "$FEED_DIR/Mysli.zip"
+          cp "$RUNNER_TEMP/release-notes.md" "$FEED_DIR/Mysli.md"
+
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | "$SPARKLE_DIR/bin/generate_appcast" \
+            --ed-key-file - \
+            --download-url-prefix "https://github.com/ChristianVilen/mysli/releases/download/$TAG/" \
+            --embed-release-notes \
+            -o appcast.xml \
+            "$FEED_DIR"
+
+          test -f appcast.xml
+          grep -q 'sparkle:edSignature' appcast.xml
+          grep -q "<sparkle:version>$VERSION</sparkle:version>" appcast.xml
+          grep -q "/$TAG/Mysli.zip\"" appcast.xml
+
       - name: Create Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -96,6 +135,7 @@ jobs:
           gh release create "${{ steps.version.outputs.tag }}" \
             Mysli.zip \
             Mysli.dmg \
+            appcast.xml \
             --title "Mysli ${{ steps.version.outputs.tag }}" \
             --notes-file "$RUNNER_TEMP/release-notes.md"
 

@@ -76,6 +76,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
          onboarding: Onboarding? = nil,
          permissionActions: PermissionActions = .inert,
          microphones: any DictationMicrophoneListing = FixedMicrophones(),
+         updates: AppUpdating = UpdatesOff(),
          openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
          chooseFolder: @escaping Picker = SettingsWindowController.folderPicker,
          chooseContext: @escaping Picker = SettingsWindowController.contextPicker,
@@ -87,7 +88,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         self.permissionActions = permissionActions
         self.microphones = microphones
         permissionsPage = SettingsPermissionsView(actions: permissionActions)
-        helpPage = SettingsHelpView(openURL: openURL)
+        helpPage = SettingsHelpView(openURL: openURL, updates: updates)
         self.apiKeys = apiKeys
         apiKeysPage = SettingsAPIKeysView(keys: apiKeys, openURL: openURL)
         self.chooseFolder = chooseFolder
@@ -278,6 +279,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         folderPath.setAccessibilityValue(folderPath.stringValue)
         backgroundPath.setAccessibilityValue(backgroundPath.stringValue)
         clearBackground.isEnabled = settings.meetingContextFile != nil
+        helpPage.refreshUpdates()
     }
 
     private func refreshKeyDependents() {

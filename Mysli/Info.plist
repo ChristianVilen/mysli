@@ -20,6 +20,16 @@
 	<string>26.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>SUFeedURL</key>
+	<string>$(MYSLI_UPDATE_FEED_URL)</string>
+	<key>SUPublicEDKey</key>
+	<string>SPARKLE_PUBLIC_KEY_PENDING</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>Mysli needs Screen Recording permission to take screenshots and to record call audio for Meeting Notes.</string>
 	<key>NSMicrophoneUsageDescription</key>

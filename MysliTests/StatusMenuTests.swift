@@ -49,7 +49,7 @@ final class StatusMenuTests: XCTestCase {
 
     func testShowLogFollowsSettingsAndCallsItsAction() throws {
         let settings = try XCTUnwrap(menuItems.firstIndex { $0.title == "Settings…" })
-        XCTAssertEqual(menuItems[settings + 1].title, "Show Log…")
+        XCTAssertEqual(menuItems[settings + 2].title, "Show Log…")
         var shown = 0
         sut.onShowLog = { shown += 1 }
         click(try XCTUnwrap(item(titled: "Show Log…")))
@@ -94,8 +94,8 @@ final class StatusMenuTests: XCTestCase {
     }
 
     func testMenuEndsWithSettingsLogAndQuitAfterTheTools() throws {
-        XCTAssertEqual(menuItems.suffix(4).map { $0.isSeparatorItem ? "-" : $0.title },
-                       ["Settings…", "Show Log…", "-", "Quit Mysli"])
+        XCTAssertEqual(menuItems.suffix(5).map { $0.isSeparatorItem ? "-" : $0.title },
+                       ["Settings…", "Check for Updates…", "Show Log…", "-", "Quit Mysli"])
         XCTAssertNil(item(titled: "Mysli…"))
         XCTAssertNil(item(titled: "Permissions…"))
         XCTAssertNotNil(item(titled: "Start Recording Meeting"))

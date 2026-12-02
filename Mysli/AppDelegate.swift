@@ -111,6 +111,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                            isEnabled: { [settings] in settings.dictationEnabled })
     ])
     private lazy var onboarding = Onboarding(settings: settings, defaults: .standard)
+    private lazy var updateRelaunch = UpdateRelaunchGate(activity: { [unowned self] in
+        UpdateRelaunchGate.Activity(recorder: meetingRecorder.phase, dictation: dictation.presentation,
+                                    pasteRestoreOwed: dictationPasteboard.isBusy,
+                                    processingMeetings: meetingNotes.isProcessing)
+    })
+    private lazy var updates: AppUpdating = SparkleUpdater.start(relaunchGate: updateRelaunch) ?? UpdatesOff()
     private lazy var settingsWindow = SettingsWindowController(settings: settings, apiKeys: apiKeys,
         onboarding: onboarding, permissionActions: .init(
         accessibility: { [weak self] in self?.permissions.requestAccessibility() },
@@ -119,7 +125,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         calendar: { [weak self] in Task { await self?.permissions.requestCalendar() } },
         notifications: { [weak self] in Task { await self?.permissions.requestNotifications() } },
         keyboardSettings: { [weak self] in self?.permissions.openSettings(.keyboardShortcuts) },
-        inputMonitoring: { [weak self] in self?.requestDictationAccess() }), microphones: microphones)
+        inputMonitoring: { [weak self] in self?.requestDictationAccess() }), microphones: microphones, updates: updates)
     private lazy var calendarSource = EventKitCalendarSource()
     private lazy var permissions = PermissionsManager(
         calendarAccess: { [unowned self] in calendarSource.authorization },
@@ -327,6 +333,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.settingsWindow.show()
             Task { await self?.calendarReminders?.refresh() }
         }
+        statusMenu.onCheckForUpdates = { [weak self] in self?.checkForUpdates() }
         statusItem.menu = statusMenu.menu
         NSApp.mainMenu = statusMenu.applicationMenu()
         tools.onChange = { [weak self] in
@@ -355,6 +362,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.onMeetingsFolderChanged = { [weak self] _ in self?.meetingNotes.meetingsFolderChanged() }
         statusMenu.onShowLog = { [weak self] in self?.logWindow.show() }
         statusMenu.onOpenKeyboardSettings = { [weak self] in self?.permissions.openSettings(.keyboardShortcuts) }
+    }
+
+    private func checkForUpdates() {
+        guard updates.isAvailable else {
+            let alert = NSAlert()
+            alert.messageText = "Updates are off in this build"
+            alert.informativeText = "Mysli \(updates.version)"
+            alert.addButton(withTitle: "OK")
+            NSApp.activate()
+            alert.runModal()
+            return
+        }
+        updates.checkForUpdates()
     }
 
     private func setupClipboardHistory() {
