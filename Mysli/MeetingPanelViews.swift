@@ -48,12 +48,12 @@ extension MeetingControlsPanel {
                                 dark: NSColor(srgbRed: 0.37, green: 0.66, blue: 1, alpha: 1))
         static let them = dynamic(light: NSColor(srgbRed: 0.18, green: 0.48, blue: 0.39, alpha: 1),
                                   dark: NSColor(srgbRed: 0.39, green: 0.78, blue: 0.65, alpha: 1))
-        /// The pill under Reduce Transparency, and the Return to live button.
+        /// The pill under Reduce Transparency, the Return to live button, and the drawer.
         static let solid = dynamic(light: NSColor(srgbRed: 0.96, green: 0.96, blue: 0.96, alpha: 1),
                                    dark: NSColor(srgbRed: 0.16, green: 0.16, blue: 0.18, alpha: 1))
-        /// Near-solid: the transcript is content, not a control, so it does not sit on glass.
-        static let drawer = dynamic(light: NSColor(srgbRed: 0.96, green: 0.96, blue: 0.96, alpha: 0.95),
-                                    dark: NSColor(srgbRed: 0.16, green: 0.16, blue: 0.18, alpha: 0.95))
+        /// The transcript and the notes are content, not controls, so they do not sit on glass.
+        /// Even 5 % of a busy desktop behind them shows as ghost text.
+        static let drawer = solid
         static let button = dynamic(light: NSColor.black.withAlphaComponent(0.06), dark: NSColor.white.withAlphaComponent(0.09))
         static let buttonPressed = dynamic(light: NSColor.black.withAlphaComponent(0.16),
                                            dark: NSColor.white.withAlphaComponent(0.21))
