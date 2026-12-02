@@ -30,6 +30,10 @@ import SwiftUI
     SettingsPreviews.page(.dictation)
 }
 
+#Preview("Settings · AI providers", traits: .fixedLayout(width: 760, height: 700)) {
+    SettingsPreviews.page(.aiProviders)
+}
+
 #Preview("Settings · Permissions", traits: .fixedLayout(width: 760, height: 700)) {
     SettingsPreviews.page(.permissions)
 }
@@ -78,7 +82,8 @@ enum SettingsPreviews {
     static func controller(settings: Settings, tools: ToolController,
                            onboarding: Onboarding? = nil) -> SettingsWindowController {
         let controller = SettingsWindowController(
-            settings: settings, onboarding: onboarding, permissionActions: .inert, openURL: { _ in },
+            settings: settings, apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }), onboarding: onboarding,
+            permissionActions: .inert, openURL: { _ in },
             chooseFolder: { _, _, completion in completion(nil) },
             chooseContext: { _, _, completion in completion(nil) },
             present: { _ in }, isWindowVisible: { _ in false })

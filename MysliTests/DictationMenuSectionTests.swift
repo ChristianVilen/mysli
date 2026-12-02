@@ -22,7 +22,8 @@ final class DictationMenuSectionTests: XCTestCase {
         let microphones = DictationTestMicrophones()
         var changes = 0
         let section = DictationMenuSection(controller: DictationFixture().controller, settings: settings,
-                                           microphones: microphones, onMicrophoneChanged: { changes += 1 })
+                                           microphones: microphones, claudeKey: { .missing },
+                                           onMicrophoneChanged: { changes += 1 })
         section.buildMenuSection(into: NSMenu())
         XCTAssertEqual(microphones.reads, 0, "the list is read when the menu opens")
         let submenu = try XCTUnwrap(section.microphone.submenu)
@@ -54,5 +55,25 @@ final class DictationMenuSectionTests: XCTestCase {
         try choose(nil)
         XCTAssertNil(settings.dictationMicrophone)
         XCTAssertEqual(changes, 2)
+    }
+
+    func testARejectedKeyShowsTheWarningLinesWhenTheMenuOpensAndAWorkingKeyHidesThem() {
+        var key = DictationClaudeKey.rejected
+        let section = DictationMenuSection(controller: DictationFixture().controller,
+                                           settings: Settings(defaults: defaults, loginItem: FakeLoginItem()),
+                                           microphones: DictationTestMicrophones(), claudeKey: { key },
+                                           onMicrophoneChanged: {})
+        let menu = NSMenu()
+        section.buildMenuSection(into: menu)
+        let warnings = menu.items.filter { !$0.isSectionHeader && !$0.isSeparatorItem && $0.action == nil && $0.submenu == nil }
+        XCTAssertEqual(warnings.count, 2)
+        XCTAssertTrue(warnings.allSatisfy { !$0.isHidden && !$0.isEnabled })
+
+        key = .saved
+        section.menuWillOpen()
+        XCTAssertTrue(warnings.allSatisfy(\.isHidden))
+        key = .rejected
+        section.menuWillOpen()
+        XCTAssertTrue(warnings.allSatisfy { !$0.isHidden })
     }
 }

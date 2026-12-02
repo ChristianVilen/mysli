@@ -3,7 +3,7 @@ import os
 
 @MainActor
 protocol DictationClaudeChild: AnyObject {
-    func send(_ input: Data, receive: @escaping @MainActor (Result<String, Error>) -> Void)
+    func send(_ content: String, receive: @escaping @MainActor (Result<String, Error>) -> Void)
     func retire(_ reaped: @escaping @MainActor () -> Void)
 }
 
@@ -39,7 +39,7 @@ final class DictationPolisher: DictationPolishing {
     private var launching = 0
     private var launchFailure: DictationPolishFailure?
 
-    init(launch: @escaping () async throws -> any DictationClaudeChild = { try await DictationClaudeProcess.launch() },
+    init(launch: @escaping () async throws -> any DictationClaudeChild,
          schedule: @escaping DictationSchedule = { DictationTimer.schedule($0, $1) }) {
         self.launch = launch
         self.schedule = schedule
@@ -82,8 +82,8 @@ final class DictationPolisher: DictationPolishing {
             startSuccessor()
             return .unavailable(noChildReason)
         }
-        let input: Data
-        do { input = try DictationClaudeWire.input(request) }
+        let content: String
+        do { content = try DictationClaudeWire.content(request) }
         catch {
             startSuccessor()
             return .unavailable(DictationPolishFailure(error))
@@ -98,7 +98,7 @@ final class DictationPolisher: DictationPolishing {
                     guard let pending else { return }
                     self?.finish(pending, .unavailable(.timedOut))
                 }
-                child.send(input) { [weak self, weak pending] result in
+                child.send(content) { [weak self, weak pending] result in
                     guard let self, let pending else { return }
                     switch result {
                     case .success(let output):
@@ -133,6 +133,14 @@ final class DictationPolisher: DictationPolishing {
         if let child = idle { idle = nil; retire(child) }
     }
 
+    /// A child keeps the path that `launch` chose for it, so a change of path replaces the idle child.
+    /// The active request keeps its child, and `finish` launches the next one.
+    func replaceIdleChild() {
+        preparation = nil
+        if let child = idle { idle = nil; retire(child) }
+        startSuccessor()
+    }
+
     private func finish(_ pending: Request, _ result: DictationPolishResult) {
         guard active === pending else { return }
         active = nil
@@ -157,8 +165,17 @@ final class DictationPolisher: DictationPolishing {
     }
 }
 
-extension DictationPolishFailure {
+/// A child can also report a reason directly, such as `.notReady` when no Claude key is saved at the send.
+extension DictationPolishFailure: Error {
     init(_ error: any Error) {
+        if let failure = error as? DictationPolishFailure {
+            self = failure
+            return
+        }
+        if let error = error as? LLMError {
+            self = Self(error)
+            return
+        }
         switch error as? DictationClaudeFailure {
         case .notInstalled?: self = .notInstalled
         case .notLoggedIn?: self = .notLoggedIn
@@ -166,6 +183,19 @@ extension DictationPolishFailure {
         case .ended?: self = .ended
         case .malformed?: self = .unreadable
         case .limit?: self = .tooLong
+        }
+    }
+
+    init(_ error: LLMError) {
+        switch error {
+        case .invalidKey: self = .keyRejected
+        case .rateLimited: self = .apiLimited
+        case .unavailable: self = .apiUnavailable
+        case .network: self = .apiUnreachable
+        case .rejected: self = .apiRequestRejected
+        case .refused: self = .apiRefused
+        case .timedOut: self = .timedOut
+        case .truncated, .unreadableReply: self = .unreadable
         }
     }
 }

@@ -32,7 +32,7 @@ final class MeetingProcessorNotesTests: MeetingProcessorTestCase {
         let meeting = try makeMeeting()
         var heardCopyBeforeSummarizing: String?
 
-        _ = await makeProcessor().process(meeting, tool: .automatic) { event in
+        _ = await makeProcessor().process(meeting, engines: .automatic) { event in
             if event == .step(.summarize) { heardCopyBeforeSummarizing = try? meeting.read(.heardTranscript) }
         }
 
@@ -193,7 +193,7 @@ final class MeetingProcessorNotesTests: MeetingProcessorTestCase {
         ```
         """)
 
-        let outcome = await makeProcessor().updateNotes(meeting, tool: .automatic)
+        let outcome = await makeProcessor().updateNotes(meeting, engines: .automatic)
 
         XCTAssertEqual(outcome, .updated(summary: meeting.url(for: .summary)))
         XCTAssertTrue(try meeting.read(.transcript).hasSuffix(correctedLines + "\n---\n\nKnown words applied: Convio → Konvio (1).\n"))
@@ -216,7 +216,7 @@ final class MeetingProcessorNotesTests: MeetingProcessorTestCase {
         ```
         """)
 
-        let outcome = await makeProcessor().updateNotes(meeting, tool: .automatic)
+        let outcome = await makeProcessor().updateNotes(meeting, engines: .automatic)
 
         XCTAssertEqual(outcome, .updated(summary: meeting.url(for: .summary)))
         XCTAssertEqual(try meeting.read(.summary), "# Meeting on 2026-10-23 at 14:02\n\n## Summary\nAsk Convio.\n")
@@ -229,11 +229,11 @@ final class MeetingProcessorNotesTests: MeetingProcessorTestCase {
         runner.results["agy"] = .success(CommandResult(termination: .exited(1), stdout: "", stderr: "authentication failed"))
         runner.results["claude"] = .success(CommandResult(termination: .timedOut, stdout: "", stderr: ""))
 
-        let outcome = await makeProcessor().updateNotes(meeting, tool: .automatic)
+        let outcome = await makeProcessor().updateNotes(meeting, engines: .automatic)
 
         XCTAssertEqual(outcome, .summaryToolFailed(failures: [
-            SummaryFailure(cli: .antigravity, reason: .exited(status: 1, stderrTail: "authentication failed")),
-            SummaryFailure(cli: .claude, reason: .timedOut),
+            SummaryFailure(engine: .cli(.antigravity), reason: .exited(status: 1, stderrTail: "authentication failed")),
+            SummaryFailure(engine: .cli(.claude), reason: .timedOut),
         ]))
         XCTAssertEqual(try meeting.read(.summary), summary)
         XCTAssertFalse(exists(.failure, in: meeting))
@@ -247,7 +247,7 @@ final class MeetingProcessorNotesTests: MeetingProcessorTestCase {
         try FileManager.default.removeItem(at: meeting.url(for: .heardTranscript))
         try FileManager.default.removeItem(at: meeting.url(for: .transcript))
 
-        let outcome = await makeProcessor().updateNotes(meeting, tool: .automatic)
+        let outcome = await makeProcessor().updateNotes(meeting, engines: .automatic)
 
         guard case .failed(let message) = outcome else { return XCTFail("\(outcome)") }
         XCTAssertTrue(message.contains("transcript.md"), message)
@@ -260,17 +260,17 @@ final class MeetingProcessorNotesTests: MeetingProcessorTestCase {
         let done = try await makeDoneMeeting()
         let callsBefore = runner.calls.count
         let otherWriter = try done.lock()
-        let busy = await makeProcessor().updateNotes(done, tool: .automatic)
+        let busy = await makeProcessor().updateNotes(done, engines: .automatic)
         otherWriter.release()
 
         let unfinished = try makeMeeting()
         try removeAudio(of: unfinished)
         try unfinished.write("**[00:00:01] Them:** Ask Convio.\n", to: .transcript)
-        let notReady = await makeProcessor().updateNotes(unfinished, tool: .automatic)
+        let notReady = await makeProcessor().updateNotes(unfinished, engines: .automatic)
 
         let gone = try makeMeeting()
         try FileManager.default.removeItem(at: gone.url)
-        let missing = await makeProcessor().updateNotes(gone, tool: .automatic)
+        let missing = await makeProcessor().updateNotes(gone, engines: .automatic)
 
         XCTAssertEqual(busy, .busy)
         XCTAssertEqual(notReady, .notReady)
@@ -285,7 +285,7 @@ final class MeetingProcessorNotesTests: MeetingProcessorTestCase {
         let summary = try meeting.read(.summary)
         let waiting = WaitingCommandRunner()
         let processor = makeProcessor(runner: waiting)
-        let run = Task { await processor.updateNotes(meeting, tool: .automatic) }
+        let run = Task { await processor.updateNotes(meeting, engines: .automatic) }
         await waitUntil { waiting.started }
 
         run.cancel()

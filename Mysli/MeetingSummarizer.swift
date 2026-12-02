@@ -1,29 +1,89 @@
 import Foundation
 
+/// The raw value is stored in Settings.
 enum SummaryTool: String, CaseIterable, Sendable {
     case automatic
     case antigravity = "agy"
     case claude = "claude"
+    case claudeAPI = "claude-api"
+    case geminiAPI = "gemini-api"
 
     var title: String {
         switch self {
         case .automatic: "Automatic"
         case .antigravity: SummaryCLI.antigravity.title
         case .claude: SummaryCLI.claude.title
+        case .claudeAPI: LLMProvider.anthropic.title
+        case .geminiAPI: LLMProvider.google.title
         }
     }
 
-    var candidates: [SummaryCLI] {
+    /// In the order that Mysli tries them. An API tool has none.
+    var clis: [SummaryCLI] {
         switch self {
         case .automatic: [.antigravity, .claude]
         case .antigravity: [.antigravity]
         case .claude: [.claude]
+        case .claudeAPI, .geminiAPI: []
         }
     }
 
-    func isInstalled(home: URL = FileManager.default.homeDirectoryForCurrentUser,
-                     isExecutable: (String) -> Bool = SummaryCLI.isExecutable) -> Bool {
-        candidates.contains { $0.installedPath(home: home, isExecutable: isExecutable) != nil }
+    /// Only an API tool has one.
+    var provider: LLMProvider? {
+        switch self {
+        case .claudeAPI: .anthropic
+        case .geminiAPI: .google
+        case .automatic, .antigravity, .claude: nil
+        }
+    }
+
+    /// In the order that Mysli tries them. An API tool has only its own provider, and Automatic has
+    /// only CLIs: a transcript never goes to a provider that the user did not select.
+    func engines(model: (LLMProvider) -> LLMModel) -> [SummaryEngine] {
+        if let provider { return [.api(model(provider))] }
+        return clis.map(SummaryEngine.cli)
+    }
+
+    /// True when one of its CLIs is installed, or when `hasKey` says that its API key is saved.
+    func isReady(hasKey: (LLMProvider) -> Bool, home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                 isExecutable: (String) -> Bool = SummaryCLI.isExecutable) -> Bool {
+        if let provider { return hasKey(provider) }
+        return clis.contains { $0.installedPath(home: home, isExecutable: isExecutable) != nil }
+    }
+}
+
+enum SummaryEngine: Equatable, Sendable {
+    case cli(SummaryCLI)
+    case api(LLMModel)
+
+    /// Never meeting content, so a log can show it.
+    var name: String {
+        switch self {
+        case .cli(let cli): cli.rawValue
+        case .api(let model): model.provider.title
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .cli(let cli): cli.title
+        case .api(let model): model.provider.title
+        }
+    }
+
+    var setUpHint: String {
+        switch self {
+        case .cli(let cli): cli.setUpHint
+        case .api: "Add one in \(SettingsPage.aiProviders.settingsPath)."
+        }
+    }
+
+    /// The failure text when the tool answered without notes.
+    var noSummary: String {
+        switch self {
+        case .cli: "\(name) exited without writing a summary"
+        case .api: "\(name) sent no summary."
+        }
     }
 }
 
@@ -102,31 +162,40 @@ struct SummaryFailure: Equatable, CustomStringConvertible {
         case exited(status: Int32, stderrTail: String)
         case timedOut
         case emptyOutput
+        case noAPIKey
+        case api(LLMError)
     }
-    let cli: SummaryCLI
+    let engine: SummaryEngine
     let reason: Reason
 
     var logMessage: LogMessage {
+        let name = engine.name
         switch reason {
-        case .notInstalled, .notLoggedIn, .timedOut, .emptyOutput:
+        case .notInstalled, .notLoggedIn, .timedOut, .emptyOutput, .noAPIKey:
             return "\(description, privacy: .public)"
         case .couldNotLaunch(let message):
-            return "\(cli.rawValue, privacy: .public) could not start: \(message)"
+            return "\(name, privacy: .public) could not start: \(message)"
         case .exited(let status, let stderrTail):
             if stderrTail.isEmpty {
-                return "\(cli.rawValue, privacy: .public) exited with status \(status)"
+                return "\(name, privacy: .public) exited with status \(status)"
             }
-            return "\(cli.rawValue, privacy: .public) exited with status \(status): \(stderrTail)"
+            return "\(name, privacy: .public) exited with status \(status): \(stderrTail)"
+        case .api(.rejected(let status, let message)):
+            return "\(name, privacy: .public) did not accept the request (HTTP \(status)): \(message)"
+        case .api(.network(let message)):
+            return "Mysli could not connect to \(name, privacy: .public): \(message)"
+        case .api:
+            return "\(description, privacy: .public)"
         }
     }
 
     var description: String {
-        let name = cli.rawValue
+        let name = engine.name
         switch reason {
         case .notInstalled(let searched):
-            return "\(cli.title) is not installed. \(cli.setUpHint) Mysli looked for it at \(searched.joined(separator: ", "))."
+            return "\(engine.title) is not installed. \(engine.setUpHint) Mysli looked for it at \(searched.joined(separator: ", "))."
         case .notLoggedIn:
-            return "\(cli.title) is not logged in. Open Terminal, run \(name), and log in."
+            return "\(engine.title) is not logged in. Open Terminal, run \(name), and log in."
         case .couldNotLaunch(let message):
             return "\(name) could not start: \(message)"
         case .exited(let status, let stderrTail):
@@ -138,9 +207,51 @@ struct SummaryFailure: Equatable, CustomStringConvertible {
         case .timedOut:
             return "\(name) took too long and was stopped"
         case .emptyOutput:
-            return "\(name) exited without writing a summary"
+            return engine.noSummary
+        case .noAPIKey:
+            return "\(name) has no API key. \(engine.setUpHint)"
+        case .api(let error):
+            return Self.description(of: error, from: name)
         }
     }
+
+    private static func description(of error: LLMError, from name: String) -> String {
+        switch error {
+        case .invalidKey: "\(name) did not accept the API key. Check it in \(SettingsPage.aiProviders.settingsPath)."
+        case .rateLimited: "\(name) is rate limited or out of credit. Try again later."
+        case .unavailable(let status): "\(name) is not available (HTTP \(status)). Try again later."
+        case .rejected(let status, let message) where message.isEmpty: "\(name) did not accept the request (HTTP \(status))."
+        case .rejected(let status, let message): "\(name) did not accept the request (HTTP \(status)): \(message)"
+        case .network(let message): "Mysli could not connect to \(name): \(message)"
+        case .timedOut: "\(name) took too long and was stopped"
+        case .refused: "\(name) declined to write this summary."
+        case .truncated: "\(name) stopped before the summary was complete."
+        case .unreadableReply: "\(name) sent a reply that Mysli could not read."
+        }
+    }
+
+    /// Without the details of `description`, which can hold text from the provider.
+    fileprivate static func shortReason(of error: LLMError, from name: String) -> String {
+        switch error {
+        case .invalidKey: "\(name) did not accept the API key"
+        case .rateLimited: "\(name) is rate limited or out of credit"
+        case .unavailable: "\(name) is not available now"
+        case .rejected: "\(name) did not accept the request"
+        case .network: "Mysli could not connect to \(name)"
+        case .timedOut: "\(name) took too long"
+        case .refused: "\(name) declined to write this summary"
+        case .truncated: "\(name) stopped before the summary was complete"
+        case .unreadableReply: "\(name) sent a reply that Mysli could not read"
+        }
+    }
+}
+
+/// What the user can do after every summary tool of a job failed.
+enum SummaryNextStep: Equatable {
+    case installTool
+    /// The start of a sentence that the caller ends, for example with ", then try again.".
+    case fixKey(String)
+    case retry
 }
 
 extension [SummaryFailure] {
@@ -151,28 +262,55 @@ extension [SummaryFailure] {
         }
     }
 
+    var noAPIKeySaved: Bool { !isEmpty && allSatisfy { $0.reason == .noAPIKey } }
+
+    var nextStep: SummaryNextStep {
+        let page = SettingsPage.aiProviders.settingsPath
+        if noToolInstalled { return .installTool }
+        if noAPIKeySaved { return .fixKey("Add a key in \(page)") }
+        if count == 1, first?.reason == .api(.invalidKey) { return .fixKey("Check the key in \(page)") }
+        return .retry
+    }
+
     /// One sentence without its full stop, for a notification or the notes panel.
-    var shortReason: String { noToolInstalled ? "No summary tool is installed" : "The summary tool did not answer" }
+    var shortReason: String {
+        if noToolInstalled { return "No summary tool is installed" }
+        if noAPIKeySaved { return "No API key is saved" }
+        if count == 1, let failure = first {
+            switch failure.reason {
+            case .api(let error): return SummaryFailure.shortReason(of: error, from: failure.engine.title)
+            case .timedOut: return "\(failure.engine.title) took too long"
+            default: break
+            }
+        }
+        return "The summary tool did not answer"
+    }
 }
 
 enum SummaryResult: Equatable {
-    case written(markdown: String, suspects: [SuspectWord], by: SummaryCLI, after: [SummaryFailure])
+    case written(markdown: String, suspects: [SuspectWord], by: SummaryEngine, after: [SummaryFailure])
     case failed([SummaryFailure])
 }
 
 struct Summarizer {
     private let runner: CommandRunning
+    private let keys: APIKeyStoring
+    private let clients: LLMClients
     private let home: URL
     private let isExecutable: (String) -> Bool
     private let timeout: Duration
     private let context: MeetingContextFile?
 
     init(runner: CommandRunning = ProcessCommandRunner(),
+         keys: APIKeyStoring,
+         transport: HTTPTransport,
          home: URL = FileManager.default.homeDirectoryForCurrentUser,
          isExecutable: @escaping (String) -> Bool = SummaryCLI.isExecutable,
          timeout: Duration = .seconds(600),
          context: MeetingContextFile? = nil) {
         self.runner = runner
+        self.keys = keys
+        clients = LLMClients(transport: transport)
         self.home = home
         self.isExecutable = isExecutable
         self.timeout = timeout
@@ -180,41 +318,78 @@ struct Summarizer {
     }
 
     @concurrent
-    func summarize(transcript: String, knownWords: RelevantKnownWords, tool: SummaryTool,
+    func summarize(transcript: String, knownWords: RelevantKnownWords, engines: [SummaryEngine],
                    typedNotes: String = "") async -> SummaryResult {
         let prompt = SummaryPrompt.make(transcript: transcript, knownWords: knownWords, context: context?.read(),
                                         typedNotes: typedNotes)
-        let searchPath = SummaryCLI.userToolDirectories(home: home) + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         var failures: [SummaryFailure] = []
-        for cli in tool.candidates {
+        for engine in engines {
             if Task.isCancelled { break }
-            guard let path = cli.installedPath(home: home, isExecutable: isExecutable) else {
-                failures.append(SummaryFailure(cli: cli, reason: .notInstalled(searched: cli.candidatePaths(home: home))))
-                continue
-            }
             let reason: SummaryFailure.Reason
-            do {
-                let invocation = cli.invocation(prompt: prompt)
-                let result = try await runner.run(executable: URL(fileURLWithPath: path),
-                                                  arguments: invocation.arguments, input: invocation.input,
-                                                  searchPath: searchPath, timeout: timeout)
-                switch result.termination {
-                case .exited(0):
-                    let reply = SummaryReply.parse(result.stdout)
-                    guard reply.notes.isEmpty else {
-                        return .written(markdown: reply.notes, suspects: reply.suspects, by: cli, after: failures)
-                    }
-                    reason = .emptyOutput
-                case .exited where cli.isLoginFailure(stdout: result.stdout): reason = .notLoggedIn
-                case .exited(let status): reason = .exited(status: status, stderrTail: String(result.stderr.suffix(300)))
-                case .timedOut: reason = .timedOut
+            switch await output(of: engine, prompt: prompt) {
+            case .reply(let text):
+                let reply = SummaryReply.parse(text)
+                guard reply.notes.isEmpty else {
+                    return .written(markdown: reply.notes, suspects: reply.suspects, by: engine, after: failures)
                 }
-            } catch {
-                reason = .couldNotLaunch(error.localizedDescription)
+                reason = .emptyOutput
+            case .failed(let failure):
+                reason = failure
+            case .cancelled:
+                return .failed(failures)
             }
-            failures.append(SummaryFailure(cli: cli, reason: reason))
+            failures.append(SummaryFailure(engine: engine, reason: reason))
         }
         return .failed(failures)
+    }
+
+    private enum Output {
+        case reply(String)
+        case failed(SummaryFailure.Reason)
+        case cancelled
+    }
+
+    private func output(of engine: SummaryEngine, prompt: String) async -> Output {
+        switch engine {
+        case .cli(let cli): await output(of: cli, prompt: prompt)
+        case .api(let model): await output(of: model, prompt: prompt)
+        }
+    }
+
+    private func output(of cli: SummaryCLI, prompt: String) async -> Output {
+        guard let path = cli.installedPath(home: home, isExecutable: isExecutable) else {
+            return .failed(.notInstalled(searched: cli.candidatePaths(home: home)))
+        }
+        let searchPath = SummaryCLI.userToolDirectories(home: home) + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+        do {
+            let invocation = cli.invocation(prompt: prompt)
+            let result = try await runner.run(executable: URL(fileURLWithPath: path),
+                                              arguments: invocation.arguments, input: invocation.input,
+                                              searchPath: searchPath, timeout: timeout)
+            switch result.termination {
+            case .exited(0): return .reply(result.stdout)
+            case .exited where cli.isLoginFailure(stdout: result.stdout): return .failed(.notLoggedIn)
+            case .exited(let status): return .failed(.exited(status: status, stderrTail: String(result.stderr.suffix(300))))
+            case .timedOut: return .failed(.timedOut)
+            }
+        } catch {
+            return .failed(.couldNotLaunch(error.localizedDescription))
+        }
+    }
+
+    private func output(of model: LLMModel, prompt: String) async -> Output {
+        guard let key = keys.key(for: model.provider) else { return .failed(.noAPIKey) }
+        do {
+            return .reply(try await clients.summary(prompt: prompt, model: model, key: key, timeout: timeout))
+        } catch LLMError.timedOut {
+            return .failed(.timedOut)
+        } catch let error as LLMError {
+            return .failed(.api(error))
+        } catch is CancellationError {
+            return .cancelled
+        } catch {
+            return .failed(.couldNotLaunch(error.localizedDescription))
+        }
     }
 }
 

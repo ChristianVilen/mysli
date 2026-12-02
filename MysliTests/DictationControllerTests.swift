@@ -59,7 +59,8 @@ final class DictationControllerTests: XCTestCase {
         let defaults = UserDefaults(suiteName: "DictationControllerTests.menu")!
         defer { defaults.removePersistentDomain(forName: "DictationControllerTests.menu") }
         let section = DictationMenuSection(controller: f.controller, settings: Settings(defaults: defaults, loginItem: FakeLoginItem()),
-                                           microphones: DictationTestMicrophones(), onMicrophoneChanged: {})
+                                           microphones: DictationTestMicrophones(), claudeKey: { .missing },
+                                           onMicrophoneChanged: {})
         section.buildMenuSection(into: menu)
         menu.update()
         XCTAssertFalse(section.replay.isEnabled)
@@ -274,6 +275,18 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertTrue(f.polisher.requests.isEmpty)
         XCTAssertTrue(f.paste.texts.isEmpty)
         XCTAssertNil(f.controller.lastDictation)
+        f.clock.advance(to: f.clock.now + 2)
+        XCTAssertEqual(f.controller.presentation, .idle)
+        f.controller.shutdown()
+    }
+
+    func testARejectedAPIKeyPastesTheLocalTextWithItsOwnNotice() async {
+        let f = DictationFixture()
+        f.polisher.result = .unavailable(.keyRejected)
+        await f.enable()
+        f.hold()
+        await f.waitFor(.keyRejected)
+        XCTAssertEqual(f.paste.texts.map(\.value), ["local"])
         f.clock.advance(to: f.clock.now + 2)
         XCTAssertEqual(f.controller.presentation, .idle)
         f.controller.shutdown()

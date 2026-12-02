@@ -5,27 +5,30 @@ final class DictationMenuSection: NSObject, MenuSection, NSMenuItemValidation {
     private let controller: DictationController
     private let settings: Settings
     private let microphones: any DictationMicrophoneListing
+    private let claudeKey: @MainActor () -> DictationClaudeKey
     private let onMicrophoneChanged: () -> Void
     let replay = NSMenuItem(title: "Paste last dictation again", action: nil, keyEquivalent: "")
     let microphone = NSMenuItem(title: "Microphone", action: nil, keyEquivalent: "")
-    private let claudeMissing = [NSMenuItem(title: "⚠️ Claude Code is not installed", action: nil, keyEquivalent: ""),
-                                 NSMenuItem(title: "Text is pasted without polish", action: nil, keyEquivalent: "")]
+    private let claudeWarning = [NSMenuItem(title: "", action: nil, keyEquivalent: ""),
+                                 NSMenuItem(title: "", action: nil, keyEquivalent: "")]
 
+    /// `claudeKey` must not read the Keychain, because the menu opens on the main thread.
     init(controller: DictationController, settings: Settings, microphones: any DictationMicrophoneListing,
-         onMicrophoneChanged: @escaping () -> Void) {
+         claudeKey: @escaping @MainActor () -> DictationClaudeKey, onMicrophoneChanged: @escaping () -> Void) {
         self.controller = controller
         self.settings = settings
         self.microphones = microphones
+        self.claudeKey = claudeKey
         self.onMicrophoneChanged = onMicrophoneChanged
     }
 
     func buildMenuSection(into menu: NSMenu) {
         menu.addItem(.sectionHeader(title: "Dictation"))
-        for item in claudeMissing {
+        for item in claudeWarning {
             item.isEnabled = false
             menu.addItem(item)
         }
-        claudeMissing[1].indentationLevel = 1
+        claudeWarning[1].indentationLevel = 1
         replay.target = self
         replay.action = #selector(pasteAgain)
         menu.addItem(replay)
@@ -50,8 +53,16 @@ final class DictationMenuSection: NSObject, MenuSection, NSMenuItemValidation {
     @objc private func pasteAgain() { controller.pasteLastAgain() }
 
     private func showClaudeNote() {
-        let installed = SummaryCLI.claude.installedPath() != nil
-        for item in claudeMissing { item.isHidden = installed }
+        let lines: [String] = switch claudeKey() {
+        case .saved: []
+        case .rejected: ["⚠️ \(LLMProvider.anthropic.title) did not accept the API key",
+                         "Check it in \(SettingsPage.aiProviders.settingsPath)"]
+        case .missing:
+            SummaryCLI.claude.installedPath() != nil ? []
+                : ["⚠️ No Claude Code and no Claude API key", "Text is pasted without polish"]
+        }
+        for (item, line) in zip(claudeWarning, lines) { item.title = line }
+        for item in claudeWarning { item.isHidden = lines.isEmpty }
     }
 
     private func showMicrophones() {

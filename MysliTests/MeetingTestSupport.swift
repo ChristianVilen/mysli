@@ -27,14 +27,26 @@ extension Result where Success == CommandResult, Failure == any Error {
     }
 }
 
+extension SummaryTool {
+    /// The engines with the default model of each provider.
+    var defaultEngines: [SummaryEngine] { engines(model: LLMModel.summaryDefault) }
+}
+
+extension [SummaryEngine] {
+    /// The engines of Automatic, the tool of most meeting tests.
+    static var automatic: [SummaryEngine] { SummaryTool.automatic.defaultEngines }
+}
+
 /// The processor of the meeting tests: fake engines, a fake CLI runner that finds every CLI unless
-/// `isExecutable` says otherwise, a trash that deletes, and a fixed clock. By default it has no
-/// ordinary-words check.
+/// `isExecutable` says otherwise, no API key, a trash that deletes, and a fixed clock. By default it
+/// has no ordinary-words check.
 @MainActor
 func makeMeetingProcessor(transcribers: [Transcribing] = [FakeTranscriber()],
                           roomLabeller: RoomLabelling = FakeRoomLabeller(),
                           runner: CommandRunning = FakeCommandRunner(),
                           isExecutable: @escaping (String) -> Bool = { _ in true },
+                          keys: APIKeyStoring = InMemoryAPIKeyStore(),
+                          transport: HTTPTransport = FakeHTTPTransport(),
                           knownWords: @escaping () -> KnownWordsList = { .empty },
                           isOrdinary: @escaping @MainActor (String) -> Bool? = { _ in nil },
                           locale: Locale = Locale(identifier: "en-US"),
@@ -43,7 +55,8 @@ func makeMeetingProcessor(transcribers: [Transcribing] = [FakeTranscriber()],
     MeetingProcessor(
         transcribers: transcribers,
         roomLabeller: roomLabeller,
-        summarizer: Summarizer(runner: runner, home: URL(fileURLWithPath: "/Users/test"), isExecutable: isExecutable),
+        summarizer: Summarizer(runner: runner, keys: keys, transport: transport,
+                               home: URL(fileURLWithPath: "/Users/test"), isExecutable: isExecutable),
         knownWords: knownWords,
         isOrdinary: isOrdinary,
         locale: { locale },
@@ -123,7 +136,7 @@ class MeetingProcessorTestCase: XCTestCase {
         // Measured in this test host: an async test on the main actor that never suspends takes about
         // 0.1 s longer, and a busy, gone, or failed meeting returns before the processor suspends.
         await Task.yield()
-        return await (processor ?? makeProcessor()).process(meeting, tool: .automatic) { [unowned self] in progress.append($0) }
+        return await (processor ?? makeProcessor()).process(meeting, engines: .automatic) { [unowned self] in progress.append($0) }
     }
 
     func audioExists(_ meeting: MeetingFolder) -> Bool {
@@ -224,7 +237,7 @@ class MeetingNotesTestCase: XCTestCase {
                 isExecutable: { [summaryToolInstalled] _ in summaryToolInstalled },
                 knownWords: { [unowned self] in knownWords }),
             wordsToCheck: { [unowned self] in WordReview.openQuestionCount(of: $0, in: root, knownWords: knownWords) },
-            summaryTool: { .automatic },
+            summaryEngines: { .automatic },
             notifier: notifier,
             openURL: { [unowned self] in opened.append($0) },
             meterInterval: meterInterval)

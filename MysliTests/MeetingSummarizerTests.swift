@@ -18,20 +18,109 @@ final class MeetingSummarizerTests: XCTestCase {
         for (tool, cli) in [(SummaryTool.antigravity, SummaryCLI.antigravity), (.claude, .claude)] {
             let failing = FakeCommandRunner()
             failing.results[cli.rawValue] = .success(CommandResult(termination: .exited(2), stdout: "", stderr: "denied"))
-            let failed = await summarizer(failing).summarize(transcript: transcript, knownWords: .none, tool: tool)
-            XCTAssertEqual(failed, .failed([SummaryFailure(cli: cli, reason: .exited(status: 2, stderrTail: "denied"))]))
+            let failed = await summarizer(failing).summarize(transcript: transcript, knownWords: .none, engines: tool.defaultEngines)
+            XCTAssertEqual(failed, .failed([SummaryFailure(engine: .cli(cli), reason: .exited(status: 2, stderrTail: "denied"))]))
             XCTAssertEqual(failing.calls.map { $0.executable.lastPathComponent }, [cli.rawValue])
 
             let missing = FakeCommandRunner()
             let other = cli == .claude ? "agy" : "claude"
             let notInstalled = await summarizer(missing, installed: ["/opt/homebrew/bin/" + other])
-                .summarize(transcript: transcript, knownWords: .none, tool: tool)
-            XCTAssertEqual(notInstalled, .failed([SummaryFailure(cli: cli, reason: .notInstalled(searched: [
+                .summarize(transcript: transcript, knownWords: .none, engines: tool.defaultEngines)
+            XCTAssertEqual(notInstalled, .failed([SummaryFailure(engine: .cli(cli), reason: .notInstalled(searched: [
                 "/opt/homebrew/bin/" + cli.rawValue,
                 "/usr/local/bin/" + cli.rawValue,
                 "/Users/test/.local/bin/" + cli.rawValue,
             ]))]))
             XCTAssertTrue(missing.calls.isEmpty)
+        }
+    }
+
+    private let bothKeys: [LLMProvider: String] = [.anthropic: "sk-ant-test", .google: "AIza-test"]
+
+    func testClaudeAPISendsThePromptWithTheSelectedModelOnlyToAnthropic() async throws {
+        let runner = FakeCommandRunner()
+        let transport = FakeHTTPTransport()
+        transport.reply(status: 200, json: #"{"content": [{"type": "text", "text": "Ship Friday."}], "stop_reason": "end_turn"}"#)
+
+        let result = await summarizer(runner, transport: transport, keys: bothKeys)
+            .summarize(transcript: transcript, knownWords: knownWords, engines: [.api(.anthropic(.opus))])
+
+        XCTAssertEqual(result, .written(markdown: "Ship Friday.", suspects: [], by: .api(.anthropic(.opus)), after: []))
+        XCTAssertTrue(runner.calls.isEmpty)
+        let request = try XCTUnwrap(transport.requests.first)
+        XCTAssertEqual(transport.requests.map { $0.url?.host }, ["api.anthropic.com"])
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), "sk-ant-test")
+        let body = try jsonObject(request.httpBody)
+        XCTAssertEqual(body["model"] as? String, "claude-opus-5-5")
+        XCTAssertEqual(body["messages"] as? [NSDictionary], [["role": "user", "content": prompt]])
+    }
+
+    func testGeminiAPISendsThePromptWithTheSelectedModelOnlyToGoogle() async throws {
+        let runner = FakeCommandRunner()
+        let transport = FakeHTTPTransport()
+        transport.reply(status: 200, json: #"{"candidates": [{"content": {"parts": [{"text": "Ship Friday."}]}, "finishReason": "STOP"}]}"#)
+
+        let result = await summarizer(runner, transport: transport, keys: bothKeys)
+            .summarize(transcript: transcript, knownWords: knownWords, engines: [.api(.google(.carbon))])
+
+        XCTAssertEqual(result, .written(markdown: "Ship Friday.", suspects: [], by: .api(.google(.carbon)), after: []))
+        XCTAssertTrue(runner.calls.isEmpty)
+        let request = try XCTUnwrap(transport.requests.first)
+        XCTAssertEqual(transport.requests.map { $0.url?.host }, ["generativelanguage.googleapis.com"])
+        XCTAssertEqual(request.url?.lastPathComponent, "gemini-4-carbon:generateContent")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-goog-api-key"), "AIza-test")
+        XCTAssertEqual(try jsonObject(request.httpBody)["contents"] as? [NSDictionary],
+                       [["role": "user", "parts": [["text": prompt]]]])
+    }
+
+    func testACLIToolOrAutomaticNeverSendsARequestEvenWithBothKeysSaved() async {
+        for tool in [SummaryTool.automatic, .antigravity, .claude] {
+            let runner = FakeCommandRunner()
+            let transport = FakeHTTPTransport()
+
+            let result = await summarizer(runner, transport: transport, keys: bothKeys)
+                .summarize(transcript: transcript, knownWords: .none, engines: tool.defaultEngines)
+
+            guard case .failed(let failures) = result else { return XCTFail("\(result)") }
+            XCTAssertEqual(failures.map(\.engine), tool.defaultEngines, tool.rawValue)
+            XCTAssertFalse(runner.calls.isEmpty, tool.rawValue)
+            XCTAssertTrue(transport.requests.isEmpty, tool.rawValue)
+        }
+    }
+
+    func testAnAPIToolWithoutItsKeyFailsAndSendsNothing() async {
+        for (model, otherKey) in [(LLMModel.anthropic(.sonnet), [LLMProvider.google: "AIza-test"]),
+                                  (.google(.hydrogen), [.anthropic: "sk-ant-test"])] {
+            let runner = FakeCommandRunner()
+            let transport = FakeHTTPTransport()
+
+            let result = await summarizer(runner, transport: transport, keys: otherKey)
+                .summarize(transcript: transcript, knownWords: .none, engines: [.api(model)])
+
+            XCTAssertEqual(result, .failed([SummaryFailure(engine: .api(model), reason: .noAPIKey)]))
+            XCTAssertTrue(runner.calls.isEmpty)
+            XCTAssertTrue(transport.requests.isEmpty)
+        }
+    }
+
+    func testAFailedAPICallTriesNothingElse() async {
+        let cases: [(LLMModel, Int, String, SummaryFailure.Reason)] = [
+            (.anthropic(.sonnet), 529, #"{"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}"#,
+             .api(.unavailable(status: 529))),
+            (.google(.hydrogen), 200, #"{"candidates": [{"content": {"parts": [{"text": "```mysli-review\n[]\n```"}]}, "finishReason": "STOP"}]}"#,
+             .emptyOutput),
+        ]
+        for (model, status, json, reason) in cases {
+            let runner = FakeCommandRunner()
+            let transport = FakeHTTPTransport()
+            transport.reply(status: status, json: json)
+
+            let result = await summarizer(runner, transport: transport, keys: bothKeys)
+                .summarize(transcript: transcript, knownWords: .none, engines: [.api(model)])
+
+            XCTAssertEqual(result, .failed([SummaryFailure(engine: .api(model), reason: reason)]))
+            XCTAssertEqual(transport.requests.count, 1)
+            XCTAssertTrue(runner.calls.isEmpty)
         }
     }
 
@@ -52,13 +141,14 @@ final class MeetingSummarizerTests: XCTestCase {
         let runner = FakeCommandRunner()
         runner.results["agy"] = .success(CommandResult(termination: .exited(1), stdout: "", stderr: ""))
         runner.results["claude"] = .reply(defaultNotes)
-        let summarizer = Summarizer(runner: runner, home: URL(fileURLWithPath: "/Users/test"),
+        let summarizer = Summarizer(runner: runner, keys: InMemoryAPIKeyStore(), transport: FakeHTTPTransport(),
+                                    home: URL(fileURLWithPath: "/Users/test"),
                                     isExecutable: { _ in true }, context: MeetingContextFile(url: { file }))
-        _ = await summarizer.summarize(transcript: transcript, knownWords: knownWords, tool: .automatic)
+        _ = await summarizer.summarize(transcript: transcript, knownWords: knownWords, engines: .automatic)
         let expected = SummaryPrompt.make(transcript: transcript, knownWords: knownWords, context: "Konvio background")
         XCTAssertEqual(runner.calls.map { $0.input ?? $0.arguments.last }, [expected, expected])
         try Data("Changed background".utf8).write(to: file)
-        _ = await summarizer.summarize(transcript: transcript, knownWords: .none, tool: .automatic)
+        _ = await summarizer.summarize(transcript: transcript, knownWords: .none, engines: .automatic)
         XCTAssertTrue(try XCTUnwrap(runner.calls.last?.input).contains("Changed background"))
     }
 
@@ -70,23 +160,79 @@ final class MeetingSummarizerTests: XCTestCase {
         XCTAssertNil(SummaryCLI.claude.installedPath(home: home, isExecutable: { _ in false }))
     }
 
-    func testAToolIsInstalledWhenOneOfItsCandidatesIs() {
+    func testAutomaticHasOnlyTheCLIsInOrderAndAnAPIToolOnlyTheModelOfItsProvider() {
+        let model: (LLMProvider) -> LLMModel = { $0 == .anthropic ? .anthropic(.opus) : .google(.carbon) }
+
+        XCTAssertEqual(SummaryTool.automatic.engines(model: model), [.cli(.antigravity), .cli(.claude)])
+        XCTAssertEqual(SummaryTool.antigravity.engines(model: model), [.cli(.antigravity)])
+        XCTAssertEqual(SummaryTool.claude.engines(model: model), [.cli(.claude)])
+        XCTAssertEqual(SummaryTool.claudeAPI.engines(model: model), [.api(.anthropic(.opus))])
+        XCTAssertEqual(SummaryTool.geminiAPI.engines(model: model), [.api(.google(.carbon))])
+    }
+
+    func testACLIToolIsReadyWhenOneOfItsCLIsIsInstalled() {
         let home = URL(fileURLWithPath: "/Users/test", isDirectory: true)
         let onlyAgy: (String) -> Bool = { $0.hasSuffix("/agy") }
+        let noKey: (LLMProvider) -> Bool = { _ in false }
 
-        XCTAssertTrue(SummaryTool.automatic.isInstalled(home: home, isExecutable: onlyAgy))
-        XCTAssertTrue(SummaryTool.antigravity.isInstalled(home: home, isExecutable: onlyAgy))
-        XCTAssertFalse(SummaryTool.claude.isInstalled(home: home, isExecutable: onlyAgy))
-        XCTAssertFalse(SummaryTool.automatic.isInstalled(home: home, isExecutable: { _ in false }))
+        XCTAssertTrue(SummaryTool.automatic.isReady(hasKey: noKey, home: home, isExecutable: onlyAgy))
+        XCTAssertTrue(SummaryTool.antigravity.isReady(hasKey: noKey, home: home, isExecutable: onlyAgy))
+        XCTAssertFalse(SummaryTool.claude.isReady(hasKey: noKey, home: home, isExecutable: onlyAgy))
+        XCTAssertFalse(SummaryTool.automatic.isReady(hasKey: noKey, home: home, isExecutable: { _ in false }))
+    }
+
+    func testAnAPIToolIsReadyOnlyWithItsOwnKeyAndNeverThroughACLI() {
+        let home = URL(fileURLWithPath: "/Users/test", isDirectory: true)
+
+        for (tool, provider) in [(SummaryTool.claudeAPI, LLMProvider.anthropic), (.geminiAPI, .google)] {
+            XCTAssertTrue(tool.isReady(hasKey: { $0 == provider }, home: home, isExecutable: { _ in false }), tool.rawValue)
+            XCTAssertFalse(tool.isReady(hasKey: { $0 != provider }, home: home, isExecutable: { _ in true }), tool.rawValue)
+        }
+    }
+
+    func testOneAPIFailureOrTimeoutGivesItsOwnShortReasonWithTheToolName() {
+        let errors: [LLMError] = [.invalidKey, .rateLimited, .unavailable(status: 503), .rejected(status: 400, message: "bad"),
+                                  .network("offline"), .refused, .truncated, .unreadableReply]
+        let reasons = errors.map { [SummaryFailure(engine: .api(.google(.hydrogen)), reason: .api($0))].shortReason }
+        let general = [SummaryFailure(engine: .cli(.claude), reason: .exited(status: 1, stderrTail: ""))].shortReason
+
+        XCTAssertEqual(Set(reasons + [general]).count, errors.count + 1)
+        XCTAssertTrue(reasons.allSatisfy { $0.contains(LLMProvider.google.title) && !$0.hasSuffix(".") }, "\(reasons)")
+        XCTAssertTrue([SummaryFailure(engine: .cli(.claude), reason: .timedOut)].shortReason.contains(SummaryCLI.claude.title))
+        XCTAssertTrue([SummaryFailure(engine: .api(.anthropic(.sonnet)), reason: .timedOut)].shortReason
+            .contains(LLMProvider.anthropic.title))
+    }
+
+    func testAnAPITimeoutFailsAsTimedOut() async {
+        let transport = FakeHTTPTransport()
+        transport.fail(with: URLError(.timedOut))
+
+        let result = await summarizer(FakeCommandRunner(), transport: transport, keys: bothKeys)
+            .summarize(transcript: transcript, knownWords: .none, engines: [.api(.anthropic(.sonnet))])
+
+        XCTAssertEqual(result, .failed([SummaryFailure(engine: .api(.anthropic(.sonnet)), reason: .timedOut)]))
+    }
+
+    func testTheNextStepDependsOnWhyTheSummaryFailed() {
+        let agyMissing = SummaryFailure(engine: .cli(.antigravity), reason: .notInstalled(searched: []))
+        let claudeMissing = SummaryFailure(engine: .cli(.claude), reason: .notInstalled(searched: []))
+
+        XCTAssertEqual([agyMissing, claudeMissing].nextStep, .installTool)
+        XCTAssertEqual([SummaryFailure(engine: .api(.anthropic(.sonnet)), reason: .api(.rateLimited))].nextStep, .retry)
+        XCTAssertEqual([agyMissing, SummaryFailure(engine: .cli(.claude), reason: .timedOut)].nextStep, .retry)
+        let addKey = [SummaryFailure(engine: .api(.google(.hydrogen)), reason: .noAPIKey)].nextStep
+        let checkKey = [SummaryFailure(engine: .api(.anthropic(.sonnet)), reason: .api(.invalidKey))].nextStep
+        guard case .fixKey = addKey, case .fixKey = checkKey else { return XCTFail("\(addKey), \(checkKey)") }
+        XCTAssertNotEqual(addKey, checkKey)
     }
 
     func testNoToolIsInstalledOnlyWhenEveryFailureIsNotInstalled() {
-        let agyMissing = SummaryFailure(cli: .antigravity, reason: .notInstalled(searched: []))
-        let claudeMissing = SummaryFailure(cli: .claude, reason: .notInstalled(searched: []))
+        let agyMissing = SummaryFailure(engine: .cli(.antigravity), reason: .notInstalled(searched: []))
+        let claudeMissing = SummaryFailure(engine: .cli(.claude), reason: .notInstalled(searched: []))
 
         XCTAssertTrue([agyMissing, claudeMissing].noToolInstalled)
         XCTAssertTrue([claudeMissing].noToolInstalled)
-        XCTAssertFalse([agyMissing, SummaryFailure(cli: .claude, reason: .timedOut)].noToolInstalled)
+        XCTAssertFalse([agyMissing, SummaryFailure(engine: .cli(.claude), reason: .timedOut)].noToolInstalled)
         XCTAssertFalse([SummaryFailure]().noToolInstalled, "a cancel can leave no failure")
     }
 
@@ -97,22 +243,22 @@ final class MeetingSummarizerTests: XCTestCase {
         runner.results["agy"] = .success(measured)
         runner.results["claude"] = .success(measured)
 
-        let result = await summarizer(runner).summarize(transcript: transcript, knownWords: .none, tool: .automatic)
+        let result = await summarizer(runner).summarize(transcript: transcript, knownWords: .none, engines: .automatic)
 
         XCTAssertEqual(result, .failed([
-            SummaryFailure(cli: .antigravity, reason: .exited(status: 1, stderrTail: "")),
-            SummaryFailure(cli: .claude, reason: .notLoggedIn),
+            SummaryFailure(engine: .cli(.antigravity), reason: .exited(status: 1, stderrTail: "")),
+            SummaryFailure(engine: .cli(.claude), reason: .notLoggedIn),
         ]))
     }
 
     func testEachFailureReadsAsOneLine() {
         let lines = [
-            SummaryFailure(cli: .antigravity, reason: .notInstalled(searched: ["/opt/homebrew/bin/agy", "/usr/local/bin/agy"])),
-            SummaryFailure(cli: .claude, reason: .couldNotLaunch("The file is not executable.")),
-            SummaryFailure(cli: .antigravity, reason: .exited(status: 1, stderrTail: "error: authentication failed\nor timed out\n")),
-            SummaryFailure(cli: .claude, reason: .exited(status: 2, stderrTail: "")),
-            SummaryFailure(cli: .antigravity, reason: .timedOut),
-            SummaryFailure(cli: .claude, reason: .emptyOutput),
+            SummaryFailure(engine: .cli(.antigravity), reason: .notInstalled(searched: ["/opt/homebrew/bin/agy", "/usr/local/bin/agy"])),
+            SummaryFailure(engine: .cli(.claude), reason: .couldNotLaunch("The file is not executable.")),
+            SummaryFailure(engine: .cli(.antigravity), reason: .exited(status: 1, stderrTail: "error: authentication failed\nor timed out\n")),
+            SummaryFailure(engine: .cli(.claude), reason: .exited(status: 2, stderrTail: "")),
+            SummaryFailure(engine: .cli(.antigravity), reason: .timedOut),
+            SummaryFailure(engine: .cli(.claude), reason: .emptyOutput),
         ].map(\.description)
 
         XCTAssertEqual(lines, [
@@ -128,12 +274,16 @@ final class MeetingSummarizerTests: XCTestCase {
 
     func testFailureLogsKeepToolAndReasonButHideLaunchDetailsAndToolOutput() {
         let failures = [
-            SummaryFailure(cli: .claude, reason: .couldNotLaunch("private meeting content")),
-            SummaryFailure(cli: .antigravity, reason: .exited(status: 7, stderrTail: "private transcript\nsecond line")),
+            SummaryFailure(engine: .cli(.claude), reason: .couldNotLaunch("private meeting content")),
+            SummaryFailure(engine: .cli(.antigravity), reason: .exited(status: 7, stderrTail: "private transcript\nsecond line")),
+            SummaryFailure(engine: .api(.anthropic(.sonnet)), reason: .api(.rejected(status: 400, message: "private quote"))),
+            SummaryFailure(engine: .api(.google(.hydrogen)), reason: .api(.network("private detail"))),
         ]
         XCTAssertEqual(failures.map { $0.logMessage.text }, [
             "claude could not start: <private>",
             "agy exited with status 7: <private>",
+            "Claude API did not accept the request (HTTP 400): <private>",
+            "Mysli could not connect to Gemini API: <private>",
         ])
         let composed: LogMessage = "Earlier failure: \(failures[1].logMessage)"
         XCTAssertEqual(composed.text, "Earlier failure: agy exited with status 7: <private>")
@@ -156,8 +306,10 @@ final class MeetingSummarizerTests: XCTestCase {
     private var prompt: String { SummaryPrompt.make(transcript: transcript, knownWords: knownWords) }
 
     private func summarizer(_ runner: FakeCommandRunner,
-                            installed: Set<String> = ["/opt/homebrew/bin/agy", "/opt/homebrew/bin/claude"]) -> Summarizer {
-        Summarizer(runner: runner, home: URL(fileURLWithPath: "/Users/test", isDirectory: true),
+                            installed: Set<String> = ["/opt/homebrew/bin/agy", "/opt/homebrew/bin/claude"],
+                            transport: FakeHTTPTransport = FakeHTTPTransport(), keys: [LLMProvider: String] = [:]) -> Summarizer {
+        Summarizer(runner: runner, keys: InMemoryAPIKeyStore(keys), transport: transport,
+                   home: URL(fileURLWithPath: "/Users/test", isDirectory: true),
                    isExecutable: { installed.contains($0) })
     }
 
@@ -166,10 +318,10 @@ final class MeetingSummarizerTests: XCTestCase {
         runner.results["agy"] = .success(CommandResult(
             termination: .exited(0), stdout: "## Summary\nShip Friday.\n\n```mysli-review\n\(askConvio)\n```\n", stderr: ""))
 
-        let result = await summarizer(runner).summarize(transcript: transcript, knownWords: .none, tool: .automatic)
+        let result = await summarizer(runner).summarize(transcript: transcript, knownWords: .none, engines: .automatic)
 
         XCTAssertEqual(result, .written(markdown: "## Summary\nShip Friday.", suspects: [suspect("Convio", quote: "Ask Convio.")],
-                                        by: .antigravity, after: []))
+                                        by: .cli(.antigravity), after: []))
         XCTAssertEqual(runner.calls.map(\.executable.path), ["/opt/homebrew/bin/agy"])
     }
 
@@ -178,10 +330,10 @@ final class MeetingSummarizerTests: XCTestCase {
         runner.results["agy"] = .success(CommandResult(termination: .exited(0), stdout: "```mysli-review\n\(askConvio)\n```\n", stderr: ""))
         runner.results["claude"] = .success(CommandResult(termination: .exited(0), stdout: "## Summary\nShip Friday.", stderr: ""))
 
-        let result = await summarizer(runner).summarize(transcript: transcript, knownWords: .none, tool: .automatic)
+        let result = await summarizer(runner).summarize(transcript: transcript, knownWords: .none, engines: .automatic)
 
-        XCTAssertEqual(result, .written(markdown: "## Summary\nShip Friday.", suspects: [], by: .claude, after: [
-            SummaryFailure(cli: .antigravity, reason: .emptyOutput),
+        XCTAssertEqual(result, .written(markdown: "## Summary\nShip Friday.", suspects: [], by: .cli(.claude), after: [
+            SummaryFailure(engine: .cli(.antigravity), reason: .emptyOutput),
         ]))
     }
 
@@ -190,7 +342,7 @@ final class MeetingSummarizerTests: XCTestCase {
         runner.results["agy"] = .success(CommandResult(termination: .exited(1), stdout: "", stderr: ""))
         runner.results["claude"] = .success(CommandResult(termination: .exited(0), stdout: "## Summary", stderr: ""))
 
-        _ = await summarizer(runner).summarize(transcript: transcript, knownWords: knownWords, tool: .automatic)
+        _ = await summarizer(runner).summarize(transcript: transcript, knownWords: knownWords, engines: .automatic)
 
         XCTAssertEqual(runner.calls.map(\.arguments), [
             ["--sandbox", "--disable-slash-commands", "-p", prompt],
@@ -206,10 +358,10 @@ final class MeetingSummarizerTests: XCTestCase {
         runner.results["agy"] = .success(CommandResult(termination: .exited(1), stdout: "", stderr: "authentication failed\n"))
         runner.results["claude"] = .success(CommandResult(termination: .exited(0), stdout: "## Summary\nShip Friday.\n", stderr: ""))
 
-        let result = await summarizer(runner).summarize(transcript: transcript, knownWords: .none, tool: .automatic)
+        let result = await summarizer(runner).summarize(transcript: transcript, knownWords: .none, engines: .automatic)
 
-        XCTAssertEqual(result, .written(markdown: "## Summary\nShip Friday.", suspects: [], by: .claude, after: [
-            SummaryFailure(cli: .antigravity, reason: .exited(status: 1, stderrTail: "authentication failed\n")),
+        XCTAssertEqual(result, .written(markdown: "## Summary\nShip Friday.", suspects: [], by: .cli(.claude), after: [
+            SummaryFailure(engine: .cli(.antigravity), reason: .exited(status: 1, stderrTail: "authentication failed\n")),
         ]))
     }
 
@@ -217,10 +369,10 @@ final class MeetingSummarizerTests: XCTestCase {
         let runner = FakeCommandRunner()
         runner.results["claude"] = .success(CommandResult(termination: .exited(0), stdout: "## Summary", stderr: ""))
 
-        let result = await summarizer(runner, installed: ["/Users/test/.local/bin/claude"]).summarize(transcript: transcript, knownWords: .none, tool: .automatic)
+        let result = await summarizer(runner, installed: ["/Users/test/.local/bin/claude"]).summarize(transcript: transcript, knownWords: .none, engines: .automatic)
 
-        XCTAssertEqual(result, .written(markdown: "## Summary", suspects: [], by: .claude, after: [
-            SummaryFailure(cli: .antigravity, reason: .notInstalled(searched: [
+        XCTAssertEqual(result, .written(markdown: "## Summary", suspects: [], by: .cli(.claude), after: [
+            SummaryFailure(engine: .cli(.antigravity), reason: .notInstalled(searched: [
                 "/opt/homebrew/bin/agy", "/usr/local/bin/agy", "/Users/test/.local/bin/agy",
             ])),
         ]))
@@ -232,11 +384,11 @@ final class MeetingSummarizerTests: XCTestCase {
         runner.results["agy"] = .success(CommandResult(termination: .exited(0), stdout: " \n", stderr: ""))
         runner.results["claude"] = .success(CommandResult(termination: .timedOut, stdout: "", stderr: ""))
 
-        let result = await summarizer(runner).summarize(transcript: transcript, knownWords: .none, tool: .automatic)
+        let result = await summarizer(runner).summarize(transcript: transcript, knownWords: .none, engines: .automatic)
 
         XCTAssertEqual(result, .failed([
-            SummaryFailure(cli: .antigravity, reason: .emptyOutput),
-            SummaryFailure(cli: .claude, reason: .timedOut),
+            SummaryFailure(engine: .cli(.antigravity), reason: .emptyOutput),
+            SummaryFailure(engine: .cli(.claude), reason: .timedOut),
         ]))
     }
 
@@ -246,11 +398,11 @@ final class MeetingSummarizerTests: XCTestCase {
         runner.results["claude"] = .success(CommandResult(
             termination: .exited(2), stdout: "", stderr: String(repeating: "x", count: 700) + String(repeating: "y", count: 300)))
 
-        let result = await summarizer(runner).summarize(transcript: transcript, knownWords: .none, tool: .automatic)
+        let result = await summarizer(runner).summarize(transcript: transcript, knownWords: .none, engines: .automatic)
 
         XCTAssertEqual(result, .failed([
-            SummaryFailure(cli: .antigravity, reason: .couldNotLaunch(CocoaError(.fileReadNoPermission).localizedDescription)),
-            SummaryFailure(cli: .claude, reason: .exited(status: 2, stderrTail: String(repeating: "y", count: 300))),
+            SummaryFailure(engine: .cli(.antigravity), reason: .couldNotLaunch(CocoaError(.fileReadNoPermission).localizedDescription)),
+            SummaryFailure(engine: .cli(.claude), reason: .exited(status: 2, stderrTail: String(repeating: "y", count: 300))),
         ]))
     }
 

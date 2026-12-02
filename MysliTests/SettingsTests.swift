@@ -32,6 +32,40 @@ final class SettingsTests: XCTestCase {
         }
     }
 
+    func testAPIToolsAndModelsUseTheirKeysAndRawValuesAndAnUnknownOrOtherProviderModelReadsAsTheDefault() {
+        XCTAssertEqual(sut.summaryModel(for: .anthropic), .anthropic(.sonnet))
+        XCTAssertEqual(sut.summaryModel(for: .google), .google(.hydrogen))
+        XCTAssertEqual(sut.dictationModel, .haiku)
+        for key in ["summaryModelAnthropic", "summaryModelGoogle", "dictationModel"] {
+            XCTAssertNil(defaults.object(forKey: key), key)
+            defaults.set("future", forKey: key)
+        }
+        XCTAssertEqual(sut.summaryModel(for: .anthropic), .anthropic(.sonnet))
+        XCTAssertEqual(sut.summaryModel(for: .google), .google(.hydrogen))
+        XCTAssertEqual(sut.dictationModel, .haiku)
+
+        sut.summaryTool = .claudeAPI
+        XCTAssertEqual(defaults.string(forKey: "summaryTool"), "claude-api")
+        sut.summaryTool = .geminiAPI
+        XCTAssertEqual(defaults.string(forKey: "summaryTool"), "gemini-api")
+        sut.setSummaryModel(.anthropic(.fable))
+        sut.setSummaryModel(.google(.flashLite))
+        sut.dictationModel = .sonnet
+        XCTAssertEqual(defaults.string(forKey: "summaryModelAnthropic"), "claude-fable-5-2")
+        XCTAssertEqual(defaults.string(forKey: "summaryModelGoogle"), "gemini-3.5-flash-lite")
+        XCTAssertEqual(defaults.string(forKey: "dictationModel"), "claude-sonnet-5-5")
+        let reloaded = Settings(defaults: defaults, loginItem: loginItem)
+        XCTAssertEqual(reloaded.summaryModel(for: .anthropic), .anthropic(.fable))
+        XCTAssertEqual(reloaded.summaryModel(for: .google), .google(.flashLite))
+        defaults.set("claude-opus-5-5", forKey: "dictationModel")
+        XCTAssertEqual(sut.dictationModel, .haiku, "Dictation offers only Haiku and Sonnet")
+
+        defaults.set("gemini-4-carbon", forKey: "summaryModelAnthropic")
+        defaults.set("claude-opus-5-5", forKey: "summaryModelGoogle")
+        XCTAssertEqual(sut.summaryModel(for: .anthropic), .anthropic(.sonnet), "a model of another provider")
+        XCTAssertEqual(sut.summaryModel(for: .google), .google(.hydrogen), "a model of another provider")
+    }
+
     func testTeamsSpeakerNamesAreOptInAndPersistWithTheDocumentedKey() {
         XCTAssertFalse(sut.teamsSpeakerNamesEnabled)
         sut.teamsSpeakerNamesEnabled = true

@@ -85,7 +85,8 @@ final class SettingsWindowControllerTests: XCTestCase {
         policies = []
         activations = 0
         microphones = DictationTestMicrophones()
-        sut = SettingsWindowController(settings: settings, microphones: microphones,
+        sut = SettingsWindowController(settings: settings, apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
+                                       microphones: microphones,
             chooseFolder: { [unowned self] _, _, completion in completion(picked) },
             chooseContext: { [unowned self] _, _, completion in completion(picked) },
             present: { _ in },
@@ -294,6 +295,37 @@ final class SettingsWindowControllerTests: XCTestCase {
         }
     }
 
+    func testTheSummaryModelListsTheModelsOfTheChosenAPIAndOnlyAUserChoiceSavesOne() {
+        settings.summaryTool = .claudeAPI
+        let before = defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary
+        sut.show(.meetings)
+        XCTAssertFalse(sut.summaryModel.isHiddenOrHasHiddenAncestor)
+        XCTAssertEqual(sut.summaryModel.itemTitles, AnthropicModel.allCases.map(\.title))
+        XCTAssertEqual(sut.summaryModel.titleOfSelectedItem, settings.summaryModel(for: .anthropic).title)
+        XCTAssertEqual(defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary, before)
+
+        sut.summaryModel.selectItem(withTitle: AnthropicModel.opus.title)
+        fire(sut.summaryModel)
+        XCTAssertEqual(defaults.string(forKey: "summaryModelAnthropic"), AnthropicModel.opus.rawValue)
+
+        sut.summaryTool.selectItem(withTitle: SummaryTool.geminiAPI.title)
+        fire(sut.summaryTool)
+        XCTAssertEqual(sut.summaryModel.itemTitles, GeminiModel.allCases.map(\.title))
+        XCTAssertNil(defaults.object(forKey: "summaryModelGoogle"))
+        sut.summaryModel.selectItem(withTitle: GeminiModel.carbon.title)
+        fire(sut.summaryModel)
+        XCTAssertEqual(defaults.string(forKey: "summaryModelGoogle"), GeminiModel.carbon.rawValue)
+
+        sut.summaryTool.selectItem(withTitle: SummaryTool.automatic.title)
+        fire(sut.summaryTool)
+        XCTAssertTrue(sut.summaryModel.isHiddenOrHasHiddenAncestor)
+    }
+
+    func testOnlyARejectedKeyGivesADictationNoteWhileAKeyIsSaved() {
+        XCTAssertNotNil(MissingToolNote.dictation(hasKey: { _ in true }, keyRejected: true))
+        XCTAssertNil(MissingToolNote.dictation(hasKey: { _ in true }, keyRejected: false))
+    }
+
     func testLongPathsStayWithinTheFormAndExposeFullAccessibleValues() throws {
         let path = "/Users/example/" + String(repeating: "a long folder name/", count: 12) + "background.md"
         settings.meetingsFolder = URL(fileURLWithPath: path).deletingLastPathComponent()
@@ -405,7 +437,7 @@ final class SettingsWindowControllerTests: XCTestCase {
     func testSearchUsesCommonWordsForSettings() {
         for (query, title) in [
             ("startup", "Launch at login"), ("sleep", "Keep Awake"),
-            ("ai provider", "Summary tool"), ("fn key", "Hold to dictate"),
+            ("ai provider", "AI providers"), ("fn key", "Hold to dictate"),
             ("save location", "Meetings folder"), ("voice", "Dictation"),
             ("paste", "Clipboard history"), ("bug", "Something went wrong"),
             ("feedback", "Share an idea")
@@ -486,6 +518,7 @@ final class SettingsWindowControllerTests: XCTestCase {
             .permissions: sut.permissionsPage.controls + guides(.permissions),
             .dictation: [sut.dictationEnabled, sut.dictationKey, sut.dictationMicrophone, sut.dictationNearbyText,
                          sut.dictationKeyboard] + guides(.dictation),
+            .aiProviders: sut.apiKeysPage.controls,
             .help: sut.helpPage.controls
         ]
         for page in SettingsPage.allCases {

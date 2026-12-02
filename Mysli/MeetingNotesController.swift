@@ -28,7 +28,8 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     private let recorder: MeetingRecorder
     private let root: () -> URL
     private let processor: MeetingProcessor
-    private let summaryTool: () -> SummaryTool
+    /// Read when a job starts, so a change in Settings applies from the next job.
+    private let summaryEngines: () -> [SummaryEngine]
     /// The number of open questions of a meeting, or with nil, of every done meeting.
     private let wordsToCheck: (MeetingFolder?) -> Int
     private let notifier: Notifying
@@ -71,14 +72,14 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
          root: @escaping () -> URL,
          processor: MeetingProcessor,
          wordsToCheck: @escaping (MeetingFolder?) -> Int,
-         summaryTool: @escaping () -> SummaryTool,
+         summaryEngines: @escaping () -> [SummaryEngine],
          notifier: Notifying = SystemNotifier.shared,
          openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
          meterInterval: TimeInterval = 0.1) {
         self.recorder = recorder
         self.root = root
         self.processor = processor
-        self.summaryTool = summaryTool
+        self.summaryEngines = summaryEngines
         self.wordsToCheck = wordsToCheck
         self.notifier = notifier
         self.openURL = openURL
@@ -342,7 +343,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     private func processQueue() async {
         while !queue.isEmpty, !Task.isCancelled {
             let job = queue.removeFirst()
-            let tool = summaryTool()
+            let engines = summaryEngines()
             current = (job, "Processing", nil)
             refreshNotesSessions()
             let summaryInput: (String) -> Void = { [weak self] notes in
@@ -352,7 +353,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
             switch job {
             case .process(let recording):
                 let meeting = recording.folder
-                let outcome = await processor.process(meeting, speakers: recording.speakers, tool: tool,
+                let outcome = await processor.process(meeting, speakers: recording.speakers, engines: engines,
                                                        summaryInput: summaryInput) { [weak self] progress in
                     self?.current?.activity = progress.title
                     self?.updateMenu()
@@ -364,8 +365,12 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
                 case .noSpeech: setSummaryResult(.updated(snapshot: ""), for: meeting)
                 case .failed: setSummaryResult(.failed("Processing failed. Use Retry Failed Meeting in the Mysli menu."), for: meeting)
                 case .summaryToolFailed(let failures):
-                    let retry = failures.noToolInstalled ? "Install one, then use" : "Use"
-                    setSummaryResult(.failed("\(failures.shortReason). \(retry) Retry Failed Meeting in the Mysli menu."), for: meeting)
+                    let next = switch failures.nextStep {
+                    case .installTool: "Install one, then use Retry Failed Meeting in the Mysli menu."
+                    case .fixKey(let action): "\(action), then use Retry Failed Meeting in the Mysli menu."
+                    case .retry: "Use Retry Failed Meeting in the Mysli menu."
+                    }
+                    setSummaryResult(.failed("\(failures.shortReason). \(next)"), for: meeting)
                 case .busy, .gone: setSummaryResult(.failed("The meeting folder is unavailable or in use."), for: meeting)
                 case .cancelled: setSummaryResult(nil, for: meeting)
                 }
@@ -373,7 +378,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
             case .updateNotes(let meeting):
                 current?.activity = "Updating notes"
                 updateMenu()
-                let outcome = await processor.updateNotes(meeting, tool: tool, summaryInput: summaryInput)
+                let outcome = await processor.updateNotes(meeting, engines: engines, summaryInput: summaryInput)
                 let snapshot = current?.snapshot
                 current = nil
                 finishSummaryUpdate(outcome, for: meeting, snapshot: snapshot)
@@ -381,7 +386,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
             case .updateSummary(let meeting):
                 current?.activity = "Updating summary"
                 updateMenu()
-                let outcome = await processor.updateSummary(meeting, tool: tool, summaryInput: summaryInput)
+                let outcome = await processor.updateSummary(meeting, engines: engines, summaryInput: summaryInput)
                 let snapshot = current?.snapshot
                 current = nil
                 finishSummaryUpdate(outcome, for: meeting, snapshot: snapshot)
@@ -402,8 +407,12 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         case .failed:
             setSummaryResult(.failed("The summary could not be updated. The previous summary is unchanged. Try again."), for: meeting)
         case .summaryToolFailed(let failures):
-            let tryAgain = failures.noToolInstalled ? "" : " Try again."
-            setSummaryResult(.failed("\(failures.shortReason). The previous summary is unchanged.\(tryAgain)"), for: meeting)
+            let next = switch failures.nextStep {
+            case .installTool: ""
+            case .fixKey(let action): " \(action), then try again."
+            case .retry: " Try again."
+            }
+            setSummaryResult(.failed("\(failures.shortReason). The previous summary is unchanged.\(next)"), for: meeting)
         }
     }
 
@@ -428,9 +437,11 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
                           body: "The transcript of \(meeting.title) is ready. Choose Retry Failed Meeting in the Mysli menu to try the summary again. Click to see what went wrong.",
                           onClick: .open(meeting.url(for: .failure)))
         case .summaryToolFailed(let failures):
-            let next = failures.noToolInstalled
-                ? "Click to see how to install one. Then choose Retry Failed Meeting in the Mysli menu."
-                : "Choose Retry Failed Meeting in the Mysli menu to try the summary again. Click to see what went wrong."
+            let next = switch failures.nextStep {
+            case .installTool: "Click to see how to install one. Then choose Retry Failed Meeting in the Mysli menu."
+            case .fixKey(let action): "\(action), then choose Retry Failed Meeting in the Mysli menu."
+            case .retry: "Choose Retry Failed Meeting in the Mysli menu to try the summary again. Click to see what went wrong."
+            }
             notifier.post(title: MeetingStep.summarize.failureHeading,
                           body: "The transcript of \(meeting.title) is ready. \(failures.shortReason). \(next)",
                           onClick: .open(meeting.url(for: .failure)))
@@ -449,8 +460,12 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         case .updated(let summary):
             notifier.post(title: "Notes Updated", body: "\(meeting.title). Click to open the summary.", onClick: .open(summary))
         case .summaryToolFailed(let failures):
+            let next = switch failures.nextStep {
+            case .installTool, .retry: ""
+            case .fixKey(let action): " \(action)."
+            }
             notifier.post(title: "Notes Not Updated",
-                          body: "\(meeting.title). \(failures.shortReason), so the summary did not change. The transcript has your answers.",
+                          body: "\(meeting.title). \(failures.shortReason), so the summary did not change. The transcript has your answers.\(next)",
                           onClick: .open(meeting.url(for: .summary)))
         case .failed(let message):
             Log.meeting.error("Could not update the notes of \(meeting.name, privacy: .public): \(message)")

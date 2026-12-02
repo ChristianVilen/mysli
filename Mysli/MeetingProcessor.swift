@@ -41,7 +41,7 @@ struct MeetingProcessor {
     /// ordinary-words check of `SoundAlikeWords`, nil for a word when this Mac cannot check it.
     init(transcribers: [Transcribing] = [WhisperKitTranscriber(), SpeechTranscriberAdapter()],
          roomLabeller: RoomLabelling,
-         summarizer: Summarizer = Summarizer(),
+         summarizer: Summarizer,
          knownWords: @escaping () -> KnownWordsList,
          isOrdinary: @escaping @MainActor (String) -> Bool?,
          locale: @escaping () -> Locale = { Locale(identifier: "en-US") },
@@ -58,19 +58,19 @@ struct MeetingProcessor {
     }
 
     /// Asks no new questions and leaves both review files alone.
-    func updateNotes(_ meeting: MeetingFolder, tool: SummaryTool,
+    func updateNotes(_ meeting: MeetingFolder, engines: [SummaryEngine],
                      summaryInput: (String) -> Void = { _ in }) async -> NotesUpdateOutcome {
-        await update(meeting, source: .correctedTranscript, tool: tool, summaryInput: summaryInput)
+        await update(meeting, source: .correctedTranscript, engines: engines, summaryInput: summaryInput)
     }
 
-    func updateSummary(_ meeting: MeetingFolder, tool: SummaryTool,
+    func updateSummary(_ meeting: MeetingFolder, engines: [SummaryEngine],
                        summaryInput: (String) -> Void = { _ in }) async -> NotesUpdateOutcome {
-        await update(meeting, source: .savedTranscript, tool: tool, summaryInput: summaryInput)
+        await update(meeting, source: .savedTranscript, engines: engines, summaryInput: summaryInput)
     }
 
     private enum SummarySource { case correctedTranscript, savedTranscript }
 
-    private func update(_ meeting: MeetingFolder, source: SummarySource, tool: SummaryTool,
+    private func update(_ meeting: MeetingFolder, source: SummarySource, engines: [SummaryEngine],
                         summaryInput: (String) -> Void) async -> NotesUpdateOutcome {
         let lock: FileLock
         do {
@@ -94,7 +94,7 @@ struct MeetingProcessor {
                 list = knownWords()
             }
             let result = try await summarizeContent(content, in: meeting, list: list, typedNotes: typedNotes,
-                                                    tool: tool, summaryInput: summaryInput)
+                                                    engines: engines, summaryInput: summaryInput)
             switch result {
             case .written(let notes, _, _, _):
                 try meeting.write(SummaryDocument.markdown(title: meeting.title, body: notes), to: .summary)
@@ -109,7 +109,7 @@ struct MeetingProcessor {
         return .updated(summary: meeting.url(for: .summary))
     }
 
-    func process(_ meeting: MeetingFolder, speakers: TeamsSpeakerEvidence = .empty, tool: SummaryTool,
+    func process(_ meeting: MeetingFolder, speakers: TeamsSpeakerEvidence = .empty, engines: [SummaryEngine],
                  summaryInput: (String) -> Void = { _ in },
                  progress: (MeetingProgress) -> Void) async -> MeetingOutcome {
         let lock: FileLock
@@ -142,7 +142,7 @@ struct MeetingProcessor {
                     case .transcribe:
                         try await transcribe(meeting, speakers: speakers, progress: progress)
                     case .summarize:
-                        switch try await summarize(meeting, tool: tool, summaryInput: summaryInput) {
+                        switch try await summarize(meeting, engines: engines, summaryInput: summaryInput) {
                         case .written: break
                         case .noSpeech: return .noSpeech
                         case .failed(let failures):
@@ -277,7 +277,7 @@ struct MeetingProcessor {
 
     private enum SummaryCompletion { case written, noSpeech, failed([SummaryFailure]) }
 
-    private func summarize(_ meeting: MeetingFolder, tool: SummaryTool,
+    private func summarize(_ meeting: MeetingFolder, engines: [SummaryEngine],
                            summaryInput: (String) -> Void) async throws -> SummaryCompletion {
         // Here, not right after writing transcript.md: this step runs only once transcript.md exists,
         // so it also cleans up after a crash between the two writes.
@@ -301,7 +301,7 @@ struct MeetingProcessor {
             Log.meeting.error("Could not move meeting audio to the Trash (code \((error as NSError).code)): \(error.localizedDescription)")
         }
         let result = try await summarizeContent(content, in: meeting, list: list, typedNotes: typedNotes,
-                                                tool: tool, summaryInput: summaryInput)
+                                                engines: engines, summaryInput: summaryInput)
         switch result {
         case .written(let notes, let suspects, _, _):
             let soundAlikes = SoundAlikeWords.suspects(in: content, knownWords: list, isOrdinary: isOrdinary)
@@ -326,19 +326,19 @@ struct MeetingProcessor {
     }
 
     private func summarizeContent(_ content: String, in meeting: MeetingFolder, list: KnownWordsList,
-                                  typedNotes: String, tool: SummaryTool,
+                                  typedNotes: String, engines: [SummaryEngine],
                                   summaryInput: (String) -> Void) async throws -> SummaryResult {
         // The saved text, not `summaryText`: the notes editor compares this snapshot with its own text.
         summaryInput(typedNotes)
         let summaryStart = now()
-        let result = await summarizer.summarize(transcript: content, knownWords: list.relevant(to: content), tool: tool,
+        let result = await summarizer.summarize(transcript: content, knownWords: list.relevant(to: content), engines: engines,
                                                 typedNotes: MeetingNoteDocument.summaryText(MeetingNoteDocument.parse(typedNotes)))
         Log.meeting.notice("Step time: summary tool answered after \(seconds(since: summaryStart)) s")
         try Task.checkCancellation()
         switch result {
-        case .written(_, _, let cli, let earlier):
+        case .written(_, _, let engine, let earlier):
             for failure in earlier {
-                Log.meeting.notice("\(cli.rawValue, privacy: .public) wrote the notes of \(meeting.name, privacy: .public). Earlier failure: \(failure.logMessage)")
+                Log.meeting.notice("\(engine.name, privacy: .public) wrote the notes of \(meeting.name, privacy: .public). Earlier failure: \(failure.logMessage)")
             }
         case .failed(let failures):
             for failure in failures {

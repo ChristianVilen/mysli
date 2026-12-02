@@ -309,9 +309,9 @@ final class DictationController {
                     return
                 }
                 let selected: PasteText
-                let unpolished: Bool
+                let notice: DictationPresentation?
                 switch preparation {
-                case .final(let text): selected = text; unpolished = false
+                case .final(let text): selected = text; notice = nil
                 case .polish(let request):
                     state = .ready(ready, .polishing(work))
                     publish()
@@ -319,18 +319,19 @@ final class DictationController {
                     let result = await polisher.polish(request)
                     guard owns(work) else { return }
                     switch result {
-                    case .polished(let text): selected = text; unpolished = false
+                    case .polished(let text): selected = text; notice = nil
                     case .unavailable(let failure):
                         if [.notReady, .cancelled].contains(failure) {
                             Log.dictation.notice("Pasted without polish: \(failure)")
                         } else {
                             Log.dictation.error("Pasted without polish: \(failure)")
                         }
-                        selected = request.localText; unpolished = true
+                        selected = request.localText
+                        notice = failure == .keyRejected ? .keyRejected : .unpolished
                     }
                 }
                 lastDictation = LastDictation(heardText: heard, selectedText: selected)
-                await deliver(selected, work: work, ready: ready, unpolished: unpolished)
+                await deliver(selected, work: work, ready: ready, notice: notice)
             }
         } catch {
             guard owns(work) else { return }
@@ -339,13 +340,13 @@ final class DictationController {
         }
     }
 
-    private func deliver(_ text: PasteText, work: Work, ready: Ready, unpolished: Bool) async {
+    private func deliver(_ text: PasteText, work: Work, ready: Ready, notice: DictationPresentation?) async {
         guard owns(work) else { return }
         do {
             try await paster.paste(text)
             guard owns(work) else { return }
             Log.dictation.info("Paste sent")
-            if unpolished { showNotice(.unpolished, ready: ready) }
+            if let notice { showNotice(notice, ready: ready) }
             else { state = .ready(ready, .idle); publish() }
         } catch {
             guard owns(work) else { return }
@@ -365,7 +366,7 @@ final class DictationController {
         let work = Work()
         state = .ready(ready, .transcribing(work))
         work.task = Task { [weak self] in
-            await self?.deliver(lastDictation.selectedText, work: work, ready: ready, unpolished: false)
+            await self?.deliver(lastDictation.selectedText, work: work, ready: ready, notice: nil)
         }
         publish()
     }
