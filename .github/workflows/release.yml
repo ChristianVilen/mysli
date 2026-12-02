@@ -28,14 +28,30 @@ jobs:
           NEXT="${MAJOR}.${MINOR}.$((PATCH + 1))"
           echo "tag=$NEXT" >> "$GITHUB_OUTPUT"
 
-      - name: Build
+      - name: Import the Developer ID certificate
+        env:
+          P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
         run: |
-          xcodebuild -project Mysli.xcodeproj -scheme Mysli -configuration Release -derivedDataPath build CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD=$(uuidgen)
+          echo "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN"
+          rm "$RUNNER_TEMP/certificate.p12"
 
-      - name: Package
-        run: |
-          cd build/Build/Products/Release
-          zip -r Mysli.zip Mysli.app
+      - name: Build
+        run: scripts/build-release.sh
+
+      - name: Notarize and package
+        env:
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+        run: scripts/notarize.sh --apple-id "$NOTARY_APPLE_ID" --password "$NOTARY_PASSWORD" --team-id AYBZ665Q8U
 
       - name: Create Release
         env:
@@ -44,13 +60,13 @@ jobs:
           git tag "${{ steps.version.outputs.tag }}"
           git push origin "${{ steps.version.outputs.tag }}"
           gh release create "${{ steps.version.outputs.tag }}" \
-            build/Build/Products/Release/Mysli.zip \
+            Mysli.zip \
             --title "Mysli ${{ steps.version.outputs.tag }}" \
             --generate-notes
 
       - name: Get SHA256
         id: sha
-        run: echo "sha256=$(shasum -a 256 build/Build/Products/Release/Mysli.zip | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+        run: echo "sha256=$(shasum -a 256 Mysli.zip | awk '{print $1}')" >> "$GITHUB_OUTPUT"
 
       - name: Update Homebrew Tap
         env:

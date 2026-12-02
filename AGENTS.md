@@ -10,6 +10,8 @@ Keep this file short. Add a rule only when an agent would break it without being
 - Keep the `-enable-upcoming-feature IsolatedDefaultValues` flag of the Mysli target until the project moves to Swift 6 mode.
 - Xcode compiles every file in `Mysli/` and `MysliTests/`, because they are synchronized folders. Never edit `Mysli.xcodeproj/project.pbxproj` to add or remove a file. To keep a file out of the build, put it outside these folders.
 - `argmax-oss-swift`, pinned to exactly 1.1.1, is the only package. Only `WhisperKitTranscriber.swift`, `SpeakerKitRoomLabeller.swift`, and their tests import WhisperKit or SpeakerKit.
+- Signing for a release is in `scripts/build-release.sh`. Never add a team ID, a signing identity, or Hardened Runtime to the project file, so that a plain build works for a person who is not in the team.
+- A push to `main` makes a public release: `.github/workflows/release.yml` signs, notarizes, and updates the Homebrew cask. To test a branch in the real app, use `just install`, which makes no release.
 - Run a build that tests capture from a folder outside `/private/tmp`. macOS does not add an app in `/private/tmp` to the Screen Recording list.
 - Create worktrees with `workmux add <branch>`, and remove them with `workmux remove` or `workmux merge`. Do not create worktrees in `.claude/worktrees/`, and do not use the worktree option of an agent tool.
 

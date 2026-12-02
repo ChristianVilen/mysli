@@ -4,19 +4,11 @@ default:
 
 # Build the app (Debug)
 build:
-    #!/bin/bash
-    set -e
     xcodebuild -project Mysli.xcodeproj -scheme Mysli -configuration Debug build
-    APP_PATH=$(xcodebuild -project Mysli.xcodeproj -scheme Mysli -configuration Debug -showBuildSettings 2>/dev/null | grep -m1 "BUILT_PRODUCTS_DIR" | awk '{print $3}')
-    codesign --force --deep --sign - "$APP_PATH/Mysli.app"
 
-# Build for release
+# Build for release into build/release, signed with the Developer ID certificate in the keychain
 release:
-    #!/bin/bash
-    set -e
-    xcodebuild -project Mysli.xcodeproj -scheme Mysli -configuration Release build
-    APP_PATH=$(xcodebuild -project Mysli.xcodeproj -scheme Mysli -configuration Release -showBuildSettings 2>/dev/null | grep -m1 "BUILT_PRODUCTS_DIR" | awk '{print $3}')
-    codesign --force --deep --sign - "$APP_PATH/Mysli.app"
+    scripts/build-release.sh
 
 # Run all tests
 test:
@@ -33,27 +25,22 @@ clean:
 # Clean and rebuild
 rebuild: clean build
 
-# Package the app as a zip for distribution
-package signing_identity="-": clean release
+# Test the release steps on this Mac: notarize the release build and write Mysli.zip.
+# The public release comes from .github/workflows/release.yml, not from here.
+# Needs the notary profile: xcrun notarytool store-credentials mysli-notary
+package notary_profile="mysli-notary": release
+    scripts/notarize.sh --keychain-profile "{{notary_profile}}"
+
+# Build the current checkout for release and install it to /Applications, to test a branch
+# without a release. The old app goes to the Trash.
+# Not notarized: an app that is built on this Mac runs without the ticket.
+install: release
     #!/bin/bash
     set -e
-    APP_PATH=$(xcodebuild -project Mysli.xcodeproj -scheme Mysli -configuration Release -showBuildSettings 2>/dev/null | grep -m1 "BUILT_PRODUCTS_DIR" | awk '{print $3}')
-    codesign --force --timestamp=none --sign "{{signing_identity}}" --entitlements Mysli/Mysli.entitlements "$APP_PATH/Mysli.app"
-    codesign --verify --strict --verbose=2 "$APP_PATH/Mysli.app"
-    cd "$APP_PATH" && zip -r -y "{{justfile_directory()}}/Mysli.zip" Mysli.app
-    echo "Packaged: Mysli.zip"
-
-# Build, package, and publish a GitHub release (usage: just publish v1.0.0)
-publish version: package
-    git tag {{version}}
-    git push origin {{version}}
-    gh release create {{version}} Mysli.zip --title "Mysli {{version}}" --generate-notes
-
-# Build release and install to /Applications (replaces existing)
-install: (package "Mysli Code Signing")
-    #!/bin/bash
     osascript -e 'tell application "Mysli" to quit' 2>/dev/null || true
-    rm -rf /Applications/Mysli.app
-    unzip -o Mysli.zip -d /Applications
+    if [ -d /Applications/Mysli.app ]; then
+        mv /Applications/Mysli.app "$HOME/.Trash/Mysli-$(date +%Y%m%d-%H%M%S).app"
+    fi
+    ditto build/release/Build/Products/Release/Mysli.app /Applications/Mysli.app
     echo "Installed to /Applications/Mysli.app"
     open /Applications/Mysli.app

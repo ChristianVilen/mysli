@@ -17,15 +17,7 @@ brew trust --cask christianvilen/mysli/mysli
 brew install --cask mysli
 ```
 
-To install by hand, download the latest `.zip` from [GitHub Releases](https://github.com/ChristianVilen/mysli/releases/latest), unzip it, and move `Mysli.app` to the Applications folder.
-
-Mysli is not notarized, so macOS blocks its first launch. Remove the quarantine mark:
-
-```bash
-sudo xattr -d com.apple.quarantine /Applications/Mysli.app
-```
-
-You can also open Mysli once, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
+Mysli is signed with a Developer ID certificate and notarized by Apple, so macOS opens it without a warning.
 
 ## Set up Mysli
 
@@ -378,6 +370,8 @@ xcodebuild -project Mysli.xcodeproj -scheme Mysli test
 ```
 
 The tests use fakes and temporary folders. They never capture the screen, touch your meetings folder, or download a model. The `Real*Tests` classes and the picture tests run only when you set their environment variables. The comment above each one gives its command.
+
+A push to `main` makes the release: `.github/workflows/release.yml` builds, signs, notarizes, and updates the Homebrew cask. To test a branch without a release, `just install` builds the current checkout and installs it in the Applications folder. It needs the Developer ID certificate in your keychain.
 
 `AGENTS.md` holds the rules for contributors, `CONTEXT.md` defines the terms, and `docs/superpowers/specs/` holds the feature designs.
 
