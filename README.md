@@ -165,7 +165,7 @@ In the transcript, "Them" is everyone else on the call, taken from the sound tha
 
 Use headphones for the cleanest transcript. On speakers, your microphone also hears the other people. Mysli removes those repeated lines when it finds them.
 
-Mysli asks the summary tool to name an action owner only when the transcript or your notes say who will do the task. Otherwise, the prompt asks for "Unclear". Your notes can supply decisions and owners that the transcript lacks. The prompt asks the tool to show conflicts between the two sources.
+Mysli asks the summary tool to name an action owner only when the transcript or your notes say who will do the task. Otherwise, the prompt asks for "Unclear". A Teams speaker name can be the owner when that speaker promises the task in the same line, for example "I'll resend the invitation". A Teams name alone does not make an owner. Your notes can supply decisions and owners that the transcript lacks. The prompt asks the tool to show conflicts between the two sources.
 
 ### What leaves your Mac
 
