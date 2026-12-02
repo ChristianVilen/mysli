@@ -90,7 +90,7 @@ final class TeamsSpeakerRecordingTests: XCTestCase {
 
         let evidence = recording.finish(clock: RecordingClock(origin: HostTime(seconds: 100)), endingAt: HostTime(seconds: 101))
 
-        XCTAssertEqual(evidence.name(for: TranscriptSegment(start: 0, end: 1, text: "Hello"))?.value, "Alice")
+        XCTAssertEqual(evidence.verdict(for: TranscriptSegment(start: 0, end: 1, text: "Hello")).name?.value, "Alice")
         await waitUntil { source.terminations == 1 }
         XCTAssertEqual(source.terminations, 1)
     }
@@ -158,8 +158,8 @@ final class TeamsSpeakerRecordingTests: XCTestCase {
         clock.pause(at: HostTime(seconds: 101))
         clock.resume(at: HostTime(seconds: 110))
         let evidence = recording.finish(clock: clock, endingAt: HostTime(seconds: 111))
-        XCTAssertNil(evidence.name(for: TranscriptSegment(start: 3.9, end: 4.2, text: "Late")))
-        XCTAssertEqual(evidence.name(for: TranscriptSegment(start: 4.2, end: 4.7, text: "Hello"))?.value, "Bob")
+        XCTAssertNil(evidence.verdict(for: TranscriptSegment(start: 3.9, end: 4.2, text: "Late")).name)
+        XCTAssertEqual(evidence.verdict(for: TranscriptSegment(start: 4.2, end: 4.7, text: "Hello")).name?.value, "Bob")
     }
 
     func testDeinitCancelsAnUnfinishedSource() async {

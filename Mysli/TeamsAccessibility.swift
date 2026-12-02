@@ -312,10 +312,10 @@ final class TeamsAccessibility<Reader: TeamsAXReading> {
             guard meetings.count <= 1 else { throw TeamsScanReason.multipleMeetingWindows }
             guard let (tree, window) = meetings.first else { throw TeamsScanReason.noMeetingWindow }
             if contexts[window] == nil { contexts[window] = UUID().uuidString }
-            let speaker = try highlightedSpeaker(in: tree, deadline: deadline)
+            let result = try highlightedSpeakers(in: tree, deadline: deadline)
             _ = try budget(deadline)
             guard reader.isTrusted() else { throw TeamsScanReason.notTrusted }
-            return TeamsAXSnapshot(sourceID: contexts[window], result: .named(speaker), nodes: count)
+            return TeamsAXSnapshot(sourceID: contexts[window], result: result, nodes: count)
         } catch {
             let reason = error as? TeamsScanReason ?? .unexpectedAXValue
             if reason == .noTeamsApp { contexts = [:] }
@@ -324,15 +324,18 @@ final class TeamsAccessibility<Reader: TeamsAXReading> {
     }
 
     /// The user's own tiles drop out, so the user's own speaking border beside a remote one leaves the remote name.
-    private func highlightedSpeaker(in tree: Tree, deadline: TimeInterval) throws -> TeamsSpeakerName {
+    /// Several remote tiles give their names only when every one of them gave a valid name.
+    private func highlightedSpeakers(in tree: Tree, deadline: TimeInterval) throws -> TeamsScanResult {
         guard !tree.tiles.isEmpty else { throw TeamsScanReason.noHighlightedTile }
         let results = Set(try tree.tiles.sorted().compactMap { try tileResult($0, in: tree, deadline: deadline) })
-        guard results.count <= 1 else { throw TeamsScanReason.multipleHighlightedTiles }
-        switch results.first {
-        case .named(let speaker): return speaker
-        case .unnamed(let reason): throw reason
-        case nil: throw TeamsScanReason.selfTile
+        guard let first = results.first else { throw TeamsScanReason.selfTile }
+        guard results.count > 1 else {
+            if case .unnamed(let reason) = first { throw reason }
+            return first
         }
+        let names = Set(results.compactMap(\.speaker))
+        guard names.count == results.count else { throw TeamsScanReason.multipleHighlightedTiles }
+        return .shared(names)
     }
 
     /// Nil for the user's own tile. A tile that fails a check before it shows whose it is counts as someone else's.

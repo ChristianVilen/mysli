@@ -168,8 +168,10 @@ struct MeetingProcessor {
         let (tracks, transcriber, failures) = try await transcribeTracks(meeting, progress: progress)
         let rooms = try await labelRooms(meeting, tracks: tracks, progress: progress)
         try Task.checkCancellation()
-        let lines = Transcript.merge(tracks.mapValues(\.segments), rooms: rooms, speakers: speakers)
-        if let line = speakers.scans.mergeLine(for: lines) { Log.teams.notice(line) }
+        let speech = Transcript.resolvedSpeech(tracks.mapValues(\.segments), rooms: rooms, speakers: speakers)
+        let lines = Transcript.merge(speech)
+        let unnamed = TeamsUnnamedSegments(speech)
+        if let line = speakers.scans.mergeLine(for: lines, unnamed: unnamed) { Log.teams.notice(line) }
         let duration = tracks.values.map(\.duration).max() ?? 0
         let heard = Transcript.markdown(lines, title: meeting.title, duration: duration,
                                         by: transcriber, after: failures, rooms: rooms, teams: speakers.scans)

@@ -19,7 +19,7 @@ final class TeamsSpeakerEvidenceTests: XCTestCase {
     }
 
     private func name(_ evidence: TeamsSpeakerEvidence, _ start: Double = 0.02, _ end: Double = 0.89) -> String? {
-        evidence.name(for: TranscriptSegment(start: start, end: end, text: "Synthetic speech"))?.value
+        evidence.verdict(for: TranscriptSegment(start: start, end: end, text: "Synthetic speech")).name?.value
     }
 
     private var matching: [TeamsSpeakerObservation] {
@@ -29,6 +29,8 @@ final class TeamsSpeakerEvidenceTests: XCTestCase {
 
     private let aino = TeamsScanResult.named(TeamsSpeakerName("Aino")!)
     private let bo = TeamsScanResult.named(TeamsSpeakerName("Bo")!)
+    private let ainoAndBo = TeamsScanResult.shared([TeamsSpeakerName("Aino")!, TeamsSpeakerName("Bo")!])
+    private let ainoAndCy = TeamsScanResult.shared([TeamsSpeakerName("Aino")!, TeamsSpeakerName("Cy")!])
     private let silence = TeamsScanResult.unnamed(.noHighlightedTile)
     private let unknown = TeamsScanResult.unnamed(.multipleHighlightedTiles)
 
@@ -46,6 +48,10 @@ final class TeamsSpeakerEvidenceTests: XCTestCase {
         name(evidence(samples), 0.2, 10.2)
     }
 
+    private func tenSecondVerdict(_ samples: [TeamsSpeakerObservation]) -> TeamsNameVerdict {
+        evidence(samples).verdict(for: TranscriptSegment(start: 0.2, end: 10.2, text: "Synthetic speech"))
+    }
+
     func testSilenceDoesNotCountAgainstAName() {
         for quiet in [silence, TeamsScanResult.unnamed(.selfTile)] {
             XCTAssertEqual(tenSeconds(steady { $0 == 13 ? quiet : aino }), "Aino", "\(quiet)")
@@ -55,8 +61,9 @@ final class TeamsSpeakerEvidenceTests: XCTestCase {
 
     func testTooMuchUnknownTimeKeepsThem() {
         XCTAssertEqual(tenSeconds(steady { $0 == 13 ? unknown : aino }), "Aino")
-        XCTAssertNil(tenSeconds(steady { $0 < 13 ? aino : unknown }))
-        XCTAssertNil(tenSeconds(steady(13) { _ in aino }), "Time that no scan claims is unknown")
+        XCTAssertEqual(tenSecondVerdict(steady { $0 < 13 ? aino : unknown }), .unnamed(.belowWinningShare))
+        XCTAssertEqual(tenSecondVerdict(steady(13) { _ in aino }), .unnamed(.belowWinningShare),
+                       "Time that no scan claims is unknown")
     }
 
     func testTwoCompetingNamesKeepThem() {
@@ -70,11 +77,38 @@ final class TeamsSpeakerEvidenceTests: XCTestCase {
     func testASecondNameOverItsLimitKeepsThem() {
         XCTAssertEqual(tenSeconds(steady { (12..<15).contains($0) ? bo : aino }), "Aino")
         // Aino keeps 80 %, so only the limit for the second name can reject this.
-        XCTAssertNil(tenSeconds(steady { (12..<17).contains($0) ? bo : aino }))
+        XCTAssertEqual(tenSecondVerdict(steady { (12..<17).contains($0) ? bo : aino }), .unnamed(.secondName))
     }
 
     func testAMostlySilentSegmentNeedsEnoughNamedTime() {
-        XCTAssertNil(tenSeconds(steady { (12...13).contains($0) ? aino : silence }))
+        XCTAssertEqual(tenSecondVerdict(steady { (12...13).contains($0) ? aino : silence }),
+                       .unnamed(.belowMinimumShare))
+        XCTAssertEqual(tenSecondVerdict(steady { _ in silence }), .unnamed(.noNameTime))
+    }
+
+    func testSoloAndSharedTimeTogetherGiveTheName() {
+        // Aino alone has 48 %, under the winning share.
+        XCTAssertEqual(tenSecondVerdict(steady { $0 < 13 ? aino : ainoAndBo }), .named(TeamsSpeakerName("Aino")!))
+    }
+
+    func testSharedTimeIsNotASecondName() {
+        // The same scans with Bo alone keep Them in testASecondNameOverItsLimitKeepsThem.
+        XCTAssertEqual(tenSeconds(steady { (12..<17).contains($0) ? ainoAndBo : aino }), "Aino")
+    }
+
+    func testSharedTimeAloneNeverGivesAName() {
+        // Aino is in every shared scan, so only the minimum share of time alone can reject this.
+        XCTAssertEqual(tenSecondVerdict(steady { $0 < 13 ? ainoAndBo : ainoAndCy }), .unnamed(.belowMinimumShare))
+    }
+
+    func testASecondNameAloneStillKeepsThemBesideSharedTime() {
+        XCTAssertEqual(tenSecondVerdict(steady { index in
+            (12..<17).contains(index) ? bo : (index < 6 ? ainoAndBo : aino)
+        }), .unnamed(.secondName))
+    }
+
+    func testATieForTheMostTimeKeepsThem() {
+        XCTAssertEqual(tenSecondVerdict(steady { _ in ainoAndBo }), .unnamed(.tie))
     }
 
     func testALongNamedScanSuppliesEvidence() {

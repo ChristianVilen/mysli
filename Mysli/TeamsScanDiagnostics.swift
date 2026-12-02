@@ -3,17 +3,21 @@ import Foundation
 /// What one scan of the Teams meeting window found.
 enum TeamsScanResult: Hashable, Sendable {
     case named(TeamsSpeakerName)
+    /// More than one remote tile had a speaking border, and each of them gave a valid name.
+    case shared(Set<TeamsSpeakerName>)
     case unnamed(TeamsScanReason)
 
+    /// Nil also for a shared result, which has more than one name.
     var speaker: TeamsSpeakerName? {
         guard case .named(let name) = self else { return nil }
         return name
     }
 
-    /// Never the name, so a log can show it.
+    /// Never a name, so a log can show it.
     var code: String {
         switch self {
         case .named: return "named"
+        case .shared: return "sharedBorders"
         case .unnamed(let reason): return reason.code
         }
     }
@@ -101,23 +105,45 @@ enum TeamsScanReason: Error, Hashable, Sendable, PublicLogValue {
 struct TeamsScanSummary: Equatable, Sendable {
     static let empty = TeamsScanSummary([])
 
+    struct NodeCounts: Equatable, Sendable {
+        let median: Int
+        let largest: Int
+    }
+
     let scans: Int
+    /// Scans with exactly one name.
     let named: Int
+    let shared: Int
     let reasons: [TeamsScanReason: Int]
     let medianScanTime: TimeInterval
     let longestScanTime: TimeInterval
     let largestNodeCount: Int
+    /// Nil without a scan that ended at the time limit.
+    let deadlineNodes: NodeCounts?
 
     init(_ observations: [TeamsSpeakerObservation]) {
         scans = observations.count
-        named = observations.filter { $0.speaker != nil }.count
+        var named = 0
+        var shared = 0
         var reasons: [TeamsScanReason: Int] = [:]
-        for case .unnamed(let reason) in observations.map(\.result) { reasons[reason, default: 0] += 1 }
+        for result in observations.map(\.result) {
+            switch result {
+            case .named: named += 1
+            case .shared: shared += 1
+            case .unnamed(let reason): reasons[reason, default: 0] += 1
+            }
+        }
+        self.named = named
+        self.shared = shared
         self.reasons = reasons
         let times = observations.map { $0.ended - $0.began }.sorted()
         medianScanTime = times.isEmpty ? 0 : (times[(times.count - 1) / 2] + times[times.count / 2]) / 2
         longestScanTime = times.last ?? 0
         largestNodeCount = observations.map(\.nodes).max() ?? 0
+        let deadline = observations.filter { $0.result == .unnamed(.deadline) }.map(\.nodes).sorted()
+        deadlineNodes = deadline.last.map { largest in
+            NodeCounts(median: (deadline[(deadline.count - 1) / 2] + deadline[deadline.count / 2]) / 2, largest: largest)
+        }
     }
 
     private var rankedReasons: [(reason: TeamsScanReason, count: Int)] {
@@ -144,18 +170,21 @@ struct TeamsScanSummary: Equatable, Sendable {
             ? "none" : rankedReasons.map { "\($0.reason.code) \($0.count)" }.joined(separator: ", ")
         let median = String(format: "%.3f", medianScanTime)
         let longest = String(format: "%.3f", longestScanTime)
+        let deadline: LogMessage = deadlineNodes.map { nodes -> LogMessage in
+            " Nodes read by deadline scans: median \(nodes.median), largest \(nodes.largest)."
+        } ?? ""
         return """
-            \(heading) Scans: \(scans), named: \(named). Reasons: \(reasons, privacy: .public). \
+            \(heading) Scans: \(scans), named: \(named), shared: \(shared). Reasons: \(reasons, privacy: .public). \
             Scan time: median \(median, privacy: .public) s, longest \(longest, privacy: .public) s. \
-            Largest node count: \(largestNodeCount).
+            Largest node count: \(largestNodeCount).\(deadline)
             """
     }
 
     /// Nil when the feature did not scan, as for a recovered or retried meeting.
-    func mergeLine(for lines: [TranscriptLine]) -> LogMessage? {
+    func mergeLine(for lines: [TranscriptLine], unnamed: TeamsUnnamedSegments) -> LogMessage? {
         guard scans > 0 else { return nil }
         let remote = Self.remote(lines)
-        return "Teams speaker names: \(remote.named) of \(remote.all) remote lines named."
+        return "Teams speaker names: \(remote.named) of \(remote.all) remote lines named. \(unnamed.line)"
     }
 
     /// Under this share of named remote lines, transcript.md gets a note.
@@ -171,14 +200,17 @@ struct TeamsScanSummary: Equatable, Sendable {
             let note = "Teams speaker names were on, but only \(remote.named) of \(remote.all) remote lines got a name."
             return problem.map { "\(note) \($0)" } ?? note
         }
-        let why = named > 0
-            ? "In \(named) of \(scans) scans, Teams showed a name, but no remote line had enough matching evidence."
+        // A shared scan also showed names, but shared time alone never names a line.
+        let showedName = named + shared
+        let why = showedName > 0
+            ? "In \(showedName) of \(scans) scans, Teams showed a name, but no remote line had enough matching evidence."
             : problem
         return why.map { "Teams speaker names were on, but no remote line got a name. \($0)" }
     }
 
-    /// Silence is normal when nobody speaks, so another reason says more. Reasons with the same clause, as the kinds
-    /// of scan limit, count as one problem.
+    /// Only scans that gave no name count, because a shared scan can help to name a line. Silence is normal when
+    /// nobody speaks, so another reason says more. Reasons with the same clause, as the kinds of scan limit, count as
+    /// one problem.
     private var mainProblem: (reason: TeamsScanReason, count: Int)? {
         let problems = Self.ranked(Dictionary(grouping: rankedReasons, by: { $0.reason.clause }).values.map { group in
             (reason: group[0].reason, count: group.reduce(0) { $0 + $1.count })
@@ -193,6 +225,51 @@ struct TeamsScanSummary: Equatable, Sendable {
             return false
         }
         return (remote.count, named.count)
+    }
+}
+
+/// The name-free counts of the remote segments that got no Teams name, for the log line after processing.
+/// They count segments, not lines, because the rule judges each segment before segments join into lines.
+struct TeamsUnnamedSegments {
+    static let shortLength: TimeInterval = 2
+
+    private(set) var all = 0
+    private(set) var unnamed = 0
+    private(set) var reasons: [TeamsUnnamedReason: Int] = [:]
+    /// Segments that overlap another remote segment. They keep "Them" without a verdict.
+    private(set) var overlapping = 0
+    private(set) var short = 0
+    /// Unnamed segments whose remote neighbours before and after both have the same name.
+    private(set) var betweenOneName = 0
+
+    /// Give it the list that `Transcript.merge` made the lines from, so that the counts describe that transcript.
+    /// A remote segment with a fixed speaker overlaps another remote segment.
+    init(_ speech: [Transcript.ResolvedSpeech]) {
+        let remote = speech.filter { $0.speaker.track == .system }
+        all = remote.count
+        func name(at index: Int) -> TeamsSpeakerName? {
+            guard remote.indices.contains(index), case .teams(let verdict) = remote[index].attribution else { return nil }
+            return verdict.name
+        }
+        for (index, item) in remote.enumerated() {
+            switch item.attribution {
+            case .teams(.named): continue
+            case .teams(.unnamed(let reason)): reasons[reason, default: 0] += 1
+            case .fixed: overlapping += 1
+            }
+            unnamed += 1
+            if item.segment.end - item.segment.start < Self.shortLength { short += 1 }
+            if let before = name(at: index - 1), before == name(at: index + 1) { betweenOneName += 1 }
+        }
+    }
+
+    fileprivate var line: LogMessage {
+        let counts = TeamsUnnamedReason.allCases.map { "\($0.rawValue) \(reasons[$0, default: 0])" }
+            + ["overlapping \(overlapping)"]
+        return """
+            Unnamed remote segments: \(unnamed) of \(all) (\(counts.joined(separator: ", "), privacy: .public)). \
+            Shorter than \(Int(Self.shortLength)) s: \(short). Between two segments with the same name: \(betweenOneName).
+            """
     }
 }
 

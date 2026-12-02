@@ -19,20 +19,30 @@ final class TeamsScanDiagnosticsTests: XCTestCase {
             + [TranscriptLine(speaker: .me, start: 99, text: "Hello")]
     }
 
+    private func speech(_ start: Double, _ end: Double,
+                        _ attribution: Transcript.ResolvedSpeech.Attribution) -> Transcript.ResolvedSpeech {
+        Transcript.ResolvedSpeech(segment: TranscriptSegment(start: start, end: end, text: "Hi"), attribution: attribution)
+    }
+
     func testSummaryCountsReasonsTimesAndNodes() {
         let summary = TeamsScanSummary([
             scan(0, .named(ada), took: 0.010, nodes: 40),
             scan(1, .unnamed(.deadline), took: 0.150, nodes: 498),
             scan(2, .unnamed(.noMeetingWindow), took: 0.020, nodes: 12),
-            scan(3, .unnamed(.noMeetingWindow), took: 0.030, nodes: 12)
+            scan(3, .unnamed(.noMeetingWindow), took: 0.030, nodes: 12),
+            scan(4, .shared([ada, TeamsSpeakerName("Grace")!]), took: 0.025, nodes: 60),
+            scan(5, .unnamed(.deadline), took: 0.250, nodes: 301)
         ])
-        XCTAssertEqual(summary.scans, 4)
+        XCTAssertEqual(summary.scans, 6)
         XCTAssertEqual(summary.named, 1)
-        XCTAssertEqual(summary.reasons, [.deadline: 1, .noMeetingWindow: 2])
-        XCTAssertEqual(summary.medianScanTime, 0.025, accuracy: 1e-9)
-        XCTAssertEqual(summary.longestScanTime, 0.150, accuracy: 1e-9)
+        XCTAssertEqual(summary.shared, 1)
+        XCTAssertEqual(summary.reasons, [.deadline: 2, .noMeetingWindow: 2])
+        XCTAssertEqual(summary.medianScanTime, 0.0275, accuracy: 1e-9)
+        XCTAssertEqual(summary.longestScanTime, 0.250, accuracy: 1e-9)
         XCTAssertEqual(summary.largestNodeCount, 498)
+        XCTAssertEqual(summary.deadlineNodes, TeamsScanSummary.NodeCounts(median: 399, largest: 498))
         XCTAssertEqual(TeamsScanSummary([]), .empty)
+        XCTAssertNil(TeamsScanSummary.empty.deadlineNodes)
     }
 
     func testHistoryCountsOnlyTheScansBeforeStop() {
@@ -57,22 +67,44 @@ final class TeamsScanDiagnosticsTests: XCTestCase {
             scan(4, .unnamed(.scanLimit(.nodes)), took: 0.040, nodes: 12)
         ])
         XCTAssertEqual(summary.stopLine.text,
-                       "Teams speaker names at Stop. Scans: 5, named: 1. "
+                       "Teams speaker names at Stop. Scans: 5, named: 1, shared: 0. "
                        + "Reasons: noMeetingWindow 2, scanLimit(nodes) 1, axError(-25204) 1. "
                        + "Scan time: median 0.030 s, longest 0.150 s. Largest node count: 498.")
         XCTAssertEqual(summary.soFarLine.text,
-                       "Teams speaker names so far. Scans: 5, named: 1. "
+                       "Teams speaker names so far. Scans: 5, named: 1, shared: 0. "
                        + "Reasons: noMeetingWindow 2, scanLimit(nodes) 1, axError(-25204) 1. "
                        + "Scan time: median 0.030 s, longest 0.150 s. Largest node count: 498.")
         XCTAssertEqual(TeamsScanSummary.empty.stopLine.text,
-                       "Teams speaker names at Stop. Scans: 0, named: 0. Reasons: none. "
+                       "Teams speaker names at Stop. Scans: 0, named: 0, shared: 0. Reasons: none. "
                        + "Scan time: median 0.000 s, longest 0.000 s. Largest node count: 0.")
     }
 
     func testMergeLineCountsRemoteLinesOnlyWhenTheFeatureScanned() {
-        XCTAssertEqual(summary([.named(ada)]).mergeLine(for: lines(remote: 3, named: 1))?.text,
-                       "Teams speaker names: 1 of 3 remote lines named.")
-        XCTAssertNil(TeamsScanSummary.empty.mergeLine(for: lines(remote: 3)))
+        let unnamed = TeamsUnnamedSegments([speech(1, 2, .teams(.unnamed(.tie)))])
+        XCTAssertEqual(summary([.named(ada)]).mergeLine(for: lines(remote: 3, named: 1), unnamed: unnamed)?.text,
+                       "Teams speaker names: 1 of 3 remote lines named. Unnamed remote segments: 1 of 1 "
+                       + "(noNameTime 0, tie 1, belowWinningShare 0, secondName 0, belowMinimumShare 0, overlapping 0). "
+                       + "Shorter than 2 s: 1. Between two segments with the same name: 0.")
+        XCTAssertNil(TeamsScanSummary.empty.mergeLine(for: lines(remote: 3), unnamed: unnamed))
+    }
+
+    func testUnnamedSegmentsCountReasonsShortSegmentsAndGapsInsideOneName() {
+        let grace = TeamsSpeakerName("Grace")!
+        let counts = TeamsUnnamedSegments([
+            speech(0, 3, .teams(.named(ada))),
+            speech(3, 4, .teams(.unnamed(.belowWinningShare))),
+            speech(4, 7, .teams(.named(ada))),
+            speech(7, 10, .teams(.unnamed(.secondName))),
+            speech(10, 13, .teams(.named(grace))),
+            speech(13, 14.5, .fixed(.them)),
+            speech(14, 18, .fixed(.them))
+        ])
+        XCTAssertEqual(counts.all, 7)
+        XCTAssertEqual(counts.unnamed, 4)
+        XCTAssertEqual(counts.reasons, [.belowWinningShare: 1, .secondName: 1])
+        XCTAssertEqual(counts.overlapping, 2)
+        XCTAssertEqual(counts.short, 2)
+        XCTAssertEqual(counts.betweenOneName, 1)
     }
 
     func testChangeLinesGoOutAtMostOnceEveryTwoSeconds() {
@@ -121,6 +153,17 @@ final class TeamsScanDiagnosticsTests: XCTestCase {
                        "Teams speaker names were on, but only 1 of 5 remote lines got a name.")
     }
 
+    func testNoteDoesNotBlameSharedScans() {
+        let shared = TeamsScanResult.shared([ada, TeamsSpeakerName("Grace")!])
+        let scans = summary(Array(repeating: shared, count: 8) + Array(repeating: .unnamed(.deadline), count: 2))
+        XCTAssertEqual(scans.transcriptNote(for: lines(remote: 5, named: 1)),
+                       "Teams speaker names were on, but only 1 of 5 remote lines got a name. "
+                       + "In 2 of 10 scans, \(TeamsScanReason.deadline.clause).")
+        XCTAssertEqual(scans.transcriptNote(for: lines(remote: 2)),
+                       "Teams speaker names were on, but no remote line got a name. "
+                       + "In 8 of 10 scans, Teams showed a name, but no remote line had enough matching evidence.")
+    }
+
     func testNoteSaysHowOftenTeamsShowedANameWhenNoLineGotOne() {
         let note = summary([.named(ada), .unnamed(.noMeetingWindow), .unnamed(.noMeetingWindow), .unnamed(.deadline)])
             .transcriptNote(for: lines(remote: 2))
@@ -163,7 +206,7 @@ final class TeamsScanDiagnosticsTests: XCTestCase {
         let summaries = (0..<20).map { _ in summary([.unnamed(.axError(-25204)), .unnamed(.axError(-25200))]) }
         for summary in summaries {
             XCTAssertEqual(summary.stopLine.text,
-                           "Teams speaker names at Stop. Scans: 2, named: 0. "
+                           "Teams speaker names at Stop. Scans: 2, named: 0, shared: 0. "
                            + "Reasons: axError(-25200) 1, axError(-25204) 1. "
                            + "Scan time: median 0.010 s, longest 0.010 s. Largest node count: 5.")
             XCTAssertEqual(summary.transcriptNote(for: lines(remote: 1)),

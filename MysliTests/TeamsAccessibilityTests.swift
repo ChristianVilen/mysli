@@ -139,6 +139,10 @@ final class TeamsAccessibilityTests: XCTestCase {
         twoOthers.nodes[7] = twoOthers.nodes[5]
         twoOthers.nodes[7]!.children = [8]
         twoOthers.nodes[8] = .init(metadata: TeamsAXMetadata(role: "AXStaticText"), label: "Alan Turing")
+        XCTAssertEqual(TeamsAccessibility(reader: twoOthers).snapshot().result,
+                       .shared([TeamsSpeakerName("Grace Hopper")!, TeamsSpeakerName("Alan Turing")!]))
+
+        twoOthers.nodes[8]!.label = "Them"
         XCTAssertEqual(TeamsAccessibility(reader: twoOthers).snapshot().result, .unnamed(.multipleHighlightedTiles))
     }
 

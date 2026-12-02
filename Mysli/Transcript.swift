@@ -43,23 +43,54 @@ enum Transcript {
         let attribution: Attribution
 
         func speaker(using evidence: TeamsSpeakerEvidence) -> Speaker {
+            resolved(using: evidence).speaker
+        }
+
+        func resolved(using evidence: TeamsSpeakerEvidence) -> ResolvedSpeech {
+            switch attribution {
+            case .fixed(let speaker): return ResolvedSpeech(segment: segment, attribution: .fixed(speaker))
+            case .teamsCandidate: return ResolvedSpeech(segment: segment, attribution: .teams(evidence.verdict(for: segment)))
+            }
+        }
+    }
+
+    /// A `Speech` after the Teams naming rule.
+    struct ResolvedSpeech: Equatable {
+        enum Attribution: Equatable {
+            case fixed(Speaker)
+            case teams(TeamsNameVerdict)
+        }
+
+        let segment: TranscriptSegment
+        let attribution: Attribution
+
+        var speaker: Speaker {
             switch attribution {
             case .fixed(let speaker): return speaker
-            case .teamsCandidate: return evidence.name(for: segment).map(Speaker.teams) ?? .them
+            case .teams(let verdict): return verdict.name.map(Speaker.teams) ?? .them
             }
         }
     }
 
     static let joinGap: TimeInterval = 2
 
-    /// Joins consecutive segments from the same speaker when they are less than `joinGap` apart.
     static func merge(_ tracks: [MeetingTrack: [TranscriptSegment]], rooms: RoomLabels,
                       speakers: TeamsSpeakerEvidence = .empty) -> [TranscriptLine] {
+        merge(resolvedSpeech(tracks, rooms: rooms, speakers: speakers))
+    }
+
+    static func resolvedSpeech(_ tracks: [MeetingTrack: [TranscriptSegment]], rooms: RoomLabels,
+                               speakers: TeamsSpeakerEvidence) -> [ResolvedSpeech] {
+        orderedSpeech(tracks, rooms: rooms).map { $0.resolved(using: speakers) }
+    }
+
+    /// Joins consecutive segments from the same speaker when they are less than `joinGap` apart.
+    static func merge(_ speech: [ResolvedSpeech]) -> [TranscriptLine] {
         var lines: [TranscriptLine] = []
         var lastEnd = -TimeInterval.infinity
-        for speech in orderedSpeech(tracks, rooms: rooms) {
-            let segment = speech.segment
-            let speaker = speech.speaker(using: speakers)
+        for item in speech {
+            let segment = item.segment
+            let speaker = item.speaker
             let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if let last = lines.last, last.speaker == speaker, segment.start - lastEnd < joinGap {
                 lines[lines.count - 1] = TranscriptLine(speaker: speaker, start: last.start, text: last.text + " " + text)

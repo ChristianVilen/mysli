@@ -71,7 +71,7 @@ final class TeamsSpeakerLifecycleTests: XCTestCase {
         time = HostTime(seconds: 103)
         recorder.stopRecording()
         XCTAssertEqual(reads, 1)
-        XCTAssertEqual(ended?.speakers.name(for: TranscriptSegment(start: 1, end: 3, text: "Hello"))?.value, "Alice")
+        XCTAssertEqual(ended?.speakers.verdict(for: TranscriptSegment(start: 1, end: 3, text: "Hello")).name?.value, "Alice")
         XCTAssertEqual(recorder.phase, .idle)
     }
 
@@ -96,8 +96,10 @@ final class TeamsSpeakerLifecycleTests: XCTestCase {
         time = HostTime(seconds: 203)
         recorder.stopRecording()
         XCTAssertEqual(ended.count, 2)
-        XCTAssertEqual(ended.first?.speakers.name(for: TranscriptSegment(start: 1, end: 3, text: "Hello"))?.value, "Alice")
-        XCTAssertEqual(ended.last?.speakers.name(for: TranscriptSegment(start: 1, end: 3, text: "Hello"))?.value, "Bob")
+        XCTAssertEqual(ended.first?.speakers.verdict(for: TranscriptSegment(start: 1, end: 3, text: "Hello")).name?.value,
+                       "Alice")
+        XCTAssertEqual(ended.last?.speakers.verdict(for: TranscriptSegment(start: 1, end: 3, text: "Hello")).name?.value,
+                       "Bob")
     }
 
     func testShutdownCancelsSourceWithoutHandingOffEvidence() async {
@@ -142,7 +144,7 @@ final class TeamsSpeakerLifecycleTests: XCTestCase {
         XCTAssertEqual(recorder.phase, .recording)
         time = HostTime(seconds: 103)
         recorder.stopRecording()
-        XCTAssertNil(ended?.speakers.name(for: TranscriptSegment(start: 1, end: 3, text: "Hello")))
+        XCTAssertNil(ended?.speakers.verdict(for: TranscriptSegment(start: 1, end: 3, text: "Hello")).name)
     }
 
     func testPauseCancelsTheRunAndResumeCannotBridgeTheFileGap() async {
@@ -160,8 +162,8 @@ final class TeamsSpeakerLifecycleTests: XCTestCase {
         time = HostTime(seconds: 113)
         recorder.stopRecording()
         let segment = { (start: Double, end: Double) in TranscriptSegment(start: start, end: end, text: "Hello") }
-        XCTAssertEqual(ended?.speakers.name(for: segment(1, 3))?.value, "Alice")
-        XCTAssertEqual(ended?.speakers.name(for: segment(8, 10))?.value, "Bob")
+        XCTAssertEqual(ended?.speakers.verdict(for: segment(1, 3)).name?.value, "Alice")
+        XCTAssertEqual(ended?.speakers.verdict(for: segment(8, 10)).name?.value, "Bob")
         recorder.resume()
         XCTAssertEqual(source.starts, 2)
     }

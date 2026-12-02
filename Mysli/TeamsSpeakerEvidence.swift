@@ -136,7 +136,28 @@ struct TeamsSpeakerHistory {
     }
 }
 
-/// The limits that decide whether a transcript segment gets a Teams name.
+enum TeamsNameVerdict: Equatable, Sendable {
+    case named(TeamsSpeakerName)
+    case unnamed(TeamsUnnamedReason)
+
+    var name: TeamsSpeakerName? {
+        guard case .named(let name) = self else { return nil }
+        return name
+    }
+}
+
+/// Why a segment got no Teams name, in the order the rule checks. Never holds a name, so a log can show it.
+enum TeamsUnnamedReason: String, CaseIterable, Sendable {
+    /// Also a segment without valid times.
+    case noNameTime
+    case tie
+    case belowWinningShare
+    case secondName
+    case belowMinimumShare
+}
+
+/// The limits that decide whether a transcript segment gets a Teams name. Time of a shared scan counts for each
+/// name in it toward the winning share only, so it never gives a name alone and never counts as a second name.
 private enum TeamsNameRule {
     /// Silence is not judged, so this share also caps unknown time at the rest of the judged time.
     /// No separate limit for unknown time is needed.
@@ -152,33 +173,37 @@ struct TeamsSpeakerEvidence: Equatable, Sendable {
     fileprivate let claims: [SpeakerSpan]
     let scans: TeamsScanSummary
 
-    func name(for segment: TranscriptSegment) -> TeamsSpeakerName? {
+    func verdict(for segment: TranscriptSegment) -> TeamsNameVerdict {
         guard segment.start.isFinite, segment.end.isFinite, segment.start >= 0,
-              segment.end > segment.start else { return nil }
-        var names: [TeamsSpeakerName: Double] = [:]
+              segment.end > segment.start else { return .unnamed(.noNameTime) }
+        var solo: [TeamsSpeakerName: Double] = [:]
+        var shared: [TeamsSpeakerName: Double] = [:]
         var silence: Double = 0
         var index = firstEnding(atOrAfter: segment.start)
         while index < claims.count, claims[index].start < segment.end {
             let time = min(claims[index].end, segment.end) - max(claims[index].start, segment.start)
             switch claims[index].claim {
-            case .name(let name): names[name, default: 0] += time
+            case .name(let name): solo[name, default: 0] += time
+            case .shared(let names): for name in names { shared[name, default: 0] += time }
             case .silence: silence += time
             }
             index += 1
         }
-        let ranked = names.sorted { $0.value > $1.value }
-        guard let winner = ranked.first else { return nil }
-        let second = ranked.dropFirst().first?.value ?? 0
+        let total = solo.merging(shared, uniquingKeysWith: +)
+        guard let most = total.values.max(), most > 0 else { return .unnamed(.noNameTime) }
+        let leaders = total.filter { $0.value == most }.keys
+        guard leaders.count == 1, let winner = leaders.first else { return .unnamed(.tie) }
 
         let length = segment.end - segment.start
-        let named = names.values.reduce(0, +)
-        // All time that no name and no silence claims is unknown, also time that no scan claims.
-        let unknown = length - named - silence
-        let judged = named + unknown
-        guard winner.value >= TeamsNameRule.winningShare * judged,
-              second <= TeamsNameRule.secondNameShare * judged,
-              winner.value >= TeamsNameRule.minimumNamedShare * length else { return nil }
-        return winner.key
+        // Time that no silence claims is judged: named, shared, and unknown time, also time that no scan claims.
+        let judged = length - silence
+        let secondSolo = solo.filter { $0.key != winner }.values.max() ?? 0
+        guard most >= TeamsNameRule.winningShare * judged else { return .unnamed(.belowWinningShare) }
+        guard secondSolo <= TeamsNameRule.secondNameShare * judged else { return .unnamed(.secondName) }
+        guard solo[winner, default: 0] >= TeamsNameRule.minimumNamedShare * length else {
+            return .unnamed(.belowMinimumShare)
+        }
+        return .named(winner)
     }
 
     private func firstEnding(atOrAfter time: Double) -> Int {
@@ -194,12 +219,14 @@ struct TeamsSpeakerEvidence: Equatable, Sendable {
 
 fileprivate enum Claim: Equatable, Sendable {
     case name(TeamsSpeakerName)
+    case shared(Set<TeamsSpeakerName>)
     case silence
 
     /// Nil for a result that leaves the speaker unknown.
     init?(_ result: TeamsScanResult) {
         switch result {
         case .named(let name): self = .name(name)
+        case .shared(let names): self = .shared(names)
         // Each short stop between sentences gives silence, and a segment from the Mac audio track is remote speech,
         // so the user's own speaking border says nothing against a remote name.
         case .unnamed(let reason) where reason.isSilence: self = .silence
