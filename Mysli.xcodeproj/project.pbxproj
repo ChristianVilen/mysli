@@ -100,6 +100,7 @@
 				A10000041 /* Sources */,
 				A10000020 /* Frameworks */,
 				E227F2E92F51CF550032905B /* Resources */,
+				A1000007A1B2C3D4E5F60718 /* Show the newest tag in a local build */,
 			);
 			buildRules = (
 			);
@@ -180,6 +181,29 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		A1000007A1B2C3D4E5F60718 /* Show the newest tag in a local build */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
+			);
+			name = "Show the newest tag in a local build";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# scripts/build-release.sh passes MARKETING_VERSION for a release. Any other build keeps\n# the project default and shows the newest tag plus -local.\n[ \"$MARKETING_VERSION\" = \"0.0.0-local\" ] || exit 0\nTAG=$(git -C \"$SRCROOT\" tag --list 'V*' --sort=-version:refname 2>/dev/null | head -1)\n[ -n \"$TAG\" ] || exit 0\n/usr/libexec/PlistBuddy -c \"Set :CFBundleShortVersionString ${TAG#V}-local\" -c \"Set :CFBundleVersion ${TAG#V}\" \"$TARGET_BUILD_DIR/$INFOPLIST_PATH\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		A10000041 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -215,12 +239,14 @@
 				CODE_SIGN_ENTITLEMENTS = Mysli/Mysli.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 0;
 				DEAD_CODE_STRIPPING = YES;
 				DEFINES_MODULE = YES;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_TESTING_SEARCH_PATHS = YES;
 				INFOPLIST_FILE = Mysli/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = "0.0.0-local";
 				OTHER_SWIFT_FLAGS = "$(inherited) -enable-upcoming-feature IsolatedDefaultValues";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.christianvilen.mysli;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -237,11 +263,13 @@
 				CODE_SIGN_ENTITLEMENTS = Mysli/Mysli.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 0;
 				DEAD_CODE_STRIPPING = YES;
 				DEFINES_MODULE = YES;
 				ENABLE_TESTING_SEARCH_PATHS = YES;
 				INFOPLIST_FILE = Mysli/Info.plist;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = "0.0.0-local";
 				OTHER_SWIFT_FLAGS = "$(inherited) -enable-upcoming-feature IsolatedDefaultValues";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.christianvilen.mysli;
 				PRODUCT_NAME = "$(TARGET_NAME)";

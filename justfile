@@ -31,6 +31,10 @@ rebuild: clean build
 package notary_profile="mysli-notary": release
     scripts/notarize.sh --keychain-profile "{{notary_profile}}"
 
+# Make a public release: GitHub signs, notarizes, and publishes the app, and updates the Homebrew cask.
+publish bump="patch":
+    gh workflow run release.yml -f bump={{bump}}
+
 # Build the current checkout for release and install it to /Applications, to test a branch
 # without a release. The old app goes to the Trash.
 # Not notarized: an app that is built on this Mac runs without the ticket.
