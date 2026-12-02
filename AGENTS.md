@@ -64,7 +64,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 - The stage of a meeting comes only from the files that exist. Never store it. Write every meeting text file atomically, because an existing file counts as a finished step. `meeting.json`, `notes.md`, `.notes.lock`, attachments, the heard copy, the early transcripts, and the review files never change the stage.
 - Each meeting folder has one writer at a time. The recorder holds `MeetingFolder.lock()` while it records or pauses, and the processor holds it for each run. A locked folder is skipped.
 - Processing, Retry, Update Notes, and Update summary run one at a time in the queue of `MeetingNotesController`. A quit is never a failure, and nothing is written after a cancellation.
-- These parameters have no default value, so that no caller can forget them: the summary tool, `roomLabeller`, `knownWords`, `wordsToCheck`, and the `teams` argument of `Transcript.markdown`. A forgotten summary tool would send a transcript to a provider that the user turned off.
+- These parameters have no default value, so that no caller can forget them: the summary tool, `roomLabeller`, `knownWords`, `wordsToCheck`, `isOrdinary`, and the `teams` argument of `Transcript.markdown`. A forgotten summary tool would send a transcript to a provider that the user turned off.
 - A change of the meetings folder moves no files. Active recordings and queued jobs finish in their original folders.
 - Decide "no speech" in the summary step, before the audio goes to the Trash. A silent meeting with typed notes gets a summary. A silent meeting without notes keeps its audio.
 - Install every downloaded model through `ModelInstall`. Give every WhisperKit or SpeakerKit call that can reach the network an explicit folder, because their default is `~/Documents`, which iCloud can sync.
@@ -79,7 +79,8 @@ Keep this file short. Add a rule only when an agent would break it without being
 
 - `transcript.md` is always made again from `.transcript-as-heard.md`, never patched. So Update Notes replaces hand edits in `transcript.md` (decided by the user, 2026-10-29).
 - Read the known-words list at each use, and never cache it. Mysli only inserts lines. It never changes or removes a line.
-- An answer is only a line in the list. It closes the same question in every meeting, and each of those meetings offers Update Notes (decided by the user, 2026-10-29).
+- An answer is only a line in the list. It closes the same question in every meeting, and each of those meetings offers Update Notes (decided by the user, 2026-10-29). Only the meeting in the review window updates by itself after its last answer (decided by the user, 2026-12-02).
+- Only a ✓ on a list line makes Mysli replace a form. The meeting-context file never does (decided by the user, 2026-12-02). Sound-alike questions are made on this Mac and send nothing to the summary tool.
 - Update Notes asks no new questions. Only the review window writes `review-skipped.json`, after `summary.md` exists, so a skip needs no folder lock.
 - An answer for a person, a company, or a product always gets ✓. Only term and other answers go through the spell check (decided by the user, 2026-10-29).
 

@@ -113,6 +113,13 @@ final class WordReviewWindowTests: XCTestCase {
         try? String(contentsOf: listURL, encoding: .utf8)
     }
 
+    private let updatesAfterLastWord =
+        "After the last word, Mysli updates the notes and replaces changes that you made to the transcript by hand."
+
+    private func writeList(_ text: String) throws {
+        try text.write(to: listURL, atomically: true, encoding: .utf8)
+    }
+
     func testAQuestionShowsTheMeetingThePositionThePlaceAndTheQuoteWithTheHeardFormInBold() throws {
         try reviewedMeeting(on: 23, asking: [yuri, convio, kworix], skipped: ["Yuri"])
 
@@ -121,7 +128,7 @@ final class WordReviewWindowTests: XCTestCase {
         XCTAssertEqual(sut.window?.title, "Check Words")
         XCTAssertEqual(texts, ["Meeting on 2026-10-23 at 09:00", "Word 2 of 3", "Them at 00:12:31",
                                "“We should ask CONVIO's team about the rollout.”", "Why Mysli asks: spelled three ways",
-                               "Right word:"])
+                               "Right word:", updatesAfterLastWord])
         let quote = try XCTUnwrap(shownViews.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("“") })
         let text = quote.attributedStringValue
         let bold = (0..<text.length).filter { index in
@@ -136,7 +143,8 @@ final class WordReviewWindowTests: XCTestCase {
 
         sut.show(nil)
 
-        XCTAssertEqual(texts, ["Meeting on 2026-10-23 at 09:00", "Word 1 of 1", "“Kworix moved the launch.”", "Right word:"])
+        XCTAssertEqual(texts, ["Meeting on 2026-10-23 at 09:00", "Word 1 of 1", "“Kworix moved the launch.”", "Right word:",
+                               updatesAfterLastWord])
         XCTAssertEqual(field?.stringValue, "")
     }
 
@@ -240,9 +248,9 @@ final class WordReviewWindowTests: XCTestCase {
     func testTheFinishedPageOffersUpdateNotesAndNextMeetingOnlyWhenTheScreenAllows() throws {
         let meeting = try reviewedMeeting(on: 23, asking: [convio])
         try reviewedMeeting(on: 24, asking: [yuri])
-        sut.show(meeting)
+        try writeList("- Convio → **Konvio** ✓\n")
 
-        click("Save")
+        sut.show(meeting)
 
         XCTAssertEqual(texts, ["All words checked for Meeting on 2026-10-23 at 09:00.",
                                "Update Notes makes the transcript and the summary again with your answers. It replaces changes that you made to the transcript by hand."])
@@ -251,19 +259,30 @@ final class WordReviewWindowTests: XCTestCase {
     }
 
     func testAFinishedPageWithOnlySkipsAndNoOtherMeetingOffersOnlyTheSummary() throws {
-        let meeting = try reviewedMeeting(on: 23, asking: [convio])
-        sut.show(meeting)
+        let meeting = try reviewedMeeting(on: 23, asking: [convio], skipped: ["Convio"])
 
-        click("Skip")
+        sut.show(meeting)
 
         XCTAssertEqual(texts, ["All words checked for Meeting on 2026-10-23 at 09:00."])
         XCTAssertEqual(buttonTitles, ["Open Summary", "Close"])
     }
 
+    func testTheLastAnswerClosesTheWindowOnce() throws {
+        let meeting = try reviewedMeeting(on: 23, asking: [convio])
+        sut.show(nil)
+
+        click("Save")
+
+        XCTAssertEqual(requested, [meeting])
+        XCTAssertEqual(sut.window?.isVisible, false)
+        XCTAssertNil(controller.screen)
+        XCTAssertEqual(policies, [.regular, .accessory])
+    }
+
     func testUpdateNotesAsksTheControllerAndThenSaysTheNotesAreBeingUpdated() throws {
         let meeting = try reviewedMeeting(on: 23, asking: [convio])
+        try writeList("- Convio → **Konvio** ✓\n")
         sut.show(meeting)
-        click("Save")
 
         click("Update Notes")
 
@@ -283,7 +302,7 @@ final class WordReviewWindowTests: XCTestCase {
         click("Next Meeting")
         XCTAssertEqual(texts.first, "Meeting on 2026-10-24 at 09:00")
         XCTAssertEqual(field?.stringValue, "Jyri")
-        click("Skip")
+        sut.show(meeting)
         click("Close")
 
         XCTAssertEqual(sut.window?.isVisible, false)

@@ -206,13 +206,14 @@ defaults write io.github.christianvilen.mysli knownWordsFile ~/path/to/list.md
 
 Reopen Mysli after you run the command. Each line has the wrong form, an arrow, and the right form in bold, for example `- Convio → **Konvio** ✓`. Mysli replaces a wrong form in the transcript only when its line has ✓. Lines without ✓ only help the summary. Mysli adds lines to the list and never changes or removes one.
 
-The summary tool also reports words that it suspects are wrong. Mysli asks you about up to 5 of them for each meeting. Choose **Check Words** in the menu, then type the right word and click **Save**, or click **It Is Correct as Heard** or **Skip**.
+The summary tool also reports words that it suspects are wrong. Mysli also finds words that sound like a one-word right form of the list, for example "Kornetic" for **Conetic**. It finds them on your Mac and sends nothing new to the summary tool. Mysli asks you about up to 15 words for each meeting: first the words whose suggestion is a right form of the list, then up to 5 other words. Choose **Check Words** in the menu, then type the right word and click **Save**, or click **It Is Correct as Heard** or **Skip**.
 
 - An answer goes into the list, and Mysli stops asking about that word in every meeting.
 - A name always gets ✓. Another word gets no ✓ when its wrong form is ordinary words of the language, for example "my key".
-- After the last word, **Update Notes** makes the transcript and the summary again with your answers.
+- After the last word, Mysli updates the notes when the list learned a word of the meeting. It makes the transcript and the summary again with your answers. Then the window shows the next meeting with words to check, or closes. If you skip every word, Mysli does not update the notes.
+- An answer also closes the same word in other meetings. Those meetings do not update by themselves. When you open one from its notification, click **Update Notes**.
 
-Update Notes builds `transcript.md` again from the text that speech recognition wrote. It replaces changes that you made to `transcript.md` by hand. To fix a word, add it to the list instead.
+The update builds `transcript.md` again from the text that speech recognition wrote. It replaces changes that you made to `transcript.md` by hand. To fix a word, add it to the list instead.
 
 ### Give the summary background
 

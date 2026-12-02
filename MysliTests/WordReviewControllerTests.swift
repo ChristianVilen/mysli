@@ -183,7 +183,7 @@ final class WordReviewControllerTests: XCTestCase {
 
         XCTAssertEqual(list?.hasSuffix("- my key → **Maikki** (provisional: ordinary words, so only the summary checks it; added 2026-10-28)\n"),
                        true, list ?? "no list")
-        XCTAssertEqual(finishedPage?.canUpdateNotes, true, "the list knows a provisional form too")
+        XCTAssertEqual(requested, [meeting], "the list knows a provisional form too")
         XCTAssertFalse(hasSkipFile(meeting))
     }
 
@@ -221,7 +221,7 @@ final class WordReviewControllerTests: XCTestCase {
 
         XCTAssertEqual(list?.hasSuffix("## Added from word review\n\n- chatgpt → **ChatGPT** ✓ confirmed 2026-10-28\n"), true,
                        list ?? "no list")
-        XCTAssertNotNil(finishedPage, "the list closes the question")
+        XCTAssertEqual(requested, [meeting], "the list closes the question")
     }
 
     func testCorrectAsHeardAddsTheWordToItsSectionOfTheList() throws {
@@ -299,21 +299,72 @@ final class WordReviewControllerTests: XCTestCase {
     }
 
     func testTheFinishedPageCountsTheOtherMeetingsWithOpenQuestions() throws {
-        let meeting = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [convio])
+        let meeting = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [convio], skipped: ["Convio"])
         try reviewedMeeting(at: localDate(2026, 10, 22, 9, 0), asking: [yuri])
         try reviewedMeeting(at: localDate(2026, 10, 24, 9, 0), asking: [kworix])
         try reviewedMeeting(at: localDate(2026, 10, 25, 9, 0), asking: [myKey], skipped: ["my key"])
 
         sut.show(meeting)
-        sut.skip()
 
         XCTAssertEqual(finishedPage?.otherMeetings, 2)
     }
 
-    func testUpdateNotesAsksOnceAndThenSaysTheNotesAreBeingUpdated() throws {
+    func testTheLastAnswerAsksForUpdateNotesOnceWhenTheListLearnedAWordAndCloses() throws {
+        let meeting = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [convio, yuri])
+        sut.show(meeting)
+
+        sut.save(rightWord: "Konvio")
+        XCTAssertEqual(requested, [], "a question is still open")
+        sut.skip()
+
+        XCTAssertEqual(requested, [meeting])
+        XCTAssertNil(sut.screen)
+    }
+
+    func testTheLastAnswerMovesToTheNextMeetingAndOnlyTheMeetingInTheWindowUpdates() throws {
+        let first = try reviewedMeeting(at: localDate(2026, 10, 22, 9, 0), asking: [convio])
+        try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [convio])
+        try reviewedMeeting(at: localDate(2026, 10, 24, 9, 0), asking: [yuri])
+        sut.show(first)
+
+        sut.save(rightWord: "Konvio")
+
+        XCTAssertEqual(requested, [first], "not the meeting of 2026-10-23, whose question the same answer closed")
+        XCTAssertEqual(questionPage?.meetingTitle, "Meeting on 2026-10-24 at 09:00")
+        XCTAssertEqual(questionPage?.heard, "Yuri")
+    }
+
+    func testWhenEveryAnswerIsSkipTheLastSkipClosesWithoutUpdateNotes() throws {
+        let meeting = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [convio, yuri])
+        sut.show(meeting)
+
+        sut.skip()
+        sut.skip()
+
+        XCTAssertEqual(requested, [])
+        XCTAssertNil(sut.screen)
+        XCTAssertEqual(skipped(in: meeting), ["convio", "yuri"])
+    }
+
+    func testAFailedWriteOfTheLastAnswerKeepsTheQuestionOpenAndAsksForNothing() throws {
         let meeting = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [convio])
         sut.show(meeting)
+        try FileManager.default.createDirectory(at: lockURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let otherMysli = try FileLock.acquire(at: lockURL)
+        defer { otherMysli.release() }
+
         sut.save(rightWord: "Konvio")
+
+        XCTAssertEqual(sut.screen?.error, KnownWordsFileError.busy.localizedDescription)
+        XCTAssertEqual(questionPage?.heard, "Convio")
+        XCTAssertEqual(requested, [])
+    }
+
+    func testAFinishedMeetingOpenedLaterStillOffersUpdateNotesAndAsksOnce() throws {
+        let meeting = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [convio])
+        try writeList("- Convio → **Konvio** ✓\n")
+        sut.show(meeting)
+        XCTAssertEqual(finishedPage?.canUpdateNotes, true)
 
         sut.updateNotes()
         sut.updateNotes()
@@ -340,26 +391,21 @@ final class WordReviewControllerTests: XCTestCase {
         sut.show(first)
 
         sut.save(rightWord: "Konvio")
-        XCTAssertEqual(finishedPage?.otherMeetings, 1)
-        sut.showNextMeeting()
 
         XCTAssertEqual(questionPage?.meetingTitle, "Meeting on 2026-10-23 at 09:00")
         XCTAssertEqual(questionPage?.heard, "Yuri")
         XCTAssertEqual(questionPage?.number, 2)
         sut.skip()
-        XCTAssertEqual(finishedPage, .init(meetingTitle: "Meeting on 2026-10-23 at 09:00", canUpdateNotes: true,
-                                           isUpdating: false, otherMeetings: 0),
-                       "the list learned Convio")
+        XCTAssertEqual(requested, [first, second], "the list learned Convio, a word of both meetings")
         XCTAssertEqual(skipped(in: second), ["yuri"])
         XCTAssertEqual(list?.components(separatedBy: "**Konvio**").count, 2, "one line for Convio: \(list ?? "no list")")
     }
 
     func testNextMeetingShowsTheOldestOtherMeetingWithOpenQuestions() throws {
-        let meeting = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [convio])
+        let meeting = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [convio], skipped: ["Convio"])
         try reviewedMeeting(at: localDate(2026, 10, 24, 9, 0), asking: [kworix])
         try reviewedMeeting(at: localDate(2026, 10, 22, 9, 0), asking: [yuri])
         sut.show(meeting)
-        sut.skip()
 
         sut.showNextMeeting()
 
@@ -386,14 +432,14 @@ final class WordReviewControllerTests: XCTestCase {
         guard NSSpellChecker.shared.availableLanguages.contains(where: { $0 == "en" || $0.hasPrefix("en_") }) else {
             throw XCTSkip("This Mac has no English spelling dictionary.")
         }
-        let isOrdinary = OrdinaryWords.spellChecker(language: { Locale(identifier: "en-US") })
+        let isOrdinary = OrdinaryWords.dictionaryCheck(language: { Locale(identifier: "en-US") })
 
         for word in ["my key", "compass", "convio", "ida"] {
-            print("OrdinaryWords en-US: \(word) -> \(isOrdinary(word))")
+            print("OrdinaryWords en-US: \(word) -> \(String(describing: isOrdinary(word)))")
         }
-        XCTAssertTrue(isOrdinary("my key"))
-        XCTAssertTrue(isOrdinary("My Key"), "lower-cased first")
-        XCTAssertFalse(isOrdinary("convio"))
-        XCTAssertFalse(isOrdinary("my convio"), "every word must be spelled right")
+        XCTAssertEqual(isOrdinary("my key"), true)
+        XCTAssertEqual(isOrdinary("My Key"), true, "lower-cased first")
+        XCTAssertEqual(isOrdinary("convio"), false)
+        XCTAssertEqual(isOrdinary("my convio"), false, "every word must be spelled right")
     }
 }

@@ -106,7 +106,7 @@ final class WordReviewTests: XCTestCase {
         XCTAssertEqual(spelledByTheQuote.map(\.heard), ["Convio"])
     }
 
-    func testSuggestionsThatAreRightFormsComeFirstThenPeopleThenTheRestAndOnlyFiveStay() {
+    func testSuggestionsThatAreRightFormsComeFirstThenPeopleThenTheRestAndAtMostFiveOthersOfFifteenStay() {
         let list = KnownWordsList(markdown: "- Konvya → **Konvio** ✓\n- Qworks → **Quorix**\n")
         let line = "Yuri has the numbers, and Kworix moved to Idaho."
         let questions = select([
@@ -117,9 +117,39 @@ final class WordReviewTests: XCTestCase {
             suspect("Brightlane", quote: "Then Brightlane and Floxen can start in March.", kind: .company),
             suspect("Kworix", quote: line, suggestion: "quorix", kind: .term),
             suspect("Floxen", quote: "Then Brightlane and Floxen can start in March.", kind: .person),
+            suspect("March", quote: "Then Brightlane and Floxen can start in March.", kind: .term),
         ], knownWords: list)
+        let words = (1...20).map { "Word\($0)" }
+        let manyRightForms = WordQuestions.select(words.enumerated().map { index, word in
+            suspect(word, quote: words.joined(separator: " "), suggestion: index < 14 ? "Konvio" : nil, kind: .person)
+        }, in: words.joined(separator: " "), knownWords: list)
 
-        XCTAssertEqual(questions.map(\.heard), ["Convio", "Kworix", "Yuri", "Idaho", "Floxen"])
+        XCTAssertEqual(questions.map(\.heard), ["Convio", "Kworix", "Yuri", "Idaho", "Floxen", "numbers", "Brightlane"])
+        XCTAssertEqual(manyRightForms.map(\.heard), Array(words.prefix(15)))
+    }
+
+    @MainActor
+    func testWordsThatSoundLikeAOneWordRightFormBecomeQuestionsUnlessTheListKnowsThemOrTheyAreOrdinary() {
+        let list = KnownWordsList(markdown: "- Konetik → **Conetic** ✓\n- Via Sat → **Viasat** ✓\n- Venkath → **Venkat** ✓\n- reactor → **Reaktor**\n")
+        let transcript = """
+        **[00:00:01] Them:** Kornetic and Carnetic signed. Konevick's team called Viaset.
+
+        **[00:00:05] Hamilton, Warren (Teams):** Venkaty asked about genetic tests. Reactor is fine, and Konetik too.
+
+        **[00:00:09] Me:** Venkatesh and Kornetic again.
+
+        """
+
+        let suspects = SoundAlikeWords.suspects(in: transcript, knownWords: list, isOrdinary: { $0 == "genetic" })
+        let questions = WordQuestions.select(suspects, in: transcript, knownWords: list)
+
+        XCTAssertEqual(questions.map(\.heard), ["Kornetic", "Carnetic", "Konevick", "Viaset", "Venkaty"])
+        XCTAssertEqual(questions.map(\.suggestion), ["Conetic", "Conetic", "Conetic", "Viasat", "Venkat"])
+        XCTAssertEqual(questions[2].quote, "Konevick's team called Viaset.")
+        XCTAssertEqual(questions[2].reason, "Sounds like Conetic")
+        XCTAssertEqual(questions[2].place, "Them at 00:00:01")
+        XCTAssertEqual(SoundAlikeWords.suspects(in: transcript, knownWords: list, isOrdinary: { _ in nil }), [],
+                       "without the ordinary-words check")
     }
 
     func testAQuestionKeepsWhatTheCLISaidWithTheHeardTextOfItsQuoteAndGetsThePlaceOfItsQuote() throws {

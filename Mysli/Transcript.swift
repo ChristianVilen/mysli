@@ -305,7 +305,7 @@ enum Transcript {
         return summed
     }
 
-    private static func spokenLine(_ line: Substring) -> (time: Substring, label: Substring, text: Substring)? {
+    static func spokenLine(_ line: Substring) -> (time: Substring, label: Substring, text: Substring)? {
         guard let prefix = line.prefixMatch(of: #/\*\*\[(\d{2,}:\d{2}:\d{2})\] ([^*\n]+):\*\* /#) else { return nil }
         return (prefix.1, prefix.2, line[prefix.range.upperBound...])
     }
