@@ -68,7 +68,7 @@ final class WordReviewController {
 
     private let root: () -> URL
     private let knownWords: KnownWordsFile
-    private let isOrdinary: @MainActor (String) -> Bool
+    private let isOrdinary: @MainActor (String) -> Bool?
     private let requestUpdate: @MainActor (MeetingFolder) -> Void
     private let openURL: (URL) -> Void
 
@@ -78,7 +78,7 @@ final class WordReviewController {
 
     init(root: @escaping () -> URL,
          knownWords: KnownWordsFile,
-         isOrdinary: @escaping @MainActor (String) -> Bool,
+         isOrdinary: @escaping @MainActor (String) -> Bool?,
          requestUpdate: @escaping @MainActor (MeetingFolder) -> Void,
          openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
         self.root = root
@@ -120,6 +120,7 @@ final class WordReviewController {
     }
 
     /// Asks for Update Notes once, on the finished page of a meeting whose words the list learned.
+    /// The last answer in the window asks by itself, so this page serves a meeting opened later.
     func updateNotes() {
         error = nil
         let list = knownWords.read()
@@ -138,12 +139,16 @@ final class WordReviewController {
 
     func showNextMeeting() {
         let list = knownWords.read()
-        guard let next = WordReview.unfinished(in: root(), knownWords: list).first?.meeting else {
+        guard let next = nextMeeting(list) else {
             error = nil
             render(list)
             return
         }
         show(next)
+    }
+
+    private func nextMeeting(_ list: KnownWordsList) -> MeetingFolder? {
+        WordReview.unfinished(in: root(), knownWords: list).first?.meeting
     }
 
     func close() {
@@ -153,17 +158,34 @@ final class WordReviewController {
         screen = nil
     }
 
+    /// An answer that leaves no open question asks for Update Notes when the list learned a word of
+    /// this meeting, then shows the next meeting with open questions, or closes. Other meetings
+    /// whose questions the same answer closed keep their offer on the finished page.
     private func answerOpenQuestion(_ write: (MeetingFolder, WordQuestion) throws -> Void) {
         error = nil
-        if let meeting, let question = meeting.wordReview(knownWords: knownWords.read())?.openQuestions.first {
-            do {
-                try write(meeting, question)
-            } catch {
-                self.error = error.localizedDescription
-            }
+        guard let meeting, let question = meeting.wordReview(knownWords: knownWords.read())?.openQuestions.first else {
+            render(knownWords.read())
+            return
+        }
+        do {
+            try write(meeting, question)
+        } catch {
+            self.error = error.localizedDescription
+            render(knownWords.read())
+            return
         }
         // Read again: the answer can close questions of other meetings too.
-        render(knownWords.read())
+        let list = knownWords.read()
+        guard let review = meeting.wordReview(knownWords: list), review.isFinished else {
+            render(list)
+            return
+        }
+        if review.hasLearnedWords { requestUpdate(meeting) }
+        if let next = nextMeeting(list) {
+            show(next)
+        } else {
+            close()
+        }
     }
 
     private func render(_ list: KnownWordsList) {
@@ -196,19 +218,19 @@ final class WordReviewController {
     private func isOrdinaryWords(_ question: WordQuestion) -> Bool {
         switch question.kind {
         case .person, .company, .product: return false
-        case .term, .other: return isOrdinary(question.heard)
+        // Without a dictionary for the language, nothing is ordinary, so the answer keeps its ✓.
+        case .term, .other: return isOrdinary(question.heard) ?? false
         }
     }
 }
 
 enum OrdinaryWords {
     /// True when every word of the lower-cased phrase is spelled right in the language of the meeting
-    /// locale. False when this Mac has no spelling dictionary for the language, so the answer keeps
-    /// its ✓.
-    static func spellChecker(language: @escaping () -> Locale) -> @MainActor (String) -> Bool {
+    /// locale. Nil when this Mac has no spelling dictionary for the language.
+    static func dictionaryCheck(language: @escaping () -> Locale) -> @MainActor (String) -> Bool? {
         { phrase in
             let checker = NSSpellChecker.shared
-            guard let dictionary = dictionary(for: language(), among: checker.availableLanguages) else { return false }
+            guard let dictionary = dictionary(for: language(), among: checker.availableLanguages) else { return nil }
             let misspelled = checker.checkSpelling(of: phrase.lowercased(), startingAt: 0, language: dictionary, wrap: false,
                                                    inSpellDocumentWithTag: 0, wordCount: nil)
             return misspelled.location == NSNotFound

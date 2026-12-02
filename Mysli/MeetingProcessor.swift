@@ -32,15 +32,18 @@ struct MeetingProcessor {
     private let roomLabeller: RoomLabelling
     private let summarizer: Summarizer
     private let knownWords: () -> KnownWordsList
+    private let isOrdinary: @MainActor (String) -> Bool?
     private let locale: () -> Locale
     private let trash: (URL) throws -> Void
     private let now: () -> Date
 
-    /// Reads the known-words list once per summary; the list is never cached.
+    /// Reads the known-words list once per summary; the list is never cached. `isOrdinary` is the
+    /// ordinary-words check of `SoundAlikeWords`, nil for a word when this Mac cannot check it.
     init(transcribers: [Transcribing] = [WhisperKitTranscriber(), SpeechTranscriberAdapter()],
          roomLabeller: RoomLabelling,
          summarizer: Summarizer = Summarizer(),
          knownWords: @escaping () -> KnownWordsList,
+         isOrdinary: @escaping @MainActor (String) -> Bool?,
          locale: @escaping () -> Locale = { Locale(identifier: "en-US") },
          trash: @escaping (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
          now: @escaping () -> Date = { Date() }) {
@@ -48,6 +51,7 @@ struct MeetingProcessor {
         self.roomLabeller = roomLabeller
         self.summarizer = summarizer
         self.knownWords = knownWords
+        self.isOrdinary = isOrdinary
         self.locale = locale
         self.trash = trash
         self.now = now
@@ -168,8 +172,10 @@ struct MeetingProcessor {
         let (tracks, transcriber, failures) = try await transcribeTracks(meeting, progress: progress)
         let rooms = try await labelRooms(meeting, tracks: tracks, progress: progress)
         try Task.checkCancellation()
-        let lines = Transcript.merge(tracks.mapValues(\.segments), rooms: rooms, speakers: speakers)
-        if let line = speakers.scans.mergeLine(for: lines) { Log.teams.notice(line) }
+        let speech = Transcript.resolvedSpeech(tracks.mapValues(\.segments), rooms: rooms, speakers: speakers)
+        let lines = Transcript.merge(speech)
+        let unnamed = TeamsUnnamedSegments(speech)
+        if let line = speakers.scans.mergeLine(for: lines, unnamed: unnamed) { Log.teams.notice(line) }
         let duration = tracks.values.map(\.duration).max() ?? 0
         let heard = Transcript.markdown(lines, title: meeting.title, duration: duration,
                                         by: transcriber, after: failures, rooms: rooms, teams: speakers.scans)
@@ -298,8 +304,9 @@ struct MeetingProcessor {
                                                 tool: tool, summaryInput: summaryInput)
         switch result {
         case .written(let notes, let suspects, _, _):
+            let soundAlikes = SoundAlikeWords.suspects(in: content, knownWords: list, isOrdinary: isOrdinary)
             // The questions, or the removal of old ones, go before `summary.md`, which marks the meeting done.
-            try meeting.saveQuestions(WordQuestions.select(suspects, in: content, knownWords: list))
+            try meeting.saveQuestions(WordQuestions.select(suspects + soundAlikes, in: content, knownWords: list))
             try meeting.write(SummaryDocument.markdown(title: meeting.title, body: notes), to: .summary)
         case .failed(let failures):
             return .failed(failures)

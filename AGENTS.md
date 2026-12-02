@@ -64,7 +64,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 - The stage of a meeting comes only from the files that exist. Never store it. Write every meeting text file atomically, because an existing file counts as a finished step. `meeting.json`, `notes.md`, `.notes.lock`, attachments, the heard copy, the early transcripts, and the review files never change the stage.
 - Each meeting folder has one writer at a time. The recorder holds `MeetingFolder.lock()` while it records or pauses, and the processor holds it for each run. A locked folder is skipped.
 - Processing, Retry, Update Notes, and Update summary run one at a time in the queue of `MeetingNotesController`. A quit is never a failure, and nothing is written after a cancellation.
-- These parameters have no default value, so that no caller can forget them: the summary tool, `roomLabeller`, `knownWords`, `wordsToCheck`, and the `teams` argument of `Transcript.markdown`. A forgotten summary tool would send a transcript to a provider that the user turned off.
+- These parameters have no default value, so that no caller can forget them: the summary tool, `roomLabeller`, `knownWords`, `wordsToCheck`, `isOrdinary`, and the `teams` argument of `Transcript.markdown`. A forgotten summary tool would send a transcript to a provider that the user turned off.
 - A change of the meetings folder moves no files. Active recordings and queued jobs finish in their original folders.
 - Decide "no speech" in the summary step, before the audio goes to the Trash. A silent meeting with typed notes gets a summary. A silent meeting without notes keeps its audio.
 - Install every downloaded model through `ModelInstall`. Give every WhisperKit or SpeakerKit call that can reach the network an explicit folder, because their default is `~/Documents`, which iCloud can sync.
@@ -79,16 +79,17 @@ Keep this file short. Add a rule only when an agent would break it without being
 
 - `transcript.md` is always made again from `.transcript-as-heard.md`, never patched. So Update Notes replaces hand edits in `transcript.md` (decided by the user, 2026-10-29).
 - Read the known-words list at each use, and never cache it. Mysli only inserts lines. It never changes or removes a line.
-- An answer is only a line in the list. It closes the same question in every meeting, and each of those meetings offers Update Notes (decided by the user, 2026-10-29).
+- An answer is only a line in the list. It closes the same question in every meeting, and each of those meetings offers Update Notes (decided by the user, 2026-10-29). Only the meeting in the review window updates by itself after its last answer (decided by the user, 2026-12-02).
+- Only a ✓ on a list line makes Mysli replace a form. The meeting-context file never does (decided by the user, 2026-12-02). Sound-alike questions are made on this Mac and send nothing to the summary tool.
 - Update Notes asks no new questions. Only the review window writes `review-skipped.json`, after `summary.md` exists, so a skip needs no folder lock.
 - An answer for a person, a company, or a product always gets ✓. Only term and other answers go through the spell check (decided by the user, 2026-10-29).
 
 ## Teams speaker names
 
-- On 2026-11-16 the scanner named a remote speaker in a real call beside a shared screen. Nobody has checked the gallery view or names in a finished transcript. Teams names are best effort, approved by the user on 2026-10-29. Fake trees prove the policy only. Run the real probe only after the user confirms a call.
+- On 2026-11-16 the scanner named a remote speaker in a real call beside a shared screen. In a real call on 2026-11-23, 74 % of the scans had a name, but the all-or-nothing rule named 1 of 62 remote lines. A segment now gets a name by clear majority (decided by the user, 2026-11-23), with the limits as named constants in `TeamsSpeakerEvidence.swift`. In a real call on 2026-11-25 the majority rule named 77 of 158 remote lines, and the scans hit the limit of 512 nodes for the last 22 minutes. In a real call on 2026-11-30, with one AX call for each node, a limit of 2048 nodes, and the own tile ignored, 94 of 187 remote lines got a name (72 % of the remote words). Teams accepted the one AX call. The largest tree had 623 nodes, so the limit of 2048 is not tested. 9 % of the scans still had more than one speaking border, and 224 of 6652 scans hit the 0.25 s time limit. Most lines without a name are short or are a part of a split turn. A scan with more than one speaking border now keeps its names as shared time (decided by the user, 2026-12-02): shared time helps a name to reach the majority, but it never gives a name alone and never counts as a second name. Nobody has checked the shared-time rule or the gallery view in a real call. Teams names are best effort, approved by the user on 2026-10-29. Fake trees prove the policy only. Run the real probe only after the user confirms a call.
 - Mysli reads the Teams Accessibility tree. Its only write is `AXEnhancedUserInterface` on the Teams app, through `TeamsWebContentSwitch` (decided by the user, 2026-11-09). Never write other attributes, perform actions, or ask for permission. Missing permission never stops a recording. Never guess a name from chat, a roster, or nearby text.
-- Only validated final names reach the transcript and the summary tool. Never save AX trees, observations, rosters, or voice profiles.
-- A Teams name alone never makes someone an action owner. Keep the evidence rule and `Unclear`. Never split or stretch a segment without word times.
+- Only validated names reach the in-memory live transcript. Only validated final names reach the saved transcript and the summary tool. Never save AX trees, observations, rosters, or voice profiles.
+- A Teams name alone never makes someone an action owner. It can do so only with a first-person promise in the same line (decided by the user, 2026-12-02). Keep the evidence rule and `Unclear`. Never split or stretch a segment without word times.
 
 ## Docs
 

@@ -58,6 +58,20 @@ final class MeetingProcessorNotesTests: MeetingProcessorTestCase {
         XCTAssertTrue(try meeting.read(.heardTranscript).contains("**[00:00:01] Them:** Let's ask Convio and Yuri about Friday"))
     }
 
+    func testASoundAlikeOfARightFormBecomesAQuestionAndAProvisionalFormIsNotReplaced() async throws {
+        let meeting = try makeMeeting()
+        whisper.byFileName["them.caf"] = .success(TrackTranscript(
+            segments: [TranscriptSegment(start: 1, end: 3, text: "Reactor asked Kornetic about Friday")], duration: 60))
+        knownWords = KnownWordsList(markdown: "- reactor → **Reaktor**\n- Konetik → **Conetic** ✓\n")
+        let processor = makeMeetingProcessor(transcribers: [whisper], roomLabeller: labeller, runner: runner,
+                                             knownWords: { [unowned self] in knownWords }, isOrdinary: { _ in false })
+
+        _ = await process(meeting, with: processor)
+
+        XCTAssertTrue(try meeting.read(.transcript).contains("Them:** Reactor asked Kornetic about Friday\n"))
+        XCTAssertEqual(meeting.wordReview(knownWords: .empty)?.questions.map(\.suggestion), ["Conetic"])
+    }
+
     func testOnlyTheKnownWordsThatOccurInTheTranscriptReachThePrompt() async throws {
         let meeting = try makeMeeting()
         hearConvio()

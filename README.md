@@ -165,7 +165,7 @@ In the transcript, "Them" is everyone else on the call, taken from the sound tha
 
 Use headphones for the cleanest transcript. On speakers, your microphone also hears the other people. Mysli removes those repeated lines when it finds them.
 
-Mysli asks the summary tool to name an action owner only when the transcript or your notes say who will do the task. Otherwise, the prompt asks for "Unclear". Your notes can supply decisions and owners that the transcript lacks. The prompt asks the tool to show conflicts between the two sources.
+Mysli asks the summary tool to name an action owner only when the transcript or your notes say who will do the task. Otherwise, the prompt asks for "Unclear". A Teams speaker name can be the owner when that speaker promises the task in the same line, for example "I'll resend the invitation". A Teams name alone does not make an owner. Your notes can supply decisions and owners that the transcript lacks. The prompt asks the tool to show conflicts between the two sources.
 
 ### What leaves your Mac
 
@@ -206,13 +206,14 @@ defaults write io.github.christianvilen.mysli knownWordsFile ~/path/to/list.md
 
 Reopen Mysli after you run the command. Each line has the wrong form, an arrow, and the right form in bold, for example `- Convio → **Konvio** ✓`. Mysli replaces a wrong form in the transcript only when its line has ✓. Lines without ✓ only help the summary. Mysli adds lines to the list and never changes or removes one.
 
-The summary tool also reports words that it suspects are wrong. Mysli asks you about up to 5 of them for each meeting. Choose **Check Words** in the menu, then type the right word and click **Save**, or click **It Is Correct as Heard** or **Skip**.
+The summary tool also reports words that it suspects are wrong. Mysli also finds words that sound like a one-word right form of the list, for example "Kornetic" for **Conetic**. It finds them on your Mac and sends nothing new to the summary tool. Mysli asks you about up to 15 words for each meeting: first the words whose suggestion is a right form of the list, then up to 5 other words. Choose **Check Words** in the menu, then type the right word and click **Save**, or click **It Is Correct as Heard** or **Skip**.
 
 - An answer goes into the list, and Mysli stops asking about that word in every meeting.
 - A name always gets ✓. Another word gets no ✓ when its wrong form is ordinary words of the language, for example "my key".
-- After the last word, **Update Notes** makes the transcript and the summary again with your answers.
+- After the last word, Mysli updates the notes when the list learned a word of the meeting. It makes the transcript and the summary again with your answers. Then the window shows the next meeting with words to check, or closes. If you skip every word, Mysli does not update the notes.
+- An answer also closes the same word in other meetings. Those meetings do not update by themselves. When you open one from its notification, click **Update Notes**.
 
-Update Notes builds `transcript.md` again from the text that speech recognition wrote. It replaces changes that you made to `transcript.md` by hand. To fix a word, add it to the list instead.
+The update builds `transcript.md` again from the text that speech recognition wrote. It replaces changes that you made to `transcript.md` by hand. To fix a word, add it to the list instead.
 
 ### Give the summary background
 
@@ -243,9 +244,9 @@ The first use asks for Calendar and notification access. See the [integration co
 
 ### Name Teams speakers (experimental)
 
-**Teams speaker names** in Settings starts off. When it is on, Mysli reads speaker indicators and participant labels from the Teams desktop app through Accessibility while you record. After Stop, a remote line can say `Aino (Teams)` instead of "Them".
+**Teams speaker names** in Settings starts off. When it is on, Mysli reads speaker indicators and participant labels from the Teams desktop app through Accessibility while you record. A final remote line can show `Aino (Teams)` in the live transcript and in the transcript after Stop. Draft remote rows show "Them".
 
-Treat the names as best effort. Nobody has verified the video gallery view or the names in a finished transcript, and names can be missing or wrong. See [Teams speaker names](docs/teams-speaker-names.md) for what Mysli reads, when a line gets a name, and how to find out why no name appeared.
+Treat the names as best effort. Names can be missing or wrong. The video gallery view and names in either transcript still need a real-call check. See [Teams speaker names](docs/teams-speaker-names.md) for what Mysli reads, when a line gets a name, and how to find out why no name appeared.
 
 ### When a meeting fails
 

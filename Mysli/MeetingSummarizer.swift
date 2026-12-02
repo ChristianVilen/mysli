@@ -312,7 +312,7 @@ enum SummaryPrompt {
         one person can have two Room labels. No label tells which person recorded the meeting. A transcript has \
         "Me" or Room labels, not both. "Them" is system audio without a supported name. \
         Labels ending in "(Teams)" come from best-effort Teams meeting UI observations. \
-        They can be wrong and do not prove action ownership. A "Me" or "Room" line can sometimes repeat \
+        They can be wrong, and a label alone does not prove action ownership. A "Me" or "Room" line can sometimes repeat \
         a system-audio line because of echo.
 
         Write Markdown with exactly these sections:
@@ -322,10 +322,12 @@ enum SummaryPrompt {
         A bullet list. Write "None recorded." if there are none.
         ## Action items
         A checklist in the form "- [ ] Owner: task". The owner is a person's name only when \
-        \(evidence) says who will do the task. Otherwise the owner is "Unclear". Never use a speaker \
-        label, such as "Me", "Them", "Room 1", or "Name (Teams)", as an owner. A speaker name alone \
-        does not say who will do a task. Do not infer an owner from a roster, calendar, meeting \
-        background, or a voice guess.
+        \(evidence) says who will do the task. Otherwise the owner is "Unclear". Never use "Me", \
+        "Them", or a Room label, such as "Room 1", as an owner. A "Name (Teams)" line can make that \
+        name the owner only when the speaker promises in it to do the task, for example "I'll send", \
+        "I will check", or "let me". Then write the name without "(Teams)". A speaker name without \
+        such a promise does not say who will do a task. Do not infer an owner from a roster, \
+        calendar, meeting background, or a voice guess.
         ## Key points
         A bullet list.
 

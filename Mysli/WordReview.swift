@@ -32,38 +32,43 @@ struct WordQuestion: Codable, Equatable, Sendable {
 }
 
 enum WordQuestions {
-    static let limit = 5
+    static let limit = 15
+    static let limitWithoutRightForm = 5
     static let maximumTokens = 4
 
     /// Keeps a suspect when its heard text has at most `maximumTokens` tokens and is whole tokens of
     /// its quote, the quote is in `transcript` (both folded with `Phrase.fold`), the list does not
     /// know the heard text, and no suspect kept before it has the same `WordQuestion.key`. Then the
     /// suspects whose suggestion is a right form of the list come first, then people, then the
-    /// rest, each in the CLI's order, and the first `limit` stay. A question's heard text is the
-    /// first match in its quote, with one space for each run of whitespace: the quote's spelling
-    /// and case, without the punctuation that the CLI may have kept around the word.
+    /// rest, each in the given order. The first `limit` stay, and at most `limitWithoutRightForm` of
+    /// them have a suggestion that is not a right form. A question's heard text is the first match
+    /// in its quote, with one space for each run of whitespace: the quote's spelling and case,
+    /// without the punctuation that the CLI may have kept around the word.
     static func select(_ suspects: [SuspectWord], in transcript: String, knownWords: KnownWordsList) -> [WordQuestion] {
         let content = Phrase.fold(transcript)
         let rightForms = Set(knownWords.words.compactMap { Phrase($0.right)?.tokens })
         var keys: Set<String> = []
-        let kept = suspects.compactMap { suspect -> (suspect: SuspectWord, heard: String)? in
+        func group(_ suspect: SuspectWord) -> Int {
+            if let suggestion = suspect.suggestion.flatMap(Phrase.init), rightForms.contains(suggestion.tokens) { return 0 }
+            return suspect.kind == .person ? 1 : 2
+        }
+        let kept = suspects.compactMap { suspect -> (suspect: SuspectWord, heard: String, group: Int)? in
             guard let heard = Phrase(suspect.heard), heard.tokens.count <= maximumTokens,
                   let match = PhraseMatcher([heard]).matches(in: suspect.quote).first,
                   content.contains(Phrase.fold(suspect.quote)),
                   !knownWords.knows(suspect.heard),
                   keys.insert(WordQuestion.key(of: suspect.heard)).inserted
             else { return nil }
-            return (suspect, suspect.quote[match.range].split(whereSeparator: \.isWhitespace).joined(separator: " "))
+            return (suspect, suspect.quote[match.range].split(whereSeparator: \.isWhitespace).joined(separator: " "),
+                    group(suspect))
         }
-        func group(_ suspect: SuspectWord) -> Int {
-            if let suggestion = suspect.suggestion.flatMap(Phrase.init), rightForms.contains(suggestion.tokens) { return 0 }
-            return suspect.kind == .person ? 1 : 2
-        }
-        return kept.enumerated()
-            .sorted { (group($0.element.suspect), $0.offset) < (group($1.element.suspect), $1.offset) }
-            .prefix(limit)
-            .map { WordQuestion($0.element.suspect, heard: $0.element.heard,
-                                place: Transcript.place(of: $0.element.suspect.quote, in: transcript)) }
+        let sorted = kept.enumerated()
+            .sorted { ($0.element.group, $0.offset) < ($1.element.group, $1.offset) }
+            .map(\.element)
+        let withRightForm = sorted.filter { $0.group == 0 }
+        let others = sorted.filter { $0.group != 0 }.prefix(limitWithoutRightForm)
+        return (withRightForm + others).prefix(limit)
+            .map { WordQuestion($0.suspect, heard: $0.heard, place: Transcript.place(of: $0.suspect.quote, in: transcript)) }
     }
 }
 

@@ -12,6 +12,8 @@ enum WordReviewCopy {
     static let close = "Close"
     static let updateExplanation =
         "Update Notes makes the transcript and the summary again with your answers. It replaces changes that you made to the transcript by hand."
+    static let updatesAfterLastWord =
+        "After the last word, Mysli updates the notes and replaces changes that you made to the transcript by hand."
     static let updating = "Mysli is updating the notes. You get a notification when they are ready."
 
     static func position(_ number: Int, of count: Int) -> String {
@@ -52,6 +54,7 @@ final class WordReviewWindowController: NSWindowController, NSWindowDelegate, NS
     private let reasonLabel = NSTextField.makeWrappingLabel(size: 13, color: .secondaryLabelColor)
     private let field = NSTextField()
     private let ordinaryNoteLabel = NSTextField.makeWrappingLabel(size: 13, color: .secondaryLabelColor)
+    private let updateNoteLabel = NSTextField.makeWrappingLabel(size: 12, color: .secondaryLabelColor)
     private let questionErrorLabel = NSTextField.makeWrappingLabel(size: 13, color: .systemRed)
     private lazy var skipButton = makeButton(WordReviewCopy.skip, #selector(skipClicked))
     private lazy var correctAsHeardButton = makeButton(WordReviewCopy.correctAsHeard, #selector(correctAsHeardClicked))
@@ -170,10 +173,11 @@ final class WordReviewWindowController: NSWindowController, NSWindowDelegate, NS
         rightWordLabel.setContentHuggingPriority(.required, for: .horizontal)
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         saveButton.keyEquivalent = "\r"
+        updateNoteLabel.stringValue = WordReviewCopy.updatesAfterLastWord
 
         return makePage([
             Self.row([meetingLabel, positionLabel]), placeLabel, quoteLabel, reasonLabel,
-            Self.row([rightWordLabel, field]), ordinaryNoteLabel,
+            Self.row([rightWordLabel, field]), ordinaryNoteLabel, updateNoteLabel,
             Self.row([skipButton, correctAsHeardButton, Self.spacer(), saveButton]), questionErrorLabel,
         ])
     }

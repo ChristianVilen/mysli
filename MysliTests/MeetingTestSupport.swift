@@ -28,13 +28,15 @@ extension Result where Success == CommandResult, Failure == any Error {
 }
 
 /// The processor of the meeting tests: fake engines, a fake CLI runner that finds every CLI unless
-/// `isExecutable` says otherwise, a trash that deletes, and a fixed clock.
+/// `isExecutable` says otherwise, a trash that deletes, and a fixed clock. By default it has no
+/// ordinary-words check.
 @MainActor
 func makeMeetingProcessor(transcribers: [Transcribing] = [FakeTranscriber()],
                           roomLabeller: RoomLabelling = FakeRoomLabeller(),
                           runner: CommandRunning = FakeCommandRunner(),
                           isExecutable: @escaping (String) -> Bool = { _ in true },
                           knownWords: @escaping () -> KnownWordsList = { .empty },
+                          isOrdinary: @escaping @MainActor (String) -> Bool? = { _ in nil },
                           locale: Locale = Locale(identifier: "en-US"),
                           trash: @escaping (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) })
     -> MeetingProcessor {
@@ -43,6 +45,7 @@ func makeMeetingProcessor(transcribers: [Transcribing] = [FakeTranscriber()],
         roomLabeller: roomLabeller,
         summarizer: Summarizer(runner: runner, home: URL(fileURLWithPath: "/Users/test"), isExecutable: isExecutable),
         knownWords: knownWords,
+        isOrdinary: isOrdinary,
         locale: { locale },
         trash: trash,
         now: { localDate(2026, 10, 23, 15, 0) })

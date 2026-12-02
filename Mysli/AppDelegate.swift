@@ -67,6 +67,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                     roomLabeller: SpeakerKitRoomLabeller(),
                                     summarizer: Summarizer(context: MeetingContextFile(url: { [settings] in settings.meetingContextFile })),
                                     knownWords: { [knownWords] in knownWords.read() },
+                                    isOrdinary: OrdinaryWords.dictionaryCheck(language: { [settings] in settings.meetingLocale }),
                                     locale: { [settings] in settings.meetingLocale }),
         wordsToCheck: { [knownWords, settings] in
             WordReview.openQuestionCount(of: $0, in: settings.meetingsFolder, knownWords: knownWords.read())
@@ -81,7 +82,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var wordReview = WordReviewController(
         root: { [settings] in settings.meetingsFolder },
         knownWords: knownWords,
-        isOrdinary: OrdinaryWords.spellChecker(language: { [settings] in settings.meetingLocale }),
+        isOrdinary: OrdinaryWords.dictionaryCheck(language: { [settings] in settings.meetingLocale }),
         requestUpdate: { [weak self] in self?.meetingNotes.updateNotes($0) }
     )
     private lazy var wordReviewWindow = WordReviewWindowController(controller: wordReview)

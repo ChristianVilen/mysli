@@ -10,21 +10,24 @@ final class TeamsSpeakerLifecycleTests: XCTestCase {
     private var alerts: [String] = []
     private var source: RecordingSpeakerSource!
     private var capture: FakeMeetingAudioCapture!
+    private var liveTranscriber: FakeLiveTranscriber!
     private var recorder: MeetingRecorder!
 
     override func setUpWithError() throws {
         root = try makeTemporaryDirectory()
         source = RecordingSpeakerSource()
         capture = FakeMeetingAudioCapture()
+        liveTranscriber = FakeLiveTranscriber()
         recorder = makeRecorder(capture: capture)
     }
 
     override func tearDown() { recorder?.shutDown() }
 
-    private func makeRecorder(capture: MeetingAudioCapturing) -> MeetingRecorder {
-        MeetingRecorder(permissions: PermissionsManager(isAccessibilityTrusted: { false }, hasScreenCaptureAccess: { true },
+    private func makeRecorder(capture: MeetingAudioCapturing, accessibilityGranted: Bool = false) -> MeetingRecorder {
+        MeetingRecorder(permissions: PermissionsManager(isAccessibilityTrusted: { accessibilityGranted },
+                                                        hasScreenCaptureAccess: { true },
                                                         microphoneAccess: { .granted }, requestMicrophoneAccess: { true }),
-                        root: { [unowned self] in root }, capture: capture, liveTranscriber: FakeLiveTranscriber(),
+                        root: { [unowned self] in root }, capture: capture, liveTranscriber: liveTranscriber,
                         teamsSpeakerNamesEnabled: { [unowned self] in reads += 1; return enabled },
                         teamsSpeakerObserver: source, notifier: FakeNotifier(), alertStartFailure: { [unowned self] reason, _ in
                             alerts.append(reason)
@@ -41,6 +44,24 @@ final class TeamsSpeakerLifecycleTests: XCTestCase {
         for _ in 0..<20 { await Task.yield() }
     }
 
+    func testLateTeamsScansNameAnExistingFinalRowInTheLivePreview() async throws {
+        recorder = makeRecorder(capture: capture, accessibilityGranted: true)
+        await recorder.toggleRecording()
+        time = HostTime(seconds: 102)
+        liveTranscriber.send(.result(LiveResult(track: .system, start: 1, end: 2, text: "Hello",
+                                                isFinal: true, finalizedThrough: 2)))
+        await waitUntil { self.recorder.livePreview?.rows.isEmpty == false }
+        XCTAssertEqual(recorder.livePreview?.rows, [LiveRow(at: 1, content: .speech(.them, text: "Hello", isFinal: true))])
+
+        time = HostTime(seconds: 103)
+        await samples()
+
+        let alice = try XCTUnwrap(TeamsSpeakerName("Alice"))
+        let expected = [LiveRow(at: 1, content: .speech(.teams(alice), text: "Hello", isFinal: true))]
+        await waitUntil { self.recorder.livePreview?.rows == expected }
+        XCTAssertEqual(recorder.livePreview?.rows, expected)
+    }
+
     func testStopFreezesNamesBeforeCallbackAndReadsOptInOnce() async {
         var ended: RecordedMeeting?
         recorder.onEnded = { ended = $0 }
@@ -50,7 +71,7 @@ final class TeamsSpeakerLifecycleTests: XCTestCase {
         time = HostTime(seconds: 103)
         recorder.stopRecording()
         XCTAssertEqual(reads, 1)
-        XCTAssertEqual(ended?.speakers.name(for: TranscriptSegment(start: 1, end: 3, text: "Hello"))?.value, "Alice")
+        XCTAssertEqual(ended?.speakers.verdict(for: TranscriptSegment(start: 1, end: 3, text: "Hello")).name?.value, "Alice")
         XCTAssertEqual(recorder.phase, .idle)
     }
 
@@ -75,8 +96,10 @@ final class TeamsSpeakerLifecycleTests: XCTestCase {
         time = HostTime(seconds: 203)
         recorder.stopRecording()
         XCTAssertEqual(ended.count, 2)
-        XCTAssertEqual(ended.first?.speakers.name(for: TranscriptSegment(start: 1, end: 3, text: "Hello"))?.value, "Alice")
-        XCTAssertEqual(ended.last?.speakers.name(for: TranscriptSegment(start: 1, end: 3, text: "Hello"))?.value, "Bob")
+        XCTAssertEqual(ended.first?.speakers.verdict(for: TranscriptSegment(start: 1, end: 3, text: "Hello")).name?.value,
+                       "Alice")
+        XCTAssertEqual(ended.last?.speakers.verdict(for: TranscriptSegment(start: 1, end: 3, text: "Hello")).name?.value,
+                       "Bob")
     }
 
     func testShutdownCancelsSourceWithoutHandingOffEvidence() async {
@@ -121,7 +144,7 @@ final class TeamsSpeakerLifecycleTests: XCTestCase {
         XCTAssertEqual(recorder.phase, .recording)
         time = HostTime(seconds: 103)
         recorder.stopRecording()
-        XCTAssertNil(ended?.speakers.name(for: TranscriptSegment(start: 1, end: 3, text: "Hello")))
+        XCTAssertNil(ended?.speakers.verdict(for: TranscriptSegment(start: 1, end: 3, text: "Hello")).name)
     }
 
     func testPauseCancelsTheRunAndResumeCannotBridgeTheFileGap() async {
@@ -139,8 +162,8 @@ final class TeamsSpeakerLifecycleTests: XCTestCase {
         time = HostTime(seconds: 113)
         recorder.stopRecording()
         let segment = { (start: Double, end: Double) in TranscriptSegment(start: start, end: end, text: "Hello") }
-        XCTAssertEqual(ended?.speakers.name(for: segment(1, 3))?.value, "Alice")
-        XCTAssertEqual(ended?.speakers.name(for: segment(8, 10))?.value, "Bob")
+        XCTAssertEqual(ended?.speakers.verdict(for: segment(1, 3)).name?.value, "Alice")
+        XCTAssertEqual(ended?.speakers.verdict(for: segment(8, 10)).name?.value, "Bob")
         recorder.resume()
         XCTAssertEqual(source.starts, 2)
     }
