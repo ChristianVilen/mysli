@@ -25,7 +25,7 @@ clean:
 # Clean and rebuild
 rebuild: clean build
 
-# Test the release steps on this Mac: notarize the release build and write Mysli.zip.
+# Test the release steps on this Mac: notarize the release build and write Mysli.zip and Mysli.dmg.
 # The public release comes from .github/workflows/release.yml, not from here.
 # Needs the notary profile: xcrun notarytool store-credentials mysli-notary
 package notary_profile="mysli-notary": release
