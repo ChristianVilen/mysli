@@ -72,7 +72,7 @@ final class OnboardingView: NSView {
         nextButton.bezelColor = .controlAccentColor
         nextButton.tintProminence = .primary
         skipButton.isBordered = false
-        skipButton.contentTintColor = .controlAccentColor
+        skipButton.contentTintColor = .secondaryLabelColor
         dots.spacing = 5
         dots.alignment = .centerY
         dots.translatesAutoresizingMaskIntoConstraints = false

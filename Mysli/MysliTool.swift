@@ -36,7 +36,7 @@ enum MysliTool: String, CaseIterable {
         case .windows: (Self.rgb(0xD9A441), Self.roast)
         case .keepAwake: (Self.rgb(0x5A3A24), .white)
         case .meetings: (Self.rgb(0xB4233C), .white)
-        case .dictation: (Self.rgb(0x465C78), .white)
+        case .dictation: (Self.rgb(0x5F7F56), .white)
         }
     }
 
