@@ -54,6 +54,27 @@ final class OnboardingWindowTests: XCTestCase {
         XCTAssertEqual(polling, [true, false])
     }
 
+    func testHelpPageButtonSwapsSetupInAndOutOfTheSameWindow() throws {
+        for _ in 0..<3 { model.advance() }
+        controller = makeController(model)
+        let window = try XCTUnwrap(controller.window)
+        controller.show(.help)
+        XCTAssertNil(controller.onboardingView)
+        for _ in 0..<2 {
+            controller.helpPage.restartSetup.performClick(nil)
+            let view = try XCTUnwrap(controller.onboardingView)
+            XCTAssertTrue(view.window === window)
+            XCTAssertNil(controller.launchAtLogin.window)
+            XCTAssertEqual(window.contentView?.subviews.filter { $0 === view }.count, 1)
+            view.skipButton.performClick(nil)
+            XCTAssertTrue(model.isFinished)
+            XCTAssertNil(view.window)
+            XCTAssertTrue(controller.launchAtLogin.window === window)
+            XCTAssertEqual(controller.selectedPage, .general)
+            controller.show(.help)
+        }
+    }
+
     func testReopeningAfterRestartUsesTheSavedStepWithoutWriting() throws {
         model.advance()
         model.advance()

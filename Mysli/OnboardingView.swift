@@ -129,7 +129,7 @@ final class OnboardingView: NSView {
 
     var controls: [NSView] {
         switch model.step {
-        case .welcome: [skipButton, nextButton]
+        case .welcome: [nextButton, skipButton]
         case .tools:
             toolControls.filter(\.isEnabled) + [backButton, nextButton]
         case .permissions:

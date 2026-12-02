@@ -100,6 +100,51 @@ final class OnboardingTests: XCTestCase {
         XCTAssertEqual(applied, [ToolSelection(tools: [.screenshots, .clipboard, .windows, .keepAwake, .meetings], calendarReminders: false)])
     }
 
+    private func finishSetup() {
+        sut.advance()
+        sut.advance()
+        sut.advance()
+    }
+
+    func testRestartSeedsTheDraftFromCurrentSettingsAndIsGoneAfterRelaunch() {
+        finishSetup()
+        settings.setEnabled(.clipboard, enabled: false)
+        settings.setEnabled(.windows, enabled: false)
+        var applied: [ToolSelection] = []
+        sut.onApplyChoices = { applied.append($0) }
+        sut.restart()
+        XCTAssertFalse(sut.isFinished)
+        XCTAssertEqual(sut.step, .welcome)
+        XCTAssertEqual(sut.selectedTools, settings.enabledTools)
+        XCTAssertNotEqual(sut.selectedTools, MysliTool.defaultSelection)
+        XCTAssertTrue(applied.isEmpty)
+        XCTAssertTrue(reload().isFinished)
+    }
+
+    func testSkipAfterRestartKeepsCurrentToolsAndAppliesNothing() {
+        finishSetup()
+        settings.setEnabled(.clipboard, enabled: false)
+        sut.restart()
+        var applied: [ToolSelection] = []
+        sut.onApplyChoices = { applied.append($0) }
+        sut.skip()
+        XCTAssertTrue(reload().isFinished)
+        XCTAssertEqual(settings.enabledTools, MysliTool.defaultSelection.subtracting([.clipboard]))
+        XCTAssertTrue(applied.isEmpty)
+        sut.restart()
+        sut.advance()
+        sut.advance()
+        XCTAssertEqual(applied.count, 1, "a restarted run still applies the choices when the user continues")
+    }
+
+    func testRestartWhileSetupIsShowingWritesNothing() {
+        sut.advance()
+        let before = defaults.persistentDomain(forName: suite)! as NSDictionary
+        sut.restart()
+        XCTAssertEqual(sut.step, .tools)
+        XCTAssertEqual(defaults.persistentDomain(forName: suite)! as NSDictionary, before)
+    }
+
     func testFinishAllowsMissingAccessAndLaterLaunchUsesEnabledTools() {
         let missing = PermissionSnapshot(accessibility: false, screenRecording: false, microphone: .denied,
                                          calendar: .denied, notifications: .denied)

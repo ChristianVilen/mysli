@@ -35,6 +35,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let settings: Settings
     let sidebar = SettingsSidebarController()
     private let onboarding: Onboarding?
+    private let permissionActions: PermissionActions
     private let content = NSViewController()
     private let settingsContent = NSSplitViewController()
     private let pageContainer = SettingsBackground()
@@ -72,6 +73,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
          isWindowVisible: @escaping (NSWindow) -> Bool = { $0.isVisible && !$0.isMiniaturized && !NSApp.isHidden }) {
         self.settings = settings
         self.onboarding = onboarding
+        self.permissionActions = permissionActions
         permissionsPage = SettingsPermissionsView(actions: permissionActions)
         helpPage = SettingsHelpView(openURL: openURL)
         self.chooseFolder = chooseFolder
@@ -90,10 +92,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         content.view = NSView(frame: window.contentLayoutRect)
         window.contentViewController = content
         buildForm()
+        helpPage.onRestartSetup = { [weak self] in self?.restartSetup() }
         if let onboarding, !onboarding.isFinished {
-            let view = OnboardingView(model: onboarding, actions: permissionActions)
-            view.onChange = { [weak self] in self?.onboardingChanged() }
-            onboardingView = view
+            makeOnboardingView(onboarding)
         } else {
             installCurrentContent()
         }
@@ -141,6 +142,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         refreshPermissionsVisibility()
     }
 
+    private func makeOnboardingView(_ onboarding: Onboarding) {
+        let view = OnboardingView(model: onboarding, actions: permissionActions)
+        view.onChange = { [weak self] in self?.onboardingChanged() }
+        onboardingView = view
+    }
+
+    private func restartSetup() {
+        guard let onboarding else { return }
+        onboarding.restart()
+        if onboardingView == nil { makeOnboardingView(onboarding) }
+        show()
+    }
+
     private func onboardingChanged() {
         if onboarding?.isFinished == true {
             installCurrentContent()
@@ -153,6 +167,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     private func installCurrentContent() {
         if let onboardingView, !onboardingView.model.isFinished {
+            if settingsContent.parent != nil {
+                settingsContent.view.removeFromSuperview()
+                settingsContent.removeFromParent()
+            }
             if onboardingView.superview == nil { SettingsLayout.fill(onboardingView, in: content.view) }
             return
         }

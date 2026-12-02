@@ -12,6 +12,7 @@ final class Onboarding {
     var onApplyChoices: ((ToolSelection) -> Void)?
     private let settings: Settings
     private let defaults: UserDefaults
+    private var isRestarted = false
 
     init(settings: Settings, defaults: UserDefaults) {
         self.settings = settings
@@ -66,8 +67,21 @@ final class Onboarding {
         saveChoices()
     }
 
+    func restart() {
+        guard isFinished else { return }
+        isFinished = false
+        isRestarted = true
+        saveStep(.welcome)
+        seedChoicesFromSettings()
+    }
+
     func skip() {
         guard !isFinished else { return }
+        if isRestarted {
+            seedChoicesFromSettings()
+            finish()
+            return
+        }
         selectedTools = MysliTool.defaultSelection
         calendarReminders = settings.calendarRecordingRemindersEnabled
         saveChoices()
@@ -90,8 +104,15 @@ final class Onboarding {
         defaults.set(step.rawValue, forKey: "onboardingStep")
     }
 
+    private func seedChoicesFromSettings() {
+        selectedTools = settings.enabledTools
+        calendarReminders = settings.calendarRecordingRemindersEnabled && selectedTools.contains(.meetings)
+        saveChoices()
+    }
+
     private func finish() {
         isFinished = true
+        isRestarted = false
         defaults.set(true, forKey: "onboardingFinished")
     }
 }
