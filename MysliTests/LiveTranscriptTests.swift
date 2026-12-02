@@ -231,11 +231,14 @@ final class LiveTranscriptTests: XCTestCase {
         XCTAssertEqual(rows, [speech(.them, 1, "Hello.")])
     }
 
-    func testTextIsTrimmedAndEmptyOrWhitespaceTextAddsNoRow() {
+    func testTextIsTrimmedAndTextWithoutLettersOrDigitsAddsNoRow() {
         apply(volatile(.system, 1, 2, " Hello there "))
         XCTAssertEqual(rows, [speech(.them, 1, "Hello there", isFinal: false)])
 
         apply(volatile(.system, 1, 2, "  "), final(.microphone, 3, 4, ""), volatile(.microphone, 5, 6, " \n"))
+        XCTAssertEqual(rows, [])
+
+        apply(volatile(.system, 0, 39, "..."), final(.microphone, 40, 41, "…"))
         XCTAssertEqual(rows, [])
     }
 }

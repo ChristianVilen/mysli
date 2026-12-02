@@ -134,7 +134,9 @@ struct LiveTranscript: Equatable {
         let track = result.track
         let phrases = result.phrases.compactMap { phrase -> TranscriptSegment? in
             let text = phrase.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return text.isEmpty ? nil : TranscriptSegment(start: phrase.start, end: phrase.end, text: text)
+            // For sound without words, Apple can send "..." and never send a final for it.
+            guard text.rangeOfCharacter(from: .alphanumerics) != nil else { return nil }
+            return TranscriptSegment(start: phrase.start, end: phrase.end, text: text)
         }
         let oldTail = tails[track]
         if result.isFinal {
