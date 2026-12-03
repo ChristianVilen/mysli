@@ -1,7 +1,6 @@
 main_branch: main
 
 panes:
-  - command: codex --no-daemon
+  - command: <agent>
     focus: true
   - split: horizontal
-
