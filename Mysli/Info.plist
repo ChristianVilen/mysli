@@ -23,7 +23,7 @@
 	<key>SUFeedURL</key>
 	<string>$(MYSLI_UPDATE_FEED_URL)</string>
 	<key>SUPublicEDKey</key>
-	<string>SPARKLE_PUBLIC_KEY_PENDING</string>
+	<string>RXnO0gymgqEDmVucZ23EIl85ZdeXbgbur3pfD8aKsXY=</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUAutomaticallyUpdate</key>
