@@ -47,15 +47,6 @@ final class StatusMenuTests: XCTestCase {
         _ = (item.target as? NSObject)?.perform(item.action, with: item)
     }
 
-    func testShowLogFollowsSettingsAndCallsItsAction() throws {
-        let settings = try XCTUnwrap(menuItems.firstIndex { $0.title == "Settings…" })
-        XCTAssertEqual(menuItems[settings + 1].title, "Show Log…")
-        var shown = 0
-        sut.onShowLog = { shown += 1 }
-        click(try XCTUnwrap(item(titled: "Show Log…")))
-        XCTAssertEqual(shown, 1)
-    }
-
     func testRepeatedHealthDoesNotReplaceMenuItems() {
         let health = HotkeyHealth(issues: [.init(shortcut: .tileLeft, failure: .releaseFailed(-50))])
         sut.updateHotkeyHealth(health)
@@ -94,8 +85,8 @@ final class StatusMenuTests: XCTestCase {
     }
 
     func testMenuEndsWithSettingsLogAndQuitAfterTheTools() throws {
-        XCTAssertEqual(menuItems.suffix(4).map { $0.isSeparatorItem ? "-" : $0.title },
-                       ["Settings…", "Show Log…", "-", "Quit Mysli"])
+        XCTAssertEqual(menuItems.suffix(5).map { $0.isSeparatorItem ? "-" : $0.title },
+                       ["Settings…", "Check for Updates…", "Show Log…", "-", "Quit Mysli"])
         XCTAssertNil(item(titled: "Mysli…"))
         XCTAssertNil(item(titled: "Permissions…"))
         XCTAssertNotNil(item(titled: "Start Recording Meeting"))

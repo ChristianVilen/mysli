@@ -1,14 +1,25 @@
 name: Release
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to raise
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+        required: true
 
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
+    if: github.ref == 'refs/heads/main'
     # Pinned: the build needs Xcode 26 / the macOS 26 SDK; macos-latest moves to
     # newer images over time, so pin the known-good one.
     runs-on: macos-26
@@ -19,14 +30,37 @@ jobs:
 
       - name: Get next version
         id: version
+        env:
+          BUMP: ${{ inputs.bump }}
         run: |
-          LAST=$(git tag --list 'V*' --sort=-version:refname | head -1)
-          LAST=${LAST:-V0.0.0}
-          MAJOR=$(echo "$LAST" | awk -F. '{print $1}')
-          MINOR=$(echo "$LAST" | awk -F. '{print $2}')
-          PATCH=$(echo "$LAST" | awk -F. '{print $3}')
-          NEXT="${MAJOR}.${MINOR}.$((PATCH + 1))"
-          echo "tag=$NEXT" >> "$GITHUB_OUTPUT"
+          PREVIOUS=$(git tag --list 'V*' --sort=-version:refname | head -1)
+          LAST=${PREVIOUS:-V0.0.0}
+          IFS=. read -r MAJOR MINOR PATCH <<< "${LAST#V}"
+          case "$BUMP" in
+            major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
+            minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
+            patch) PATCH=$((PATCH + 1)) ;;
+            *) echo "Unknown bump: $BUMP" >&2; exit 1 ;;
+          esac
+          VERSION="${MAJOR}.${MINOR}.${PATCH}"
+          {
+            echo "tag=V$VERSION"
+            echo "version=$VERSION"
+            echo "previous=$PREVIOUS"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Write release notes
+        env:
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+        run: |
+          if [ -n "$PREVIOUS" ]; then
+            git log --no-merges --format='- %s' "$PREVIOUS..HEAD" > "$RUNNER_TEMP/release-notes.md"
+          else
+            git log --no-merges --format='- %s' > "$RUNNER_TEMP/release-notes.md"
+          fi
+          if [ ! -s "$RUNNER_TEMP/release-notes.md" ]; then
+            echo "- No changes since $PREVIOUS" > "$RUNNER_TEMP/release-notes.md"
+          fi
 
       - name: Import the Developer ID certificate
         env:
@@ -45,13 +79,52 @@ jobs:
           rm "$RUNNER_TEMP/certificate.p12"
 
       - name: Build
-        run: scripts/build-release.sh
+        run: scripts/build-release.sh "${{ steps.version.outputs.version }}"
 
       - name: Notarize and package
         env:
           NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
           NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
         run: scripts/notarize.sh --apple-id "$NOTARY_APPLE_ID" --password "$NOTARY_PASSWORD" --team-id AYBZ665Q8U
+
+      - name: Make the appcast
+        env:
+          SPARKLE_VERSION: 2.10.1
+          SPARKLE_SHA256: 1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
+            echo "The SPARKLE_PRIVATE_KEY secret is empty. Add it in the repository settings." >&2
+            exit 1
+          fi
+
+          TARBALL="$RUNNER_TEMP/Sparkle-$SPARKLE_VERSION.tar.xz"
+          curl -fsSL -o "$TARBALL" \
+            "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
+          echo "$SPARKLE_SHA256  $TARBALL" | shasum -a 256 -c -
+          SPARKLE_DIR="$RUNNER_TEMP/sparkle"
+          mkdir "$SPARKLE_DIR"
+          tar -xf "$TARBALL" -C "$SPARKLE_DIR"
+
+          # generate_appcast embeds the notes file that has the zip's base name.
+          FEED_DIR="$RUNNER_TEMP/appcast-input"
+          mkdir "$FEED_DIR"
+          cp Mysli.zip "$FEED_DIR/Mysli.zip"
+          cp "$RUNNER_TEMP/release-notes.md" "$FEED_DIR/Mysli.md"
+
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | "$SPARKLE_DIR/bin/generate_appcast" \
+            --ed-key-file - \
+            --download-url-prefix "https://github.com/ChristianVilen/mysli/releases/download/$TAG/" \
+            --embed-release-notes \
+            -o appcast.xml \
+            "$FEED_DIR"
+
+          test -f appcast.xml
+          grep -q 'sparkle:edSignature' appcast.xml
+          grep -q "<sparkle:version>$VERSION</sparkle:version>" appcast.xml
+          grep -q "/$TAG/Mysli.zip\"" appcast.xml
 
       - name: Create Release
         env:
@@ -61,8 +134,10 @@ jobs:
           git push origin "${{ steps.version.outputs.tag }}"
           gh release create "${{ steps.version.outputs.tag }}" \
             Mysli.zip \
+            Mysli.dmg \
+            appcast.xml \
             --title "Mysli ${{ steps.version.outputs.tag }}" \
-            --generate-notes
+            --notes-file "$RUNNER_TEMP/release-notes.md"
 
       - name: Get SHA256
         id: sha

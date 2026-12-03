@@ -30,7 +30,7 @@ p {
 	text-wrap: pretty;
 }
 :focus-visible {
-	outline: 2px solid var(--berry);
+	outline: 2px solid var(--accent);
 	outline-offset: 4px;
 	border-radius: 2px;
 }
@@ -117,7 +117,7 @@ html.js .no-js {
 	transition: background-size 0.2s ease;
 }
 .text-button:hover {
-	background-image: linear-gradient(var(--berry), var(--berry));
+	background-image: linear-gradient(var(--accent), var(--accent));
 }
 .text-link {
 	text-decoration: underline;
@@ -127,7 +127,7 @@ html.js .no-js {
 	transition: text-decoration-color 0.2s ease;
 }
 .text-link:hover {
-	text-decoration-color: var(--berry);
+	text-decoration-color: var(--accent);
 }
 .fine-print {
 	margin-top: 1.25rem;

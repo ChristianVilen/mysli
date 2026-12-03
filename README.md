@@ -8,6 +8,16 @@ Website: [christianvilen.github.io/mysli](https://christianvilen.github.io/mysli
 
 Mysli needs macOS 26 (Tahoe) or later.
 
+1. Download [Mysli.dmg](https://github.com/ChristianVilen/mysli/releases/latest/download/Mysli.dmg).
+2. Open the file, and drag **Mysli** to the **Applications** folder.
+3. Open Mysli from the Applications folder. The first time, macOS asks if you want to open an app from the internet. Click **Open**.
+
+Mysli is signed with a Developer ID certificate and notarized by Apple.
+
+If you open Mysli from another folder, for example from the disk image or from Downloads, Mysli asks to move itself to the Applications folder. Click **Move**. Mysli copies itself to `/Applications`, opens the copy, and moves the old copy to the Trash. A copy on the disk image stays there, because the disk image is read-only. To keep Mysli where it is, click **Don't Move**. Mysli asks again at the next launch, unless you select **Don't ask again**.
+
+### Install with Homebrew
+
 ```bash
 brew tap ChristianVilen/mysli
 
@@ -16,8 +26,6 @@ brew trust --cask christianvilen/mysli/mysli
 
 brew install --cask mysli
 ```
-
-Mysli is signed with a Developer ID certificate and notarized by Apple, so macOS opens it without a warning.
 
 ## Set up Mysli
 
@@ -347,6 +355,20 @@ The **AI providers** page holds one key for the Claude API and one key for the G
 
 Mysli keeps each key in the macOS Keychain, sends it only to its provider, and never shows it again. Mysli reads each key one time and keeps it in memory until it quits. **Remove** deletes the key. After an update of Mysli, macOS can ask you to allow access to the key. If macOS does not let Mysli read a key, the page shows **Key not readable**. Open the Mysli window again to try again.
 
+## Updates
+
+Mysli looks for a new version once a day. It downloads the update in the background and installs it the next time you quit Mysli. Mysli never quits or restarts by itself for an update, because a restart erases the clipboard history.
+
+To look for an update now, choose **Check for Updates…** in the menu, or click **Check Now** on the Help page in Settings. The Help page also shows the version of Mysli.
+
+If you choose to install an update now in an update window, Mysli restarts when it is idle. It waits while it records a meeting, while a recording is paused, while you dictate, while it makes meeting notes, and while typed notes are not saved.
+
+To see each update before it installs, turn off **Install updates automatically** on the Help page. Mysli then shows a window when it finds an update.
+
+If you installed Mysli with Homebrew, `brew upgrade` also updates it.
+
+Once a day, Mysli asks GitHub for the newest version. When there is an update, Mysli downloads it from GitHub. GitHub gets your IP address and the Mysli version.
+
 ## Permissions
 
 | Tool or choice | Access |
@@ -411,7 +433,9 @@ xcodebuild -project Mysli.xcodeproj -scheme Mysli test
 
 The tests use fakes and temporary folders. They never capture the screen, touch your meetings folder, or download a model. The `Real*Tests` classes and the picture tests run only when you set their environment variables. The comment above each one gives its command.
 
-A push to `main` makes the release: `.github/workflows/release.yml` builds, signs, notarizes, and updates the Homebrew cask. To test a branch without a release, `just install` builds the current checkout and installs it in the Applications folder. It needs the Developer ID certificate in your keychain.
+`just publish` makes a release. It starts `.github/workflows/release.yml` on GitHub, which raises the patch number of the version, builds, signs, and notarizes the app, and publishes `Mysli.dmg`, `Mysli.zip`, and `appcast.xml` in a GitHub release. It also updates the Homebrew cask. To raise the minor or the major number, run `just publish minor` or `just publish major`. A push to `main` makes no release.
+
+To test a branch without a release, `just install` builds the current checkout and installs it in the Applications folder. It needs the Developer ID certificate in your keychain. A build without a release version, from `just install` or from Xcode, shows the newest tag plus `-local`, for example `1.2.0-local`, and never looks for updates.
 
 `AGENTS.md` holds the rules for contributors, `CONTEXT.md` defines the terms, and `docs/superpowers/specs/` holds the feature designs.
 
@@ -420,3 +444,5 @@ A push to `main` makes the release: `.github/workflows/release.yml` builds, sign
 Meeting notes and dictation transcribe with [WhisperKit](https://github.com/argmaxinc/argmax-oss-swift), under the MIT License.
 
 Room labels use SpeakerKit from the same package and its models, [`argmaxinc/speakerkit-coreml`](https://huggingface.co/argmaxinc/speakerkit-coreml) by Argmax, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The models are built from [pyannote segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0), [WeSpeaker](https://github.com/wenet-e2e/wespeaker), and [VBx](https://github.com/BUTSpeechFIT/VBx). Mysli downloads them unchanged.
+
+Updates use [Sparkle](https://sparkle-project.org), under the MIT License.

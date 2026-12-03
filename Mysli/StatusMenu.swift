@@ -29,6 +29,7 @@ extension MenuSection {
 final class StatusMenu: NSObject, NSMenuDelegate {
     let menu = NSMenu()
     var onShowSettings: (() -> Void)?
+    var onCheckForUpdates: (() -> Void)?
     var onShowLog: (() -> Void)?
     var onOpenKeyboardSettings: (() -> Void)?
     /// Fired every time the menu opens, before it is shown.
@@ -202,6 +203,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
         menu.addItem(settingsItem())
 
+        let updatesItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        updatesItem.target = self
+        menu.addItem(updatesItem)
+
         let logItem = NSMenuItem(title: "Show Log…", action: #selector(showLog), keyEquivalent: "")
         logItem.target = self
         menu.addItem(logItem)
@@ -215,6 +220,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func showSettings() { onShowSettings?() }
+    @objc private func checkForUpdates() { onCheckForUpdates?() }
     @objc private func showLog() { onShowLog?() }
 
     func menuWillOpen(_ menu: NSMenu) {

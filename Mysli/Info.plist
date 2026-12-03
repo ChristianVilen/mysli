@@ -9,9 +9,9 @@
 	<key>CFBundleIdentifier</key>
 	<string>io.github.christianvilen.mysli</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0</string>
+	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleExecutable</key>
@@ -20,6 +20,16 @@
 	<string>26.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>SUFeedURL</key>
+	<string>$(MYSLI_UPDATE_FEED_URL)</string>
+	<key>SUPublicEDKey</key>
+	<string>RXnO0gymgqEDmVucZ23EIl85ZdeXbgbur3pfD8aKsXY=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>Mysli needs Screen Recording permission to take screenshots and to record call audio for Meeting Notes.</string>
 	<key>NSMicrophoneUsageDescription</key>

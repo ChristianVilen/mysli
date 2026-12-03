@@ -53,10 +53,10 @@ body { position: relative; background: #f7f7f5 ${grain}; color: #272b2c; font-fa
 .copy { position: absolute; left: 76px; top: 66px; width: 520px; }
 .brand { display: flex; align-items: center; gap: 14px; font-size: 34px; font-weight: 700; letter-spacing: -0.055em; }
 .brand svg { width: 52px; height: 52px; padding: 2px; background: #f5f5f7; border-radius: 14px; box-shadow: 0 1px 3px #0000002a; }
-.dot, .stop { color: #b72d48; }
+.dot, .stop { color: #3d4ab8; }
 .note { margin-top: 58px; font: 500 34px/1 Caveat, cursive; color: #687a82; transform: rotate(-3deg); transform-origin: left; }
 h1 { margin-top: 18px; font-size: 90px; font-weight: 650; line-height: 0.98; letter-spacing: -0.06em; }
-.mark { display: block; width: 300px; height: 20px; margin-top: 12px; color: #b72d48; overflow: visible; }
+.mark { display: block; width: 300px; height: 20px; margin-top: 12px; color: #3d4ab8; overflow: visible; }
 .mark path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .description { width: 470px; margin-top: 24px; font-size: 25px; line-height: 1.5; color: #596264; }
 .stage { position: absolute; right: 44px; top: 70px; width: 600px; aspect-ratio: 640 / 500; }

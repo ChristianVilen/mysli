@@ -111,6 +111,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                            isEnabled: { [settings] in settings.dictationEnabled })
     ])
     private lazy var onboarding = Onboarding(settings: settings, defaults: .standard)
+    private lazy var updateRelaunch = UpdateRelaunchGate(activity: { [unowned self] in
+        UpdateRelaunchGate.Activity(recorder: meetingRecorder.phase, dictation: dictation.presentation,
+                                    pasteRestoreOwed: dictationPasteboard.isBusy,
+                                    meetingNotesBusy: meetingNotes.isBusy)
+    })
+    private lazy var updates: AppUpdating = SparkleUpdater.start(relaunchGate: updateRelaunch) ?? UpdatesOff()
     private lazy var settingsWindow = SettingsWindowController(settings: settings, apiKeys: apiKeys,
         onboarding: onboarding, permissionActions: .init(
         accessibility: { [weak self] in self?.permissions.requestAccessibility() },
@@ -119,7 +125,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         calendar: { [weak self] in Task { await self?.permissions.requestCalendar() } },
         notifications: { [weak self] in Task { await self?.permissions.requestNotifications() } },
         keyboardSettings: { [weak self] in self?.permissions.openSettings(.keyboardShortcuts) },
-        inputMonitoring: { [weak self] in self?.requestDictationAccess() }), microphones: microphones)
+        inputMonitoring: { [weak self] in self?.requestDictationAccess() }), microphones: microphones, updates: updates)
     private lazy var calendarSource = EventKitCalendarSource()
     private lazy var permissions = PermissionsManager(
         calendarAccess: { [unowned self] in calendarSource.authorization },
@@ -133,8 +139,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // False until setupPermissions() reads the grants. Hotkey setup calls updateStatus() before that,
     // and grants that were not read yet must not show warnings or open screenshot setup.
     private var permissionHandlingEnabled = false
+    // False until the launch passes the move question. A quit before that must not create the
+    // lazy services only to shut them down.
+    private var servicesStarted = false
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard servicesStarted else { return .terminateNow }
         if meetingNotes.hasUnsavedTypedNotes {
             let alert = NSAlert()
             alert.messageText = "Some meeting notes are not saved"
@@ -173,16 +183,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        dictationPermissionTask?.cancel()
-        dictation.shutdown()
-        dictationPanel.close()
-        hotkeyManager.stop()
-        keepAwake.deactivate()
-        clipboardHistory.disable()
-        calendarReminderStartup?.cancel()
-        calendarReminders?.shutDown()
-        SystemNotifier.shared.onCalendarReminder = nil
-        meetingNotes.shutDown()
+        if servicesStarted {
+            dictationPermissionTask?.cancel()
+            dictation.shutdown()
+            dictationPanel.close()
+            hotkeyManager.stop()
+            keepAwake.deactivate()
+            clipboardHistory.disable()
+            calendarReminderStartup?.cancel()
+            calendarReminders?.shutDown()
+            SystemNotifier.shared.onCalendarReminder = nil
+            meetingNotes.shutDown()
+        }
         if !logFiles.flush(timeout: 2) {
             LogOutput.shared.reportFileFailure(POSIXError(.ETIMEDOUT))
         }
@@ -191,6 +203,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         LogOutput.shared.enableFiles(logFiles)
         Log.app.notice("Mysli launched")
+        // Before the status item and the setup guide, so that a move quits before anything starts.
+        if MoveToApplications().askToMove(updaterIsOn: SparkleUpdater.hasFeed()) {
+            NSApp.terminate(nil)
+            return
+        }
+        servicesStarted = true
         setupMenuBar()
         setupThumbnailStack()
         setupKeepAwake()
@@ -327,6 +345,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.settingsWindow.show()
             Task { await self?.calendarReminders?.refresh() }
         }
+        statusMenu.onCheckForUpdates = { [weak self] in self?.checkForUpdates() }
         statusItem.menu = statusMenu.menu
         NSApp.mainMenu = statusMenu.applicationMenu()
         tools.onChange = { [weak self] in
@@ -355,6 +374,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.onMeetingsFolderChanged = { [weak self] _ in self?.meetingNotes.meetingsFolderChanged() }
         statusMenu.onShowLog = { [weak self] in self?.logWindow.show() }
         statusMenu.onOpenKeyboardSettings = { [weak self] in self?.permissions.openSettings(.keyboardShortcuts) }
+    }
+
+    private func checkForUpdates() {
+        guard updates.isAvailable else {
+            let alert = NSAlert()
+            alert.messageText = "Updates are off in this build"
+            alert.informativeText = "Mysli \(updates.version)"
+            alert.addButton(withTitle: "OK")
+            NSApp.activate()
+            alert.runModal()
+            return
+        }
+        updates.checkForUpdates()
     }
 
     private func setupClipboardHistory() {

@@ -76,6 +76,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
          onboarding: Onboarding? = nil,
          permissionActions: PermissionActions = .inert,
          microphones: any DictationMicrophoneListing = FixedMicrophones(),
+         updates: AppUpdating = UpdatesOff(),
          openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
          chooseFolder: @escaping Picker = SettingsWindowController.folderPicker,
          chooseContext: @escaping Picker = SettingsWindowController.contextPicker,
@@ -87,7 +88,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         self.permissionActions = permissionActions
         self.microphones = microphones
         permissionsPage = SettingsPermissionsView(actions: permissionActions)
-        helpPage = SettingsHelpView(openURL: openURL)
+        helpPage = SettingsHelpView(openURL: openURL, updates: updates)
         self.apiKeys = apiKeys
         apiKeysPage = SettingsAPIKeysView(keys: apiKeys, openURL: openURL)
         self.chooseFolder = chooseFolder
@@ -199,6 +200,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         setPermissionsVisible(false)
         if let window { activation.close(window) }
     }
+
+    // Sparkle's own update window can change the automatic install choice.
+    func windowDidBecomeKey(_ notification: Notification) { helpPage.refreshUpdates() }
 
     func windowDidMiniaturize(_ notification: Notification) { refreshPermissionsVisibility() }
     func windowDidDeminiaturize(_ notification: Notification) { refreshPermissionsVisibility() }

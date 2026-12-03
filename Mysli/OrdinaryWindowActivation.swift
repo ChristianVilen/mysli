@@ -19,11 +19,16 @@ final class OrdinaryWindowActivation {
     }
 
     /// Call on every show, also for a window that is already open: it brings Mysli to the front.
-    func open(_ window: NSWindow) {
+    /// `window` can also stand for windows that Mysli does not own, such as Sparkle's.
+    func open(_ window: AnyObject, activate: Bool = true) {
         let becomesRegular = windows.isEmpty
         windows.insert(ObjectIdentifier(window))
-        guard becomesRegular else { return activateApp() }
+        guard becomesRegular else {
+            if activate { activateApp() }
+            return
+        }
         setPolicy(.regular)
+        guard activate else { return }
         // macOS can refuse an activation that comes in the same turn as the policy change. The
         // window then opens behind the active app, and Stage Manager puts it in the side strip.
         // The plain `activate()` is also refused at launch, which has no user action in Mysli,
@@ -31,7 +36,7 @@ final class OrdinaryWindowActivation {
         nextTurn { [weak self] in self?.activateApp() }
     }
 
-    func close(_ window: NSWindow) {
+    func close(_ window: AnyObject) {
         guard windows.remove(ObjectIdentifier(window)) != nil else { return }
         if windows.isEmpty { setPolicy(.accessory) }
     }

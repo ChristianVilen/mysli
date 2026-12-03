@@ -227,6 +227,8 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         return session
     }
 
+    var isBusy: Bool { current != nil || !queue.isEmpty || !awaitingNotes.isEmpty || hasUnsavedTypedNotes }
+
     var hasUnsavedTypedNotes: Bool { notesSessions.values.contains { $0.hasUnsavedChanges } }
     var unsavedNotesMeetings: [MeetingFolder] { notesSessions.values.filter(\.hasUnsavedChanges).map(\.meeting) }
 
