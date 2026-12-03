@@ -7,7 +7,7 @@ build:
     xcodebuild -project Mysli.xcodeproj -scheme Mysli -configuration Debug build
 
 # Build for release into build/release, signed with the Developer ID certificate in the keychain
-release:
+build-release:
     scripts/build-release.sh
 
 # Run all tests
@@ -25,20 +25,20 @@ clean:
 # Clean and rebuild
 rebuild: clean build
 
-# Test the release steps on this Mac: notarize the release build and write Mysli.zip and Mysli.dmg.
 # The public release comes from .github/workflows/release.yml, not from here.
 # Needs the notary profile: xcrun notarytool store-credentials mysli-notary
-package notary_profile="mysli-notary": release
+# Test the release steps on this Mac: notarize the release build and write Mysli.zip and Mysli.dmg.
+package-local notary_profile="mysli-notary": build-release
     scripts/notarize.sh --keychain-profile "{{notary_profile}}"
 
 # Make a public release: GitHub signs, notarizes, and publishes the app, and updates the Homebrew cask.
-publish bump="patch":
+release bump="patch":
     gh workflow run release.yml -f bump={{bump}}
 
-# Build the current checkout for release and install it to /Applications, to test a branch
-# without a release. The old app goes to the Trash.
+# The old app goes to the Trash.
 # Not notarized: an app that is built on this Mac runs without the ticket.
-install: release
+# Build the current checkout and install it to /Applications, to test a branch without a release.
+install-local: build-release
     #!/bin/bash
     set -e
     osascript -e 'tell application "Mysli" to quit' 2>/dev/null || true

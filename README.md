@@ -43,10 +43,10 @@ Mysli has no Dock icon while only the menu is in use. The Dock icon appears whil
 
 ## Screenshots
 
-| Shortcut | Action |
-|---|---|
+| Shortcut          | Action                                                                                     |
+| ----------------- | ------------------------------------------------------------------------------------------ |
 | `Shift+Command+4` | Drag to capture an area. Press Space before you click to capture a window. Escape cancels. |
-| `Shift+Command+3` | Capture the screen under the pointer. |
+| `Shift+Command+3` | Capture the screen under the pointer.                                                      |
 
 Mysli saves each screenshot as a PNG in `~/Screenshots/`, for example `Screenshot_2026-02-23_at_14-30-00.png`, and copies it to the clipboard.
 
@@ -78,12 +78,12 @@ Turning **Clipboard history** off in Settings clears the history and releases th
 
 ## Window tiling
 
-| Shortcut | Action |
-|---|---|
-| `Control+Option+Left Arrow` | Fill the left half of the display. Press again to move to the next display. |
+| Shortcut                     | Action                                                                       |
+| ---------------------------- | ---------------------------------------------------------------------------- |
+| `Control+Option+Left Arrow`  | Fill the left half of the display. Press again to move to the next display.  |
 | `Control+Option+Right Arrow` | Fill the right half of the display. Press again to move to the next display. |
-| `Control+Option+Return` | Maximize the window. Press again to restore its previous frame. |
-| `Control+Option+C` | Center the window without changing its size. |
+| `Control+Option+Return`      | Maximize the window. Press again to restore its previous frame.              |
+| `Control+Option+C`           | Center the window without changing its size.                                 |
 
 With more than one display, Mysli tiles the window on the screen that it overlaps the most. Screenshots follow the pointer instead.
 
@@ -229,6 +229,7 @@ A context file tells the summary about project terms, vendors, and people:
 
 ```markdown
 # Project context
+
 - Konvio is the passenger portal project.
 - Brightlane supplies the network equipment.
 - Aino and Jyri work on the portal.
@@ -307,16 +308,16 @@ Dictation uses the default input of macOS. To use a different microphone, choose
 
 These spoken words become formatting, with or without Claude:
 
-| Say | Result |
-| --- | --- |
-| "new line" | One line break |
-| "new paragraph" | A blank line |
-| "comma" | `,` |
-| "period" or "full stop" | `.` |
-| "question mark" | `?` |
-| "exclamation mark" or "exclamation point" | `!` |
-| "colon" | `:` |
-| "semicolon" | `;` |
+| Say                                       | Result         |
+| ----------------------------------------- | -------------- |
+| "new line"                                | One line break |
+| "new paragraph"                           | A blank line   |
+| "comma"                                   | `,`            |
+| "period" or "full stop"                   | `.`            |
+| "question mark"                           | `?`            |
+| "exclamation mark" or "exclamation point" | `!`            |
+| "colon"                                   | `:`            |
+| "semicolon"                               | `;`            |
 
 A phrase inside quotation marks stays as words. A shell command that Mysli recognizes, such as `git push`, keeps its words and does not go to Claude. Mysli never sends the Return key, but a pasted line break can submit input in a terminal.
 
@@ -371,16 +372,16 @@ Once a day, Mysli asks GitHub for the newest version. When there is an update, M
 
 ## Permissions
 
-| Tool or choice | Access |
-|---|---|
-| Screenshots | Screen Recording |
-| Clipboard | Accessibility |
-| Windows | Accessibility |
-| Keep Awake | None |
-| Meetings | Microphone, Screen Recording |
-| Dictation | Microphone, Accessibility |
-| Fn dictation | Input Monitoring also |
-| Calendar reminders | Calendar, Notifications |
+| Tool or choice     | Access                       |
+| ------------------ | ---------------------------- |
+| Screenshots        | Screen Recording             |
+| Clipboard          | Accessibility                |
+| Windows            | Accessibility                |
+| Keep Awake         | None                         |
+| Meetings           | Microphone, Screen Recording |
+| Dictation          | Microphone, Accessibility    |
+| Fn dictation       | Input Monitoring also        |
+| Calendar reminders | Calendar, Notifications      |
 
 The **Permissions** page in Settings shows only the rows that your tools need, and the rows update while the page is open. Click **Allow** or **Grant** on a row. Mysli shows the system prompt or opens the corresponding settings pane.
 
@@ -433,9 +434,9 @@ xcodebuild -project Mysli.xcodeproj -scheme Mysli test
 
 The tests use fakes and temporary folders. They never capture the screen, touch your meetings folder, or download a model. The `Real*Tests` classes and the picture tests run only when you set their environment variables. The comment above each one gives its command.
 
-`just publish` makes a release. It starts `.github/workflows/release.yml` on GitHub, which raises the patch number of the version, builds, signs, and notarizes the app, and publishes `Mysli.dmg`, `Mysli.zip`, and `appcast.xml` in a GitHub release. It also updates the Homebrew cask. To raise the minor or the major number, run `just publish minor` or `just publish major`. A push to `main` makes no release.
+`just release` makes a release. It starts `.github/workflows/release.yml` on GitHub, which raises the patch number of the version, builds, signs, and notarizes the app, and publishes `Mysli.dmg`, `Mysli.zip`, and `appcast.xml` in a GitHub release. It also updates the Homebrew cask. To raise the minor or the major number, run `just release minor` or `just release major`. A push to `main` makes no release.
 
-To test a branch without a release, `just install` builds the current checkout and installs it in the Applications folder. It needs the Developer ID certificate in your keychain. A build without a release version, from `just install` or from Xcode, shows the newest tag plus `-local`, for example `1.2.0-local`, and never looks for updates.
+To test a branch without a release, `just install-local` builds the current checkout and installs it in the Applications folder. It needs the Developer ID certificate in your keychain. A build without a release version, from `just install-local` or from Xcode, shows the newest tag plus `-local`, for example `1.2.0-local`, and never looks for updates.
 
 `AGENTS.md` holds the rules for contributors, `CONTEXT.md` defines the terms, and `docs/superpowers/specs/` holds the feature designs.
 
