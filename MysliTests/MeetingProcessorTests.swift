@@ -16,14 +16,14 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
         knownWords = KnownWordsList(markdown: "- Friday → **Monday** ✓")
         let processor = makeProcessor()
 
-        let outcome = await processor.process(meeting, speakers: evidence, tool: .automatic) { _ in }
+        let outcome = await processor.process(meeting, speakers: evidence, engines: .automatic) { _ in }
         XCTAssertEqual(outcome, .done(summary: meeting.url(for: .summary)))
         XCTAssertTrue(try meeting.read(.heardTranscript).contains("Friday (Teams):** Let's ship on Friday"))
         XCTAssertTrue(try meeting.read(.transcript).contains("Friday (Teams):** Let's ship on Monday"))
         XCTAssertTrue(runner.calls.last?.arguments.last?.contains("Friday (Teams):** Let's ship on Monday") == true)
 
         knownWords = KnownWordsList(markdown: "- Friday → **Tuesday** ✓")
-        let updated = await processor.updateNotes(meeting, tool: .automatic)
+        let updated = await processor.updateNotes(meeting, engines: .automatic)
         XCTAssertEqual(updated, .updated(summary: meeting.url(for: .summary)))
         XCTAssertTrue(try meeting.read(.transcript).contains("Friday (Teams):** Let's ship on Tuesday"))
         XCTAssertTrue(runner.calls.last?.arguments.last?.contains("Friday (Teams):** Let's ship on Tuesday") == true)
@@ -42,7 +42,7 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
         let scanned = try makeMeeting()
         let processor = makeProcessor()
 
-        let outcome = await processor.process(scanned, speakers: evidence, tool: .automatic) { _ in }
+        let outcome = await processor.process(scanned, speakers: evidence, engines: .automatic) { _ in }
 
         XCTAssertEqual(outcome, .done(summary: scanned.url(for: .summary)))
         XCTAssertTrue(try scanned.read(.transcript).contains(
@@ -50,7 +50,7 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
         XCTAssertFalse(runner.calls.last?.arguments.last?.contains("Teams speaker names") ?? true)
 
         let unscanned = try makeMeeting()
-        _ = await processor.process(unscanned, speakers: .empty, tool: .automatic) { _ in }
+        _ = await processor.process(unscanned, speakers: .empty, engines: .automatic) { _ in }
         XCTAssertFalse(try unscanned.read(.transcript).contains("Teams speaker names"))
     }
 
@@ -291,8 +291,8 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
         let outcome = await process(meeting)
 
         XCTAssertEqual(outcome, .summaryToolFailed(failures: [
-            SummaryFailure(cli: .antigravity, reason: .exited(status: 1, stderrTail: "authentication failed")),
-            SummaryFailure(cli: .claude, reason: .timedOut),
+            SummaryFailure(engine: .cli(.antigravity), reason: .exited(status: 1, stderrTail: "authentication failed")),
+            SummaryFailure(engine: .cli(.claude), reason: .timedOut),
         ]))
         XCTAssertEqual(try meeting.read(.failure), """
         # Summary Failed
@@ -317,7 +317,7 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
         let outcome = await process(meeting, with: processor)
 
         guard case .summaryToolFailed(let failures) = outcome else { return XCTFail("\(outcome)") }
-        XCTAssertEqual(failures.map(\.cli), [.antigravity, .claude])
+        XCTAssertEqual(failures.map(\.engine), [.cli(.antigravity), .cli(.claude)])
         XCTAssertTrue(failures.noToolInstalled)
         XCTAssertEqual(meeting.stage(), .failed(.summarize))
         XCTAssertTrue(runner.calls.isEmpty)
@@ -332,10 +332,10 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
         let outcome = await process(meeting, with: processor)
 
         let failures = [
-            SummaryFailure(cli: .antigravity, reason: .notInstalled(searched: [
+            SummaryFailure(engine: .cli(.antigravity), reason: .notInstalled(searched: [
                 "/opt/homebrew/bin/agy", "/usr/local/bin/agy", "/Users/test/.local/bin/agy",
             ])),
-            SummaryFailure(cli: .claude, reason: .exited(status: 1, stderrTail: "")),
+            SummaryFailure(engine: .cli(.claude), reason: .exited(status: 1, stderrTail: "")),
         ]
         XCTAssertEqual(outcome, .summaryToolFailed(failures: failures))
         XCTAssertTrue(try meeting.read(.failure).contains("\n\n\(failures[0].description)\n\(failures[1].description)\n\n"))

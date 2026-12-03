@@ -12,7 +12,7 @@ final class SummaryToolJobTests: MeetingNotesTestCase {
             root: { [unowned self] in root },
             processor: makeMeetingProcessor(transcribers: [transcriber], runner: runner),
             wordsToCheck: { _ in 0 },
-            summaryTool: { [unowned self] in tool },
+            summaryEngines: { [unowned self] in tool.defaultEngines },
             notifier: notifier,
             openURL: { _ in })
         menu = NSMenu()

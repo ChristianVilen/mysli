@@ -13,31 +13,38 @@ enum DictationClaudeWire {
         "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
         "--setting-sources", "", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
 
-    static func input(_ request: DictationPolishRequest) throws -> Data {
+    /// The JSON text of the user message, for the CLI and the API.
+    static func content(_ request: DictationPolishRequest) throws -> String {
         let prefix = request.precedingText.map { String($0.suffix(500)) }
-        var size = request.localText.value.utf8.count + request.appName.utf8.count + (prefix?.utf8.count ?? 0)
-        guard size <= 131_072 else { throw DictationClaudeFailure.limit }
-        for spelling in request.correctSpellings {
-            size += spelling.utf8.count + 1
-            guard size <= 131_072 else { throw DictationClaudeFailure.limit }
-        }
         struct Fields: Encodable {
             let dictated_text_data: String
             let correct_spellings_data: [String]
             let front_app_context_data: String
             let cursor_prefix_context_data: String?
         }
-        struct Message: Encodable { let role = "user"; let content: String }
-        struct Line: Encodable { let type = "user"; let message: Message }
-        let encoder = JSONEncoder()
         let fields = Fields(dictated_text_data: request.localText.value, correct_spellings_data: request.correctSpellings,
                             front_app_context_data: request.appName,
                             cursor_prefix_context_data: prefix)
-        let content = String(decoding: try encoder.encode(fields), as: UTF8.self)
-        var line = try encoder.encode(Line(message: Message(content: content)))
+        let content = String(decoding: try JSONEncoder().encode(fields), as: UTF8.self)
+        guard content.utf8.count <= 131_072 else { throw DictationClaudeFailure.limit }
+        return content
+    }
+
+    /// The stream-json line of the user message, for the CLI.
+    static func input(_ content: String) throws -> Data {
+        struct Message: Encodable { let role = "user"; let content: String }
+        struct Line: Encodable { let type = "user"; let message: Message }
+        var line = try JSONEncoder().encode(Line(message: Message(content: content)))
         line.append(10)
         guard line.count <= 131_072 else { throw DictationClaudeFailure.limit }
         return line
+    }
+
+    static func checkedReply(_ reply: String) throws -> String {
+        guard reply.utf8.count <= 65_536, !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw DictationClaudeFailure.malformed
+        }
+        return reply
     }
 }
 
@@ -57,12 +64,10 @@ struct DictationClaudeStream {
             // event with "error":"authentication_failed", then a result with is_error true.
             if event.error == "authentication_failed" { throw DictationClaudeFailure.notLoggedIn }
             if event.type == "result" {
-                guard event.subtype == "success", event.is_error != true,
-                      let result = event.result, result.utf8.count <= 65_536,
-                      !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                guard event.subtype == "success", event.is_error != true, let result = event.result else {
                     throw DictationClaudeFailure.malformed
                 }
-                return result
+                return try DictationClaudeWire.checkedReply(result)
             }
         }
         return nil
@@ -99,7 +104,10 @@ final class DictationClaudeProcess: DictationClaudeChild {
         return DictationClaudeProcess(io)
     }
 
-    func send(_ input: Data, receive: @escaping @MainActor (Result<String, Error>) -> Void) {
+    func send(_ content: String, receive: @escaping @MainActor (Result<String, Error>) -> Void) {
+        let input: Data
+        do { input = try DictationClaudeWire.input(content) }
+        catch { receive(.failure(error)); return }
         io.queue.async { [io] in io.send(input) { result in Task { @MainActor in receive(result) } } }
     }
 

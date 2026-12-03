@@ -17,7 +17,8 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
             EnabledMenuSection(keepAwake, isEnabled: { settings.keepAwakeEnabled })
         ])
         settingsWindow = SettingsWindowController(
-            settings: settings, permissionActions: .inert, openURL: { _ in },
+            settings: settings, apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
+            permissionActions: .inert, openURL: { _ in },
             present: present, activation: activation)
         super.init()
         let tools = ToolController(settings: settings, applyEffect: { [keepAwake] tool, enabled in

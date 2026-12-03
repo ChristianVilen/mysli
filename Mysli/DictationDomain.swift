@@ -82,6 +82,12 @@ enum DictationPolishFailure: String, Sendable, PublicLogValue {
     case tooLong = "text too long"
     case timedOut = "timed out"
     case cancelled = "cancelled"
+    case keyRejected = "api key rejected"
+    case apiLimited = "api rate or credit limit"
+    case apiUnavailable = "api not available"
+    case apiUnreachable = "api not reachable"
+    case apiRequestRejected = "api request rejected"
+    case apiRefused = "api declined"
 
     var description: String { rawValue }
 }
@@ -154,4 +160,5 @@ enum DictationPresentation: Equatable {
     case listening(level: Float, warning: Bool, microphone: String?)
     case noSpeech(microphone: String?)
     case transcribing, polishing, unpolished, error
+    case keyRejected
 }

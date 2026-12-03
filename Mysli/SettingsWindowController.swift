@@ -24,6 +24,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let calendarReminderEvents = NSPopUpButton()
     let thumbnailDuration = NSPopUpButton()
     let summaryTool = NSPopUpButton()
+    let summaryModel = NSPopUpButton()
+    let dictationModel = NSPopUpButton()
     let chooseMeetingsFolder = NSButton(title: "Choose…", target: nil, action: nil)
     let chooseBackground = NSButton(title: "Choose…", target: nil, action: nil)
     let clearBackground = NSButton(title: "Clear", target: nil, action: nil)
@@ -31,6 +33,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let calendarStatus = NSTextField(wrappingLabelWithString: "")
     private let summaryToolMissing = SettingsNote()
     private let dictationToolMissing = SettingsNote()
+    private var conditionalRows: [(view: NSView, isShown: () -> Bool)] = []
     private let folderPath = NSTextField(labelWithString: "")
     private let backgroundPath = NSTextField(labelWithString: "")
     private let settings: Settings
@@ -56,6 +59,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private(set) var guides: [SettingsPage: SettingsGuides] = [:]
     let permissionsPage: SettingsPermissionsView
     let helpPage: SettingsHelpView
+    let apiKeysPage: SettingsAPIKeysView
+    private let apiKeys: APIKeys
     private var displayObserver: NSObjectProtocol?
     var onToolChanged: ((MysliTool, Bool) -> Void)?
     var onKeepScreenOnChanged: ((Bool) -> Void)?
@@ -67,6 +72,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     var onDictationKeyboardSettings: (() -> Void)?
 
     init(settings: Settings,
+         apiKeys: APIKeys,
          onboarding: Onboarding? = nil,
          permissionActions: PermissionActions = .inert,
          microphones: any DictationMicrophoneListing = FixedMicrophones(),
@@ -82,6 +88,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         self.microphones = microphones
         permissionsPage = SettingsPermissionsView(actions: permissionActions)
         helpPage = SettingsHelpView(openURL: openURL)
+        self.apiKeys = apiKeys
+        apiKeysPage = SettingsAPIKeysView(keys: apiKeys, openURL: openURL)
         self.chooseFolder = chooseFolder
         self.chooseContext = chooseContext
         self.present = present
@@ -134,6 +142,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         loginError.stringValue = ""
         loginError.isHidden = true
         refresh()
+        Task { [apiKeys] in await apiKeys.retryUnreadable() }
         installCurrentContent()
         if let onboarding, !onboarding.isFinished {
             onboardingView?.render()
@@ -149,7 +158,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func makeOnboardingView(_ onboarding: Onboarding) {
-        let view = OnboardingView(model: onboarding, actions: permissionActions)
+        let view = OnboardingView(model: onboarding, actions: permissionActions, apiKeys: apiKeys)
         view.onChange = { [weak self] in self?.onboardingChanged() }
         onboardingView = view
     }
@@ -260,12 +269,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
         Self.select(duration, in: thumbnailDuration, customTitle: "Custom (\(duration) seconds)")
         summaryTool.select(summaryTool.itemArray.first { $0.representedObject as? SummaryTool == settings.summaryTool })
-        let summaryNote = MissingToolNote.summary(for: settings.summaryTool)
-        summaryToolMissing.stringValue = summaryNote ?? ""
-        summaryToolMissing.isHidden = summaryNote == nil
-        let dictationNote = MissingToolNote.dictation()
-        dictationToolMissing.stringValue = dictationNote ?? ""
-        dictationToolMissing.isHidden = dictationNote == nil
+        dictationModel.select(dictationModel.itemArray.first { $0.representedObject as? AnthropicModel == settings.dictationModel })
+        refreshKeyDependents()
         folderPath.stringValue = settings.meetingsFolder.path
         backgroundPath.stringValue = settings.meetingContextFile?.path ?? "None"
         folderPath.toolTip = folderPath.stringValue
@@ -274,6 +279,31 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         backgroundPath.setAccessibilityValue(backgroundPath.stringValue)
         clearBackground.isEnabled = settings.meetingContextFile != nil
     }
+
+    private func refreshKeyDependents() {
+        let hasKey: (LLMProvider) -> Bool = apiKeys.saved.contains
+        let summaryNote = MissingToolNote.summary(for: settings.summaryTool, hasKey: hasKey)
+        summaryToolMissing.stringValue = summaryNote ?? ""
+        summaryToolMissing.isHidden = summaryNote == nil
+        let dictationNote = MissingToolNote.dictation(hasKey: hasKey, keyRejected: apiKeys.claudeKey == .rejected)
+        dictationToolMissing.stringValue = dictationNote ?? ""
+        dictationToolMissing.isHidden = dictationNote == nil
+        summaryModel.removeAllItems()
+        if let provider = settings.summaryTool.provider {
+            let choices = LLMModel.summaryChoices(for: provider)
+            summaryModel.addItems(withTitles: choices.map(\.title))
+            summaryModel.selectItem(at: choices.firstIndex(of: settings.summaryModel(for: provider)) ?? -1)
+        }
+        let wereHidden = conditionalRows.map(\.view.isHidden)
+        for row in conditionalRows { row.view.isHidden = !row.isShown() }
+        if sidebar.isSearching, conditionalRows.map(\.view.isHidden) != wereHidden {
+            sidebar.refreshSearchResults()
+        }
+        updateKeyViewLoop()
+    }
+
+    private var showsSummaryModel: Bool { settings.summaryTool.provider != nil }
+    private var showsDictationModel: Bool { apiKeys.saved.contains(.anthropic) }
 
     private func buildForm() {
         for (control, action) in [
@@ -285,7 +315,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             (calendarReminderEvents, #selector(calendarReminderEventsChanged)),
             (chooseMeetingsFolder, #selector(folderClicked)), (chooseBackground, #selector(contextClicked)),
             (clearBackground, #selector(clearClicked)), (thumbnailDuration, #selector(durationChanged)),
-            (summaryTool, #selector(toolChanged)),
+            (summaryTool, #selector(toolChanged)), (summaryModel, #selector(summaryModelChanged)),
+            (dictationModel, #selector(dictationModelChanged)),
             (dictationEnabled, #selector(dictationChanged)), (dictationNearbyText, #selector(nearbyTextChanged)),
             (dictationKey, #selector(dictationKeyChanged)), (dictationKeyboard, #selector(openDictationKeyboard)),
             (dictationMicrophone, #selector(dictationMicrophoneChanged))
@@ -323,6 +354,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             calendarReminderEvents.lastItem?.representedObject = needsLink
         }
         summaryTool.setAccessibilityLabel("Summary tool")
+        summaryModel.setAccessibilityLabel("Summary model")
+        dictationModel.setAccessibilityLabel("Polish model")
+        for model in AnthropicModel.dictationChoices {
+            dictationModel.addItem(withTitle: model.title)
+            dictationModel.lastItem?.representedObject = model
+        }
         chooseMeetingsFolder.setAccessibilityLabel("Choose meetings folder")
         chooseBackground.setAccessibilityLabel("Choose background file")
         clearBackground.setAccessibilityLabel("Clear background file")
@@ -338,12 +375,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             return column
         }
         var destinations: [SettingsSearchDestination] = []
+        /// A row with `shownWhen` hides while it is false, and search skips it while it is hidden.
         func row(_ page: SettingsPage, _ title: String, detail: String? = nil, value: NSTextField? = nil,
-                 control: NSView, focus: NSView? = nil, keywords: [String] = []) -> NSView {
+                 control: NSView, focus: NSView? = nil, keywords: [String] = [], shownWhen: (() -> Bool)? = nil) -> NSView {
             let view = value.map { SettingsLayout.row(title, value: $0, control: control) }
                 ?? SettingsLayout.row(title, detail: detail, control: control)
+            if let shownWhen { conditionalRows.append((view, shownWhen)) }
             destinations.append(.init(item: .init(page: page, title: title, detail: detail ?? "", keywords: keywords),
-                                      view: view, control: focus ?? control))
+                                      view: view, control: focus ?? control,
+                                      isAvailable: shownWhen == nil ? { true } : { !view.isHidden }))
             return view
         }
         func pathRow(_ page: SettingsPage, _ title: String, path: NSTextField, buttons: [NSButton], keywords: [String]) -> NSView {
@@ -413,10 +453,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 SettingsLayout.group([
                     row(.meetings, "Meetings", control: meetingsEnabled, keywords: ["recording call audio transcript"]),
                     pathRow(.meetings, "Meetings folder", path: folderPath, buttons: [chooseMeetingsFolder], keywords: ["save location path directory"]),
-                    row(.meetings, "Summary tool", control: summaryTool, keywords: ["ai provider claude antigravity automatic agy"])
+                    column([row(.meetings, "Summary tool", control: summaryTool, keywords: ["ai provider claude antigravity automatic agy"]),
+                            row(.meetings, "Summary model", control: summaryModel,
+                                keywords: ["model sonnet haiku opus fable gemini hydrogen argon carbon flash lite"],
+                                shownWhen: { [unowned self] in showsSummaryModel })])
                 ]),
                 summaryToolMissing,
-                SettingsNote("Automatic tries Antigravity, then Claude Code. An explicit choice uses only that tool. Changes apply when the next job starts."),
+                SettingsNote("Automatic tries Antigravity, then Claude Code, and never uses an API key. An explicit choice uses only that tool. Changes apply when the next job starts."),
                 SettingsLayout.group([pathRow(.meetings, "Background file", path: backgroundPath, buttons: [chooseBackground, clearBackground],
                                              keywords: ["context summary information"])]),
                 SettingsNote("The complete background file goes with the transcript. Automatic may send it to both providers on fallback. Clear keeps the file."),
@@ -432,8 +475,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             ]),
             .dictation: toolPage(.dictation, [
                 SettingsLayout.group([
-                    row(.dictation, "Dictation", detail: "Send dictated words to Claude Haiku for polish, then paste them.",
-                                       control: dictationEnabled, keywords: ["voice speech microphone"]),
+                    column([row(.dictation, "Dictation", detail: "Send dictated words to Claude for polish, then paste them.",
+                                control: dictationEnabled, keywords: ["voice speech microphone"]),
+                            row(.dictation, "Polish model", detail: "Used with your Claude API key.", control: dictationModel,
+                                keywords: ["model haiku sonnet claude api"],
+                                shownWhen: { [unowned self] in showsDictationModel })]),
                     row(.dictation, "Hold to dictate", control: dictationKey, keywords: ["fn globe key keyboard shortcut hotkey"]),
                     row(.dictation, "Microphone", control: dictationMicrophone, keywords: ["input device headset usb audio"]),
                     row(.dictation, "Send text near the cursor", detail: "Share up to 500 characters before the cursor with Claude. Secure fields are excluded.",
@@ -444,6 +490,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 SettingsNote(dictationKeyboardHelp),
                 SettingsLayout.trailing(dictationKeyboard)
             ]),
+            .aiProviders: toolPage(.aiProviders, [apiKeysPage]),
             .permissions: permissions,
             .help: helpPage
         ]
@@ -459,8 +506,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 }))
             }
         }
-        sidebar.catalog = destinations + permissionsPage.searchDestinations + helpPage.searchDestinations
+        sidebar.catalog = destinations + apiKeysPage.searchDestinations + permissionsPage.searchDestinations
+            + helpPage.searchDestinations
         sidebar.onSearchChanged = { [weak self] in self?.updateKeyViewLoop() }
+        // The page added its observer first, so its controls are current when the key view loop is made again.
+        apiKeys.addObserver { [weak self] in self?.refreshKeyDependents() }
         let root = pageContainer
         pages = contents.mapValues { SettingsLayout.scroll($0, maxWidth: SettingsLayout.pageMaxWidth) }
         if let general = pages[.general] { SettingsLayout.fill(general, in: root) }
@@ -517,9 +567,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         if !destination.view.isHiddenOrHasHiddenAncestor {
             destination.view.scrollToVisible(destination.view.bounds.insetBy(dx: 0, dy: -16))
         }
-        let focus = destination.control
         let window = sidebar.tableView.window
-        if let focus, !focus.isHiddenOrHasHiddenAncestor, focus.acceptsFirstResponder {
+        let focus = [destination.control, destination.otherControl].compactMap { $0 }
+            .first { !$0.isHiddenOrHasHiddenAncestor && $0.acceptsFirstResponder }
+        if let focus {
             window?.makeFirstResponder(focus)
         } else {
             window?.makeFirstResponder(sidebar.tableView)
@@ -545,8 +596,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         case .clipboard: [clipboardHistory]
         case .windows: [windowTiling]
         case .keepAwake: [keepAwakeEnabled, keepScreenOn]
-        case .meetings: [meetingsEnabled, chooseMeetingsFolder, summaryTool, chooseBackground, clearBackground, calendarReminders, calendarReminderTime, calendarReminderEvents, teamsSpeakerNames]
-        case .dictation: [dictationEnabled, dictationKey, dictationMicrophone, dictationNearbyText, dictationKeyboard]
+        case .meetings: [meetingsEnabled, chooseMeetingsFolder, summaryTool] + (showsSummaryModel ? [summaryModel] : [])
+            + [chooseBackground, clearBackground, calendarReminders, calendarReminderTime, calendarReminderEvents, teamsSpeakerNames]
+        case .dictation: [dictationEnabled] + (showsDictationModel ? [dictationModel] : [])
+            + [dictationKey, dictationMicrophone, dictationNearbyText, dictationKeyboard]
+        case .aiProviders: apiKeysPage.controls
         case .permissions: permissionsPage.controls
         case .help: helpPage.controls
         }
@@ -690,9 +744,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     @objc private func toolChanged() {
         guard let tool = summaryTool.selectedItem?.representedObject as? SummaryTool else { return }
         settings.summaryTool = tool
-        let summaryNote = MissingToolNote.summary(for: tool)
-        summaryToolMissing.stringValue = summaryNote ?? ""
-        summaryToolMissing.isHidden = summaryNote == nil
+        refreshKeyDependents()
+    }
+
+    @objc private func summaryModelChanged() {
+        guard let provider = settings.summaryTool.provider else { return }
+        let choices = LLMModel.summaryChoices(for: provider)
+        guard choices.indices.contains(summaryModel.indexOfSelectedItem) else { return }
+        settings.setSummaryModel(choices[summaryModel.indexOfSelectedItem])
+    }
+
+    @objc private func dictationModelChanged() {
+        guard let model = dictationModel.selectedItem?.representedObject as? AnthropicModel else { return }
+        settings.dictationModel = model
     }
 
     @objc private func folderClicked() {
@@ -752,6 +816,7 @@ extension SettingsWindowController {
         installCurrentContent()
         if onboarding?.isFinished == false { return host }
         refresh()
+        Task { [apiKeys] in await apiKeys.retryUnreadable() }
         selectPage(page, focusSidebar: false)
         if let query {
             sidebar.searchField.stringValue = query

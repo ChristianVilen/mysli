@@ -20,7 +20,7 @@ final class SettingsPermissionsTests: XCTestCase {
         presentFails = false
         actions = []
         visibility = []
-        controller = SettingsWindowController(settings: settings,
+        controller = SettingsWindowController(settings: settings, apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
             permissionActions: .init(accessibility: { self.actions.append("accessibility") },
                                      screenRecording: { self.actions.append("screen") },
                                      microphone: { self.actions.append("microphone") },

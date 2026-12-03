@@ -146,6 +146,33 @@ final class Settings {
         set { defaults.set(newValue.rawValue, forKey: "summaryTool") }
     }
 
+    /// A stored model that is not one of the provider's summary choices reads as its default.
+    func summaryModel(for provider: LLMProvider) -> LLMModel {
+        let id = defaults.string(forKey: Self.summaryModelKey(provider))
+        return LLMModel.summaryChoices(for: provider).first { $0.id == id } ?? .summaryDefault(for: provider)
+    }
+
+    func setSummaryModel(_ model: LLMModel) {
+        defaults.set(model.id, forKey: Self.summaryModelKey(model.provider))
+    }
+
+    private static func summaryModelKey(_ provider: LLMProvider) -> String {
+        switch provider {
+        case .anthropic: "summaryModelAnthropic"
+        case .google: "summaryModelGoogle"
+        }
+    }
+
+    /// A stored model that is not one of `AnthropicModel.dictationChoices` reads as Haiku.
+    var dictationModel: AnthropicModel {
+        get {
+            guard let model = defaults.string(forKey: "dictationModel").flatMap(AnthropicModel.init(rawValue:)),
+                  AnthropicModel.dictationChoices.contains(model) else { return .haiku }
+            return model
+        }
+        set { defaults.set(newValue.rawValue, forKey: "dictationModel") }
+    }
+
     /// Defaults to ~/Meetings, not ~/Documents or ~/Desktop: with iCloud
     /// "Desktop & Documents" on, those sync to iCloud, and meeting audio must
     /// stay on this Mac.

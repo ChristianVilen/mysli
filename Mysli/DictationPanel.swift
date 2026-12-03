@@ -212,6 +212,10 @@ private extension DictationPresentation {
         case .unpolished:
             return .init(symbol: "exclamationmark.triangle", accessibilityLabel: "Dictation pasted without polish",
                          content: .message("Pasted without polish"))
+        case .keyRejected:
+            let reason = "\(LLMProvider.anthropic.title) did not accept the key"
+            return .init(symbol: "exclamationmark.triangle", accessibilityLabel: "Dictation pasted without polish. \(reason)",
+                         content: .message(reason))
         case .noSpeech(let microphone):
             return .init(symbol: "mic.slash",
                          accessibilityLabel: microphone.map { "Didn't hear anything from \($0)" } ?? "Didn't hear anything",

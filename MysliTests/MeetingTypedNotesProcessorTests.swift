@@ -45,7 +45,7 @@ final class MeetingTypedNotesProcessorTests: MeetingProcessorTestCase {
         knownWords = KnownWordsList(markdown: "- Convio → **Konvio** ✓\n")
         runner.results["agy"] = .reply("## Summary\nMira owns the checklist.")
 
-        let outcome = await makeProcessor().updateSummary(meeting, tool: .automatic)
+        let outcome = await makeProcessor().updateSummary(meeting, engines: .automatic)
 
         XCTAssertEqual(outcome, .updated(summary: meeting.url(for: .summary)))
         for (document, text) in preserved { XCTAssertEqual(try meeting.read(document), text) }
@@ -62,7 +62,7 @@ final class MeetingTypedNotesProcessorTests: MeetingProcessorTestCase {
         runner.results["agy"] = .failure(TestError(errorDescription: "Offline"))
         runner.results["claude"] = .failure(TestError(errorDescription: "Offline"))
 
-        let outcome = await makeProcessor().updateSummary(meeting, tool: .automatic)
+        let outcome = await makeProcessor().updateSummary(meeting, engines: .automatic)
 
         guard case .summaryToolFailed = outcome else { return XCTFail("\(outcome)") }
         XCTAssertEqual(try meeting.read(.summary), previous)
@@ -75,7 +75,7 @@ final class MeetingTypedNotesProcessorTests: MeetingProcessorTestCase {
         _ = await process(meeting)
         try meeting.write("Changed typed decision for Mira.", to: .notes)
 
-        _ = await makeProcessor().updateNotes(meeting, tool: .automatic)
+        _ = await makeProcessor().updateNotes(meeting, engines: .automatic)
 
         XCTAssertTrue(try XCTUnwrap(runner.calls.last?.arguments.last).contains("Changed typed decision for Mira."))
     }

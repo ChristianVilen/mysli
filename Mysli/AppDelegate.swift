@@ -14,6 +14,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private let hotkeyManager = HotkeyManager()
     private let settings = Settings()
+    private let httpTransport = URLSessionTransport()
+    private lazy var apiKeys = APIKeys(store: KeychainAPIKeyStore(), check: APIKeyEntry.providerCheck(transport: httpTransport))
     private lazy var tools = ToolController(settings: settings,
         applyEffect: { [weak self] in self?.applyToolEffect($0, enabled: $1) },
         setCalendarReminders: { [weak self] in await self?.calendarReminders?.setEnabled($0) })
@@ -38,12 +40,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var dictationPasteboard = DictationPasteboard(schedule: { DictationTimer.schedule($0, $1) },
         adoptOwnWrite: { [clipboardHistory] in clipboardHistory.adoptOwnWrite($0) })
     private lazy var microphones = CoreAudioMicrophones()
+    private lazy var dictationPolisher: DictationPolisher = {
+        let launcher = DictationClaudeLauncher(keys: apiKeys, transport: httpTransport,
+                                               model: { [settings] in settings.dictationModel },
+                                               launchProcess: { try await DictationClaudeProcess.launch() })
+        let polisher = DictationPolisher(launch: { try await launcher.launch() })
+        launcher.onPathChange = { [weak polisher] in polisher?.replaceIdleChild() }
+        return polisher
+    }()
     private lazy var dictation = DictationController(
         keys: dictationKeys,
         recorder: DictationMicrophone(microphones: microphones,
                                       selectedMicrophone: { [settings] in settings.dictationMicrophone }),
         speech: DictationSpeech(transcriber: whisperTranscriber),
-        polisher: DictationPolisher(), paster: dictationPasteboard,
+        polisher: dictationPolisher, paster: dictationPasteboard,
         now: { ProcessInfo.processInfo.systemUptime }, schedule: { DictationTimer.schedule($0, $1) },
         prepareText: { [dictationContext] in await dictationContext.prepareText($0) })
     private lazy var dictationPanel = DictationPanel()
@@ -69,14 +79,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         root: { [settings] in settings.meetingsFolder },
         processor: MeetingProcessor(transcribers: [whisperTranscriber, SpeechTranscriberAdapter()],
                                     roomLabeller: SpeakerKitRoomLabeller(),
-                                    summarizer: Summarizer(context: MeetingContextFile(url: { [settings] in settings.meetingContextFile })),
+                                    summarizer: Summarizer(
+                                        keys: apiKeys.store, transport: httpTransport,
+                                        context: MeetingContextFile(url: { [settings] in settings.meetingContextFile })),
                                     knownWords: { [knownWords] in knownWords.read() },
                                     isOrdinary: OrdinaryWords.dictionaryCheck(language: { [settings] in settings.meetingLocale }),
                                     locale: { [settings] in settings.meetingLocale }),
         wordsToCheck: { [knownWords, settings] in
             WordReview.openQuestionCount(of: $0, in: settings.meetingsFolder, knownWords: knownWords.read())
         },
-        summaryTool: { [settings] in settings.summaryTool }
+        summaryEngines: { [settings] in settings.summaryTool.engines(model: settings.summaryModel(for:)) }
     )
     private lazy var meetingControlsPanel = MeetingControlsPanel(recorder: meetingRecorder, settings: settings)
     private lazy var notesHosting = MeetingNotesHosting(panel: meetingControlsPanel, recorder: meetingRecorder,
@@ -94,11 +106,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         EnabledMenuSection(keepAwake, isEnabled: { [settings] in settings.keepAwakeEnabled }),
         EnabledMenuSection(meetingNotes, isEnabled: { [settings] in settings.meetingsEnabled }),
         EnabledMenuSection(DictationMenuSection(controller: dictation, settings: settings, microphones: microphones,
+                                                claudeKey: { [apiKeys] in apiKeys.claudeKey },
                                                 onMicrophoneChanged: { [weak self] in self?.settingsWindow.refresh() }),
                            isEnabled: { [settings] in settings.dictationEnabled })
     ])
     private lazy var onboarding = Onboarding(settings: settings, defaults: .standard)
-    private lazy var settingsWindow = SettingsWindowController(settings: settings, onboarding: onboarding, permissionActions: .init(
+    private lazy var settingsWindow = SettingsWindowController(settings: settings, apiKeys: apiKeys,
+        onboarding: onboarding, permissionActions: .init(
         accessibility: { [weak self] in self?.permissions.requestAccessibility() },
         screenRecording: { [weak self] in self?.permissions.requestScreenRecording() },
         microphone: { [weak self] in Task { _ = await self?.permissions.requestMicrophone() } },
@@ -186,6 +200,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         SystemNotifier.shared.onCheckWords = { [weak self] in self?.wordReviewWindow.show($0) }
         setupCalendarReminders()
         setupHotkey()
+        Task { [apiKeys] in await apiKeys.load() }
         setupDictation()
         onboarding.onApplyChoices = { [weak self] in self?.tools.apply($0) }
         setupPermissions()

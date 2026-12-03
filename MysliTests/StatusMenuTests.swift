@@ -30,7 +30,7 @@ final class StatusMenuTests: XCTestCase {
             root: { [unowned self] in meetingsRoot },
             processor: makeMeetingProcessor(),
             wordsToCheck: { [unowned self] in WordReview.openQuestionCount(of: $0, in: meetingsRoot, knownWords: .empty) },
-            summaryTool: { .automatic },
+            summaryEngines: { .automatic },
             notifier: FakeNotifier())
         let keepAwake = KeepAwakeController(wakeManager: WakeManager(preventer: FakeSleepPreventer()),
                                              keepDisplayAwake: true, notifier: FakeNotifier())

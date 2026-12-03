@@ -15,6 +15,7 @@ final class OnboardingView: NSView {
     }
 
     let model: Onboarding
+    private let apiKeys: APIKeys
     let nextButton = NSButton(title: "", target: nil, action: nil)
     let backButton = NSButton(title: "Back", target: nil, action: nil)
     let skipButton = NSButton(title: "Skip setup", target: nil, action: nil)
@@ -46,8 +47,9 @@ final class OnboardingView: NSView {
     private var snapshot = PermissionSnapshot(accessibility: false, screenRecording: false, microphone: .notDetermined,
                                                calendar: .notDetermined, notifications: .notDetermined)
 
-    init(model: Onboarding, actions: PermissionActions) {
+    init(model: Onboarding, actions: PermissionActions, apiKeys: APIKeys) {
         self.model = model
+        self.apiKeys = apiKeys
         permissionList = PermissionListView(actions: actions, spacing: 12, inset: 14)
         super.init(frame: .zero)
         SettingsLayout.fill(SettingsBackground(), in: self)
@@ -122,6 +124,7 @@ final class OnboardingView: NSView {
             dots.centerXAnchor.constraint(equalTo: footer.centerXAnchor),
             dots.centerYAnchor.constraint(equalTo: footer.centerYAnchor)
         ])
+        apiKeys.addObserver { [weak self] in self?.renderMissingTools() }
         render()
     }
 
@@ -159,12 +162,7 @@ final class OnboardingView: NSView {
         for (tool, button) in toolButtons { button.state = model.selectedTools.contains(tool) ? .on : .off }
         remindersButton.state = model.calendarReminders ? .on : .off
         remindersRow.isEnabled = model.selectedTools.contains(.meetings)
-        let summaryNote = MissingToolNote.summary(for: model.summaryTool)
-        summaryToolMissing.stringValue = summaryNote ?? ""
-        summaryToolMissing.isHidden = summaryNote == nil
-        let dictationNote = MissingToolNote.dictation()
-        dictationToolMissing.stringValue = dictationNote ?? ""
-        dictationToolMissing.isHidden = dictationNote == nil
+        renderMissingTools()
         let step = Self.index(of: model.step)
         dots.setAccessibilityLabel("Step \(step + 1) of 3")
         for (index, dot) in dots.arrangedSubviews.enumerated() {
@@ -173,6 +171,15 @@ final class OnboardingView: NSView {
         }
         renderAccess()
         updateKeyViewLoop()
+    }
+
+    private func renderMissingTools() {
+        let summaryNote = MissingToolNote.summary(for: model.summaryTool, hasKey: apiKeys.saved.contains)
+        summaryToolMissing.stringValue = summaryNote ?? ""
+        summaryToolMissing.isHidden = summaryNote == nil
+        let dictationNote = MissingToolNote.dictation(hasKey: apiKeys.saved.contains, keyRejected: false)
+        dictationToolMissing.stringValue = dictationNote ?? ""
+        dictationToolMissing.isHidden = dictationNote == nil
     }
 
     private static func index(of step: Onboarding.Step) -> Int { Onboarding.Step.allCases.firstIndex(of: step) ?? 0 }

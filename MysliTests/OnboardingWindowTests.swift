@@ -25,7 +25,8 @@ final class OnboardingWindowTests: XCTestCase {
     private func makeController(_ model: Onboarding) -> SettingsWindowController {
         let tools = ToolController(settings: settings, applyEffect: { _, _ in }, setCalendarReminders: { _ in })
         model.onApplyChoices = { tools.apply($0) }
-        return SettingsWindowController(settings: settings, onboarding: model, present: { _ in },
+        return SettingsWindowController(settings: settings, apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
+                                        onboarding: model, present: { _ in },
                                         activation: .fake(), isWindowVisible: { _ in true })
     }
 
