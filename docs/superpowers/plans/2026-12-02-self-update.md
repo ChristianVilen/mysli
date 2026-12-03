@@ -1,6 +1,6 @@
 # Self-update: DMG download, Sparkle updates, release on demand
 
-Status: approved by the user on 2026-12-02. Not shipped.
+Status: shipped in https://github.com/ChristianVilen/mysli/pull/63 on 2026-12-03. Manual checks that nobody did yet: item 18, the move question from a real DMG, the "already checking" alert, and the wait in `just install`.
 
 You are the main session for this branch (`self-update`). The user settled every decision below in a grilling round. Do not run the grilling skill again, and do not re-open these decisions. Ask the user only when something blocks you or when a fact makes a decision impossible.
 
