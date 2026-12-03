@@ -361,7 +361,7 @@ Mysli looks for a new version once a day. It downloads the update in the backgro
 
 To look for an update now, choose **Check for Updates…** in the menu, or click **Check Now** on the Help page in Settings. The Help page also shows the version of Mysli.
 
-If you choose to install an update now in an update window, Mysli restarts when it is idle. It waits while it records a meeting, while a recording is paused, while you dictate, and while it makes meeting notes.
+If you choose to install an update now in an update window, Mysli restarts when it is idle. It waits while it records a meeting, while a recording is paused, while you dictate, while it makes meeting notes, and while typed notes are not saved.
 
 To see each update before it installs, turn off **Install updates automatically** on the Help page. Mysli then shows a window when it finds an update.
 

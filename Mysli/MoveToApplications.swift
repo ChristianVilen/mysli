@@ -1,9 +1,7 @@
 import Cocoa
 
-/// At launch, offers to move Mysli to /Applications when `MoveToApplicationsQuestion` says so.
 @MainActor
 final class MoveToApplications {
-    /// Only the user writes it: the check box together with Don't Move.
     private static let dontAskAgainKey = "dontAskToMoveToApplications"
     private static let destination = URL(fileURLWithPath: "/Applications/Mysli.app", isDirectory: true)
 
@@ -20,7 +18,7 @@ final class MoveToApplications {
     func askToMove(updaterIsOn: Bool) -> Bool {
         let running = Bundle.main.bundleURL
         let original = Translocation.originalURL(of: running)
-        let question = MoveToApplicationsQuestion(bundle: running, isTranslocated: original != nil,
+        let question = MoveToApplicationsQuestion(bundle: running,
                                                   homeFolder: fileManager.homeDirectoryForCurrentUser,
                                                   updaterIsOn: updaterIsOn,
                                                   dontAskAgain: defaults.bool(forKey: Self.dontAskAgainKey))
@@ -104,7 +102,6 @@ final class MoveToApplications {
         if !others.isEmpty { throw MoveError.anotherMysliRuns }
     }
 
-    /// The old copy comes back from the Trash when the new copy cannot take its place.
     private func replace(_ destination: URL, with staged: URL) throws {
         var trashed: NSURL?
         if fileManager.fileExists(atPath: destination.path) {
@@ -154,8 +151,7 @@ private enum MoveError: LocalizedError {
     }
 }
 
-/// These Security functions are not in the public headers. The open-source LetsMove project
-/// loads them the same way.
+/// These Security functions are not in the public headers.
 private enum Translocation {
     private typealias IsTranslocatedURL = @convention(c) (
         CFURL, UnsafeMutablePointer<Bool>, UnsafeMutablePointer<Unmanaged<CFError>?>?) -> DarwinBoolean

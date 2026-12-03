@@ -1,7 +1,5 @@
 import Foundation
 
-/// When the user chooses to install an update now, Sparkle asks before it restarts Mysli.
-/// Mysli restarts only when it is idle: no recording, no dictation, and no meeting processing.
 @MainActor
 final class UpdateRelaunchGate {
     struct Activity {
@@ -9,10 +7,10 @@ final class UpdateRelaunchGate {
         var dictation: DictationPresentation = .idle
         /// A cancelled dictation can still owe the clipboard restore of its paste.
         var pasteRestoreOwed = false
-        var processingMeetings = false
+        var meetingNotesBusy = false
 
         var isIdle: Bool {
-            guard recorder == .idle, !pasteRestoreOwed, !processingMeetings else { return false }
+            guard recorder == .idle, !pasteRestoreOwed, !meetingNotesBusy else { return false }
             switch dictation {
             case .listening, .transcribing, .polishing: return false
             case .disabled, .loading, .idle, .noSpeech, .unpolished, .error: return true
@@ -42,8 +40,8 @@ final class UpdateRelaunchGate {
         return true
     }
 
-    // A timer and not change callbacks: the end of meeting processing and the end of a clipboard
-    // restore send no signal, and a Stop ends the recording a moment before it queues the processing.
+    // A timer and not change callbacks, because the end of meeting processing and the end of a
+    // clipboard restore send no signal.
     private func scheduleCheck() {
         schedule(checkInterval) { [weak self] in self?.check() }
     }

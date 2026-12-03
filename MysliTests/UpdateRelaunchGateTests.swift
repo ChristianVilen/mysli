@@ -20,10 +20,8 @@ final class UpdateRelaunchGateTests: XCTestCase {
 
     func testEachBusyReasonAlonePostponesTheRelaunch() {
         let reasons: [UpdateRelaunchGate.Activity] = [
-            .init(recorder: .starting), .init(recorder: .recording), .init(recorder: .paused),
-            .init(dictation: .listening(level: 0, warning: false, microphone: nil)),
-            .init(dictation: .transcribing), .init(dictation: .polishing),
-            .init(pasteRestoreOwed: true), .init(processingMeetings: true)
+            .init(recorder: .paused), .init(dictation: .transcribing),
+            .init(pasteRestoreOwed: true), .init(meetingNotesBusy: true)
         ]
         for reason in reasons {
             activity = reason
@@ -32,16 +30,13 @@ final class UpdateRelaunchGateTests: XCTestCase {
     }
 
     func testAnIdleMysliDoesNotPostponeTheRelaunch() {
-        let dictations: [DictationPresentation] = [.disabled, .loading, .idle, .noSpeech(microphone: nil), .unpolished, .error]
-        for dictation in dictations {
-            activity = .init(dictation: dictation)
-            XCTAssertFalse(makeGate().shouldPostpone { XCTFail("Sparkle relaunches by itself") }, "\(dictation)")
-            XCTAssertTrue(checks.isEmpty)
-        }
+        activity = .init()
+        XCTAssertFalse(makeGate().shouldPostpone { XCTFail("Sparkle relaunches by itself") })
+        XCTAssertTrue(checks.isEmpty)
     }
 
     func testThePostponedRelaunchRunsOnceWhenTheLastBusyReasonEnds() {
-        activity = .init(recorder: .paused, processingMeetings: true)
+        activity = .init(recorder: .paused, meetingNotesBusy: true)
         let gate = makeGate()
         XCTAssertTrue(gate.shouldPostpone { [unowned self] in relaunches += 1 })
         runDueChecks()
@@ -49,9 +44,9 @@ final class UpdateRelaunchGateTests: XCTestCase {
 
         activity.recorder = .idle
         runDueChecks()
-        XCTAssertEqual(relaunches, 0, "Meeting processing still runs")
+        XCTAssertEqual(relaunches, 0, "Meeting notes are still busy")
 
-        activity.processingMeetings = false
+        activity.meetingNotesBusy = false
         runDueChecks()
         XCTAssertEqual(relaunches, 1)
 

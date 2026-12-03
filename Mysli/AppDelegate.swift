@@ -114,7 +114,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var updateRelaunch = UpdateRelaunchGate(activity: { [unowned self] in
         UpdateRelaunchGate.Activity(recorder: meetingRecorder.phase, dictation: dictation.presentation,
                                     pasteRestoreOwed: dictationPasteboard.isBusy,
-                                    processingMeetings: meetingNotes.isProcessing)
+                                    meetingNotesBusy: meetingNotes.isBusy)
     })
     private lazy var updates: AppUpdating = SparkleUpdater.start(relaunchGate: updateRelaunch) ?? UpdatesOff()
     private lazy var settingsWindow = SettingsWindowController(settings: settings, apiKeys: apiKeys,

@@ -60,7 +60,6 @@ final class SettingsHelpView: NSStackView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// Shows the saved choice. Sparkle's own update window can also change it.
     func refreshUpdates() {
         installUpdates.state = updates.installsAutomatically ? .on : .off
     }

@@ -201,6 +201,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         if let window { activation.close(window) }
     }
 
+    // Sparkle's own update window can change the automatic install choice.
+    func windowDidBecomeKey(_ notification: Notification) { helpPage.refreshUpdates() }
+
     func windowDidMiniaturize(_ notification: Notification) { refreshPermissionsVisibility() }
     func windowDidDeminiaturize(_ notification: Notification) { refreshPermissionsVisibility() }
 
@@ -279,7 +282,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         folderPath.setAccessibilityValue(folderPath.stringValue)
         backgroundPath.setAccessibilityValue(backgroundPath.stringValue)
         clearBackground.isEnabled = settings.meetingContextFile != nil
-        helpPage.refreshUpdates()
     }
 
     private func refreshKeyDependents() {

@@ -42,6 +42,15 @@ install: release
     #!/bin/bash
     set -e
     osascript -e 'tell application "Mysli" to quit' 2>/dev/null || true
+    # Sparkle installs a downloaded update when Mysli quits. Wait, so that it cannot write over this build.
+    for _ in {1..120}; do
+        pgrep -xq 'Mysli|Autoupdate' || break
+        sleep 0.5
+    done
+    if pgrep -xq 'Mysli|Autoupdate'; then
+        echo "Mysli or a Sparkle update is still running. Try again when it ends." >&2
+        exit 1
+    fi
     if [ -d /Applications/Mysli.app ]; then
         mv /Applications/Mysli.app "$HOME/.Trash/Mysli-$(date +%Y%m%d-%H%M%S).app"
     fi

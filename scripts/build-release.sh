@@ -4,10 +4,8 @@
 # it, so a local test build and a public release have the same settings.
 #
 # Usage: scripts/build-release.sh [VERSION]
-# VERSION is like 1.2.0, without the V of the tag. A build with a version is a
-# release: it gets the update feed, so Sparkle checks for updates. Without a
-# version, the app shows the newest tag plus -local (see the build phase of the
-# Mysli target), and it has no feed, so its updater is off.
+# A VERSION such as 1.2.0 (without the V of the tag) makes a release build with
+# the update feed. A build without a version has no feed, so Sparkle stays off.
 #
 # The signing settings are here and not in the project file, so that a plain
 # xcodebuild still works for a person who is not in the team.
@@ -42,7 +40,7 @@ xcodebuild -project Mysli.xcodeproj -scheme Mysli -configuration Release \
 # Downloader keeps its own entitlements.
 # A Mac can hold more than one Developer ID certificate, so select by team.
 IDENTITY=$(security find-identity -v -p codesigning |
-  awk '/Developer ID Application:.*\(AYBZ665Q8U\)/ {print $2; exit}')
+  awk '/Developer ID Application:.*\(AYBZ665Q8U\)/ && !id {id = $2} END {print id}')
 if [ -z "$IDENTITY" ]; then
   echo "error: no valid Developer ID Application identity for team AYBZ665Q8U" >&2
   exit 1

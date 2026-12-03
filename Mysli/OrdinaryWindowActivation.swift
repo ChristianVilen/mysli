@@ -18,9 +18,8 @@ final class OrdinaryWindowActivation {
         self.nextTurn = nextTurn
     }
 
-    /// Call on every show, also for a window that is already open: it brings Mysli to the front,
-    /// unless `activate` is false. `window` can also be an object that stands for windows that
-    /// Mysli does not own, such as Sparkle's.
+    /// Call on every show, also for a window that is already open: it brings Mysli to the front.
+    /// `window` can also stand for windows that Mysli does not own, such as Sparkle's.
     func open(_ window: AnyObject, activate: Bool = true) {
         let becomesRegular = windows.isEmpty
         windows.insert(ObjectIdentifier(window))
