@@ -12,6 +12,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 - The packages are `argmax-oss-swift`, pinned to exactly 1.1.1, and Sparkle, pinned to exactly 2.10.1. Only `WhisperKitTranscriber.swift`, `SpeakerKitRoomLabeller.swift`, and their tests import WhisperKit or SpeakerKit. Only `SparkleUpdater.swift` imports Sparkle.
 - Signing for a release is in `scripts/build-release.sh`. Never add a team ID, a signing identity, or Hardened Runtime to the project file, so that a plain build works for a person who is not in the team.
 - Only `just publish`, a manual run of `.github/workflows/release.yml`, makes a public release. It signs, notarizes, publishes the DMG, the zip, and the appcast, and updates the Homebrew cask. A push to `main` makes no release. To test a branch in the real app, use `just install`, which makes no release.
+- Only `scripts/build-release.sh` with a version sets the update feed. Never put the feed URL in the project file or in `Info.plist`, so that a branch build never replaces itself with a release (decided by the user, 2026-12-03).
 - Run a build that tests capture from a folder outside `/private/tmp`. macOS does not add an app in `/private/tmp` to the Screen Recording list.
 - Create worktrees with `workmux add <branch>`, and remove them with `workmux remove` or `workmux merge`. Do not create worktrees in `.claude/worktrees/`, and do not use the worktree option of an agent tool.
 
@@ -40,6 +41,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 - Shortcuts use Carbon `RegisterEventHotKey`. Only dictation may use one passive Fn event tap, decided by the user, 2026-11-10. Never block or change its events or poll Secure Input. Only `CarbonHotkeyRegistrar` holds Carbon registration state.
 - Never change macOS preferences. On a shortcut conflict, send the user to Keyboard Settings. A warning never blames another app or promises that lock and unlock fix it.
 - Clipboard history stays in memory. Never write it to disk, and never record content that has an `org.nspasteboard` concealed, transient, or auto-generated marker.
+- Mysli never quits or restarts itself for an update, because a restart erases the clipboard history. A restart that the user chooses in an update window waits until Mysli is idle (decided by the user, 2026-12-03).
 - Dictation audio, text, context, clipboard snapshots, and Claude I/O stay in memory. Quit waits only for an owed clipboard restore. Dictated instructions stay text, never actions (decided by the user, 2026-11-10).
 - Dictation sends Claude locally cleaned text with spoken formatting converted, every correct spelling from the current known-words list, the front app name, and optional preceding text. Never send list notes, dates, check marks, or audio. This is separate from the meeting summary input below. Only local spoken formatting adds line breaks; Claude must keep them.
 - Dictation uses Claude only: the Claude API while an Anthropic key is saved, else the `claude` CLI with Haiku. A failed API request never goes to the CLI, and a Google key never changes dictation (decided by the user, 2026-12-02).
