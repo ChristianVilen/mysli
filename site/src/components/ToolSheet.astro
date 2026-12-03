@@ -36,7 +36,7 @@ const Demo = demos[tool.id];
 	/* The sheet is always light paper, also on the dark page. */
 	.tool-sheet {
 		--sheet-paper: #fffefb;
-		--berry: #b72d48;
+		--accent: #3d4ab8;
 		color-scheme: light;
 		position: relative;
 		isolation: isolate;
@@ -104,7 +104,7 @@ const Demo = demos[tool.id];
 		margin-top: 0.2rem;
 		font-size: 1.6rem;
 		line-height: 1.1;
-		color: var(--berry);
+		color: var(--accent);
 		transform: rotate(-3deg);
 		transform-origin: left bottom;
 	}
@@ -136,7 +136,7 @@ const Demo = demos[tool.id];
 	}
 	.sheet-more:hover {
 		color: var(--ink);
-		text-decoration-color: var(--berry);
+		text-decoration-color: var(--accent);
 	}
 	@media (pointer: coarse) {
 		.sheet-back {

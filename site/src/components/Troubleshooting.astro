@@ -1,6 +1,3 @@
----
-import CommandBlock from "./CommandBlock.astro";
----
 <section id="help" class="section split page-width" aria-labelledby="help-heading">
 	<div class="section-heading">
 		<p class="hand kicker">a little help</p>
@@ -10,7 +7,7 @@ import CommandBlock from "./CommandBlock.astro";
 	<div class="help-list">
 		<details>
 			<summary>Mysli won't open.</summary>
-			<div class="help-answer"><p>Open Mysli once, then go to <strong>System Settings &gt; Privacy &amp; Security</strong> and choose <strong>Open Anyway</strong>. Mysli is unsigned, so macOS can block its first launch.</p><p>If that option is unavailable, this command removes the quarantine flag from the installed app:</p><CommandBlock label="Remove quarantine" command="sudo xattr -d com.apple.quarantine /Applications/Mysli.app" /></div>
+			<div class="help-answer"><p>Mysli is signed and notarized by Apple. The first time you open it, macOS asks if you want to open an app from the internet. Choose <strong>Open</strong>.</p><p>If macOS still blocks it, go to <strong>System Settings &gt; Privacy &amp; Security</strong> and choose <strong>Open Anyway</strong>.</p></div>
 		</details>
 		<details>
 			<summary>Which permissions does Mysli need?</summary>
@@ -75,7 +72,7 @@ import CommandBlock from "./CommandBlock.astro";
 		transition: transform 0.25s ease;
 	}
 	summary:hover {
-		color: var(--berry);
+		color: var(--accent);
 	}
 	details[open] summary::after {
 		transform: rotate(45deg);
