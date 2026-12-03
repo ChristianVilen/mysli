@@ -10,6 +10,7 @@ private final class CountingKeyStore: APIKeyStoring {
     let keys: InMemoryAPIKeyStore
     private let counts = OSAllocatedUnfairLock(initialState: [LLMProvider: Int]())
     private let locked = OSAllocatedUnfairLock(initialState: false)
+    private let unreadable = OSAllocatedUnfairLock(initialState: Set<LLMProvider>())
 
     init(_ keys: [LLMProvider: String] = [:]) { self.keys = InMemoryAPIKeyStore(keys) }
 
@@ -17,8 +18,12 @@ private final class CountingKeyStore: APIKeyStoring {
 
     func lock() { locked.withLock { $0 = true } }
 
-    func key(for provider: LLMProvider) -> String? {
+    /// A read of these providers throws, like a Keychain read after a denied macOS prompt.
+    func failReads(of providers: Set<LLMProvider>) { unreadable.withLock { $0 = providers } }
+
+    func key(for provider: LLMProvider) throws -> String? {
         counts.withLock { $0[provider, default: 0] += 1 }
+        if unreadable.withLock({ $0.contains(provider) }) { throw Locked() }
         return keys.key(for: provider)
     }
 
@@ -58,8 +63,8 @@ final class APIKeysTests: XCTestCase {
         _ = await (first, second)
         await keys.load()
         for _ in 0..<3 {
-            let saved = await keys.store.savedProviders()
-            XCTAssertEqual(saved, [.anthropic])
+            let found = await keys.store.savedProviders()
+            XCTAssertEqual(found.saved, [.anthropic])
         }
 
         XCTAssertTrue(keys.hasLoaded)
@@ -76,7 +81,7 @@ final class APIKeysTests: XCTestCase {
         XCTAssertEqual(result, .works)
         XCTAssertEqual(keys.saved, [.anthropic, .google])
         XCTAssertEqual(changes, 2)
-        XCTAssertEqual(keys.store.key(for: .google), "AIza-new")
+        XCTAssertEqual(try keys.store.key(for: .google), "AIza-new")
         XCTAssertEqual(store.reads, [.anthropic: 1, .google: 1])
     }
 
@@ -97,7 +102,7 @@ final class APIKeysTests: XCTestCase {
         XCTAssertEqual(keys.saved, [])
         XCTAssertEqual(keys.claudeKey, .missing)
         XCTAssertEqual(changes, 2)
-        XCTAssertNil(keys.store.key(for: .anthropic))
+        XCTAssertNil(try keys.store.key(for: .anthropic))
         XCTAssertEqual(store.reads, [.anthropic: 1, .google: 1])
     }
 
@@ -117,6 +122,23 @@ final class APIKeysTests: XCTestCase {
         XCTAssertEqual(keys.claudeKey, .saved)
     }
 
+    func testAnUnreadableKeyIsReadAgainOnlyByARetry() async {
+        store.failReads(of: [.anthropic])
+        await keys.load()
+        await keys.load()
+
+        XCTAssertEqual(keys.unreadable, [.anthropic])
+        XCTAssertEqual(keys.saved, [])
+        XCTAssertEqual(store.reads, [.anthropic: 1, .google: 1])
+
+        store.failReads(of: [])
+        await keys.retryUnreadable()
+
+        XCTAssertEqual(keys.unreadable, [])
+        XCTAssertEqual(keys.saved, [.anthropic])
+        XCTAssertEqual(changes, 2)
+    }
+
     func testTheRejectedMarkNeedsASavedClaudeKey() async {
         makeKeys(CountingKeyStore())
         await keys.load()
@@ -134,26 +156,37 @@ final class CachedAPIKeyStoreTests: XCTestCase {
 
         try cached.save(" AIza-key \n", for: .google)
         XCTAssertEqual(wrapped.keys.key(for: .google), "AIza-key")
-        XCTAssertEqual(cached.key(for: .google), "AIza-key")
+        XCTAssertEqual(try cached.key(for: .google), "AIza-key")
         try cached.save(" ", for: .google)
         XCTAssertNil(wrapped.keys.key(for: .google))
-        XCTAssertNil(cached.key(for: .google))
+        XCTAssertNil(try cached.key(for: .google))
         try cached.save("sk-key", for: .anthropic)
         try cached.remove(for: .anthropic)
         XCTAssertNil(wrapped.keys.key(for: .anthropic))
-        XCTAssertNil(cached.key(for: .anthropic))
+        XCTAssertNil(try cached.key(for: .anthropic))
         XCTAssertEqual(wrapped.reads, [:])
     }
 
     func testAFailedWriteKeepsTheKeyInMemory() throws {
         let wrapped = CountingKeyStore([.anthropic: "sk-saved"])
         let cached = CachedAPIKeyStore(wrapped)
-        XCTAssertEqual(cached.key(for: .anthropic), "sk-saved")
+        XCTAssertEqual(try cached.key(for: .anthropic), "sk-saved")
         wrapped.lock()
 
         XCTAssertThrowsError(try cached.save("sk-new", for: .anthropic))
         XCTAssertThrowsError(try cached.remove(for: .anthropic))
-        XCTAssertEqual(cached.key(for: .anthropic), "sk-saved")
+        XCTAssertEqual(try cached.key(for: .anthropic), "sk-saved")
         XCTAssertEqual(wrapped.reads, [.anthropic: 1])
+    }
+
+    func testAFailedReadIsNotRemembered() throws {
+        let wrapped = CountingKeyStore([.anthropic: "sk-saved"])
+        let cached = CachedAPIKeyStore(wrapped)
+        wrapped.failReads(of: [.anthropic])
+
+        XCTAssertThrowsError(try cached.key(for: .anthropic))
+        wrapped.failReads(of: [])
+        XCTAssertEqual(try cached.key(for: .anthropic), "sk-saved")
+        XCTAssertEqual(wrapped.reads, [.anthropic: 2])
     }
 }

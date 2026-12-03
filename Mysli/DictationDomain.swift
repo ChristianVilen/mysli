@@ -160,6 +160,5 @@ enum DictationPresentation: Equatable {
     case listening(level: Float, warning: Bool, microphone: String?)
     case noSpeech(microphone: String?)
     case transcribing, polishing, unpolished, error
-    /// Pasted without polish, because the Claude API did not accept the key.
     case keyRejected
 }

@@ -11,7 +11,6 @@ struct LLMClients: Sendable {
         gemini = GeminiClient(transport: transport)
     }
 
-    /// Returns when the provider accepts the key. Throws `LLMError`, or `CancellationError`.
     func checkKey(_ key: String, for provider: LLMProvider) async throws {
         switch provider {
         case .anthropic: try await anthropic.checkKey(key)
@@ -19,7 +18,6 @@ struct LLMClients: Sendable {
         }
     }
 
-    /// The text of the reply. Throws `LLMError`, or `CancellationError`.
     func summary(prompt: String, model: LLMModel, key: String, timeout: Duration) async throws -> String {
         switch model {
         case .anthropic(let model):

@@ -18,7 +18,6 @@ struct GeminiClient: Sendable {
         self.transport = transport
     }
 
-    /// The text of the reply. Throws `LLMError`, or `CancellationError` when the task is cancelled.
     @concurrent
     func send(_ request: GeminiRequest, key: String) async throws -> String {
         let url = URL(string: "\(Self.modelsURL)/\(request.model.rawValue):generateContent")!
@@ -35,7 +34,6 @@ struct GeminiClient: Sendable {
         }
     }
 
-    /// Returns when the key works. Throws `LLMError.invalidKey` when Google does not accept it.
     @concurrent
     func checkKey(_ key: String, timeout: Duration = .seconds(30)) async throws {
         _ = try await transport.exchange(Self.request(Self.keyCheckURL, method: "GET", key: key, timeout: timeout),

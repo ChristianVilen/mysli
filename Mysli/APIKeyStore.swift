@@ -4,7 +4,9 @@ import Security
 
 /// The API key of each provider. A key never goes to UserDefaults, a file, or a log.
 protocol APIKeyStoring: Sendable {
-    func key(for provider: LLMProvider) -> String?
+    /// Nil only when no key is saved. Throws when the store could not read the key, for example
+    /// because the user denied the macOS prompt.
+    func key(for provider: LLMProvider) throws -> String?
     /// Trims the key first. An empty key removes the saved one.
     func save(_ key: String, for provider: LLMProvider) throws
     func remove(for provider: LLMProvider) throws
@@ -14,13 +16,17 @@ protocol APIKeyStoring: Sendable {
 struct KeychainAPIKeyStore: APIKeyStoring {
     static let service = "io.github.christianvilen.mysli.api-keys"
 
-    func key(for provider: LLMProvider) -> String? {
+    func key(for provider: LLMProvider) throws -> String? {
         var query = Self.query(provider)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
-        return trimmedKey(String(decoding: data, as: UTF8.self))
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        switch status {
+        case errSecSuccess: return (result as? Data).flatMap { trimmedKey(String(decoding: $0, as: UTF8.self)) }
+        case errSecItemNotFound: return nil
+        default: throw KeychainError(status: status)
+        }
     }
 
     func save(_ key: String, for provider: LLMProvider) throws {
@@ -78,9 +84,10 @@ final class InMemoryAPIKeyStore: APIKeyStoring {
     }
 }
 
-/// Reads each key from the wrapped store one time and then answers from memory, so a Keychain prompt
-/// that the user answered with Allow, not Always Allow, does not come back at each use. A save or a
-/// remove writes through and then changes the memory, with no second read.
+/// Reads each key from the wrapped store until a read works, and then answers from memory, so a
+/// Keychain prompt that the user answered with Allow, not Always Allow, does not come back at each use.
+/// A read that throws is not remembered, so the next call reads again. A save or a remove writes through
+/// and then changes the memory, with no second read.
 final class CachedAPIKeyStore: APIKeyStoring {
     private struct Memory {
         var read: Set<LLMProvider> = []
@@ -94,12 +101,12 @@ final class CachedAPIKeyStore: APIKeyStoring {
         self.wrapped = wrapped
     }
 
-    func key(for provider: LLMProvider) -> String? {
+    func key(for provider: LLMProvider) throws -> String? {
         let (isRead, key) = memory.withLock { ($0.read.contains(provider), $0.keys[provider]) }
         if isRead { return key }
         // The lock is free during the read, which can wait for a Keychain prompt. So two first reads
         // can both read the store, and a save or a remove that ends during the read wins.
-        let found = wrapped.key(for: provider)
+        let found = try wrapped.key(for: provider)
         return memory.withLock { memory in
             if memory.read.insert(provider).inserted { memory.keys[provider] = found }
             return memory.keys[provider]
@@ -124,7 +131,6 @@ final class CachedAPIKeyStore: APIKeyStoring {
     }
 }
 
-/// Whether a Claude API key is saved, and whether the last dictation request said that it is not valid.
 enum DictationClaudeKey: Equatable {
     case missing
     case saved
@@ -133,16 +139,19 @@ enum DictationClaudeKey: Equatable {
 }
 
 /// The one owner of the saved-key state for windows, menus, and dictation. `store` answers off the
-/// main actor with the key itself, and reads the Keychain only one time for each provider.
+/// main actor with the key itself, and reads the Keychain for each provider until one read works.
 @MainActor
 final class APIKeys {
     let store: any APIKeyStoring
     private let entry: APIKeyEntry
     private(set) var saved: Set<LLMProvider> = []
+    /// The store could not read these keys, so nobody knows whether they are saved. Not in `saved`.
+    private(set) var unreadable: Set<LLMProvider> = []
     /// Until the first read ends, nobody knows which keys are saved, so the pages show no key state.
     private(set) var hasLoaded = false
     private var claudeKeyRejected = false
     private var loading: Task<Void, Never>?
+    private var retrying: Task<Void, Never>?
     private var observers: [@MainActor () -> Void] = []
 
     init(store: APIKeyStoring, check: @escaping APIKeyEntry.Check) {
@@ -156,7 +165,7 @@ final class APIKeys {
         return claudeKeyRejected ? .rejected : .saved
     }
 
-    /// Runs after each change of `saved`, `hasLoaded`, or `claudeKey`, in the order of the calls.
+    /// Runs after each change of `saved`, `unreadable`, `hasLoaded`, or `claudeKey`, in the order of the calls.
     func addObserver(_ observer: @escaping @MainActor () -> Void) {
         observers.append(observer)
     }
@@ -167,12 +176,34 @@ final class APIKeys {
             loading = Task { [weak self, store] in
                 let found = await store.savedProviders()
                 guard let self else { return }
-                saved = found
+                saved = found.saved
+                unreadable = found.unreadable
                 hasLoaded = true
                 notifyObservers()
             }
         }
         await loading?.value
+    }
+
+    /// Reads the `unreadable` keys again, which can bring back the macOS prompt, so only a user action
+    /// calls it. A call before the first read ended only waits for that read.
+    func retryUnreadable() async {
+        guard hasLoaded else { return await load() }
+        if retrying == nil, !unreadable.isEmpty {
+            retrying = Task { [weak self, store] in
+                let found = await store.savedProviders()
+                guard let self else { return }
+                retrying = nil
+                let before = (saved, unreadable)
+                // A save or a remove during the read already took its provider out of `unreadable`, and wins.
+                for provider in unreadable where !found.unreadable.contains(provider) {
+                    unreadable.remove(provider)
+                    if found.saved.contains(provider) { saved.insert(provider) }
+                }
+                if before != (saved, unreadable) { notifyObservers() }
+            }
+        }
+        await retrying?.value
     }
 
     /// Checks the key with its provider, then saves it. It waits for the first read, so that the
@@ -193,14 +224,12 @@ final class APIKeys {
         changed(provider, isSaved: false)
     }
 
-    /// Dictation calls this when the Claude API said that the saved key is not valid.
     func markClaudeKeyRejected() {
         guard saved.contains(.anthropic), !claudeKeyRejected else { return }
         claudeKeyRejected = true
         notifyObservers()
     }
 
-    /// Dictation calls this when the Claude API accepted the saved key.
     func markClaudeKeyAccepted() {
         guard claudeKeyRejected else { return }
         claudeKeyRejected = false
@@ -209,6 +238,7 @@ final class APIKeys {
 
     private func changed(_ provider: LLMProvider, isSaved: Bool) {
         if isSaved { saved.insert(provider) } else { saved.remove(provider) }
+        unreadable.remove(provider)
         if provider == .anthropic { claudeKeyRejected = false }
         notifyObservers()
     }
@@ -219,15 +249,23 @@ final class APIKeys {
 }
 
 extension APIKeyStoring {
-    /// The providers that have a saved key. A Keychain read can wait while macOS asks the user for
-    /// access, so it never runs on the main actor.
+    /// The providers that have a saved key, and the providers whose key the store could not read. A
+    /// Keychain read can wait while macOS asks the user for access, so it never runs on the main actor.
     @concurrent
-    func savedProviders() async -> Set<LLMProvider> {
-        Set(LLMProvider.allCases.filter { key(for: $0) != nil })
+    func savedProviders() async -> (saved: Set<LLMProvider>, unreadable: Set<LLMProvider>) {
+        var saved: Set<LLMProvider> = []
+        var unreadable: Set<LLMProvider> = []
+        for provider in LLMProvider.allCases {
+            do {
+                if try key(for: provider) != nil { saved.insert(provider) }
+            } catch {
+                unreadable.insert(provider)
+            }
+        }
+        return (saved, unreadable)
     }
 }
 
-/// The key without the spaces and line breaks around it, or nil when nothing is left.
 func trimmedKey(_ key: String) -> String? {
     let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
     return trimmed.isEmpty ? nil : trimmed

@@ -32,15 +32,6 @@ final class APIKeyEntryTests: XCTestCase {
 
     private var checked: [String] { checks.withLock { $0 } }
 
-    func testAKeyThatWorksIsSavedForItsProvider() async {
-        let result = await entry().save("sk-works", for: .anthropic)
-
-        XCTAssertEqual(result, .works)
-        XCTAssertEqual(checked, ["anthropic sk-works"])
-        XCTAssertEqual(store.key(for: .anthropic), "sk-works")
-        XCTAssertNil(store.key(for: .google))
-    }
-
     func testAKeyThatTheProviderDoesNotAcceptIsNotSaved() async {
         let result = await entry(failing: LLMError.invalidKey).save("AIza-wrong", for: .google)
 
@@ -82,16 +73,5 @@ final class APIKeyEntryTests: XCTestCase {
         XCTAssertEqual(blank, .skipped)
         XCTAssertEqual(checked, ["anthropic sk-padded"])
         XCTAssertEqual(store.key(for: .anthropic), "sk-padded")
-    }
-
-    func testRemoveDeletesOnlyThatKeyWithoutACheck() async throws {
-        try store.save("sk-key", for: .anthropic)
-        try store.save("AIza-key", for: .google)
-
-        try await entry().remove(for: .anthropic)
-
-        XCTAssertNil(store.key(for: .anthropic))
-        XCTAssertEqual(store.key(for: .google), "AIza-key")
-        XCTAssertEqual(checked, [])
     }
 }

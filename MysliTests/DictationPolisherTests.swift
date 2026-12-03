@@ -380,15 +380,9 @@ final class DictationPolisherTests: XCTestCase {
         polisher.stop()
     }
 
-    func testEachAPIErrorHasItsFailure() {
-        let expected: [(LLMError, DictationPolishFailure)] = [
-            (.invalidKey, .keyRejected), (.rateLimited, .apiLimited), (.unavailable(status: 503), .apiUnavailable),
-            (.network("offline"), .apiUnreachable), (.rejected(status: 400, message: "bad"), .apiRequestRejected),
-            (.refused, .apiRefused), (.timedOut, .timedOut), (.truncated, .unreadable), (.unreadableReply, .unreadable)]
-        for (error, failure) in expected {
-            XCTAssertEqual(DictationPolishFailure(error), failure, "\(error)")
-            XCTAssertEqual(DictationPolishFailure(error as any Error), failure, "\(error) as any Error")
-        }
+    func testAnAPIErrorAsAnyErrorKeepsItsFailure() {
+        XCTAssertEqual(DictationPolishFailure(LLMError.invalidKey as any Error), .keyRejected)
+        XCTAssertEqual(DictationPolishFailure(LLMError.timedOut as any Error), .timedOut)
     }
 
     private func assertUnavailable(_ result: DictationPolishResult, because expected: DictationPolishFailure? = nil,

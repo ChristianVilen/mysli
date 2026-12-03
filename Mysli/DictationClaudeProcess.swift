@@ -16,12 +16,6 @@ enum DictationClaudeWire {
     /// The JSON text of the user message, for the CLI and the API.
     static func content(_ request: DictationPolishRequest) throws -> String {
         let prefix = request.precedingText.map { String($0.suffix(500)) }
-        var size = request.localText.value.utf8.count + request.appName.utf8.count + (prefix?.utf8.count ?? 0)
-        guard size <= 131_072 else { throw DictationClaudeFailure.limit }
-        for spelling in request.correctSpellings {
-            size += spelling.utf8.count + 1
-            guard size <= 131_072 else { throw DictationClaudeFailure.limit }
-        }
         struct Fields: Encodable {
             let dictated_text_data: String
             let correct_spellings_data: [String]

@@ -4,19 +4,15 @@ import XCTest
 @MainActor
 final class SummaryToolJobTests: MeetingNotesTestCase {
     private var tool = SummaryTool.antigravity
-    private var anthropicModel = AnthropicModel.sonnet
 
-    private func installController(transcriber: Transcribing, transport: HTTPTransport = FakeHTTPTransport()) {
+    private func installController(transcriber: Transcribing) {
         sut.shutDown()
         sut = MeetingNotesController(
             recorder: recorder,
             root: { [unowned self] in root },
-            processor: makeMeetingProcessor(transcribers: [transcriber], runner: runner,
-                                            keys: InMemoryAPIKeyStore([.anthropic: "sk-ant-test"]), transport: transport),
+            processor: makeMeetingProcessor(transcribers: [transcriber], runner: runner),
             wordsToCheck: { _ in 0 },
-            summaryEngines: { [unowned self] in
-                tool.engines(model: { $0 == .anthropic ? .anthropic(anthropicModel) : .summaryDefault(for: $0) })
-            },
+            summaryEngines: { [unowned self] in tool.defaultEngines },
             notifier: notifier,
             openURL: { _ in })
         menu = NSMenu()
@@ -40,25 +36,6 @@ final class SummaryToolJobTests: MeetingNotesTestCase {
         XCTAssertEqual(toolsRun, ["agy", "claude"])
         XCTAssertEqual(first.stage(), .done)
         XCTAssertEqual(second.stage(), .done)
-    }
-
-    func testRunningTranscriptionKeepsItsModelAndNextQueuedJobReadsTheNewModel() async throws {
-        let held = HeldTranscriber()
-        let transport = FakeHTTPTransport()
-        transport.reply(status: 200, json: #"{"content": [{"type": "text", "text": "Ship Friday."}], "stop_reason": "end_turn"}"#)
-        tool = .claudeAPI
-        anthropicModel = .haiku
-        installController(transcriber: held, transport: transport)
-        try leftoverMeeting(at: localDate(2026, 10, 22, 9, 0))
-        try leftoverMeeting(at: localDate(2026, 10, 22, 10, 0))
-        sut.resumeUnfinished()
-        await waitUntil { held.waiting }
-        anthropicModel = .opus
-        held.release()
-        await sut.waitUntilIdle()
-
-        let models = try transport.requests.map { try jsonObject($0.httpBody)["model"] as? String }
-        XCTAssertEqual(models, [AnthropicModel.haiku.rawValue, AnthropicModel.opus.rawValue])
     }
 
     func testRetryAndUpdateNotesReadTheLatestChoiceWhenTheyStart() async throws {

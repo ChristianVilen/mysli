@@ -13,7 +13,6 @@ enum LLMProvider: String, CaseIterable, Sendable {
         }
     }
 
-    /// What the key is for, under the provider's name on the AI providers page.
     var keyUsage: String {
         switch self {
         case .anthropic: "For meeting summaries when Summary tool is Claude API, and for dictation polish."
@@ -28,7 +27,6 @@ enum LLMProvider: String, CaseIterable, Sendable {
         }
     }
 
-    /// Where the user gets a key.
     var keyPage: URL {
         switch self {
         case .anthropic: URL(string: "https://platform.claude.com/settings/keys")!
@@ -80,7 +78,6 @@ enum LLMModel: Equatable, Sendable {
     }
 }
 
-/// The raw value is the model id of the API, and Settings stores it.
 enum AnthropicModel: String, CaseIterable, Sendable {
     case haiku = "claude-haiku-5-5"
     case sonnet = "claude-sonnet-5-5"
@@ -102,7 +99,6 @@ enum AnthropicModel: String, CaseIterable, Sendable {
     var hasServerSideFallback: Bool { self != .haiku }
 }
 
-/// The raw value is the model id of the API, and Settings stores it.
 enum GeminiModel: String, CaseIterable, Sendable {
     case hydrogen = "gemini-4-hydrogen"
     case argon = "gemini-4-argon"

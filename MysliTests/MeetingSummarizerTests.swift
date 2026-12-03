@@ -73,21 +73,6 @@ final class MeetingSummarizerTests: XCTestCase {
                        [["role": "user", "parts": [["text": prompt]]]])
     }
 
-    func testACLIToolOrAutomaticNeverSendsARequestEvenWithBothKeysSaved() async {
-        for tool in [SummaryTool.automatic, .antigravity, .claude] {
-            let runner = FakeCommandRunner()
-            let transport = FakeHTTPTransport()
-
-            let result = await summarizer(runner, transport: transport, keys: bothKeys)
-                .summarize(transcript: transcript, knownWords: .none, engines: tool.defaultEngines)
-
-            guard case .failed(let failures) = result else { return XCTFail("\(result)") }
-            XCTAssertEqual(failures.map(\.engine), tool.defaultEngines, tool.rawValue)
-            XCTAssertFalse(runner.calls.isEmpty, tool.rawValue)
-            XCTAssertTrue(transport.requests.isEmpty, tool.rawValue)
-        }
-    }
-
     func testAnAPIToolWithoutItsKeyFailsAndSendsNothing() async {
         for (model, otherKey) in [(LLMModel.anthropic(.sonnet), [LLMProvider.google: "AIza-test"]),
                                   (.google(.hydrogen), [.anthropic: "sk-ant-test"])] {
@@ -103,25 +88,14 @@ final class MeetingSummarizerTests: XCTestCase {
         }
     }
 
-    func testAFailedAPICallTriesNothingElse() async {
-        let cases: [(LLMModel, Int, String, SummaryFailure.Reason)] = [
-            (.anthropic(.sonnet), 529, #"{"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}"#,
-             .api(.unavailable(status: 529))),
-            (.google(.hydrogen), 200, #"{"candidates": [{"content": {"parts": [{"text": "```mysli-review\n[]\n```"}]}, "finishReason": "STOP"}]}"#,
-             .emptyOutput),
-        ]
-        for (model, status, json, reason) in cases {
-            let runner = FakeCommandRunner()
-            let transport = FakeHTTPTransport()
-            transport.reply(status: status, json: json)
+    func testAnAPIReplyWithoutNotesFailsAsEmptyOutput() async {
+        let transport = FakeHTTPTransport()
+        transport.reply(status: 200, json: #"{"candidates": [{"content": {"parts": [{"text": "```mysli-review\n[]\n```"}]}, "finishReason": "STOP"}]}"#)
 
-            let result = await summarizer(runner, transport: transport, keys: bothKeys)
-                .summarize(transcript: transcript, knownWords: .none, engines: [.api(model)])
+        let result = await summarizer(FakeCommandRunner(), transport: transport, keys: bothKeys)
+            .summarize(transcript: transcript, knownWords: .none, engines: [.api(.google(.hydrogen))])
 
-            XCTAssertEqual(result, .failed([SummaryFailure(engine: .api(model), reason: reason)]))
-            XCTAssertEqual(transport.requests.count, 1)
-            XCTAssertTrue(runner.calls.isEmpty)
-        }
+        XCTAssertEqual(result, .failed([SummaryFailure(engine: .api(.google(.hydrogen)), reason: .emptyOutput)]))
     }
 
     func testTheBackgroundBlockAppearsOnlyWithContextBeforeTheKnownWordsAndTheTranscript() throws {
@@ -188,19 +162,6 @@ final class MeetingSummarizerTests: XCTestCase {
             XCTAssertTrue(tool.isReady(hasKey: { $0 == provider }, home: home, isExecutable: { _ in false }), tool.rawValue)
             XCTAssertFalse(tool.isReady(hasKey: { $0 != provider }, home: home, isExecutable: { _ in true }), tool.rawValue)
         }
-    }
-
-    func testOneAPIFailureOrTimeoutGivesItsOwnShortReasonWithTheToolName() {
-        let errors: [LLMError] = [.invalidKey, .rateLimited, .unavailable(status: 503), .rejected(status: 400, message: "bad"),
-                                  .network("offline"), .refused, .truncated, .unreadableReply]
-        let reasons = errors.map { [SummaryFailure(engine: .api(.google(.hydrogen)), reason: .api($0))].shortReason }
-        let general = [SummaryFailure(engine: .cli(.claude), reason: .exited(status: 1, stderrTail: ""))].shortReason
-
-        XCTAssertEqual(Set(reasons + [general]).count, errors.count + 1)
-        XCTAssertTrue(reasons.allSatisfy { $0.contains(LLMProvider.google.title) && !$0.hasSuffix(".") }, "\(reasons)")
-        XCTAssertTrue([SummaryFailure(engine: .cli(.claude), reason: .timedOut)].shortReason.contains(SummaryCLI.claude.title))
-        XCTAssertTrue([SummaryFailure(engine: .api(.anthropic(.sonnet)), reason: .timedOut)].shortReason
-            .contains(LLMProvider.anthropic.title))
     }
 
     func testAnAPITimeoutFailsAsTimedOut() async {

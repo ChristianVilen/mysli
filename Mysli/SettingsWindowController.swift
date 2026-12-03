@@ -142,7 +142,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         loginError.stringValue = ""
         loginError.isHidden = true
         refresh()
-        Task { [apiKeys] in await apiKeys.load() }
+        Task { [apiKeys] in await apiKeys.retryUnreadable() }
         installCurrentContent()
         if let onboarding, !onboarding.isFinished {
             onboardingView?.render()
@@ -280,7 +280,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         clearBackground.isEnabled = settings.meetingContextFile != nil
     }
 
-    /// The warning notes and the model choices that depend on the summary tool or on the saved keys.
     private func refreshKeyDependents() {
         let hasKey: (LLMProvider) -> Bool = apiKeys.saved.contains
         let summaryNote = MissingToolNote.summary(for: settings.summaryTool, hasKey: hasKey)
@@ -817,7 +816,7 @@ extension SettingsWindowController {
         installCurrentContent()
         if onboarding?.isFinished == false { return host }
         refresh()
-        Task { [apiKeys] in await apiKeys.load() }
+        Task { [apiKeys] in await apiKeys.retryUnreadable() }
         selectPage(page, focusSidebar: false)
         if let query {
             sidebar.searchField.stringValue = query

@@ -6,23 +6,28 @@ struct AnthropicRequest: Equatable, Sendable {
         case low, medium, high
     }
 
+    enum Thinking: String, Sendable {
+        case disabled
+        case betweenTools = "between_tools"
+    }
+
     let model: AnthropicModel
     let system: String?
     let prompt: String
     let maxTokens: Int
     let effort: Effort
-    /// Without it, the request has no `thinking` field, and the model decides how much to think.
-    let disablesThinking: Bool
+    /// With nil, the request has no `thinking` field, and the model decides how much to think.
+    let thinking: Thinking?
     let timeout: Duration
 
     init(model: AnthropicModel, system: String? = nil, prompt: String, maxTokens: Int, effort: Effort,
-         disablesThinking: Bool = false, timeout: Duration) {
+         thinking: Thinking? = nil, timeout: Duration) {
         self.model = model
         self.system = system
         self.prompt = prompt
         self.maxTokens = maxTokens
         self.effort = effort
-        self.disablesThinking = disablesThinking
+        self.thinking = thinking
         self.timeout = timeout
     }
 }
@@ -85,7 +90,7 @@ struct AnthropicClient: Sendable {
 
     private struct Body: Encodable {
         struct OutputConfig: Encodable { let effort: String }
-        struct Thinking: Encodable { let type = "disabled" }
+        struct Thinking: Encodable { let type: String }
         struct Message: Encodable {
             let role = "user"
             let content: String
@@ -104,7 +109,7 @@ struct AnthropicClient: Sendable {
             max_tokens = request.maxTokens
             system = request.system
             output_config = OutputConfig(effort: request.effort.rawValue)
-            thinking = request.disablesThinking ? Thinking() : nil
+            thinking = request.thinking.map { Thinking(type: $0.rawValue) }
             fallbacks = request.model.hasServerSideFallback ? "default" : nil
             messages = [Message(content: request.prompt)]
         }

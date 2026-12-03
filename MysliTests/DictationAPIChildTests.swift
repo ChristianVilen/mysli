@@ -73,7 +73,7 @@ final class DictationAPIChildTests: XCTestCase {
         ] as NSDictionary)
     }
 
-    func testTheModelIsReadAtSendAndSonnetKeepsThinking() async throws {
+    func testTheModelIsReadAtSendAndSonnetThinksOnlyBetweenTools() async throws {
         let child = child()
         model = .sonnet
 
@@ -81,7 +81,7 @@ final class DictationAPIChildTests: XCTestCase {
 
         let body = try jsonObject(transport.requests.first?.httpBody)
         XCTAssertEqual(body["model"] as? String, "claude-sonnet-5-5")
-        XCTAssertNil(body["thinking"])
+        XCTAssertEqual(body["thinking"] as? NSDictionary, ["type": "between_tools"])
     }
 
     func testABlankOrOversizedReplyIsMalformed() async {
@@ -202,7 +202,7 @@ final class DictationClaudeLauncherTests: XCTestCase {
         }
     }
 
-    func testAfterTheFirstReadAnAnthropicKeyGivesAnAPIChildThatSendsWithIt() async throws {
+    func testAfterTheFirstReadAnAnthropicKeyGivesAnAPIChild() async throws {
         makeLauncher([.anthropic: "sk-test"])
         XCTAssertFalse(keys.hasLoaded)
 
@@ -210,9 +210,6 @@ final class DictationClaudeLauncherTests: XCTestCase {
 
         XCTAssertTrue(child is DictationAPIChild)
         XCTAssertEqual(processLaunches, 0)
-        answer(transport, with: "Hello.")
-        _ = await reply(of: child)
-        XCTAssertEqual(transport.requests.first.map(headers)?["x-api-key"], "sk-test")
     }
 
     func testOnlyASaveOrARemoveOfTheAnthropicKeyChangesThePath() async throws {

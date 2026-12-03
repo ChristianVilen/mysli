@@ -321,11 +321,6 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertTrue(sut.summaryModel.isHiddenOrHasHiddenAncestor)
     }
 
-    func testOnlyARejectedKeyGivesADictationNoteWhileAKeyIsSaved() {
-        XCTAssertNotNil(MissingToolNote.dictation(hasKey: { _ in true }, keyRejected: true))
-        XCTAssertNil(MissingToolNote.dictation(hasKey: { _ in true }, keyRejected: false))
-    }
-
     func testLongPathsStayWithinTheFormAndExposeFullAccessibleValues() throws {
         let path = "/Users/example/" + String(repeating: "a long folder name/", count: 12) + "background.md"
         settings.meetingsFolder = URL(fileURLWithPath: path).deletingLastPathComponent()

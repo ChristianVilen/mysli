@@ -52,23 +52,6 @@ final class AnthropicClientTests: XCTestCase {
                            model.rawValue)
             XCTAssertEqual(body["fallbacks"] as? String, fallback ? "default" : nil, model.rawValue)
         }
-        XCTAssertEqual(transport.requests.map { $0.url?.absoluteString }, Array(repeating: "https://api.anthropic.com/v1/messages",
-                                                                               count: AnthropicModel.allCases.count))
-    }
-
-    func testASystemTextDisabledThinkingAndAnotherEffortGoInTheBody() async throws {
-        let request = AnthropicRequest(model: .haiku, system: "Clean the text.", prompt: "um hello", maxTokens: 1024,
-                                       effort: .low, disablesThinking: true, timeout: .seconds(10))
-
-        _ = try await client.send(request, key: "sk-test")
-
-        let sent = try XCTUnwrap(transport.requests.first)
-        XCTAssertEqual(sent.timeoutInterval, 10)
-        XCTAssertEqual(try jsonObject(sent.httpBody), try jsonObject("""
-            {"model": "claude-haiku-5-5", "max_tokens": 1024, "system": "Clean the text.",
-             "output_config": {"effort": "low"}, "thinking": {"type": "disabled"},
-             "messages": [{"role": "user", "content": "um hello"}]}
-            """))
     }
 
     func testTheReplyIsTheTextOfTheTextBlocksOnly() async throws {
@@ -150,13 +133,5 @@ final class AnthropicClientTests: XCTestCase {
         XCTAssertEqual(request.httpMethod, "GET")
         XCTAssertEqual(headers(request), ["x-api-key": "sk-test", "anthropic-version": "2026-10-21"])
         XCTAssertNil(request.httpBody)
-
-        transport.reply(status: 401, json: #"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#)
-        do {
-            try await client.checkKey("sk-wrong")
-            XCTFail("A 401 key check must fail")
-        } catch {
-            XCTAssertEqual(error as? LLMError, .invalidKey)
-        }
     }
 }

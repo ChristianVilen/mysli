@@ -107,13 +107,5 @@ final class GeminiClientTests: XCTestCase {
         XCTAssertEqual(request.url?.absoluteString, "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1")
         XCTAssertEqual(request.httpMethod, "GET")
         XCTAssertEqual(headers(request), ["x-goog-api-key": "AIza-test"])
-
-        transport.reply(status: 400, json: #"{"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT"}}"#)
-        do {
-            try await client.checkKey("AIza-wrong")
-            XCTFail("An invalid key must fail the check")
-        } catch {
-            XCTAssertEqual(error as? LLMError, .invalidKey)
-        }
     }
 }

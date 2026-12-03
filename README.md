@@ -345,7 +345,7 @@ The **AI providers** page holds one key for the Claude API and one key for the G
    - If Mysli cannot reach the provider, it saves the key and tells you that the key has no check.
 4. For meeting summaries, select **Claude API** or **Gemini API** under **Summary tool** on the Meetings page. Dictation uses a saved Claude key without a setting.
 
-Mysli keeps each key in the macOS Keychain, sends it only to its provider, and never shows it again. Mysli reads each key one time and keeps it in memory until it quits. **Remove** deletes the key. After an update of Mysli, macOS can ask you to allow access to the key.
+Mysli keeps each key in the macOS Keychain, sends it only to its provider, and never shows it again. Mysli reads each key one time and keeps it in memory until it quits. **Remove** deletes the key. After an update of Mysli, macOS can ask you to allow access to the key. If macOS does not let Mysli read a key, the page shows **Key not readable**. Open the Mysli window again to try again.
 
 ## Permissions
 

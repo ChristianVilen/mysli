@@ -28,7 +28,6 @@ enum SummaryTool: String, CaseIterable, Sendable {
         }
     }
 
-    /// Only an API tool has one.
     var provider: LLMProvider? {
         switch self {
         case .claudeAPI: .anthropic
@@ -44,7 +43,6 @@ enum SummaryTool: String, CaseIterable, Sendable {
         return clis.map(SummaryEngine.cli)
     }
 
-    /// True when one of its CLIs is installed, or when `hasKey` says that its API key is saved.
     func isReady(hasKey: (LLMProvider) -> Bool, home: URL = FileManager.default.homeDirectoryForCurrentUser,
                  isExecutable: (String) -> Bool = SummaryCLI.isExecutable) -> Bool {
         if let provider { return hasKey(provider) }
@@ -78,11 +76,10 @@ enum SummaryEngine: Equatable, Sendable {
         }
     }
 
-    /// The failure text when the tool answered without notes.
     var noSummary: String {
         switch self {
         case .cli: "\(name) exited without writing a summary"
-        case .api: "\(name) sent no summary."
+        case .api: "\(name) sent no summary"
         }
     }
 }
@@ -378,7 +375,9 @@ struct Summarizer {
     }
 
     private func output(of model: LLMModel, prompt: String) async -> Output {
-        guard let key = keys.key(for: model.provider) else { return .failed(.noAPIKey) }
+        let key: String?
+        do { key = try keys.key(for: model.provider) } catch { return .failed(.couldNotLaunch(error.localizedDescription)) }
+        guard let key else { return .failed(.noAPIKey) }
         do {
             return .reply(try await clients.summary(prompt: prompt, model: model, key: key, timeout: timeout))
         } catch LLMError.timedOut {

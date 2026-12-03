@@ -9,7 +9,7 @@ final class SettingsAPIKeysView: NSStackView, NSTextFieldDelegate {
         let provider: LLMProvider
         let field = NSSecureTextField(string: "")
         let save = NSButton(title: "Save", target: nil, action: nil)
-        let savedLabel = SettingsLayout.label("Key saved")
+        let keyLabel = SettingsLayout.label("Key saved")
         let remove = NSButton(title: "Remove", target: nil, action: nil)
         let getKey = NSButton(title: "Get a key…", target: nil, action: nil)
         let status = SettingsNote()
@@ -48,7 +48,7 @@ final class SettingsAPIKeysView: NSStackView, NSTextFieldDelegate {
             row.field.action = #selector(saveClicked(_:))
             row.field.setContentHuggingPriority(.defaultLow, for: .horizontal)
             row.field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            row.savedLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            row.keyLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
             for (button, action) in [(row.save, #selector(saveClicked(_:))), (row.remove, #selector(removeClicked(_:))),
                                      (row.getKey, #selector(getKeyClicked(_:)))] {
                 button.controlSize = .small
@@ -61,7 +61,7 @@ final class SettingsAPIKeysView: NSStackView, NSTextFieldDelegate {
             row.save.setAccessibilityLabel("Save \(title) key")
             row.remove.setAccessibilityLabel("Remove \(title) key")
             row.getKey.setAccessibilityLabel("Get a \(title) key")
-            let keyLine = NSStackView(views: [row.field, row.save, row.savedLabel, row.remove])
+            let keyLine = NSStackView(views: [row.field, row.save, row.keyLabel, row.remove])
             keyLine.alignment = .centerY
             keyLine.distribution = .fill
             keyLine.spacing = 8
@@ -97,7 +97,7 @@ final class SettingsAPIKeysView: NSStackView, NSTextFieldDelegate {
 
     @objc private func saveClicked(_ sender: NSControl) {
         guard let row = rows.first(where: { $0.field === sender || $0.save === sender }),
-              !row.busy, !keys.saved.contains(row.provider) else { return }
+              !row.busy, !hasKey(row) else { return }
         let text = row.field.stringValue
         guard trimmedKey(text) != nil else { return }
         startEdit(row, message: "Checking the key…")
@@ -152,7 +152,7 @@ final class SettingsAPIKeysView: NSStackView, NSTextFieldDelegate {
         render(row)
         // A disabled or hidden control lost the focus, so give it to the control that took its place.
         if row.hadFocus, let window, window.firstResponder === window {
-            let next: NSView = keys.saved.contains(row.provider) ? row.remove : row.field
+            let next: NSView = hasKey(row) ? row.remove : row.field
             if !next.isHiddenOrHasHiddenAncestor { window.makeFirstResponder(next) }
         }
         row.hadFocus = false
@@ -163,18 +163,27 @@ final class SettingsAPIKeysView: NSStackView, NSTextFieldDelegate {
         return row.field.currentEditor() != nil || responder === row.save || responder === row.remove
     }
 
+    /// An unreadable key counts as a key, so that a new key cannot overwrite it.
+    private func hasKey(_ row: ProviderRow) -> Bool {
+        keys.saved.contains(row.provider) || keys.unreadable.contains(row.provider)
+    }
+
     private func render(_ row: ProviderRow) {
-        let saved = keys.saved.contains(row.provider)
+        let hasKey = hasKey(row)
+        let unreadable = keys.unreadable.contains(row.provider)
         let loaded = keys.hasLoaded
-        row.field.isHidden = !loaded || saved
-        row.save.isHidden = !loaded || saved
-        row.savedLabel.isHidden = !loaded || !saved
-        row.remove.isHidden = !loaded || !saved
+        row.field.isHidden = !loaded || hasKey
+        row.save.isHidden = !loaded || hasKey
+        row.keyLabel.isHidden = !loaded || !hasKey
+        row.keyLabel.stringValue = unreadable ? "Key not readable" : "Key saved"
+        row.remove.isHidden = !loaded || !hasKey
         row.field.isEnabled = !row.busy
         row.save.isEnabled = !row.busy && trimmedKey(row.field.stringValue) != nil
         row.remove.isEnabled = !row.busy
-        row.status.stringValue = row.message
-        row.status.isHidden = row.message.isEmpty
+        let message = row.message.isEmpty && unreadable
+            ? "⚠️ macOS did not let Mysli read this key. Open this window again to try again." : row.message
+        row.status.stringValue = message
+        row.status.isHidden = message.isEmpty
     }
 }
 

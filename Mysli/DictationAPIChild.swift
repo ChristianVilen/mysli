@@ -19,20 +19,28 @@ final class DictationAPIChild: DictationClaudeChild {
     func send(_ content: String, receive: @escaping @MainActor (Result<String, Error>) -> Void) {
         guard !retired, task == nil else { receive(.failure(DictationClaudeFailure.unavailable)); return }
         let selected = model()
-        // Sonnet 5.5 answers HTTP 400 to disabled thinking.
-        let disablesThinking = selected == .haiku
+        let thinking: AnthropicRequest.Thinking? = switch selected {
+        case .haiku: .disabled
+        // Sonnet 5.5 answers HTTP 400 to `disabled`.
+        case .sonnet: .betweenTools
+        case .opus, .fable: nil
+        }
         // The 2.5 s deadline of DictationPolisher cancels the request first. This limit only keeps a lost
         // request from hanging.
         let request = AnthropicRequest(model: selected, system: DictationClaudeWire.instructions, prompt: content,
-                                       maxTokens: 4096, effort: .low, disablesThinking: disablesThinking,
-                                       timeout: .seconds(5))
+                                       maxTokens: 4096, effort: .low, thinking: thinking, timeout: .seconds(5))
         task = Task { [client, keys] in
             let key = await savedClaudeKey(in: keys.store)
             guard !Task.isCancelled else { return }
             guard let key else { receive(.failure(DictationPolishFailure.notReady)); return }
             let result: Result<String, Error>
             do { result = .success(try DictationClaudeWire.checkedReply(try await client.send(request, key: key))) }
-            catch { result = .failure(error) }
+            catch {
+                if case LLMError.rejected(let status, let message) = error {
+                    Log.dictation.error("The Claude API did not accept the request (HTTP \(status)): \(message)")
+                }
+                result = .failure(error)
+            }
             await Self.mark(keys, after: result, of: key)
             guard !Task.isCancelled else { return }
             receive(result)
@@ -105,5 +113,5 @@ final class DictationClaudeLauncher {
 // The first read of a key can wait while macOS asks the user for access, so it never runs on the main actor.
 @concurrent
 private func savedClaudeKey(in store: APIKeyStoring) async -> String? {
-    store.key(for: .anthropic)
+    try? store.key(for: .anthropic)
 }
