@@ -10,10 +10,16 @@ final class SparkleUpdater: NSObject, AppUpdating {
     private let activation: OrdinaryWindowActivation
     private var controller: SPUStandardUpdaterController!
 
+    /// False in a build without a feed URL. It does not start Sparkle.
+    static func hasFeed(in bundle: Bundle = .main) -> Bool {
+        guard let feed = bundle.object(forInfoDictionaryKey: "SUFeedURL") as? String else { return false }
+        return !feed.isEmpty
+    }
+
     /// Nil in a build without a feed URL, so that Sparkle never starts there.
     static func start(relaunchGate: UpdateRelaunchGate, activation: OrdinaryWindowActivation = .shared,
                       bundle: Bundle = .main) -> SparkleUpdater? {
-        guard let feed = bundle.object(forInfoDictionaryKey: "SUFeedURL") as? String, !feed.isEmpty else { return nil }
+        guard hasFeed(in: bundle) else { return nil }
         return SparkleUpdater(version: bundle.shortVersion, relaunchGate: relaunchGate, activation: activation)
     }
 

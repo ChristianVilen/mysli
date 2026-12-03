@@ -139,8 +139,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // False until setupPermissions() reads the grants. Hotkey setup calls updateStatus() before that,
     // and grants that were not read yet must not show warnings or open screenshot setup.
     private var permissionHandlingEnabled = false
+    // False until the launch passes the move question. A quit before that must not create the
+    // lazy services only to shut them down.
+    private var servicesStarted = false
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard servicesStarted else { return .terminateNow }
         if meetingNotes.hasUnsavedTypedNotes {
             let alert = NSAlert()
             alert.messageText = "Some meeting notes are not saved"
@@ -179,16 +183,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        dictationPermissionTask?.cancel()
-        dictation.shutdown()
-        dictationPanel.close()
-        hotkeyManager.stop()
-        keepAwake.deactivate()
-        clipboardHistory.disable()
-        calendarReminderStartup?.cancel()
-        calendarReminders?.shutDown()
-        SystemNotifier.shared.onCalendarReminder = nil
-        meetingNotes.shutDown()
+        if servicesStarted {
+            dictationPermissionTask?.cancel()
+            dictation.shutdown()
+            dictationPanel.close()
+            hotkeyManager.stop()
+            keepAwake.deactivate()
+            clipboardHistory.disable()
+            calendarReminderStartup?.cancel()
+            calendarReminders?.shutDown()
+            SystemNotifier.shared.onCalendarReminder = nil
+            meetingNotes.shutDown()
+        }
         if !logFiles.flush(timeout: 2) {
             LogOutput.shared.reportFileFailure(POSIXError(.ETIMEDOUT))
         }
@@ -197,6 +203,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         LogOutput.shared.enableFiles(logFiles)
         Log.app.notice("Mysli launched")
+        // Before the status item and the setup guide, so that a move quits before anything starts.
+        if MoveToApplications().askToMove(updaterIsOn: SparkleUpdater.hasFeed()) {
+            NSApp.terminate(nil)
+            return
+        }
+        servicesStarted = true
         setupMenuBar()
         setupThumbnailStack()
         setupKeepAwake()
