@@ -4,9 +4,13 @@ import Cocoa
 final class SettingsSidebarController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     let tableView: NSTableView
     let searchField = NSSearchField()
-    var catalog: [SettingsSearchDestination] = []
-    private var rows = SettingsPage.allCases.map(SettingsSidebarRow.page)
+    /// Runs at the first search, so that the pages behind the results can wait until then.
+    var makeCatalog: () -> [SettingsSearchDestination] = { [] }
+    private lazy var catalog = makeCatalog()
+    private var rows = SettingsSidebarRow.navigation
     private var selectedPage: SettingsPage = .general
+    /// Whether each catalog entry was available at the last search.
+    private var searchedAvailability: [Bool] = []
     private var reloading = false
     private let resultStatus = SettingsLayout.label("", size: 11, secondary: true)
     private(set) var isSearching = false
@@ -22,6 +26,7 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
         view = root
         tableView.style = .sourceList
         tableView.rowSizeStyle = .medium
+        tableView.floatsGroupRows = false
         tableView.headerView = nil
         tableView.backgroundColor = .clear
         tableView.allowsEmptySelection = false
@@ -80,13 +85,29 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
 
     func select(_ page: SettingsPage) {
         selectedPage = page
-        guard !isSearching else { return }
-        guard tableView.selectedRow != page.rawValue else { return }
-        tableView.selectRowIndexes(IndexSet(integer: page.rawValue), byExtendingSelection: false)
-        tableView.scrollRowToVisible(page.rawValue)
+        guard !isSearching, let row = row(of: page), tableView.selectedRow != row else { return }
+        tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        tableView.scrollRowToVisible(row)
+    }
+
+    /// The table row of `page`, or nil while search results replace the pages.
+    func row(of page: SettingsPage) -> Int? {
+        rows.firstIndex {
+            if case .page(let candidate) = $0 { return candidate == page }
+            return false
+        }
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
+        guard rows.indices.contains(row), case .header = rows[row] else { return false }
+        return true
+    }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
+        !self.tableView(tableView, isGroupRow: row)
+    }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !reloading else { return }
@@ -96,6 +117,12 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let page: SettingsPage
+        switch rows[row] {
+        case .header(let title): return headerCell(title)
+        case .page(let shown): page = shown
+        case .result(let destination): page = destination.item.page
+        }
         let item = rows[row].item
         let identifier = NSUserInterfaceItemIdentifier(item == nil ? "pageCell" : "searchCell")
         let cell: SettingsNavigationCell
@@ -135,7 +162,6 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
                 copy.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
             ])
         }
-        let page = rows[row].page
         cell.imageView?.image = page.icon(size: 20)
         cell.textField?.stringValue = item?.title ?? page.title
         if let item {
@@ -150,6 +176,28 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
         return cell
     }
 
+    /// The source list styles the text of a group row as a section header.
+    private func headerCell(_ title: String) -> NSView {
+        let identifier = NSUserInterfaceItemIdentifier("headerCell")
+        if let reused = tableView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView {
+            reused.textField?.stringValue = title
+            return reused
+        }
+        let cell = NSTableCellView()
+        cell.identifier = identifier
+        let label = NSTextField(labelWithString: title)
+        label.lineBreakMode = .byTruncatingTail
+        label.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(label)
+        cell.textField = label
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor),
+            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
+        ])
+        return cell
+    }
+
     func clearSearch() {
         guard isSearching || !searchField.stringValue.isEmpty else { return }
         searchField.stringValue = ""
@@ -158,22 +206,28 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
 
     @objc func refreshSearchResults() {
         let searching = !searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let available = catalog.filter { $0.isAvailable() }
+        searchedAvailability = catalog.map { $0.isAvailable() }
+        let available = zip(catalog, searchedAvailability).filter(\.1).map(\.0)
         let results = SettingsSearch.matches(searchField.stringValue, in: available.map(\.item)).map { available[$0] }
-        let nextRows = searching ? results.map(SettingsSidebarRow.result) : SettingsPage.allCases.map(SettingsSidebarRow.page)
+        let nextRows = searching ? results.map(SettingsSidebarRow.result) : SettingsSidebarRow.navigation
         reloading = true
         tableView.allowsEmptySelection = true
         tableView.deselectAll(nil)
+        if searching != isSearching {
+            // A new row size style makes every loaded row again at once, so remove the old rows first.
+            rows = []
+            tableView.reloadData()
+        }
         tableView.rowSizeStyle = searching ? .custom : .medium
         tableView.rowHeight = searching ? 46 : 24
         isSearching = searching
         rows = nextRows
         tableView.reloadData()
         tableView.setAccessibilityLabel(isSearching ? "Settings search results" : "Settings pages")
-        let row = isSearching ? (rows.isEmpty ? nil : 0) : selectedPage.rawValue
-        if let row {
-            tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            tableView.scrollRowToVisible(row)
+        let selection = isSearching ? (rows.isEmpty ? nil : 0) : row(of: selectedPage)
+        if let selection {
+            tableView.selectRowIndexes(IndexSet(integer: selection), byExtendingSelection: false)
+            tableView.scrollRowToVisible(selection)
         }
         tableView.allowsEmptySelection = isSearching
         resultStatus.isHidden = !isSearching
@@ -182,6 +236,12 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
         reloading = false
         onSearchChanged?()
         NSAccessibility.post(element: tableView, notification: .layoutChanged)
+    }
+
+    /// Searches again when a setting appeared or went away since the last search.
+    func refreshSearchResultsIfAvailabilityChanged() {
+        guard isSearching, catalog.map({ $0.isAvailable() }) != searchedAvailability else { return }
+        refreshSearchResults()
     }
 
     @objc private func activateResult() {
@@ -233,15 +293,15 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
 
 @MainActor
 enum SettingsSidebarRow {
+    /// A section title. It cannot be selected.
+    case header(String)
     case page(SettingsPage)
     case result(SettingsSearchDestination)
 
-    var page: SettingsPage {
-        switch self {
-        case .page(let page): page
-        case .result(let destination): destination.item.page
-        }
-    }
+    /// The rows while nobody searches: General without a header, then the tools, then the app.
+    static let navigation: [SettingsSidebarRow] = [.page(.general), .header("Tools")]
+        + SettingsPage.allCases.filter { $0.tool != nil }.map(SettingsSidebarRow.page)
+        + [.header("App"), .page(.ai), .page(.permissions), .page(.help)]
 
     var item: SettingsSearchItem? {
         guard case .result(let destination) = self else { return nil }

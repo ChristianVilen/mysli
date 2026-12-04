@@ -107,12 +107,13 @@ final class SettingsWindowControllerTests: XCTestCase {
         super.tearDown()
     }
 
-    func testEveryPageUsesOneMysliWindowWithoutChangingPreferences() {
+    func testEveryPageUsesOneMysliWindowWithoutChangingPreferences() throws {
         let before = defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary
         let window = sut.window
         sut.show()
         for page in SettingsPage.allCases {
-            sut.sidebar.tableView.selectRowIndexes(IndexSet(integer: page.rawValue), byExtendingSelection: false)
+            sut.sidebar.tableView.selectRowIndexes(IndexSet(integer: try XCTUnwrap(sut.sidebar.row(of: page))), byExtendingSelection: false)
+            XCTAssertEqual(sut.selectedPage, page)
             XCTAssertTrue(sut.window === window)
         }
         XCTAssertEqual(defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary, before)
@@ -288,9 +289,10 @@ final class SettingsWindowControllerTests: XCTestCase {
             fire(sut.thumbnailDuration)
             XCTAssertEqual(settings.thumbnailDuration, Double(duration))
         }
+        let summaryTool = sut.aiPage.summaryTool
         for tool in SummaryTool.allCases {
-            sut.summaryTool.selectItem(withTitle: tool.title)
-            fire(sut.summaryTool)
+            summaryTool.selectItem(withTitle: tool.title)
+            fire(summaryTool)
             XCTAssertEqual(settings.summaryTool, tool)
         }
     }
@@ -298,27 +300,28 @@ final class SettingsWindowControllerTests: XCTestCase {
     func testTheSummaryModelListsTheModelsOfTheChosenAPIAndOnlyAUserChoiceSavesOne() {
         settings.summaryTool = .claudeAPI
         let before = defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary
-        sut.show(.meetings)
-        XCTAssertFalse(sut.summaryModel.isHiddenOrHasHiddenAncestor)
-        XCTAssertEqual(sut.summaryModel.itemTitles, AnthropicModel.allCases.map(\.title))
-        XCTAssertEqual(sut.summaryModel.titleOfSelectedItem, settings.summaryModel(for: .anthropic).title)
+        sut.show(.ai)
+        let summaryTool = sut.aiPage.summaryTool, summaryModel = sut.aiPage.summaryModel
+        XCTAssertFalse(summaryModel.isHiddenOrHasHiddenAncestor)
+        XCTAssertEqual(summaryModel.itemTitles, AnthropicModel.allCases.map(\.title))
+        XCTAssertEqual(summaryModel.titleOfSelectedItem, settings.summaryModel(for: .anthropic).title)
         XCTAssertEqual(defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary, before)
 
-        sut.summaryModel.selectItem(withTitle: AnthropicModel.opus.title)
-        fire(sut.summaryModel)
+        summaryModel.selectItem(withTitle: AnthropicModel.opus.title)
+        fire(summaryModel)
         XCTAssertEqual(defaults.string(forKey: "summaryModelAnthropic"), AnthropicModel.opus.rawValue)
 
-        sut.summaryTool.selectItem(withTitle: SummaryTool.geminiAPI.title)
-        fire(sut.summaryTool)
-        XCTAssertEqual(sut.summaryModel.itemTitles, GeminiModel.allCases.map(\.title))
+        summaryTool.selectItem(withTitle: SummaryTool.geminiAPI.title)
+        fire(summaryTool)
+        XCTAssertEqual(summaryModel.itemTitles, GeminiModel.allCases.map(\.title))
         XCTAssertNil(defaults.object(forKey: "summaryModelGoogle"))
-        sut.summaryModel.selectItem(withTitle: GeminiModel.carbon.title)
-        fire(sut.summaryModel)
+        summaryModel.selectItem(withTitle: GeminiModel.carbon.title)
+        fire(summaryModel)
         XCTAssertEqual(defaults.string(forKey: "summaryModelGoogle"), GeminiModel.carbon.rawValue)
 
-        sut.summaryTool.selectItem(withTitle: SummaryTool.automatic.title)
-        fire(sut.summaryTool)
-        XCTAssertTrue(sut.summaryModel.isHiddenOrHasHiddenAncestor)
+        summaryTool.selectItem(withTitle: SummaryTool.automatic.title)
+        fire(summaryTool)
+        XCTAssertTrue(summaryModel.isHiddenOrHasHiddenAncestor)
     }
 
     func testLongPathsStayWithinTheFormAndExposeFullAccessibleValues() throws {
@@ -327,7 +330,7 @@ final class SettingsWindowControllerTests: XCTestCase {
         settings.meetingContextFile = URL(fileURLWithPath: path)
         sut.show(.meetings)
         sut.window?.contentView?.layoutSubtreeIfNeeded()
-        let scroll = try XCTUnwrap(sut.pages[.meetings])
+        let scroll = sut.pages.scrollView(for: .meetings)
         scroll.layoutSubtreeIfNeeded()
         XCTAssertEqual(sut.window?.contentView?.bounds.width, 760)
         XCTAssertTrue(try XCTUnwrap(scroll.documentView).isFlipped)
@@ -351,17 +354,17 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertEqual(policies, [.regular, .accessory])
     }
 
-    func testNativeSidebarSelectionSwitchesPagesAndShowReturnsToGeneral() {
+    func testNativeSidebarSelectionSwitchesPagesAndShowReturnsToGeneral() throws {
         sut.show()
-        sut.sidebar.tableView.selectRowIndexes(IndexSet(integer: SettingsPage.meetings.rawValue), byExtendingSelection: false)
+        sut.sidebar.tableView.selectRowIndexes(IndexSet(integer: try XCTUnwrap(sut.sidebar.row(of: .meetings))), byExtendingSelection: false)
         XCTAssertEqual(sut.selectedPage, .meetings)
-        XCTAssertEqual(sut.pages[.meetings]?.isHidden, false)
-        XCTAssertEqual(sut.pages[.general]?.isHidden, true)
+        XCTAssertEqual(sut.pages.scrollView(for: .meetings).isHidden, false)
+        XCTAssertEqual(sut.pages.scrollView(for: .general).isHidden, true)
         sut.close()
         sut.show()
         XCTAssertEqual(sut.selectedPage, .general)
-        XCTAssertEqual(sut.pages[.meetings]?.isHidden, true)
-        XCTAssertEqual(sut.sidebar.tableView.selectedRow, SettingsPage.general.rawValue)
+        XCTAssertEqual(sut.pages.scrollView(for: .meetings).isHidden, true)
+        XCTAssertEqual(sut.sidebar.tableView.selectedRow, sut.sidebar.row(of: .general))
     }
 
     func testSearchRevealsAndFocusesTheChosenSettingWithoutWritingPreferences() throws {
@@ -374,15 +377,15 @@ final class SettingsWindowControllerTests: XCTestCase {
         fire(sut.sidebar.tableView)
         XCTAssertEqual(sut.selectedPage, .meetings)
         XCTAssertTrue(sut.window?.firstResponder === sut.teamsSpeakerNames)
-        let scroll = try XCTUnwrap(sut.pages[.meetings])
+        let scroll = sut.pages.scrollView(for: .meetings)
         scroll.layoutSubtreeIfNeeded()
         let target = sut.teamsSpeakerNames.convert(sut.teamsSpeakerNames.bounds, to: scroll.documentView)
         XCTAssertTrue(try XCTUnwrap(scroll.documentView).visibleRect.intersects(target))
         XCTAssertEqual(defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary, before)
         sut.sidebar.searchField.stringValue = ""
         fire(sut.sidebar.searchField)
-        XCTAssertEqual(sut.sidebar.tableView.numberOfRows, SettingsPage.allCases.count)
-        XCTAssertEqual(sut.sidebar.tableView.selectedRow, SettingsPage.meetings.rawValue)
+        XCTAssertEqual(sut.sidebar.tableView.numberOfRows, SettingsSidebarRow.navigation.count)
+        XCTAssertEqual(sut.sidebar.tableView.selectedRow, sut.sidebar.row(of: .meetings))
     }
 
     func testSearchNoResultsAndReopeningRestoreNavigation() {
@@ -395,7 +398,7 @@ final class SettingsWindowControllerTests: XCTestCase {
         sut.close()
         sut.show()
         XCTAssertEqual(sut.sidebar.searchField.stringValue, "")
-        XCTAssertEqual(sut.sidebar.tableView.numberOfRows, SettingsPage.allCases.count)
+        XCTAssertEqual(sut.sidebar.tableView.numberOfRows, SettingsSidebarRow.navigation.count)
         XCTAssertEqual(sut.selectedPage, .general)
     }
 
@@ -405,7 +408,7 @@ final class SettingsWindowControllerTests: XCTestCase {
         fire(sut.sidebar.searchField)
         XCTAssertEqual(sut.sidebar.resultItems.first?.title, "Combining screenshots")
         fire(sut.sidebar.tableView)
-        let guide = try XCTUnwrap(sut.guides[.screenshots]?.guides.last)
+        let guide = try XCTUnwrap(sut.pages.guides(for: .screenshots)?.guides.last)
         XCTAssertEqual(sut.selectedPage, .screenshots)
         XCTAssertFalse(guide.body.isHidden)
         XCTAssertTrue(sut.window?.firstResponder === guide.button)
@@ -432,7 +435,7 @@ final class SettingsWindowControllerTests: XCTestCase {
     func testSearchUsesCommonWordsForSettings() {
         for (query, title) in [
             ("startup", "Launch at login"), ("sleep", "Keep Awake"),
-            ("ai provider", "AI providers"), ("fn key", "Hold to dictate"),
+            ("ai provider", "AI"), ("fn key", "Hold to dictate"),
             ("save location", "Meetings folder"), ("voice", "Dictation"),
             ("paste", "Clipboard history"), ("bug", "Something went wrong"),
             ("feedback", "Share an idea")
@@ -493,27 +496,29 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertEqual(sut.sidebar.resultItems.first?.title, "Calendar")
         sut.sidebar.searchField.stringValue = "screenshot shortcuts"
         fire(sut.sidebar.searchField)
-        XCTAssertTrue(sut.sidebar.resultItems.contains { $0.title == "Screenshot shortcuts" })
+        XCTAssertFalse(sut.sidebar.resultItems.contains { $0.title == "macOS shortcuts" })
+        sut.showScreenshotConflicts([.captureArea])
+        XCTAssertTrue(sut.sidebar.resultItems.contains { $0.title == "macOS shortcuts" })
         settings.screenshotShortcutsEnabled = false
         sut.refresh()
-        XCTAssertFalse(sut.sidebar.resultItems.contains { $0.title == "Screenshot shortcuts" })
+        XCTAssertFalse(sut.sidebar.resultItems.contains { $0.title == "macOS shortcuts" })
     }
 
     func testEachPageCyclesTheKeyboardThroughNavigationAndItsLabelledControls() throws {
-        let guides = { [unowned self] (page: SettingsPage) in sut.guides[page]?.buttons ?? [] }
+        let guides = { [unowned self] (page: SettingsPage) in sut.pages.guides(for: page)?.buttons ?? [] }
         let expected: [SettingsPage: [NSView]] = [
-            .general: [sut.launchAtLogin],
+            .general: [sut.launchAtLogin, sut.restartSetup] + sut.updatesSection.controls,
             .screenshots: [sut.screenshotShortcuts, sut.thumbnailDuration] + guides(.screenshots),
             .clipboard: [sut.clipboardHistory] + guides(.clipboard),
             .windows: [sut.windowTiling] + guides(.windows),
             .keepAwake: [sut.keepAwakeEnabled, sut.keepScreenOn] + guides(.keepAwake),
-            .meetings: [sut.meetingsEnabled, sut.chooseMeetingsFolder, sut.summaryTool, sut.chooseBackground, sut.clearBackground,
+            .meetings: [sut.meetingsEnabled, sut.chooseMeetingsFolder, sut.meetingLanguage, sut.teamsSpeakerNames,
                         sut.calendarReminders, sut.calendarReminderTime, sut.calendarReminderEvents,
-                        sut.teamsSpeakerNames] + guides(.meetings),
+                        sut.chooseBackground, sut.clearBackground, sut.changeSummaryTool] + guides(.meetings),
             .permissions: sut.permissionsPage.controls + guides(.permissions),
-            .dictation: [sut.dictationEnabled, sut.dictationKey, sut.dictationMicrophone, sut.dictationNearbyText,
-                         sut.dictationKeyboard] + guides(.dictation),
-            .aiProviders: sut.apiKeysPage.controls,
+            .dictation: [sut.dictationEnabled, sut.changePolishTool, sut.dictationKey, sut.dictationMicrophone,
+                         sut.dictationNearbyText, sut.dictationKeyboard] + guides(.dictation),
+            .ai: [sut.aiPage.summaryTool] + sut.aiPage.apiKeyRows.controls,
             .help: sut.helpPage.controls
         ]
         for page in SettingsPage.allCases {
@@ -533,7 +538,7 @@ final class SettingsWindowControllerTests: XCTestCase {
             sut.show(page)
             let root = try XCTUnwrap(window.contentView)
             root.layoutSubtreeIfNeeded()
-            let scroll = try XCTUnwrap(sut.pages[page])
+            let scroll = sut.pages.scrollView(for: page)
             let document = try XCTUnwrap(scroll.documentView)
             for control in descendants(document).compactMap({ $0 as? NSControl }) {
                 let rect = control.convert(control.bounds, to: document)
@@ -544,7 +549,7 @@ final class SettingsWindowControllerTests: XCTestCase {
     }
 
     func testGuidesExpandAndCollapseWithTheirVoiceOverState() {
-        let all = SettingsPage.allCases.flatMap { sut.guides[$0]?.guides ?? [] }
+        let all = SettingsPage.allCases.flatMap { sut.pages.guides(for: $0)?.guides ?? [] }
         for (button, body) in all {
             XCTAssertTrue(body.isHidden)
             button.performClick(nil)
@@ -560,14 +565,14 @@ final class SettingsWindowControllerTests: XCTestCase {
         let rows = SettingsPage.allCases.flatMap(\.shortcuts)
         XCTAssertEqual(Set(rows.flatMap(\.shortcuts)), Set(HotkeyShortcut.allCases))
         let keys = SettingsPage.allCases.flatMap { page in
-            descendants(sut.pages[page]!).filter { $0.isAccessibilityElement() && $0.accessibilityRole() == .group }
+            descendants(sut.pages.scrollView(for: page)).filter { $0.isAccessibilityElement() && $0.accessibilityRole() == .group }
         }
-        XCTAssertEqual(keys.count, rows.count)
+        XCTAssertEqual(keys.count, rows.count + sut.screenshotSection.guide.rows.count, "the shortcut rows and the rows of the macOS shortcut guide")
         XCTAssertTrue(keys.allSatisfy { !($0.accessibilityLabel() ?? "").isEmpty }, "every keycap row has a spoken name")
     }
 
     func testReduceTransparencyUsesSolidBackgroundsAndIncreaseContrastStrengthensBorders() throws {
-        let root = try XCTUnwrap(sut.pages[.general]?.superview as? SettingsBackground)
+        let root = try XCTUnwrap(sut.pages.scrollView(for: .general).superview as? SettingsBackground)
         let groups = descendants(root).compactMap { $0 as? SettingsGlass }
         XCTAssertFalse(groups.isEmpty)
         sut.applyDisplayOptions(SettingsDisplayOptions(reduceTransparency: true, increaseContrast: true))

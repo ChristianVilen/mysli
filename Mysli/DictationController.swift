@@ -32,6 +32,9 @@ final class DictationController {
     private final class Preparation {
         var task: Task<Void, Never>?
         var input: Input?
+        var downloading = false
+        /// The key is down. The pill tells why nothing records.
+        var held = false
     }
 
     private final class Ready {
@@ -115,7 +118,9 @@ final class DictationController {
     var presentation: DictationPresentation {
         switch state {
         case .disabled: return .disabled
-        case .loading: return .loading
+        case .loading(let preparation):
+            guard preparation.held else { return .loading }
+            return preparation.downloading ? .downloadingModel : .preparingModel
         case .failed(let notice): return notice.presentation
         case .ready(_, let phase):
             switch phase {
@@ -137,9 +142,16 @@ final class DictationController {
         try? startInput(preparation)
         preparation.task = Task { [weak self, speech] in
             do {
-                let session = try await speech.prepare()
+                let session = try await speech.prepare(downloading: { [weak self] downloading in
+                    guard let self, case .loading(let current) = self.state,
+                          current === preparation else { return }
+                    preparation.downloading = downloading
+                    if preparation.held { self.publish() }
+                })
                 guard let self, case .loading(let current) = self.state,
                       current === preparation else { session.release(); return }
+                // A key that is down since the load records nothing. The next press does.
+                preparation.held = false
                 let ready = Ready(speech: session, preparation: preparation)
                 self.state = .ready(ready, .idle)
                 if self.hasAccess, preparation.input == nil {
@@ -212,6 +224,7 @@ final class DictationController {
     private func stopInput(_ preparation: Preparation) {
         preparation.input?.polishTask?.cancel()
         preparation.input = nil
+        preparation.held = false
         polisher.stop()
         keys.stop()
     }
@@ -235,6 +248,12 @@ final class DictationController {
     }
 
     private func press() {
+        if case .loading(let preparation) = state {
+            guard hasAccess, preparation.input != nil, !preparation.held else { return }
+            preparation.held = true
+            publish()
+            return
+        }
         guard hasAccess, !paster.isBusy, case .ready(let ready, let phase) = state,
               ready.preparation.input != nil else { return }
         switch phase {
@@ -273,7 +292,16 @@ final class DictationController {
         } catch { showNotice(.error, ready: ready) }
     }
 
+    /// A key that went down during the load records nothing, so its release only hides the pill.
+    private func endHoldDuringLoad() -> Bool {
+        guard case .loading(let preparation) = state, preparation.held else { return false }
+        preparation.held = false
+        publish()
+        return true
+    }
+
     private func releaseHold() {
+        if endHoldDuringLoad() { return }
         guard case .ready(let ready, .listening(let hold)) = state else { return }
         let work = hold.work
         work.cancelTimers()
@@ -372,6 +400,7 @@ final class DictationController {
     }
 
     func cancel() {
+        if endHoldDuringLoad() { return }
         guard case .ready(let ready, let phase) = state, let work = phase.work else { return }
         state = .ready(ready, .idle)
         work.cancel()

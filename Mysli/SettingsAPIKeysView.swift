@@ -1,6 +1,6 @@
 import Cocoa
 
-/// The AI providers page: save, check, and remove the API key of each provider. A saved key never
+/// The API keys on the AI page: save, check, and remove the key of each provider. A saved key never
 /// comes back into the window, and a key goes to its provider only after the user chooses Save.
 @MainActor
 final class SettingsAPIKeysView: NSStackView, NSTextFieldDelegate {
@@ -75,7 +75,7 @@ final class SettingsAPIKeysView: NSStackView, NSTextFieldDelegate {
             ])
             SettingsLayout.add(group, to: self)
             SettingsLayout.add(row.status, to: self)
-            searchDestinations.append(.init(item: .init(page: .aiProviders, title: title, detail: row.provider.keyUsage,
+            searchDestinations.append(.init(item: .init(page: .ai, title: title, detail: row.provider.keyUsage,
                                                         keywords: [row.provider.searchWords]),
                                             view: group, control: row.field, otherControl: row.remove))
             render(row)

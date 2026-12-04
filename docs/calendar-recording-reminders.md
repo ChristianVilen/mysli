@@ -10,7 +10,7 @@ The switch reads `Settings.calendarRecordingRemindersEnabled`, whose default is 
 
 Meetings must be on. Turning Meetings off calls `setEnabled(false)` and disables the reminder switch. Turning Meetings back on leaves reminders off. The controller also refuses an enable request while `Settings.meetingsEnabled` is false.
 
-Onboarding offers reminders as an unchecked choice under Meetings. Continue sends a `ToolSelection` to the same `ToolController`. It applies the reminder choice through `setEnabled(_:)` when it differs from the saved preference. A choice replaced before its task starts is not applied. `Onboarding` saves the Allow access step before the callback can show permission prompts. Skip setup keeps the saved reminder setting and does not apply an unsubmitted choice.
+Onboarding shows the same switch, off by default, on its Meetings step. Like the Settings switch, it sends the choice to `ToolController` at once, which applies it through `setEnabled(_:)` when it differs from the saved preference. A choice replaced before its task starts is not applied. Continue from Choose tools sends a `ToolSelection` with the saved reminder setting, so it does not change the reminder choice. `Onboarding` saves the next step before that callback can show permission prompts. Skip setup keeps the saved reminder setting.
 
 `AppDelegate` owns `controller.onStatusChange`. The callback runs on the main actor and updates the Meetings status line and permission snapshots. Views do not replace it. The status cases are `off`, `requestingAccess`, `ready`, `calendarAccessRequired`, `notificationsRequired`, and `readFailed`.
 

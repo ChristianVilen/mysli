@@ -211,12 +211,15 @@ final class Settings {
         set { defaults.set(newValue, forKey: "teamsSpeakerNamesEnabled") }
     }
 
-    /// A BCP 47 tag such as "de-DE", set with `defaults write`.
+    /// Saved as a BCP 47 tag such as "de-DE". Nothing saved means US English.
     var meetingLocale: Locale {
-        guard let tag = defaults.string(forKey: "meetingLocale"), !tag.isEmpty else {
-            return Locale(identifier: "en-US")
+        get {
+            guard let tag = defaults.string(forKey: "meetingLocale"), !tag.isEmpty else {
+                return Locale(identifier: "en-US")
+            }
+            return Locale(identifier: tag)
         }
-        return Locale(identifier: tag)
+        set { defaults.set(newValue.identifier(.bcp47), forKey: "meetingLocale") }
     }
 
     /// The meeting pill's top-right corner in global NS coordinates, stored as [x, y]. Nil

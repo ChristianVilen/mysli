@@ -96,13 +96,20 @@ enum RoomLabels: Equatable, Sendable {
 }
 
 protocol RoomLabelling {
+    /// The model that Mysli downloads and can remove.
+    var modelFiles: ModelInstall? { get }
     var needsDownload: Bool { get }
     /// `onStart` runs only once this Mysli holds the download lock and the model is still
-    /// missing, right before the download starts. When another Mysli holds the lock, waits for it.
+    /// missing, right before the download starts, or when it starts to wait for the download
+    /// that this Mysli already runs. When another Mysli holds the lock, waits for it.
     func download(onStart: @MainActor () -> Void) async throws
     /// Never throws: every problem comes back as `.failed`, so labels never fail a meeting. After
     /// a cancel the value means nothing, so the caller checks cancellation before it uses the value.
     func label(_ microphone: URL) async -> RoomLabels
+}
+
+extension RoomLabelling {
+    var modelFiles: ModelInstall? { nil }
 }
 
 enum RoomLabelFailure: Equatable, Sendable, CustomStringConvertible {

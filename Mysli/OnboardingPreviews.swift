@@ -10,6 +10,18 @@ import SwiftUI
     onboardingPreview(startingAt: .tools)
 }
 
+#Preview("Onboarding · Meetings", traits: .fixedLayout(width: 760, height: 700)) {
+    onboardingPreview(startingAt: .meetings)
+}
+
+#Preview("Onboarding · AI", traits: .fixedLayout(width: 760, height: 700)) {
+    onboardingPreview(startingAt: .ai)
+}
+
+#Preview("Onboarding · Screenshot shortcuts", traits: .fixedLayout(width: 760, height: 700)) {
+    onboardingPreview(startingAt: .screenshots)
+}
+
 #Preview("Onboarding · Allow access", traits: .fixedLayout(width: 760, height: 700)) {
     onboardingPreview(startingAt: .permissions)
 }
@@ -18,17 +30,14 @@ import SwiftUI
 func onboardingPreview(startingAt step: Onboarding.Step) -> NSViewController {
     let defaults = PreviewDefaults()
     let settings = Settings(defaults: defaults.values, loginItem: PreviewLoginItem())
-    let model = Onboarding(settings: settings, defaults: defaults.values)
+    let model = Onboarding(settings: settings, defaults: defaults.values, screenshotConflicts: { [.captureArea] })
     let tools = SettingsPreviews.tools(for: settings)
     model.onApplyChoices = { tools.apply($0) }
 
-    if step != .welcome {
-        model.advance()
-        model.setCalendarReminders(true)
-    }
-    if step == .permissions {
-        model.setTool(.dictation, enabled: true)
-        model.advance()
+    if step != .welcome { model.advance() }
+    if step != .welcome, step != .tools {
+        for tool in [MysliTool.screenshots, .meetings, .dictation] { model.setTool(tool, enabled: true) }
+        while model.step != step, model.step != .permissions { model.advance() }
     }
 
     return SettingsPreviews.controller(settings: settings, tools: tools, onboarding: model).makePreview(retaining: defaults)

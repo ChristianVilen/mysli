@@ -200,8 +200,12 @@ private extension DictationPresentation {
     /// Nil when the panel is hidden.
     var look: DictationPanel.Look? {
         switch self {
-        case .disabled, .idle: return nil
-        case .loading: return .init(symbol: "arrow.down.circle", accessibilityLabel: "Preparing dictation", content: .spinner)
+        case .disabled, .idle, .loading: return nil
+        case .downloadingModel:
+            return .init(symbol: "arrow.down.circle", accessibilityLabel: "Downloading the speech model",
+                         content: .message("Downloading the speech model…"))
+        case .preparingModel:
+            return .init(symbol: "hourglass", accessibilityLabel: "Preparing dictation", content: .message("Preparing dictation…"))
         case .listening(let level, let warning, let microphone):
             let listening = microphone.map { "Dictation listening on \($0)" } ?? "Dictation listening"
             return .init(symbol: warning ? "exclamationmark.triangle" : "mic.fill",

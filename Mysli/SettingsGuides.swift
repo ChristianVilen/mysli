@@ -46,6 +46,11 @@ final class SettingsGuides: NSObject {
 @MainActor
 enum SettingsShortcuts {
     static func row(_ title: String, shortcuts: [HotkeyShortcut]) -> NSView {
+        SettingsLayout.row(title, control: keys(shortcuts))
+    }
+
+    /// One keycap for each modifier and one for the key, which can name more than one shortcut.
+    static func keys(_ shortcuts: [HotkeyShortcut]) -> NSView {
         let key = Keycap(symbol: shortcuts.map(\.keycap.symbol).joined(separator: " / "),
                          name: shortcuts.map(\.keycap.name).joined(separator: " or "))
         let keycaps = shortcuts[0].modifierKeycaps + [key]
@@ -54,7 +59,7 @@ enum SettingsShortcuts {
         keys.setAccessibilityElement(true)
         keys.setAccessibilityRole(.group)
         keys.setAccessibilityLabel(keycaps.map(\.name).joined(separator: " + "))
-        return SettingsLayout.row(title, control: keys)
+        return keys
     }
 
     private static func keycapView(_ keycap: Keycap) -> NSView {

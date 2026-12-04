@@ -1,0 +1,101 @@
+import Cocoa
+
+/// Builds each page of the Mysli window the first time something needs it, and keeps it, so that the
+/// window costs only the pages that the user opens. Search finds the rows of a page before the page
+/// exists. A result shows its page first, and then looks up its row.
+@MainActor
+final class SettingsPageRegistry {
+    private var builders: [SettingsPage: () -> NSStackView] = [:]
+    private var contents: [SettingsPage: NSStackView] = [:]
+    private var guideSets: [SettingsPage: SettingsGuides] = [:]
+    /// The pages that exist so far, each in its scroll view.
+    private(set) var built: [SettingsPage: NSScrollView] = [:]
+
+    /// The page shows what `build` returns, then its guides.
+    func register(_ page: SettingsPage, build: @escaping () -> NSStackView) {
+        builders[page] = build
+    }
+
+    /// A tool page shows `views`, then its shortcuts, then its guides. Returns the search results of the shortcuts.
+    func registerToolPage(_ page: SettingsPage, views: @escaping () -> [NSView]) -> [SettingsSearchDestination] {
+        let shortcuts = page.shortcuts.map { title, keys in
+            (title: title, keys: keys, row: SettingsLazy { SettingsShortcuts.row(title, shortcuts: keys) })
+        }
+        register(page) {
+            let content = SettingsLayout.page(title: page.title, subtitle: page.subtitle)
+            for view in views() { SettingsLayout.add(view, to: content) }
+            if !shortcuts.isEmpty {
+                SettingsLayout.add(SettingsLayout.sectionTitle("Shortcuts"), to: content)
+                SettingsLayout.add(SettingsLayout.group(shortcuts.map(\.row.value)), to: content)
+            }
+            return content
+        }
+        return shortcuts.map { title, keys, row in
+            let names = keys.flatMap { $0.modifierKeycaps + [$0.keycap] }.map(\.name)
+            return SettingsSearchDestination(item: .init(page: page, title: title, keywords: names)) { .init(view: row.value) }
+        }
+    }
+
+    /// Builds the page if it does not exist yet. A new page is hidden until it is selected.
+    func scrollView(for page: SettingsPage) -> NSScrollView {
+        if let scroll = built[page] { return scroll }
+        guard let build = builders[page] else { preconditionFailure("No builder for the \(page) page") }
+        let content = build()
+        if let guides = guides(for: page) {
+            SettingsLayout.add(SettingsLayout.sectionTitle("Guide"), to: content)
+            SettingsLayout.add(guides.view, to: content)
+        }
+        let scroll = SettingsLayout.scroll(content, maxWidth: SettingsLayout.pageMaxWidth)
+        scroll.isHidden = true
+        contents[page] = content
+        built[page] = scroll
+        return scroll
+    }
+
+    func guides(for page: SettingsPage) -> SettingsGuides? {
+        if let guides = guideSets[page] { return guides }
+        guard !page.guides.isEmpty else { return nil }
+        let guides = SettingsGuides(page.guides)
+        guideSets[page] = guides
+        return guides
+    }
+
+    /// The results for each page and for its guides, in page order. A page has no result of its own
+    /// when one of `rows` has the page title.
+    func pageAndGuideDestinations(besides rows: [SettingsSearchDestination]) -> [SettingsSearchDestination] {
+        SettingsPage.allCases.flatMap { page in
+            var results: [SettingsSearchDestination] = []
+            if !rows.contains(where: { $0.item.page == page && $0.item.title == page.title }) {
+                results.append(.init(item: .init(page: page, title: page.title, detail: page.subtitle, kind: .page)) { [unowned self] in
+                    _ = scrollView(for: page)
+                    return .init(view: contents[page]!)
+                })
+            }
+            for (index, guide) in page.guides.enumerated() {
+                results.append(.init(item: .init(page: page, title: guide.title, detail: guide.text, kind: .guide)) { [unowned self] in
+                    let (button, body) = guides(for: page)!.guides[index]
+                    return .init(view: button, control: button, reveal: { if body.isHidden { button.performClick(nil) } })
+                })
+            }
+            return results
+        }
+    }
+}
+
+/// A value that is made at its first use. `made` stays nil until then.
+@MainActor
+final class SettingsLazy<Value> {
+    private var make: (() -> Value)?
+    private(set) var made: Value?
+
+    init(_ make: @escaping () -> Value) { self.make = make }
+
+    var value: Value {
+        if let made { return made }
+        guard let make else { preconditionFailure("SettingsLazy asked for its value while it made it") }
+        self.make = nil
+        let value = make()
+        made = value
+        return value
+    }
+}
