@@ -76,6 +76,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 - A change of the meetings folder moves no files. Active recordings and queued jobs finish in their original folders.
 - Decide "no speech" in the summary step, before the audio goes to the Trash. A silent meeting with typed notes gets a summary. A silent meeting without notes keeps its audio.
 - Install every downloaded model through `ModelInstall`. Give every WhisperKit or SpeakerKit call that can reach the network an explicit folder, because their default is `~/Documents`, which iCloud can sync.
+- Mysli deletes a model only when the user clicks Remove, and only a model that no tool that is on needs (decided by the user, 2026-12-04).
 
 ## What the summary tool gets
 

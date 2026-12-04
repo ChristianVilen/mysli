@@ -6,7 +6,7 @@ final class DictationSpeechTests: XCTestCase {
     func testNoSpeechNeedsAcousticEvidenceAndWordsButKeepsASpokenThankYou() async throws {
         let model = SampleSpeechFake()
         let speech = DictationSpeech(load: { model })
-        let session = try await speech.prepare()
+        let session = try await speech.prepare(downloading: { _ in })
         let rows: [(Double, Float, String, Bool)] = [
             (0, 0, "Thank you.", false),
             (0.119, 0.1, "Thank you.", false),
@@ -34,7 +34,7 @@ final class DictationSpeechTests: XCTestCase {
         let model = SampleSpeechFake()
         let gate = DictationTestGate<String>()
         model.gate = gate
-        let session = try await DictationSpeech(load: { model }).prepare()
+        let session = try await DictationSpeech(load: { model }).prepare(downloading: { _ in })
         let task = Task { try await session.transcribe(DictationAudio(samples: [0.2], evidence: .init(voicedSeconds: 1, peak: 1))) }
         await gate.waitUntilEntered()
         session.release()

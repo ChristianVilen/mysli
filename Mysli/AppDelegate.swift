@@ -76,8 +76,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     )
     private lazy var meetingTranscribers: [any Transcribing] = [whisperTranscriber, SpeechTranscriberAdapter()]
     private let roomLabeller = SpeakerKitRoomLabeller()
-    private lazy var speechModels = SpeechModels(meetingTranscribers: meetingTranscribers,
-                                                 dictationTranscriber: whisperTranscriber, roomLabeller: roomLabeller)
+    private lazy var speechModels = SpeechModels(
+        meetingTranscribers: meetingTranscribers, dictationTranscriber: whisperTranscriber, roomLabeller: roomLabeller,
+        needs: { [settings] in
+            SpeechModelNeeds(meetingLocale: settings.meetingsEnabled ? settings.meetingLocale : nil,
+                             dictation: settings.dictationEnabled)
+        },
+        mayDownload: { [unowned self] in onboarding.toolsAreChosen },
+        isBusy: { [unowned self] in
+            meetingRecorder.phase != .idle || meetingNotes.isBusy || ![.disabled, .idle].contains(dictation.presentation)
+        })
     private lazy var meetingNotes = MeetingNotesController(
         recorder: meetingRecorder,
         root: { [settings] in settings.meetingsFolder },
@@ -227,7 +235,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         setupHotkey()
         Task { [apiKeys] in await apiKeys.load() }
         setupDictation()
-        onboarding.onApplyChoices = { [weak self] in self?.tools.apply($0) }
+        onboarding.onApplyChoices = { [weak self] in
+            self?.tools.apply($0)
+            self?.speechModels.update()
+        }
+        setupSpeechModels()
         setupPermissions()
         if settings.clipboardHistoryEnabled {
             clipboardHistory.enable()
@@ -295,11 +307,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             if !enabled { keepAwake.deactivate() }
         case .meetings:
             if enabled { meetingNotes.resumeUnfinished() }
+            speechModels.update()
         case .dictation:
             dictationPermissionTask?.cancel()
             dictationSetup.refresh()
             if enabled { requestDictationAccess() }
+            speechModels.update()
         }
+    }
+
+    private func setupSpeechModels() {
+        speechModels.addObserver { [weak self] in
+            // Dictation that stopped after a failed download starts again when Try Again brings the model.
+            guard let self, speechModels.state == .ready, settings.dictationEnabled, permissionHandlingEnabled else { return }
+            dictationSetup.refresh()
+        }
+        settingsWindow.onMeetingLanguageChanged = { [weak self] in self?.speechModels.update() }
+        speechModels.update()
     }
 
     private func permissionsChanged() {
@@ -315,6 +339,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             dictationPanel.show(dictation.presentation)
             updateStatus()
+            speechModels.activityChanged()
         }
         dictationKeys.onAvailabilityChange = { [weak self] in self?.updateStatus() }
         settingsWindow.onDictationKeyChanged = { [weak self] in
@@ -464,6 +489,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupMeetingNotes() {
         meetingNotes.onStateChange = { [weak self] in
             self?.updateStatus()
+            self?.speechModels.activityChanged()
             self?.calendarReminders?.recorderDidChange()
             self?.notesHosting.activeMeetingChanged()
         }

@@ -7,6 +7,9 @@ final class Onboarding {
     private(set) var step: Step
     private(set) var selectedTools: Set<MysliTool>
     private(set) var isFinished: Bool
+    /// False in a first-run setup until Continue from Choose tools or Skip setup: before that, the tool switches
+    /// hold defaults that the user did not choose. It never turns false again.
+    private(set) var toolsAreChosen: Bool
     let wasResumed: Bool
     var onApplyChoices: ((ToolSelection) -> Void)?
     private let settings: Settings
@@ -34,6 +37,7 @@ final class Onboarding {
             step = .welcome
         }
         wasResumed = step == .permissions && !finished
+        toolsAreChosen = finished || ![.welcome, .tools].contains(step)
     }
 
     /// The steps that apply to the chosen tools, in order.
@@ -52,7 +56,10 @@ final class Onboarding {
         let applying = step == .tools
         if applying { askForScreenshotStep() }
         move(by: 1, orTo: .permissions)
-        if applying { onApplyChoices?(currentSelection) }
+        if applying {
+            toolsAreChosen = true
+            onApplyChoices?(currentSelection)
+        }
     }
 
     func back() {
@@ -136,6 +143,7 @@ final class Onboarding {
 
     private func finish() {
         isFinished = true
+        toolsAreChosen = true
         isRestarted = false
         defaults.set(true, forKey: "onboardingFinished")
     }

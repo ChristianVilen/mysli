@@ -401,6 +401,32 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertTrue(f.speech.session.released)
     }
 
+    func testAKeyHeldWhileTheModelLoadsShowsWhyUntilReleaseAndRecordsNothing() async {
+        let f = DictationFixture()
+        let gate = DictationTestGate<any DictationSpeechSession>()
+        f.speech.gate = gate
+        f.controller.setEnabled(true)
+        await gate.waitUntilEntered()
+        XCTAssertEqual(f.controller.presentation, .loading)
+        f.keys.receive?(.pressed)
+        XCTAssertEqual(f.controller.presentation, .preparingModel)
+        f.speech.downloading?(true)
+        XCTAssertEqual(f.controller.presentation, .downloadingModel)
+        f.keys.receive?(.released)
+        XCTAssertEqual(f.controller.presentation, .loading)
+        f.keys.receive?(.pressed)
+        f.keys.receive?(.cancelled)
+        XCTAssertEqual(f.controller.presentation, .loading)
+        f.keys.receive?(.pressed)
+        f.speech.downloading?(false)
+        XCTAssertEqual(f.controller.presentation, .preparingModel)
+        gate.resume(f.speech.session)
+        await f.waitFor(.idle)
+        f.keys.receive?(.released)
+        XCTAssertTrue(f.recorder.captures.isEmpty)
+        f.controller.shutdown()
+    }
+
     func testPolishReadinessDoesNotBlockLocalFallback() async {
         let f = DictationFixture()
         let gate = DictationTestGate<Void>()

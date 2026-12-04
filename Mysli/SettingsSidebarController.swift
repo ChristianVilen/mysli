@@ -4,7 +4,9 @@ import Cocoa
 final class SettingsSidebarController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     let tableView: NSTableView
     let searchField = NSSearchField()
-    var catalog: [SettingsSearchDestination] = []
+    /// Runs at the first search, so that the pages behind the results can wait until then.
+    var makeCatalog: () -> [SettingsSearchDestination] = { [] }
+    private lazy var catalog = makeCatalog()
     private var rows = SettingsSidebarRow.navigation
     private var selectedPage: SettingsPage = .general
     /// Whether each catalog entry was available at the last search.
@@ -211,6 +213,11 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
         reloading = true
         tableView.allowsEmptySelection = true
         tableView.deselectAll(nil)
+        if searching != isSearching {
+            // A new row size style makes every loaded row again at once, so remove the old rows first.
+            rows = []
+            tableView.reloadData()
+        }
         tableView.rowSizeStyle = searching ? .custom : .medium
         tableView.rowHeight = searching ? 46 : 24
         isSearching = searching

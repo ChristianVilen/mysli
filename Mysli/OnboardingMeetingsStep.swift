@@ -7,11 +7,12 @@ final class OnboardingMeetingsStep: NSStackView {
     let chooseFolder = NSButton(title: "Choose…", target: nil, action: nil)
     let language: MeetingLanguagePopUp
     let reminders = NSSwitch()
+    let reminderTime = CalendarReminderTimePopUp()
     private let folderPath = NSTextField(labelWithString: "")
     private let settings: Settings
     private let actions: OnboardingActions
 
-    var controls: [NSView] { [chooseFolder, language, reminders] }
+    var controls: [NSView] { [chooseFolder, language, reminders] + [reminderTime].filter(\.isEnabled) }
 
     init(settings: Settings, languages: any MeetingLanguageListing, actions: OnboardingActions) {
         self.settings = settings
@@ -27,6 +28,8 @@ final class OnboardingMeetingsStep: NSStackView {
         reminders.target = self
         reminders.action = #selector(remindersClicked)
         reminders.setAccessibilityLabel("Calendar reminders")
+        reminderTime.onChoose = { [actions] in actions.setReminderTime($0) }
+        language.onChoose = actions.meetingLanguageChanged
         folderPath.setAccessibilityLabel("Meetings folder")
         let meetingsAlone = RequiredPermissions(tools: [.meetings], calendarReminders: false).permissions
         let remindersNeed = RequiredPermissions(tools: [.meetings], calendarReminders: true).permissions
@@ -37,7 +40,8 @@ final class OnboardingMeetingsStep: NSStackView {
                 SettingsLayout.row("Meetings folder", value: folderPath, control: chooseFolder),
                 SettingsLayout.row("Language", detail: "The language that people speak in your meetings.", control: language),
                 SettingsLayout.row("Calendar reminders", detail: "Offers to record when a calendar event starts. Mysli never records by itself. Needs: \(remindersNeed)",
-                                   control: reminders)
+                                   control: reminders),
+                SettingsLayout.row("Remind me", control: reminderTime)
             ]),
             SettingsNote("A new folder is for new meetings only. Mysli moves no files.")
         ] {
@@ -55,6 +59,8 @@ final class OnboardingMeetingsStep: NSStackView {
         folderPath.setAccessibilityValue(folderPath.stringValue)
         language.refresh()
         reminders.state = settings.calendarRecordingRemindersEnabled ? .on : .off
+        reminderTime.minutes = settings.calendarReminderLeadMinutes
+        reminderTime.isEnabled = settings.calendarRecordingRemindersEnabled
     }
 
     @objc private func chooseFolderClicked() { actions.chooseFolder() }

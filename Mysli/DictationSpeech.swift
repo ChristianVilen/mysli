@@ -2,22 +2,23 @@ import Foundation
 
 @MainActor
 final class DictationSpeech: DictationSpeechPreparing {
-    private let load: () async throws -> any SampleTranscriptionSession
+    private let load: (_ downloading: @escaping @MainActor (Bool) -> Void) async throws -> any SampleTranscriptionSession
 
     init(transcriber: WhisperKitTranscriber) {
-        load = {
+        load = { downloading in
             let locale = Locale(identifier: "en-US")
             if try await transcriber.needsDownload(for: locale) {
-                try await transcriber.download(for: locale, onStart: {})
+                try await transcriber.download(for: locale, onStart: { downloading(true) })
+                downloading(false)
             }
             return try await transcriber.loadSamples(for: locale)
         }
     }
 
-    init(load: @escaping () async throws -> any SampleTranscriptionSession) { self.load = load }
+    init(load: @escaping () async throws -> any SampleTranscriptionSession) { self.load = { _ in try await load() } }
 
-    func prepare() async throws -> any DictationSpeechSession {
-        let session = try await load()
+    func prepare(downloading: @escaping @MainActor (Bool) -> Void) async throws -> any DictationSpeechSession {
+        let session = try await load(downloading)
         try Task.checkCancellation()
         return Session(session)
     }

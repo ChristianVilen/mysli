@@ -3,6 +3,8 @@ import WhisperKit
 
 struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
     static let model = "large-v3-v20240930_turbo"
+    /// The README gives the same size.
+    static let downloadBytes: Int64 = 1_500_000_000
 
     var name: String { "Whisper \(Self.model)" }
 
@@ -11,11 +13,12 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
     private let owner: ModelOwner
 
     var pendingLoads: Int { get async { await owner.pendingCount } }
+    var modelFiles: ModelInstall? { install }
 
     init(client: WhisperKitClient = WhisperKitLibrary(),
          modelsFolder: URL = URL.applicationSupportDirectory.appendingPathComponent("Mysli/whisper-models", isDirectory: true)) {
         self.client = client
-        install = ModelInstall(root: modelsFolder, name: Self.model, label: "Whisper")
+        install = ModelInstall(root: modelsFolder, name: Self.model, label: "Whisper", downloadBytes: Self.downloadBytes)
         owner = ModelOwner()
     }
 
@@ -27,8 +30,7 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
 
     @concurrent
     func download(for locale: Locale, onStart: @MainActor () -> Void) async throws {
-        try await install.install { partial in
-            await onStart()
+        try await install.install(onStart: onStart) { partial in
             try await client.download(model: Self.model, into: partial)
         }
     }

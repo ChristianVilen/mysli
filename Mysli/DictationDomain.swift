@@ -123,7 +123,9 @@ protocol DictationCapture: AnyObject {
 
 @MainActor
 protocol DictationSpeechPreparing: AnyObject {
-    func prepare() async throws -> any DictationSpeechSession
+    /// `downloading` tells when the speech model download starts (true) and ends (false). Also a wait for
+    /// a download that another part of Mysli started counts.
+    func prepare(downloading: @escaping @MainActor (Bool) -> Void) async throws -> any DictationSpeechSession
 }
 
 @MainActor
@@ -156,7 +158,11 @@ struct LastDictation: Equatable {
 }
 
 enum DictationPresentation: Equatable {
-    case disabled, loading, idle
+    /// The speech model downloads or loads. The pill stays hidden until the key is held.
+    case loading
+    /// The key is held while the speech model downloads or loads. Nothing records.
+    case downloadingModel, preparingModel
+    case disabled, idle
     case listening(level: Float, warning: Bool, microphone: String?)
     case noSpeech(microphone: String?)
     case transcribing, polishing, unpolished, error

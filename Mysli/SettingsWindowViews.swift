@@ -153,7 +153,9 @@ final class SettingsGlass: NSView {
         self.options = options
         glass.isHidden = options.reduceTransparency
         let parent: NSView = options.reduceTransparency ? self : glass
-        if content.superview !== parent {
+        // The glass keeps its content view inside a private holder view, so `content.superview` is never the glass.
+        let inPlace = options.reduceTransparency ? content.superview === self : glass.contentView === content
+        if !inPlace {
             glass.contentView = nil
             content.removeFromSuperview()
             if options.reduceTransparency { addSubview(content) } else { glass.contentView = content }

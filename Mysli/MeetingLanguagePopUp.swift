@@ -22,6 +22,8 @@ final class MeetingLanguagePopUp: NSPopUpButton {
     private let languages: any MeetingLanguageListing
     private var supported: [String] = []
     private var loading: Task<Void, Never>?
+    /// Runs after a choice of the user saved a language.
+    var onChoose: (() -> Void)?
 
     init(settings: Settings, languages: any MeetingLanguageListing) {
         self.settings = settings
@@ -68,5 +70,6 @@ final class MeetingLanguagePopUp: NSPopUpButton {
     @objc private func languageChosen() {
         guard let tag = selectedItem?.representedObject as? String else { return }
         settings.meetingLocale = Locale(identifier: tag)
+        onChoose?()
     }
 }

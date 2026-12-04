@@ -129,4 +129,57 @@ final class ModelInstallTests: XCTestCase {
 
         XCTAssertEqual(try root.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
     }
+
+    @MainActor
+    func testASecondInstallInThisMysliWaitsForTheRunningDownload() async throws {
+        let install = makeInstall()
+        let gate = DictationTestGate<Void>()
+        let (events, event) = AsyncStream.makeStream(of: String.self)
+        var downloads = 0
+        let first = Task {
+            try await install.install(onStart: { event.yield("first starts") }) { partial in
+                await gate.value()
+                downloads += 1
+                try FileManager.default.createDirectory(at: partial, withIntermediateDirectories: true)
+            }
+        }
+        await gate.waitUntilEntered()
+        let second = Task {
+            defer { event.yield("second ends") }
+            try await install.install(onStart: { event.yield("second waits") }) { _ in downloads += 1 }
+        }
+        var seen: [String] = []
+        for await name in events {
+            seen.append(name)
+            if name != "first starts" { break }
+        }
+        gate.resume(())
+        try await first.value
+        try await second.value
+
+        XCTAssertEqual(seen, ["first starts", "second waits"])
+        XCTAssertEqual(downloads, 1)
+        XCTAssertTrue(install.isInstalled)
+    }
+
+    func testRemoveDeletesTheModelAndItsPartialDownloadOnlyWhileNoOtherMysliHoldsTheLock() async throws {
+        let install = makeInstall()
+        try await install.install(using: download())
+        try FileManager.default.createDirectory(atPath: partial, withIntermediateDirectories: false)
+        let otherMysli = try FileLock.acquire(at: root.appendingPathComponent(".lock"))
+
+        do {
+            try await install.remove()
+            XCTFail("The model was removed while another Mysli held the lock.")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Another Mysli is downloading the Test model.")
+        }
+        XCTAssertEqual(try folderContents(), [".lock", ".model.partial", "model"])
+
+        otherMysli.release()
+        try await install.remove()
+
+        XCTAssertFalse(install.isInstalled)
+        XCTAssertEqual(try folderContents(), [".lock"])
+    }
 }

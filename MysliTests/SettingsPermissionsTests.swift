@@ -94,7 +94,7 @@ final class SettingsPermissionsTests: XCTestCase {
         controller.renderPermissions(.init(accessibility: true, screenRecording: false, microphone: .notDetermined,
                                            calendar: .notDetermined, notifications: .notDetermined))
         let screen = try XCTUnwrap(controller.permissionsPage.permissionList.rows.first { $0.permission == .screenRecording })
-        XCTAssertTrue(screen.view.grantButton.nextKeyView === controller.guides[.permissions]?.buttons.first)
+        XCTAssertTrue(screen.view.grantButton.nextKeyView === controller.pages.guides(for: .permissions)?.buttons.first)
     }
 
     func testShortcutSetupRequiresAVisibleScreenshotConflictAndRunsOnce() {

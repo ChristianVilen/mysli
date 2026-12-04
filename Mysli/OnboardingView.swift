@@ -4,7 +4,10 @@ import Cocoa
 struct OnboardingActions {
     let chooseFolder: () -> Void
     let setReminders: (Bool) -> Void
+    let setReminderTime: (Int) -> Void
     let setDictationKey: (DictationKeyMode) -> Void
+    /// The language pop-up saves the language itself. This tells what depends on it.
+    let meetingLanguageChanged: () -> Void
 }
 
 @MainActor
@@ -177,11 +180,6 @@ final class OnboardingView: NSView {
         }
     }
 
-    private var speechNeeds: SpeechModelNeeds {
-        SpeechModelNeeds(meetingLocale: model.selectedTools.contains(.meetings) ? settings.meetingLocale : nil,
-                         dictation: model.selectedTools.contains(.dictation))
-    }
-
     /// Only a window on screen animates. Test windows stay off screen, so a test that reads the progress bar
     /// straight after a change never sees it in motion.
     private var animates: Bool { window?.isVisible == true }
@@ -220,6 +218,7 @@ final class OnboardingView: NSView {
         meetingsStep?.refresh()
         aiStep?.ai.refresh()
         renderDictationKey()
+        updateKeyViewLoop()
     }
 
     private func buildStepIfNeeded() {
@@ -250,7 +249,7 @@ final class OnboardingView: NSView {
         case .meetings: meetingsStep?.refresh()
         case .ai:
             aiStep?.ai.refresh()
-            aiStep?.speechModels.check(speechNeeds)
+            aiStep?.speechModels.check()
         case .screenshots: showScreenshotConflicts()
         default: break
         }

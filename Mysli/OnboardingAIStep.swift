@@ -1,7 +1,8 @@
 import Cocoa
 
 /// The AI step of onboarding: the same choices as the AI page of Settings, which save at once, and the
-/// optional download of the speech models. The step shows exactly when Meetings or Dictation is chosen.
+/// state of the speech models, which download in the background. The step shows exactly when Meetings or
+/// Dictation is chosen.
 @MainActor
 final class OnboardingAIStep: NSStackView {
     let ai: AISettingsView
@@ -11,7 +12,7 @@ final class OnboardingAIStep: NSStackView {
 
     init(settings: Settings, apiKeys: APIKeys, speechModels: any SpeechModelDownloading, openURL: @escaping (URL) -> Void) {
         ai = AISettingsView(settings: settings, apiKeys: apiKeys, openURL: openURL)
-        self.speechModels = SpeechModelRow(models: speechModels)
+        self.speechModels = SpeechModelRow(models: speechModels, place: .setup)
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading

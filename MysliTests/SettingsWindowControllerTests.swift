@@ -330,7 +330,7 @@ final class SettingsWindowControllerTests: XCTestCase {
         settings.meetingContextFile = URL(fileURLWithPath: path)
         sut.show(.meetings)
         sut.window?.contentView?.layoutSubtreeIfNeeded()
-        let scroll = try XCTUnwrap(sut.pages[.meetings])
+        let scroll = sut.pages.scrollView(for: .meetings)
         scroll.layoutSubtreeIfNeeded()
         XCTAssertEqual(sut.window?.contentView?.bounds.width, 760)
         XCTAssertTrue(try XCTUnwrap(scroll.documentView).isFlipped)
@@ -358,12 +358,12 @@ final class SettingsWindowControllerTests: XCTestCase {
         sut.show()
         sut.sidebar.tableView.selectRowIndexes(IndexSet(integer: try XCTUnwrap(sut.sidebar.row(of: .meetings))), byExtendingSelection: false)
         XCTAssertEqual(sut.selectedPage, .meetings)
-        XCTAssertEqual(sut.pages[.meetings]?.isHidden, false)
-        XCTAssertEqual(sut.pages[.general]?.isHidden, true)
+        XCTAssertEqual(sut.pages.scrollView(for: .meetings).isHidden, false)
+        XCTAssertEqual(sut.pages.scrollView(for: .general).isHidden, true)
         sut.close()
         sut.show()
         XCTAssertEqual(sut.selectedPage, .general)
-        XCTAssertEqual(sut.pages[.meetings]?.isHidden, true)
+        XCTAssertEqual(sut.pages.scrollView(for: .meetings).isHidden, true)
         XCTAssertEqual(sut.sidebar.tableView.selectedRow, sut.sidebar.row(of: .general))
     }
 
@@ -377,7 +377,7 @@ final class SettingsWindowControllerTests: XCTestCase {
         fire(sut.sidebar.tableView)
         XCTAssertEqual(sut.selectedPage, .meetings)
         XCTAssertTrue(sut.window?.firstResponder === sut.teamsSpeakerNames)
-        let scroll = try XCTUnwrap(sut.pages[.meetings])
+        let scroll = sut.pages.scrollView(for: .meetings)
         scroll.layoutSubtreeIfNeeded()
         let target = sut.teamsSpeakerNames.convert(sut.teamsSpeakerNames.bounds, to: scroll.documentView)
         XCTAssertTrue(try XCTUnwrap(scroll.documentView).visibleRect.intersects(target))
@@ -408,7 +408,7 @@ final class SettingsWindowControllerTests: XCTestCase {
         fire(sut.sidebar.searchField)
         XCTAssertEqual(sut.sidebar.resultItems.first?.title, "Combining screenshots")
         fire(sut.sidebar.tableView)
-        let guide = try XCTUnwrap(sut.guides[.screenshots]?.guides.last)
+        let guide = try XCTUnwrap(sut.pages.guides(for: .screenshots)?.guides.last)
         XCTAssertEqual(sut.selectedPage, .screenshots)
         XCTAssertFalse(guide.body.isHidden)
         XCTAssertTrue(sut.window?.firstResponder === guide.button)
@@ -505,7 +505,7 @@ final class SettingsWindowControllerTests: XCTestCase {
     }
 
     func testEachPageCyclesTheKeyboardThroughNavigationAndItsLabelledControls() throws {
-        let guides = { [unowned self] (page: SettingsPage) in sut.guides[page]?.buttons ?? [] }
+        let guides = { [unowned self] (page: SettingsPage) in sut.pages.guides(for: page)?.buttons ?? [] }
         let expected: [SettingsPage: [NSView]] = [
             .general: [sut.launchAtLogin, sut.restartSetup] + sut.updatesSection.controls,
             .screenshots: [sut.screenshotShortcuts, sut.thumbnailDuration] + guides(.screenshots),
@@ -538,7 +538,7 @@ final class SettingsWindowControllerTests: XCTestCase {
             sut.show(page)
             let root = try XCTUnwrap(window.contentView)
             root.layoutSubtreeIfNeeded()
-            let scroll = try XCTUnwrap(sut.pages[page])
+            let scroll = sut.pages.scrollView(for: page)
             let document = try XCTUnwrap(scroll.documentView)
             for control in descendants(document).compactMap({ $0 as? NSControl }) {
                 let rect = control.convert(control.bounds, to: document)
@@ -549,7 +549,7 @@ final class SettingsWindowControllerTests: XCTestCase {
     }
 
     func testGuidesExpandAndCollapseWithTheirVoiceOverState() {
-        let all = SettingsPage.allCases.flatMap { sut.guides[$0]?.guides ?? [] }
+        let all = SettingsPage.allCases.flatMap { sut.pages.guides(for: $0)?.guides ?? [] }
         for (button, body) in all {
             XCTAssertTrue(body.isHidden)
             button.performClick(nil)
@@ -565,14 +565,14 @@ final class SettingsWindowControllerTests: XCTestCase {
         let rows = SettingsPage.allCases.flatMap(\.shortcuts)
         XCTAssertEqual(Set(rows.flatMap(\.shortcuts)), Set(HotkeyShortcut.allCases))
         let keys = SettingsPage.allCases.flatMap { page in
-            descendants(sut.pages[page]!).filter { $0.isAccessibilityElement() && $0.accessibilityRole() == .group }
+            descendants(sut.pages.scrollView(for: page)).filter { $0.isAccessibilityElement() && $0.accessibilityRole() == .group }
         }
         XCTAssertEqual(keys.count, rows.count + sut.screenshotSection.guide.rows.count, "the shortcut rows and the rows of the macOS shortcut guide")
         XCTAssertTrue(keys.allSatisfy { !($0.accessibilityLabel() ?? "").isEmpty }, "every keycap row has a spoken name")
     }
 
     func testReduceTransparencyUsesSolidBackgroundsAndIncreaseContrastStrengthensBorders() throws {
-        let root = try XCTUnwrap(sut.pages[.general]?.superview as? SettingsBackground)
+        let root = try XCTUnwrap(sut.pages.scrollView(for: .general).superview as? SettingsBackground)
         let groups = descendants(root).compactMap { $0 as? SettingsGlass }
         XCTAssertFalse(groups.isEmpty)
         sut.applyDisplayOptions(SettingsDisplayOptions(reduceTransparency: true, increaseContrast: true))

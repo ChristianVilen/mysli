@@ -210,6 +210,28 @@ final class OnboardingTests: XCTestCase {
         sut.advance()
     }
 
+    func testToolSwitchesCountAsChosenOnlyFromContinueOnChooseToolsInAFirstRun() {
+        sut.advance()
+        sut.setTool(.meetings, enabled: true)
+        XCTAssertFalse(sut.toolsAreChosen)
+        XCTAssertFalse(reload().toolsAreChosen)
+        sut.advance()
+        XCTAssertTrue(sut.toolsAreChosen)
+        XCTAssertTrue(reload().toolsAreChosen, "a run that resumes after Choose tools")
+        sut.back()
+        XCTAssertEqual(sut.step, .tools)
+        XCTAssertTrue(sut.toolsAreChosen)
+        while !sut.isFinished { sut.advance() }
+        sut.restart()
+        XCTAssertTrue(sut.toolsAreChosen, "Show Setup Again starts from the tools that are on")
+        XCTAssertTrue(reload().toolsAreChosen)
+    }
+
+    func testSkipAtFirstRunCountsAsChosenTools() {
+        sut.skip()
+        XCTAssertTrue(sut.toolsAreChosen)
+    }
+
     func testRestartSeedsTheDraftFromCurrentSettingsAndIsGoneAfterRelaunch() {
         finishSetup()
         settings.setEnabled(.clipboard, enabled: false)

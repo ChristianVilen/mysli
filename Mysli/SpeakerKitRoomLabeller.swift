@@ -6,9 +6,13 @@ struct SpeakerKitRoomLabeller: RoomLabelling {
     /// Changing the `argmaxinc/speakerkit-coreml` revision installs into a new folder.
     /// The README credits this model and its CC BY 4.0 license; keep it in step with a new model.
     static let revision = "556fc52a13327837688f02289457cded017802e9"
+    /// The README gives the same size.
+    static let downloadBytes: Int64 = 11_000_000
 
     private let client: SpeakerKitClient
     private let install: ModelInstall
+
+    var modelFiles: ModelInstall? { install }
 
     /// Unlike Whisper, which has Apple as its fallback, the labeller waits for another Mysli's
     /// download: the model is small, and waiting is better than no labels.
@@ -17,15 +21,14 @@ struct SpeakerKitRoomLabeller: RoomLabelling {
          lockWait: Duration = .seconds(60)) {
         self.client = client
         install = ModelInstall(root: modelsFolder, name: "speakerkit-coreml-\(Self.revision.prefix(8))", label: "SpeakerKit",
-                               lockWait: lockWait)
+                               downloadBytes: Self.downloadBytes, lockWait: lockWait)
     }
 
     var needsDownload: Bool { !install.isInstalled }
 
     @concurrent
     func download(onStart: @MainActor () -> Void) async throws {
-        try await install.install { partial in
-            await onStart()
+        try await install.install(onStart: onStart) { partial in
             try await client.download(revision: Self.revision, into: partial)
         }
     }

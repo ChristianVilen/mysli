@@ -128,7 +128,9 @@ final class DictationTestSession: DictationSpeechSession {
 final class DictationTestSpeech: DictationSpeechPreparing {
     var session = DictationTestSession()
     var gate: DictationTestGate<any DictationSpeechSession>?
-    func prepare() async throws -> any DictationSpeechSession {
+    private(set) var downloading: (@MainActor (Bool) -> Void)?
+    func prepare(downloading: @escaping @MainActor (Bool) -> Void) async throws -> any DictationSpeechSession {
+        self.downloading = downloading
         if let gate { return await gate.value() }
         return session
     }
