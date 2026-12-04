@@ -43,11 +43,13 @@ install-local: build-release
     set -e
     osascript -e 'tell application "Mysli" to quit' 2>/dev/null || true
     # Sparkle installs a downloaded update when Mysli quits. Wait, so that it cannot write over this build.
+    # Every Sparkle app names its updater Autoupdate, so match the bundle identifier that Sparkle gives it.
+    still_running() { pgrep -xq Mysli || pgrep -fq '/Autoupdate io\.github\.christianvilen\.mysli( |$)'; }
     for _ in {1..120}; do
-        pgrep -xq 'Mysli|Autoupdate' || break
+        still_running || break
         sleep 0.5
     done
-    if pgrep -xq 'Mysli|Autoupdate'; then
+    if still_running; then
         echo "Mysli or a Sparkle update is still running. Try again when it ends." >&2
         exit 1
     fi
