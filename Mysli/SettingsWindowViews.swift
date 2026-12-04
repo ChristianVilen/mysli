@@ -1,8 +1,8 @@
 import Cocoa
 
-/// The pages of the Mysli window: General, one page for each tool, then AI providers, Permissions, and Help.
-enum SettingsPage: Int, CaseIterable {
-    case general, screenshots, clipboard, windows, keepAwake, meetings, dictation, aiProviders, permissions, help
+/// The pages of the Mysli window: General, one page for each tool, then AI, Permissions, and Help.
+enum SettingsPage: CaseIterable {
+    case general, screenshots, clipboard, windows, keepAwake, meetings, dictation, ai, permissions, help
 
     var tool: MysliTool? {
         switch self {
@@ -12,14 +12,14 @@ enum SettingsPage: Int, CaseIterable {
         case .keepAwake: .keepAwake
         case .meetings: .meetings
         case .dictation: .dictation
-        case .general, .aiProviders, .permissions, .help: nil
+        case .general, .ai, .permissions, .help: nil
         }
     }
 
     var title: String {
         switch self {
         case .general: "General"
-        case .aiProviders: "AI providers"
+        case .ai: "AI"
         case .permissions: "Permissions"
         case .help: "Help"
         default: tool?.title ?? ""
@@ -30,14 +30,14 @@ enum SettingsPage: Int, CaseIterable {
 
     var subtitle: String {
         switch self {
-        case .general: "Start Mysli with your Mac. Changes save automatically."
+        case .general: "Start Mysli with your Mac, keep it up to date, or go through setup again. Changes save automatically."
         case .screenshots: "Capture an area or the screen, then draw, crop, or combine."
         case .clipboard: "Find and paste what you copied before."
         case .windows: "Move the active window with the keyboard."
         case .keepAwake: "Keep your Mac awake while a long task runs."
         case .meetings: "Record a call. Mysli writes a transcript and a summary on this Mac."
         case .dictation: "Hold a key, speak, then release to paste."
-        case .aiProviders: "Use your own API key for meeting summaries and dictation."
+        case .ai: "Choose the AI tools and providers for meeting summaries and dictation."
         case .permissions, .help: ""
         }
     }
@@ -45,7 +45,7 @@ enum SettingsPage: Int, CaseIterable {
     func icon(size: CGFloat) -> NSImage {
         if let tool { return tool.icon(size: size) }
         let symbol = switch self {
-        case .aiProviders: "key.fill"
+        case .ai: "sparkles"
         case .permissions: "lock.fill"
         case .help: "questionmark"
         default: "gearshape.fill"
@@ -79,15 +79,15 @@ enum SettingsPage: Int, CaseIterable {
             ("Keep Awake", "Open the Mysli menu and choose 30m, 1h, 2h, or 4h. Choose ∞ to keep the session on until you turn it off. Choose Turn Off to end the session. Keep screen on, here or in the menu, prevents the display from sleeping while the session runs. Closing the lid still sleeps your Mac.")
         ]
         case .meetings: [
-            ("Meeting notes", "Choose Start Recording Meeting in the menu. Allow Microphone and Screen Recording access when asked. The microphone records Me. Mac audio records Them. Use Pause, Resume, and Stop on the floating controls. The live draft stays in memory. While recording or paused, the pencil button opens the notes below the live transcript. People who can see your shared screen can see both. Typed notes save to notes.md and remain editable after Stop. Recent Meeting Notes reopens them. Update summary includes later edits without changing the transcript or word review. If a save fails, use Retry save. Processing waits for a successful save. After Stop, Mysli transcribes on this Mac and sends the transcript and saved typed notes to the summary tool. The complete optional background file also goes to the tool. Automatic may use both providers. Choose one provider in Summary tool to use it for each job. Claude API and Gemini API use your key from the AI providers page. Find transcript.md and summary.md in the dated meeting folder. Before the summary, Mysli moves the audio to the Trash if it found speech or you wrote notes. Check Words lets you correct suspect words. Update Notes rebuilds the transcript and summary from the heard copy and replaces transcript edits. With Calendar reminders on, a calendar event offers to start and stop recording. With experimental Teams speaker names on, final remote lines can show names during recording and in the saved transcript.")
+            ("Meeting notes", "Choose Start Recording Meeting in the menu. Allow Microphone and Screen Recording access when asked. The microphone records Me. Mac audio records Them. Use Pause, Resume, and Stop on the floating controls. The live draft stays in memory. While recording or paused, the pencil button opens the notes below the live transcript. People who can see your shared screen can see both. Typed notes save to notes.md and remain editable after Stop. Recent Meeting Notes reopens them. Update summary includes later edits without changing the transcript or word review. If a save fails, use Retry save. Processing waits for a successful save. After Stop, Mysli transcribes on this Mac and sends the transcript and saved typed notes to the summary tool. The complete optional background file also goes to the tool. Automatic may use both providers. Choose one provider in Summary tool on the AI page to use it for each job. Claude API and Gemini API use your key from the same page. Find transcript.md and summary.md in the dated meeting folder. Before the summary, Mysli moves the audio to the Trash if it found speech or you wrote notes. Check Words lets you correct suspect words. Update Notes rebuilds the transcript and summary from the heard copy and replaces transcript edits. With Calendar reminders on, a calendar event offers to start and stop recording. With experimental Teams speaker names on, final remote lines can show names during recording and in the saved transcript.")
         ]
         case .permissions: [
-            ("Permissions and shortcut setup", "Accessibility allows window tiling and paste; Screen Recording allows screenshots and Mac audio. Microphone is needed for meetings and dictation. Fn dictation also needs Input Monitoring. Grant access in System Settings. If macOS already uses the screenshot shortcuts, follow Mysli's shortcut setup instructions to turn those system shortcuts off. Registration warnings appear in the Mysli menu. You can use this window without these permissions.")
+            ("Permissions and shortcut setup", "Accessibility allows window tiling and paste; Screen Recording allows screenshots and Mac audio. Microphone is needed for meetings and dictation. Fn dictation also needs Input Monitoring. Grant access in System Settings. If macOS already uses the screenshot shortcuts, the Screenshots page shows how to turn those macOS shortcuts off. Registration warnings appear in the Mysli menu. You can use this window without these permissions.")
         ]
         case .dictation: [
-            ("Dictate and paste", "Hold Fn or Control + Option + D for at least 0.3 seconds. Release to transcribe and polish the words with Claude. With a key on the AI providers page, the polish uses the Claude API, not Claude Code. Escape cancels. A hold stops after two minutes. A triangle means local text was pasted without Claude polish; a cross means an error. A crossed-out microphone means that Mysli heard no speech; choose a different microphone above or in the menu. Paste last dictation again in the menu uses the last text in memory. Dictation never sends Return. During a meeting, the meeting microphone also records your dictated words.")
+            ("Dictate and paste", "Hold Fn or Control + Option + D for at least 0.3 seconds. Release to transcribe and polish the words with Claude. With a Claude API key on the AI page, the polish uses the Claude API, not Claude Code. Escape cancels. A hold stops after two minutes. A triangle means local text was pasted without Claude polish; a cross means an error. A crossed-out microphone means that Mysli heard no speech; choose a different microphone above or in the menu. Paste last dictation again in the menu uses the last text in memory. Dictation never sends Return. During a meeting, the meeting microphone also records your dictated words.")
         ]
-        case .general, .aiProviders, .help: []
+        case .general, .ai, .help: []
         }
     }
 }
@@ -229,7 +229,8 @@ enum SettingsLayout {
         return row(title, secondLine: value, control: control)
     }
 
-    private static func row(_ title: String, secondLine: NSTextField?, control: NSView) -> NSView {
+    /// A row whose second line the caller makes and can change later.
+    static func row(_ title: String, secondLine: NSTextField?, control: NSView) -> NSView {
         let copy = stack(spacing: 4)
         add(label(title), to: copy)
         if let secondLine { add(secondLine, to: copy) }
@@ -381,6 +382,12 @@ final class SettingsNote: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Shows `text`, or hides the note when `text` is nil.
+    func show(_ text: String?) {
+        stringValue = text ?? ""
+        isHidden = text == nil
+    }
 }
 
 /// What Settings and onboarding say while a tool cannot work because its CLI is not installed or
@@ -389,7 +396,7 @@ final class SettingsNote: NSView {
 enum MissingToolNote {
     /// `keyRejected` is true while the last Claude API request did not accept the saved key.
     static func dictation(hasKey: (LLMProvider) -> Bool, keyRejected: Bool) -> String? {
-        let page = SettingsPage.aiProviders.settingsPath
+        let page = SettingsPage.ai.settingsPath
         if keyRejected {
             return "⚠️ \(LLMProvider.anthropic.title) did not accept the API key, so dictated text is pasted without polish. "
                 + "Check the key in \(page)."
@@ -404,7 +411,7 @@ enum MissingToolNote {
         guard !tool.isReady(hasKey: hasKey) else { return nil }
         let consequence = "so meetings get a transcript but no summary."
         if tool.provider != nil {
-            return "⚠️ No API key is saved for \(tool.title), \(consequence) Add one in \(SettingsPage.aiProviders.settingsPath)."
+            return "⚠️ No API key is saved for \(tool.title), \(consequence) Add one in \(SettingsPage.ai.settingsPath)."
         }
         let clis = tool.clis
         if clis.count == 1, let cli = clis.first {

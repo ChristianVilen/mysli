@@ -74,11 +74,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             EarlyTranscriptWorker(meeting: $0, transcriber: whisperTranscriber, locale: $1)
         }
     )
+    private lazy var meetingTranscribers: [any Transcribing] = [whisperTranscriber, SpeechTranscriberAdapter()]
+    private let roomLabeller = SpeakerKitRoomLabeller()
+    private lazy var speechModels = SpeechModels(meetingTranscribers: meetingTranscribers,
+                                                 dictationTranscriber: whisperTranscriber, roomLabeller: roomLabeller)
     private lazy var meetingNotes = MeetingNotesController(
         recorder: meetingRecorder,
         root: { [settings] in settings.meetingsFolder },
-        processor: MeetingProcessor(transcribers: [whisperTranscriber, SpeechTranscriberAdapter()],
-                                    roomLabeller: SpeakerKitRoomLabeller(),
+        processor: MeetingProcessor(transcribers: meetingTranscribers,
+                                    roomLabeller: roomLabeller,
                                     summarizer: Summarizer(
                                         keys: apiKeys.store, transport: httpTransport,
                                         context: MeetingContextFile(url: { [settings] in settings.meetingContextFile })),
@@ -110,7 +114,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                                 onMicrophoneChanged: { [weak self] in self?.settingsWindow.refresh() }),
                            isEnabled: { [settings] in settings.dictationEnabled })
     ])
-    private lazy var onboarding = Onboarding(settings: settings, defaults: .standard)
+    private lazy var onboarding = Onboarding(settings: settings, defaults: .standard, screenshotConflicts: { [hotkeyManager] in
+        hotkeyManager.systemConflicts(among: Set(ScreenshotShortcutGuide.shortcuts))
+    })
     private lazy var updateRelaunch = UpdateRelaunchGate(activity: { [unowned self] in
         UpdateRelaunchGate.Activity(recorder: meetingRecorder.phase, dictation: dictation.presentation,
                                     pasteRestoreOwed: dictationPasteboard.isBusy,
@@ -125,7 +131,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         calendar: { [weak self] in Task { await self?.permissions.requestCalendar() } },
         notifications: { [weak self] in Task { await self?.permissions.requestNotifications() } },
         keyboardSettings: { [weak self] in self?.permissions.openSettings(.keyboardShortcuts) },
-        inputMonitoring: { [weak self] in self?.requestDictationAccess() }), microphones: microphones, updates: updates)
+        inputMonitoring: { [weak self] in self?.requestDictationAccess() }), microphones: microphones,
+        meetingLanguages: AppleLiveTranscriber(), speechModels: speechModels, updates: updates)
     private lazy var calendarSource = EventKitCalendarSource()
     private lazy var permissions = PermissionsManager(
         calendarAccess: { [unowned self] in calendarSource.authorization },
@@ -374,6 +381,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.onMeetingsFolderChanged = { [weak self] _ in self?.meetingNotes.meetingsFolderChanged() }
         statusMenu.onShowLog = { [weak self] in self?.logWindow.show() }
         statusMenu.onOpenKeyboardSettings = { [weak self] in self?.permissions.openSettings(.keyboardShortcuts) }
+        statusMenu.onShowScreenshotShortcuts = { [weak self] in self?.settingsWindow.show(.screenshots) }
     }
 
     private func checkForUpdates() {
@@ -507,7 +515,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                            issues: issues)
             : .healthy
         statusMenu.updateHotkeyHealth(health)
-        settingsWindow.permissionsPage.showShortcutConflicts(
+        settingsWindow.showScreenshotConflicts(
             hotkeyManager.issues.filter { $0.shortcut.isScreenshot && $0.failure == .systemConflict }.map(\.shortcut))
         let warning: StatusWarning?
         if health != .healthy {

@@ -56,7 +56,7 @@ final class DictationMenuSection: NSObject, MenuSection, NSMenuItemValidation {
         let lines: [String] = switch claudeKey() {
         case .saved: []
         case .rejected: ["⚠️ \(LLMProvider.anthropic.title) did not accept the API key",
-                         "Check it in \(SettingsPage.aiProviders.settingsPath)"]
+                         "Check it in \(SettingsPage.ai.settingsPath)"]
         case .missing:
             SummaryCLI.claude.installedPath() != nil ? []
                 : ["⚠️ No Claude Code and no Claude API key", "Text is pasted without polish"]

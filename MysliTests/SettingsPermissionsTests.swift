@@ -83,7 +83,7 @@ final class SettingsPermissionsTests: XCTestCase {
         XCTAssertEqual(rows.filter { !$0.view.isHidden }.map(\.permission), [.screenRecording, .microphone, .calendar, .notifications])
         XCTAssertFalse(try XCTUnwrap(rows.first { $0.permission == .screenRecording }).view.grantButton.isEnabled)
         try XCTUnwrap(rows.first { $0.permission == .microphone }).view.grantButton.performClick(nil)
-        page.keyboardSettings.performClick(nil)
+        controller.screenshotSection.guide.keyboardSettings.performClick(nil)
         XCTAssertEqual(actions, ["microphone", "keyboard"])
         XCTAssertEqual(defaults.persistentDomain(forName: "SettingsPermissionsTests")! as NSDictionary, before)
     }
@@ -94,7 +94,7 @@ final class SettingsPermissionsTests: XCTestCase {
         controller.renderPermissions(.init(accessibility: true, screenRecording: false, microphone: .notDetermined,
                                            calendar: .notDetermined, notifications: .notDetermined))
         let screen = try XCTUnwrap(controller.permissionsPage.permissionList.rows.first { $0.permission == .screenRecording })
-        XCTAssertTrue(screen.view.grantButton.nextKeyView === controller.permissionsPage.keyboardSettings)
+        XCTAssertTrue(screen.view.grantButton.nextKeyView === controller.guides[.permissions]?.buttons.first)
     }
 
     func testShortcutSetupRequiresAVisibleScreenshotConflictAndRunsOnce() {
@@ -107,7 +107,8 @@ final class SettingsPermissionsTests: XCTestCase {
         XCTAssertTrue(controller.showScreenshotSetupIfNeeded(issues: [
             .init(shortcut: .captureFullScreen, failure: .systemConflict)
         ]))
-        XCTAssertEqual(controller.selectedPage, .permissions)
+        XCTAssertEqual(controller.selectedPage, .screenshots)
+        XCTAssertFalse(controller.screenshotSection.isHiddenOrHasHiddenAncestor)
         XCTAssertTrue(settings.didShowScreenshotShortcutSetup)
         controller.show(.general)
         XCTAssertFalse(controller.showScreenshotSetupIfNeeded(issues: [

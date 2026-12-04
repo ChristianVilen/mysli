@@ -32,6 +32,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var onCheckForUpdates: (() -> Void)?
     var onShowLog: (() -> Void)?
     var onOpenKeyboardSettings: (() -> Void)?
+    var onShowScreenshotShortcuts: (() -> Void)?
     /// Fired every time the menu opens, before it is shown.
     var onMenuWillOpen: (() -> Void)?
 
@@ -130,6 +131,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
         for issue in health.issues {
             switch issue.failure {
+            case .systemConflict where issue.shortcut.isScreenshot:
+                let item = NSMenuItem(title: "⚠️ \(issue.shortcut.label) is used by macOS",
+                                      action: #selector(showScreenshotShortcuts), keyEquivalent: "")
+                item.target = self
+                hotkeyWarningItems.append(item)
             case .systemConflict:
                 addLine("⚠️ \(issue.shortcut.label) is used by macOS")
             case .systemLookupFailed:
@@ -164,6 +170,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func openKeyboardSettings() { onOpenKeyboardSettings?() }
+    @objc private func showScreenshotShortcuts() { onShowScreenshotShortcuts?() }
 
     /// The menu bar while an ordinary window makes Mysli a regular app. Without these items,
     /// Command-W, Command-Q, and copy and paste do nothing in Mysli's windows.

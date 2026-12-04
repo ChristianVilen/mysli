@@ -29,15 +29,22 @@ brew install --cask mysli
 
 ## Set up Mysli
 
-The first launch shows three steps:
+The first launch shows these steps. Mysli shows only the steps for the tools that you choose, and the dots at the bottom count only those steps:
 
 1. **Welcome.** Click **Get Started**.
-2. **Choose your tools.** Screenshots, Clipboard, Windows, Keep Awake, and Meetings start selected. Dictation and **Calendar reminders** start off. A tool that you clear turns off and releases its shortcuts.
-3. **Allow access.** Grant the permissions for your tools. **Finish** works even when some permissions are missing.
+2. **Choose your tools.** No tool starts selected. Select at least one tool to continue. A tool that you clear turns off and releases its shortcuts. When you select Dictation, choose its key here: **Fn / Globe** or **Control + Option + D**.
+3. **Set up Meetings**, when you select Meetings. Choose the meetings folder, the meeting language, and **Calendar reminders**, which starts off. A new folder is for new meetings only. Mysli moves no files.
+4. **Choose your AI tools**, when you select Meetings or Dictation. It has the same choices as the **AI** page in Settings.
+5. **Screenshot shortcuts**, when you select Screenshots and macOS uses `Shift+Command+3` or `Shift+Command+4`. It shows how to turn off those macOS shortcuts, and each row changes to **Ready** when you turn its shortcut off. You can continue and do this later on the **Screenshots** page in Settings.
+6. **Allow access.** Grant the permissions for your tools. **Finish** works even when some permissions are missing.
 
-Mysli saves the step and your choices. If macOS asks you to quit and reopen Mysli after you grant Screen Recording, setup continues at the saved step.
+The tools that you choose apply when you click **Continue** on **Choose your tools**. The dictation key and the choices on the later steps save immediately, as in Settings. **Back** does not undo them.
 
-**Skip setup** turns on the five default tools and leaves Dictation off. You can change the tools later in **Settings…**. After setup, Mysli opens the **Permissions** page at launch when an enabled tool lacks access.
+The AI step has a **Speech models** section with a **Download Now** button. It gets the speech models of the meeting language if you selected Meetings, and the dictation model if you selected Dictation. The download is optional, and only a click starts it. It continues after setup closes. Without it, Mysli downloads the models the first time it needs them.
+
+Mysli saves the step and your choices. If macOS asks you to quit and reopen Mysli after you grant Screen Recording, setup continues at the saved step. If that step no longer applies, setup continues at **Choose your tools**.
+
+**Skip setup** turns on the five default tools (Screenshots, Clipboard, Windows, Keep Awake, and Meetings) and leaves Dictation off. After **Show Setup Again**, Skip setup keeps your current tools. You can change the tools later in **Settings…**. After setup, Mysli opens the **Permissions** page at launch when an enabled tool lacks access.
 
 Mysli has no Dock icon while only the menu is in use. The Dock icon appears while a Mysli window is open.
 
@@ -59,12 +66,12 @@ A thumbnail then appears in the bottom-right corner for 5 seconds. **Show thumbn
 
 Up to five thumbnails stay in a stack. Click **Combine** between two adjacent thumbnails to join those screenshots into one image.
 
-If macOS already uses the two shortcuts, Mysli lists the conflict in its menu and opens the shortcut setup once. Choose **Open Keyboard Settings…**, then **Keyboard Shortcuts → Screenshots**, and turn off these two macOS shortcuts:
+If macOS already uses the two shortcuts, Mysli lists the conflict in its menu. Click that menu line to open the **Screenshots** page in Settings. While a conflict exists, the page has a **macOS shortcuts** section, with a row for each shortcut that shows **macOS uses this** or **Ready**. After setup, Mysli opens this page one time by itself, unless you already saw the **Screenshot shortcuts** step. Choose **Open Keyboard Settings…**, then **Keyboard Shortcuts… → Screenshots**, and turn off these two macOS shortcuts:
 
 - **Save picture of screen as a file**
 - **Save picture of selected area as a file**
 
-Mysli tries again within a few seconds. It never changes macOS settings for you. To keep the macOS screenshot tool, turn off **Use Mysli for screenshots** in Settings.
+Mysli tries again within a few seconds, and the rows change. It never changes macOS settings for you. To keep the macOS screenshot tool, turn off **Use Mysli for screenshots** in Settings.
 
 ## Clipboard history
 
@@ -107,7 +114,7 @@ Mysli records a call, transcribes it on your Mac, and asks an AI tool for a summ
 
 - Give Mysli a summary tool in one of these two ways:
   - Install Antigravity (`agy`), Claude Code (`claude`), or both in `/opt/homebrew/bin`, `/usr/local/bin`, or `~/.local/bin`. Log in to each tool once in Terminal.
-  - [Save an API key](#use-an-api-key) for the Claude API or the Gemini API, and select that API under **Summary tool**.
+  - [Save an API key](#use-an-api-key) for the Claude API or the Gemini API, and select that API under **Summary tool** on the AI page of Settings.
 
   If the selected tool is not installed or has no key, Settings and the setup window show a warning.
 - Allow Microphone and Screen Recording access. Screen Recording is how Mysli records the sound that your Mac plays.
@@ -158,7 +165,7 @@ Mysli transcribes with Whisper (the `large-v3-v20240930_turbo` model, through Wh
 
 While you record, Whisper already transcribes the finished parts of the call into hidden files in the meeting folder, so after Stop only the last minutes are left. Mysli deletes these files when the transcript is ready. It never downloads the model during a recording.
 
-The **Summary tool** setting selects the AI tool. **Automatic**, the default, tries `agy` first and uses `claude` if `agy` fails. Automatic never uses an API key. Mysli reads the tool and the model when each queued job starts, and a running job keeps its choice. Claude Code summaries use Sonnet with medium effort.
+The **Summary tool** setting on the AI page selects the AI tool. **Automatic**, the default, tries `agy` first and uses `claude` if `agy` fails. Automatic never uses an API key. Mysli reads the tool and the model when each queued job starts, and a running job keeps its choice. Claude Code summaries use Sonnet with medium effort.
 
 With **Claude API** or **Gemini API**, Mysli sends one request to that provider with your key. **Summary model** selects the model: Sonnet 5.5 is the default for Claude, and Gemini 4 Hydrogen is the default for Gemini. If the request fails, the meeting shows the reason and you can retry. Mysli does not try a different tool.
 
@@ -196,13 +203,15 @@ Do not put the meetings folder in `~/Documents` or `~/Desktop` when iCloud syncs
 
 To keep new meetings in another folder, click **Choose…** beside **Meetings folder** in Settings. Mysli does not move existing meetings, and a meeting in progress finishes in its original folder.
 
-Mysli transcribes US English by default and transcribes one language for each meeting. To change the language, quit Mysli and run this command in Terminal with the language tag you want.
+Mysli transcribes US English by default and transcribes one language for each meeting. To change the language, choose it in **Language** on the Meetings page of Settings. The list shows the languages that Apple speech recognition supports on your Mac. A change applies to the next transcript.
+
+Whisper uses only the language part of the tag, so `fi-FI` gives Finnish. To use a language that is not in the list, quit Mysli and run this command in Terminal with the language tag you want.
 
 ```bash
-defaults write io.github.christianvilen.mysli meetingLocale de-DE
+defaults write io.github.christianvilen.mysli meetingLocale fi-FI
 ```
 
-Reopen Mysli after you run the command. Whisper uses only the language part of the tag, so `fi-FI` gives Finnish. The Apple alternative needs a tag that Apple supports exactly, such as `en-GB`, `de-DE`, or `ja-JP`. The summary uses the language of the transcript.
+Reopen Mysli after you run the command. **Language** then shows that language. The Apple alternative needs a tag that Apple supports exactly, such as `en-GB`, `de-DE`, or `ja-JP`. The summary uses the language of the transcript.
 
 ### Fix names and terms
 
@@ -280,7 +289,7 @@ Hold a key, speak in English, and release the key. Mysli transcribes your words 
 
 Polish needs one of these:
 
-- A [saved Claude API key](#use-an-api-key). Mysli then sends each dictation to the Claude API. **Polish model** selects Haiku 5.5, the default, or Sonnet 5.5.
+- A [saved Claude API key](#use-an-api-key). Mysli then sends each dictation to the Claude API. **Polish model** on the AI page selects Haiku 5.5, the default, or Sonnet 5.5.
 - Claude Code (`claude`) in `/opt/homebrew/bin`, `/usr/local/bin`, or `~/.local/bin`, logged in once in Terminal. Mysli uses Claude Code with Haiku only while no Claude API key is saved.
 
 Without a key and without Claude Code, Mysli pastes the text that it cleaned on your Mac, and the menu and Settings show a warning. A Gemini API key has no effect on dictation.
@@ -338,13 +347,13 @@ Audio, text, and Claude input and output stay in memory. Each request is a new C
 
 ## Settings
 
-**Settings…** in the menu, or Command-comma, opens the Mysli window. It has a General page with **Launch at login**, one page for each tool, then AI providers, Permissions, and Help. Each tool page holds the switch of the tool, its settings, its shortcuts, and a guide. Changes save immediately. A tool that is off has no menu section.
+**Settings…** in the menu, or Command-comma, opens the Mysli window. Its sidebar has General, then **Tools** with one page for each tool, then **App** with AI, Permissions, and Help. General holds **Launch at login**, **Show Setup Again**, and the updates. Each tool page holds the switch of the tool, its settings, its shortcuts, and a guide. The AI page holds every AI choice: the summary tool and its model, the polish model, the API keys, and whether Claude Code and Antigravity are installed. Changes save immediately. A tool that is off has no menu section.
 
 **Search Settings**, or Command-F, finds a setting, a shortcut, a permission, or a guide. Search accepts partial words, common names such as "startup", and one typing mistake in a longer word.
 
 ### Use an API key
 
-The **AI providers** page holds one key for the Claude API and one key for the Gemini API. The provider bills you for each request.
+The **AI** page holds one key for the Claude API and one key for the Gemini API. The provider bills you for each request.
 
 1. Create a key in the Claude Console or in Google AI Studio.
 2. Paste the key into the field of the provider, and click **Save**.
@@ -352,7 +361,7 @@ The **AI providers** page holds one key for the Claude API and one key for the G
    - If the key works, Mysli saves it.
    - If the provider does not accept the key, Mysli does not save it.
    - If Mysli cannot reach the provider, it saves the key and tells you that the key has no check.
-4. For meeting summaries, select **Claude API** or **Gemini API** under **Summary tool** on the Meetings page. Dictation uses a saved Claude key without a setting.
+4. For meeting summaries, select **Claude API** or **Gemini API** under **Summary tool** on the same page. Dictation uses a saved Claude key without a setting.
 
 Mysli keeps each key in the macOS Keychain, sends it only to its provider, and never shows it again. Mysli reads each key one time and keeps it in memory until it quits. **Remove** deletes the key. After an update of Mysli, macOS can ask you to allow access to the key. If macOS does not let Mysli read a key, the page shows **Key not readable**. Open the Mysli window again to try again.
 
@@ -360,11 +369,11 @@ Mysli keeps each key in the macOS Keychain, sends it only to its provider, and n
 
 Mysli looks for a new version once a day. It downloads the update in the background and installs it the next time you quit Mysli. Mysli never quits or restarts by itself for an update, because a restart erases the clipboard history.
 
-To look for an update now, choose **Check for Updates…** in the menu, or click **Check Now** on the Help page in Settings. The Help page also shows the version of Mysli.
+To look for an update now, choose **Check for Updates…** in the menu, or click **Check Now** on the General page in Settings. The General page also shows the version of Mysli.
 
 If you choose to install an update now in an update window, Mysli restarts when it is idle. It waits while it records a meeting, while a recording is paused, while you dictate, while it makes meeting notes, and while typed notes are not saved.
 
-To see each update before it installs, turn off **Install updates automatically** on the Help page. Mysli then shows a window when it finds an update.
+To see each update before it installs, turn off **Install updates automatically** on the General page. Mysli then shows a window when it finds an update.
 
 If you installed Mysli with Homebrew, `brew upgrade` also updates it.
 

@@ -194,11 +194,14 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(sut.knownWordsFile.path, NSHomeDirectory() + "/maps/terms.md")
     }
 
-    func testMeetingLocaleDefaultsToUSEnglishAndReadsTheTagSetWithDefaultsWrite() {
+    func testMeetingLocaleDefaultsToUSEnglishAndSavesABCP47Tag() {
         XCTAssertEqual(sut.meetingLocale.identifier(.bcp47), "en-US")
 
         defaults.set("de-DE", forKey: "meetingLocale")
         XCTAssertEqual(sut.meetingLocale.identifier(.bcp47), "de-DE")
+
+        sut.meetingLocale = Locale(identifier: "fi_FI")
+        XCTAssertEqual(defaults.string(forKey: "meetingLocale"), "fi-FI")
     }
 
     func testMeetingControlsTopRightDefaultsToNilAndRoundTrips() {

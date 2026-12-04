@@ -75,6 +75,11 @@ final class HotkeyManager {
         onDictationAvailabilityChange?()
     }
 
+    /// Asks macOS now, also for shortcuts that a tool switched off does not register.
+    func systemConflicts(among shortcuts: Set<HotkeyShortcut>) -> Set<HotkeyShortcut> {
+        registrar.systemConflicts(among: shortcuts)
+    }
+
     func stop() {
         isRunning = false
         timer?.invalidate()

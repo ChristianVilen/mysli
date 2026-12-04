@@ -72,7 +72,7 @@ enum SummaryEngine: Equatable, Sendable {
     var setUpHint: String {
         switch self {
         case .cli(let cli): cli.setUpHint
-        case .api: "Add one in \(SettingsPage.aiProviders.settingsPath)."
+        case .api: "Add one in \(SettingsPage.ai.settingsPath)."
         }
     }
 
@@ -214,7 +214,7 @@ struct SummaryFailure: Equatable, CustomStringConvertible {
 
     private static func description(of error: LLMError, from name: String) -> String {
         switch error {
-        case .invalidKey: "\(name) did not accept the API key. Check it in \(SettingsPage.aiProviders.settingsPath)."
+        case .invalidKey: "\(name) did not accept the API key. Check it in \(SettingsPage.ai.settingsPath)."
         case .rateLimited: "\(name) is rate limited or out of credit. Try again later."
         case .unavailable(let status): "\(name) is not available (HTTP \(status)). Try again later."
         case .rejected(let status, let message) where message.isEmpty: "\(name) did not accept the request (HTTP \(status))."
@@ -262,7 +262,7 @@ extension [SummaryFailure] {
     var noAPIKeySaved: Bool { !isEmpty && allSatisfy { $0.reason == .noAPIKey } }
 
     var nextStep: SummaryNextStep {
-        let page = SettingsPage.aiProviders.settingsPath
+        let page = SettingsPage.ai.settingsPath
         if noToolInstalled { return .installTool }
         if noAPIKeySaved { return .fixKey("Add a key in \(page)") }
         if count == 1, first?.reason == .api(.invalidKey) { return .fixKey("Check the key in \(page)") }

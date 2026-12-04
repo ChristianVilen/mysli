@@ -8,12 +8,18 @@ final class OnboardingWindowTests: XCTestCase {
     private var settings: Settings!
     private var model: Onboarding!
     private var controller: SettingsWindowController!
+    private var screenshotConflict = false
 
     override func setUp() {
         suite = "OnboardingWindowTests.\(UUID())"
         defaults = UserDefaults(suiteName: suite)!
         settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
-        model = Onboarding(settings: settings, defaults: defaults)
+        screenshotConflict = false
+        model = makeModel()
+    }
+
+    private func makeModel() -> Onboarding {
+        Onboarding(settings: settings, defaults: defaults, screenshotConflicts: { [unowned self] in screenshotConflict ? [.captureArea] : [] })
     }
 
     override func tearDown() {
@@ -26,7 +32,7 @@ final class OnboardingWindowTests: XCTestCase {
         let tools = ToolController(settings: settings, applyEffect: { _, _ in }, setCalendarReminders: { _ in })
         model.onApplyChoices = { tools.apply($0) }
         return SettingsWindowController(settings: settings, apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
-                                        onboarding: model, present: { _ in },
+                                        onboarding: model, repeatingCheck: { _ in {} }, present: { _ in },
                                         activation: .fake(), isWindowVisible: { _ in true })
     }
 
@@ -40,9 +46,10 @@ final class OnboardingWindowTests: XCTestCase {
         XCTAssertTrue(view.window === window)
         view.nextButton.performClick(nil)
         try XCTUnwrap(view.toolButtons[.clipboard]).performClick(nil)
+        XCTAssertEqual(polling, [])
         view.nextButton.performClick(nil)
         XCTAssertEqual(polling, [true])
-        XCTAssertFalse(settings.clipboardHistoryEnabled)
+        XCTAssertFalse(settings.meetingsEnabled)
         controller.renderPermissions(.init(accessibility: true, screenRecording: true, microphone: .granted,
                                            calendar: .notDetermined, notifications: .notDetermined))
         XCTAssertFalse(try XCTUnwrap(view.permissionList.rows.first { $0.permission == .microphone }).view.grantButton.isEnabled)
@@ -55,14 +62,21 @@ final class OnboardingWindowTests: XCTestCase {
         XCTAssertEqual(polling, [true, false])
     }
 
-    func testHelpPageButtonSwapsSetupInAndOutOfTheSameWindow() throws {
-        for _ in 0..<3 { model.advance() }
+    private func chooseKeepAwakeAndContinue() {
+        model.advance()
+        model.setTool(.keepAwake, enabled: true)
+        model.advance()
+    }
+
+    func testGeneralPageButtonSwapsSetupInAndOutOfTheSameWindow() throws {
+        chooseKeepAwakeAndContinue()
+        model.advance()
         controller = makeController(model)
         let window = try XCTUnwrap(controller.window)
-        controller.show(.help)
+        controller.show(.general)
         XCTAssertNil(controller.onboardingView)
         for _ in 0..<2 {
-            controller.helpPage.restartSetup.performClick(nil)
+            controller.restartSetup.performClick(nil)
             let view = try XCTUnwrap(controller.onboardingView)
             XCTAssertTrue(view.window === window)
             XCTAssertNil(controller.launchAtLogin.window)
@@ -72,14 +86,13 @@ final class OnboardingWindowTests: XCTestCase {
             XCTAssertNil(view.window)
             XCTAssertTrue(controller.launchAtLogin.window === window)
             XCTAssertEqual(controller.selectedPage, .general)
-            controller.show(.help)
+            controller.show(.general)
         }
     }
 
     func testReopeningAfterRestartUsesTheSavedStepWithoutWriting() throws {
-        model.advance()
-        model.advance()
-        let resumed = Onboarding(settings: settings, defaults: defaults)
+        chooseKeepAwakeAndContinue()
+        let resumed = makeModel()
         controller = makeController(resumed)
         let before = defaults.persistentDomain(forName: suite)! as NSDictionary
         controller.show(.permissions)
@@ -97,7 +110,9 @@ final class OnboardingWindowTests: XCTestCase {
         }
         let folder = URL(fileURLWithPath: path, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        screenshotConflict = true
         controller = makeController(model)
+        controller.showScreenshotConflicts([.captureArea])
         controller.show()
         func capture(_ view: NSView, in window: NSWindow, name: String) throws {
             window.orderFront(nil)
@@ -117,19 +132,29 @@ final class OnboardingWindowTests: XCTestCase {
                 try data.write(to: folder.appendingPathComponent("\(name)-\(appearanceName).png"))
             }
         }
-        for step in Onboarding.Step.allCases {
-            if step == .permissions {
-                controller.close()
-                controller = makeController(Onboarding(settings: settings, defaults: defaults))
-                controller.show()
-            }
+        func captureStep(_ suffix: String = "") throws {
             let window = try XCTUnwrap(controller.window)
             let view = try XCTUnwrap(controller.onboardingView)
             controller.renderPermissions(.init(accessibility: true, screenRecording: true, microphone: .notDetermined,
                                                calendar: .notDetermined, notifications: .notDetermined))
-            try capture(view, in: window, name: "onboarding-\(step.rawValue)")
-            if step != .permissions { view.nextButton.performClick(nil) }
+            try capture(view, in: window, name: "onboarding-\(view.model.step.rawValue)\(suffix)")
         }
+        let view = try XCTUnwrap(controller.onboardingView)
+        try captureStep()
+        view.nextButton.performClick(nil)
+        try captureStep("-empty")
+        for tool in MysliTool.allCases { try XCTUnwrap(view.toolButtons[tool]).performClick(nil) }
+        try captureStep()
+        view.nextButton.performClick(nil)
+        while model.step != .permissions {
+            try captureStep()
+            view.nextButton.performClick(nil)
+        }
+        controller.close()
+        controller = makeController(makeModel())
+        controller.showScreenshotConflicts([.captureArea])
+        controller.show()
+        try captureStep()
         try XCTUnwrap(controller.onboardingView).nextButton.performClick(nil)
         for page in SettingsPage.allCases {
             controller.show(page)

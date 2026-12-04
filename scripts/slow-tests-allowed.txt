@@ -1,9 +1,8 @@
 # Tests that may take 0.1 s or more. One line each: the test ID as the test
 # result names it, then the reason. scripts/check-tests.sh reads this file.
 MeetingCombinedPanelTests/testNotesRemainAfterStopAndNoticeExpires() Lays out the real panel through a recording, Stop, the notice, and a resize.
-OnboardingWindowTests/testHelpPageButtonSwapsSetupInAndOutOfTheSameWindow() Lays out the real Mysli window and swaps the setup guide in and out two times.
 SpeakerKitRoomLabellerTests/testACancelDuringDiarizationDropsItsResult() Takes 0.01 s alone. In a full run it is the first test after SettingsWindowControllerTests and measures 0.12 s or more.
 SettingsWindowControllerTests/testEveryPageKeepsItsControlsInsideTheCompactViewport() Lays out all ten pages of the Mysli window at the smallest window size.
 SettingsWindowControllerTests/testSearchFindsKeyboardSetupAndItsInstructionsWithoutOpeningSystemSettings() Shows the whole Mysli window and searches it three times. Measures 0.14 to 0.18 s.
-OnboardingWindowTests/testHelpPageButtonSwapsSetupInAndOutOfTheSameWindow() Builds the whole Mysli window and swaps setup in and out two times. Measures 0.15 to 0.17 s.
+OnboardingWindowTests/testGeneralPageButtonSwapsSetupInAndOutOfTheSameWindow() Builds the whole Mysli window and swaps setup in and out two times. Measures 0.15 to 0.18 s.
 AppLaunchModeTests/testPreviewOpensItsSettingsWindowAndWritesOnlyIsolatedPreferencesWithInertLogin() Builds the preview app with its menu and the whole Mysli window. Measures 0.13 to 0.17 s.

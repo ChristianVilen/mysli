@@ -30,8 +30,8 @@ import SwiftUI
     SettingsPreviews.page(.dictation)
 }
 
-#Preview("Settings · AI providers", traits: .fixedLayout(width: 760, height: 700)) {
-    SettingsPreviews.page(.aiProviders)
+#Preview("Settings · AI", traits: .fixedLayout(width: 760, height: 700)) {
+    SettingsPreviews.page(.ai)
 }
 
 #Preview("Settings · Permissions", traits: .fixedLayout(width: 760, height: 700)) {
@@ -83,7 +83,7 @@ enum SettingsPreviews {
                            onboarding: Onboarding? = nil) -> SettingsWindowController {
         let controller = SettingsWindowController(
             settings: settings, apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }), onboarding: onboarding,
-            permissionActions: .inert, openURL: { _ in },
+            permissionActions: .inert, meetingLanguages: FixedMeetingLanguages.sample, openURL: { _ in },
             chooseFolder: { _, _, completion in completion(nil) },
             chooseContext: { _, _, completion in completion(nil) },
             present: { _ in }, isWindowVisible: { _ in false })
@@ -91,6 +91,7 @@ enum SettingsPreviews {
         controller.onToolChanged = { tool, enabled in tools.setEnabled(tool, enabled: enabled) }
         controller.onCalendarRemindersChanged = { enabled in tools.setCalendarReminders(enabled) }
         controller.renderPermissions(permissionSnapshot)
+        controller.showScreenshotConflicts([.captureArea])
         return controller
     }
 

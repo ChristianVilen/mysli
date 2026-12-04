@@ -243,6 +243,8 @@ struct MeetingProcessor {
         }
     }
 
+    /// Keep in step with `SpeechModels.downloadMeetingTranscriber(for:)`, which downloads ahead from onboarding
+    /// with the same order and the same fall-through to the next transcriber.
     private func startTranscriber(progress: (MeetingProgress) -> Void) async throws
         -> (session: any TranscriptionSession, transcriber: String, failures: [TranscriberFailure]) {
         let locale = self.locale()

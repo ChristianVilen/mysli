@@ -18,7 +18,7 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
         ])
         settingsWindow = SettingsWindowController(
             settings: settings, apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
-            permissionActions: .inert, openURL: { _ in },
+            permissionActions: .inert, meetingLanguages: FixedMeetingLanguages.sample, openURL: { _ in },
             present: present, activation: activation)
         super.init()
         let tools = ToolController(settings: settings, applyEffect: { [keepAwake] tool, enabled in

@@ -102,7 +102,7 @@ final class DictationSetupTests: XCTestCase {
         XCTAssertFalse(settings.enabledTools.contains(.dictation))
         XCTAssertEqual(settings.dictationKeyMode, .fn)
         XCTAssertTrue(settings.dictationNearbyText)
-        let onboarding = Onboarding(settings: settings, defaults: defaults)
+        let onboarding = Onboarding(settings: settings, defaults: defaults, screenshotConflicts: { [] })
         XCTAssertFalse(onboarding.selectedTools.contains(.dictation))
         XCTAssertTrue(defaults.persistentDomain(forName: suite)?.isEmpty ?? true)
         onboarding.skip()

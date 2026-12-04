@@ -35,7 +35,7 @@ final class AppLaunchModeTests: XCTestCase {
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(menuItem.action), to: menuItem.target, from: menuItem))
         XCTAssertEqual(presented.count, 1)
         XCTAssertTrue(presented.first === host.settingsWindow.window)
-        let popup = host.settingsWindow.summaryTool
+        let popup = host.settingsWindow.aiPage.summaryTool
         popup.selectItem(withTitle: SummaryTool.claude.title)
         _ = popup.sendAction(popup.action, to: popup.target)
         XCTAssertEqual(defaults.string(forKey: "summaryTool"), "claude")

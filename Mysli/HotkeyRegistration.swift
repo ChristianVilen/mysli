@@ -48,6 +48,11 @@ final class CarbonHotkeyRegistrar {
         }
     }
 
+    /// The shortcuts that an enabled macOS shortcut uses, also those that Mysli does not register now.
+    func systemConflicts(among shortcuts: Set<HotkeyShortcut>) -> Set<HotkeyShortcut> {
+        Set(systemIssues(for: shortcuts).filter { $0.value == .systemConflict }.keys)
+    }
+
     @discardableResult
     func stop() -> [HotkeyRegistrationIssue] {
         let issues = reconcile(desired: [])

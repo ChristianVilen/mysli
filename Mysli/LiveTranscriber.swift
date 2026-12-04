@@ -14,7 +14,10 @@ protocol LiveTranscribing {
 /// away, the analyzers are cancelled.
 /// Without a reservation Speech logs "Cannot use modules with unallocated locales"; a future
 /// macOS may need `AssetInventory.reserve(locale:)` here and in `SpeechTranscriberAdapter`.
-struct AppleLiveTranscriber: LiveTranscribing {
+struct AppleLiveTranscriber: LiveTranscribing, MeetingLanguageListing {
+    @concurrent
+    func supportedLanguages() async -> [Locale] { await SpeechTranscriber.supportedLocales }
+
     func updates(locale: Locale, audio: [MeetingTrack: AsyncStream<WrittenAudio>]) -> AsyncStream<LiveUpdate> {
         // Unbounded: speech limits the rate to a few results a second, and a dropped final
         // would lose text.
