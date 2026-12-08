@@ -45,6 +45,7 @@ final class OnboardingView: NSView {
     var isOnScreen = false { didSet { updateScreenshotCheck() } }
 
     private let apiKeys: APIKeys
+    private let shellPaths: ShellToolPaths
     private let speechModels: any SpeechModelDownloading
     private let openURL: (URL) -> Void
     private let meetingLanguages: any MeetingLanguageListing
@@ -78,12 +79,13 @@ final class OnboardingView: NSView {
                                                calendar: .notDetermined, notifications: .notDetermined)
 
     init(model: Onboarding, settings: Settings, actions: OnboardingActions, permissionActions: PermissionActions,
-         apiKeys: APIKeys, meetingLanguages: any MeetingLanguageListing, speechModels: any SpeechModelDownloading,
-         openURL: @escaping (URL) -> Void, repeatingCheck: @escaping RepeatingCheck) {
+         apiKeys: APIKeys, shellPaths: ShellToolPaths, meetingLanguages: any MeetingLanguageListing,
+         speechModels: any SpeechModelDownloading, openURL: @escaping (URL) -> Void, repeatingCheck: @escaping RepeatingCheck) {
         self.model = model
         self.settings = settings
         self.actions = actions
         self.apiKeys = apiKeys
+        self.shellPaths = shellPaths
         self.speechModels = speechModels
         self.openURL = openURL
         self.meetingLanguages = meetingLanguages
@@ -228,7 +230,8 @@ final class OnboardingView: NSView {
             SettingsLayout.add(step, to: meetings)
             meetingsStep = step
         case .ai where aiStep == nil:
-            let step = OnboardingAIStep(settings: settings, apiKeys: apiKeys, speechModels: speechModels, openURL: openURL)
+            let step = OnboardingAIStep(settings: settings, apiKeys: apiKeys, shellPaths: shellPaths,
+                                        speechModels: speechModels, openURL: openURL)
             step.ai.onChange = { [weak self] in self?.updateKeyViewLoop() }
             step.speechModels.onChange = { [weak self] in self?.updateKeyViewLoop() }
             SettingsLayout.add(step, to: ai)
@@ -249,6 +252,7 @@ final class OnboardingView: NSView {
         case .meetings: meetingsStep?.refresh()
         case .ai:
             aiStep?.ai.refresh()
+            aiStep?.ai.lookForTools()
             aiStep?.speechModels.check()
         case .screenshots: showScreenshotConflicts()
         default: break

@@ -92,7 +92,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         processor: MeetingProcessor(transcribers: meetingTranscribers,
                                     roomLabeller: roomLabeller,
                                     summarizer: Summarizer(
-                                        keys: apiKeys.store, transport: httpTransport,
+                                        keys: apiKeys.store, transport: httpTransport, shellPaths: .shared,
                                         context: MeetingContextFile(url: { [settings] in settings.meetingContextFile })),
                                     knownWords: { [knownWords] in knownWords.read() },
                                     isOrdinary: OrdinaryWords.dictionaryCheck(language: { [settings] in settings.meetingLocale }),
@@ -131,7 +131,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                     meetingNotesBusy: meetingNotes.isBusy)
     })
     private lazy var updates: AppUpdating = SparkleUpdater.start(relaunchGate: updateRelaunch) ?? UpdatesOff()
-    private lazy var settingsWindow = SettingsWindowController(settings: settings, apiKeys: apiKeys,
+    private lazy var settingsWindow = SettingsWindowController(settings: settings, apiKeys: apiKeys, shellPaths: .shared,
         onboarding: onboarding, permissionActions: .init(
         accessibility: { [weak self] in self?.permissions.requestAccessibility() },
         screenRecording: { [weak self] in self?.permissions.requestScreenRecording() },
@@ -234,6 +234,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         setupCalendarReminders()
         setupHotkey()
         Task { [apiKeys] in await apiKeys.load() }
+        Task { await ShellToolPaths.shared.lookUp() }
         setupDictation()
         onboarding.onApplyChoices = { [weak self] in
             self?.tools.apply($0)

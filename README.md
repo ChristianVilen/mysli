@@ -113,7 +113,7 @@ Mysli records a call, transcribes it on your Mac, and asks an AI tool for a summ
 ### Before the first meeting
 
 - Give Mysli a summary tool in one of these two ways:
-  - Install Antigravity (`agy`), Claude Code (`claude`), or both in `/opt/homebrew/bin`, `/usr/local/bin`, or `~/.local/bin`. Log in to each tool once in Terminal.
+  - Install Antigravity (`agy`), Claude Code (`claude`), or both in `/opt/homebrew/bin`, `/usr/local/bin`, or `~/.local/bin`, or in any folder on the PATH of your login shell. Log in to each tool once in Terminal.
   - [Save an API key](#use-an-api-key) for the Claude API or the Gemini API, and select that API under **Summary tool** on the AI page of Settings.
 
   If the selected tool is not installed or has no key, Settings and the setup window show a warning.
@@ -294,7 +294,7 @@ Dictation needs the Whisper model (about 1.5 GB). When you turn on Dictation, My
 Polish needs one of these:
 
 - A [saved Claude API key](#use-an-api-key). Mysli then sends each dictation to the Claude API. **Polish model** on the AI page selects Haiku 5.5, the default, or Sonnet 5.5.
-- Claude Code (`claude`) in `/opt/homebrew/bin`, `/usr/local/bin`, or `~/.local/bin`, logged in once in Terminal. Mysli uses Claude Code with Haiku only while no Claude API key is saved.
+- Claude Code (`claude`) in `/opt/homebrew/bin`, `/usr/local/bin`, or `~/.local/bin`, or in any folder on the PATH of your login shell, logged in once in Terminal. Mysli uses Claude Code with Haiku only while no Claude API key is saved.
 
 Without a key and without Claude Code, Mysli pastes the text that it cleaned on your Mac, and the menu and Settings show a warning. A Gemini API key has no effect on dictation.
 

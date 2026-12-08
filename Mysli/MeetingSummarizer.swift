@@ -84,7 +84,7 @@ enum SummaryEngine: Equatable, Sendable {
     }
 }
 
-enum SummaryCLI: String {
+enum SummaryCLI: String, CaseIterable {
     case antigravity = "agy"
     case claude = "claude"
 
@@ -116,9 +116,12 @@ enum SummaryCLI: String {
         Self.userToolDirectories(home: home).map { "\($0)/\(rawValue)" }
     }
 
+    /// The fixed folders first, then the path that the login shell gave.
     func installedPath(home: URL = FileManager.default.homeDirectoryForCurrentUser,
-                       isExecutable: (String) -> Bool = SummaryCLI.isExecutable) -> String? {
-        candidatePaths(home: home).first(where: isExecutable)
+                       isExecutable: (String) -> Bool = SummaryCLI.isExecutable,
+                       shellPath: (SummaryCLI) -> String? = ShellToolPaths.shared.path(for:)) -> String? {
+        if let path = candidatePaths(home: home).first(where: isExecutable) { return path }
+        return shellPath(self).flatMap { isExecutable($0) ? $0 : nil }
     }
 
     /// Measured with claude 2.1.327 and an empty CLAUDE_CONFIG_DIR: exit status 1, an empty
@@ -128,10 +131,21 @@ enum SummaryCLI: String {
     }
 
     /// A GUI app does not get the user's shell PATH. The CLIs are looked for
-    /// here, and these folders also go on the child's PATH, for a CLI that
-    /// starts other tools from them.
+    /// here first, then through `ShellToolPaths`. These folders also go on the
+    /// child's PATH, for a CLI that starts other tools from them.
     static func userToolDirectories(home: URL) -> [String] {
         ["/opt/homebrew/bin", "/usr/local/bin", home.appendingPathComponent(".local/bin").path]
+    }
+
+    static let systemDirectories = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+
+    /// The whole PATH of a child that runs `executable`. An npm install of a CLI is a script that starts
+    /// `node` from the same folder, so a folder outside `userToolDirectories` goes first. The path is not
+    /// resolved through its symlink, because the link is beside `node` and its target is not.
+    static func searchPath(running executable: String, home: URL) -> [String] {
+        let folder = URL(fileURLWithPath: executable).deletingLastPathComponent().path
+        let fixed = userToolDirectories(home: home)
+        return (fixed.contains(folder) ? [] : [folder]) + fixed + systemDirectories
     }
 
     /// The arguments, and the text for stdin. Measured with agy: `-p` takes
@@ -190,7 +204,8 @@ struct SummaryFailure: Equatable, CustomStringConvertible {
         let name = engine.name
         switch reason {
         case .notInstalled(let searched):
-            return "\(engine.title) is not installed. \(engine.setUpHint) Mysli looked for it at \(searched.joined(separator: ", "))."
+            return "\(engine.title) is not installed. \(engine.setUpHint) Mysli looked for it at \(searched.joined(separator: ", ")), "
+                + "and in the PATH of your login shell."
         case .notLoggedIn:
             return "\(engine.title) is not logged in. Open Terminal, run \(name), and log in."
         case .couldNotLaunch(let message):
@@ -293,14 +308,17 @@ struct Summarizer {
     private let runner: CommandRunning
     private let keys: APIKeyStoring
     private let clients: LLMClients
+    private let shellPaths: ShellToolPaths
     private let home: URL
     private let isExecutable: (String) -> Bool
     private let timeout: Duration
     private let context: MeetingContextFile?
 
+    /// `shellPaths` has no default: without `.shared`, a CLI that only the login shell finds counts as not installed.
     init(runner: CommandRunning = ProcessCommandRunner(),
          keys: APIKeyStoring,
          transport: HTTPTransport,
+         shellPaths: ShellToolPaths,
          home: URL = FileManager.default.homeDirectoryForCurrentUser,
          isExecutable: @escaping (String) -> Bool = SummaryCLI.isExecutable,
          timeout: Duration = .seconds(600),
@@ -308,6 +326,7 @@ struct Summarizer {
         self.runner = runner
         self.keys = keys
         clients = LLMClients(transport: transport)
+        self.shellPaths = shellPaths
         self.home = home
         self.isExecutable = isExecutable
         self.timeout = timeout
@@ -354,10 +373,14 @@ struct Summarizer {
     }
 
     private func output(of cli: SummaryCLI, prompt: String) async -> Output {
-        guard let path = cli.installedPath(home: home, isExecutable: isExecutable) else {
+        if installedPath(of: cli) == nil {
+            await shellPaths.lookUp()
+            if Task.isCancelled { return .cancelled }
+        }
+        guard let path = installedPath(of: cli) else {
             return .failed(.notInstalled(searched: cli.candidatePaths(home: home)))
         }
-        let searchPath = SummaryCLI.userToolDirectories(home: home) + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+        let searchPath = SummaryCLI.searchPath(running: path, home: home)
         do {
             let invocation = cli.invocation(prompt: prompt)
             let result = try await runner.run(executable: URL(fileURLWithPath: path),
@@ -372,6 +395,10 @@ struct Summarizer {
         } catch {
             return .failed(.couldNotLaunch(error.localizedDescription))
         }
+    }
+
+    private func installedPath(of cli: SummaryCLI) -> String? {
+        cli.installedPath(home: home, isExecutable: isExecutable, shellPath: shellPaths.path(for:))
     }
 
     private func output(of model: LLMModel, prompt: String) async -> Output {

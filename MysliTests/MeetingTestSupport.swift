@@ -55,7 +55,7 @@ func makeMeetingProcessor(transcribers: [Transcribing] = [FakeTranscriber()],
     MeetingProcessor(
         transcribers: transcribers,
         roomLabeller: roomLabeller,
-        summarizer: Summarizer(runner: runner, keys: keys, transport: transport,
+        summarizer: Summarizer(runner: runner, keys: keys, transport: transport, shellPaths: .inert,
                                home: URL(fileURLWithPath: "/Users/test"), isExecutable: isExecutable),
         knownWords: knownWords,
         isOrdinary: isOrdinary,

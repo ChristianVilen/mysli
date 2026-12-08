@@ -10,8 +10,9 @@ final class OnboardingAIStep: NSStackView {
 
     var controls: [NSView] { ai.controls + speechModels.controls }
 
-    init(settings: Settings, apiKeys: APIKeys, speechModels: any SpeechModelDownloading, openURL: @escaping (URL) -> Void) {
-        ai = AISettingsView(settings: settings, apiKeys: apiKeys, openURL: openURL)
+    init(settings: Settings, apiKeys: APIKeys, shellPaths: ShellToolPaths, speechModels: any SpeechModelDownloading,
+         openURL: @escaping (URL) -> Void) {
+        ai = AISettingsView(settings: settings, apiKeys: apiKeys, shellPaths: shellPaths, place: .setup, openURL: openURL)
         self.speechModels = SpeechModelRow(models: speechModels, place: .setup)
         super.init(frame: .zero)
         orientation = .vertical
