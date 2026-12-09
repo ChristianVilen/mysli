@@ -156,7 +156,7 @@ final class AISettingsView: NSStackView {
         })
         for view in [
             SettingsLayout.sectionTitle("Meeting summaries"), SettingsLayout.group([summary]), summaryToolMissing,
-            SettingsNote("Automatic tries Antigravity, then Claude Code, and never uses an API key. An explicit choice uses only that tool. Changes apply when the next job starts."),
+            SettingsNote("Automatic tries Antigravity (Google), then Claude Code (Anthropic), and never uses an API key. An explicit choice uses only that tool. Changes apply when the next job starts."),
             SettingsLayout.sectionTitle("Dictation"), dictationGroup,
             SettingsNote("Dictation uses the Claude API while a Claude API key is saved, and Claude Code with Haiku otherwise."),
             dictationToolMissing,
