@@ -96,7 +96,7 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
         Ship Friday.
 
         """)
-        XCTAssertEqual(trashed, ["audio"])
+        XCTAssertEqual(trashed, ["me.caf", "them.caf"])
         XCTAssertEqual(meeting.stage(), .done)
     }
 
@@ -306,7 +306,7 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
 
         """)
         XCTAssertTrue(FileManager.default.fileExists(atPath: meeting.url(for: .transcript).path))
-        XCTAssertEqual(trashed, ["audio"])
+        XCTAssertEqual(trashed, ["me.caf", "them.caf"])
     }
 
     func testWithoutAnInstalledSummaryToolTheSummaryStepFailsWithEveryNotInstalledFailure() async throws {
@@ -370,8 +370,8 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
 
     func testRecoveryAfterAStopAtEachPointRunsOnlyTheMissingSteps() async throws {
         let cases: [(name: String, files: [MeetingDocument], keepAudio: Bool, steps: [MeetingStep], trashed: [String])] = [
-            ("stopped before the transcript", [], true, [.transcribe, .summarize], ["audio"]),
-            ("stopped before the audio went to the Trash", [.transcript], true, [.summarize], ["audio"]),
+            ("stopped before the transcript", [], true, [.transcribe, .summarize], ["me.caf", "them.caf"]),
+            ("stopped before the audio went to the Trash", [.transcript], true, [.summarize], ["me.caf", "them.caf"]),
             ("stopped while summarizing", [.transcript], false, [.summarize], []),
             ("already done", [.transcript, .summary], false, [], []),
         ]

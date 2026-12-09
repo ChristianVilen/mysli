@@ -291,6 +291,25 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
         XCTAssertEqual(failed.stage(), .failed(.transcribe))
     }
 
+    func testRecoveryLeavesAFolderThatMysliDidNotName() async throws {
+        let meeting = try leftoverMeeting(at: localDate(2026, 10, 22, 9, 0))
+        let foreign = MeetingFolder(url: root.appendingPathComponent("Imported workshop", isDirectory: true))
+        try FileManager.default.createDirectory(at: foreign.url.appendingPathComponent("audio"), withIntermediateDirectories: true)
+        try foreign.write("**[00:00:01] Them:** Hello", to: .transcript)
+        let audio = foreign.url.appendingPathComponent("audio/custom.wav")
+        FileManager.default.createFile(atPath: audio.path, contents: Data())
+
+        sut.resumeUnfinished()
+        await sut.waitUntilIdle()
+
+        XCTAssertEqual(runner.calls.count, 1)
+        XCTAssertEqual(meeting.stage(), .done)
+        for file in [".lock", MeetingDocument.heardTranscript.rawValue, MeetingDocument.summary.rawValue] {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: foreign.url.appendingPathComponent(file).path), file)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: audio.path))
+    }
+
     func testRetryRunsFailedMeetingsFromTheStepThatFailed() async throws {
         let failed = try leftoverMeeting(at: localDate(2026, 10, 22, 10, 0), failure: "agy exited with status 1", transcript: true)
         sut.menuWillOpen()
