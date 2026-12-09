@@ -8,9 +8,8 @@ final class MeetingCombinedPanelTests: XCTestCase {
         let meeting = try MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: localDate(2026, 11, 3, 10, 0))
         let session = try MeetingTypedNotesSession(meeting: meeting)
         let view = MeetingTypedNotesView(session: session, requestUpdate: {})
-        let host = MeetingTypedNotesHost(view: view)
-        defer { host.detach() }
-        host.show()
+        let window = notesTestWindow(view)
+        defer { window.close() }
         session.undoManager.groupsByEvent = false
         func event(_ action: () -> Void) {
             session.undoManager.beginUndoGrouping()
@@ -20,7 +19,7 @@ final class MeetingCombinedPanelTests: XCTestCase {
         let first = try XCTUnwrap(descendants(view).compactMap { $0 as? NoteRowTextView }.first)
         event { first.insertText("First", replacementRange: first.selectedRange()) }
         let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-            windowNumber: host.window!.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+            windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
             isARepeat: false, keyCode: 36))
         event { first.keyDown(with: enter) }
         let second = try XCTUnwrap(descendants(view).compactMap { $0 as? NoteRowTextView }.last)
@@ -44,9 +43,8 @@ final class MeetingCombinedPanelTests: XCTestCase {
         let meeting = try MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: localDate(2026, 11, 3, 10, 0))
         let session = try MeetingTypedNotesSession(meeting: meeting)
         let view = MeetingTypedNotesView(session: session, requestUpdate: {})
-        let host = MeetingTypedNotesHost(view: view)
-        defer { host.detach() }
-        host.show()
+        let window = notesTestWindow(view)
+        defer { window.close() }
         let editor = try XCTUnwrap(descendants(view).compactMap { $0 as? NSTextView }.first)
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 10, pixelsHigh: 10,
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -178,38 +176,37 @@ final class MeetingCombinedPanelTests: XCTestCase {
         let session = try MeetingTypedNotesSession(meeting: meeting)
         session.noteTime = { .recording(12) }
         let view = MeetingTypedNotesView(session: session, requestUpdate: {})
-        let first = MeetingTypedNotesHost(view: view)
-        first.showWindow(nil)
+        let first = notesTestWindow(view)
+        defer { first.close() }
         let editor = try XCTUnwrap(descendants(view).compactMap { $0 as? NSTextView }.first)
-        first.window?.makeFirstResponder(editor)
+        first.makeFirstResponder(editor)
         editor.insertText("Decision", replacementRange: editor.selectedRange())
         XCTAssertTrue(descendants(view).compactMap { $0 as? NSTextField }.contains { $0.stringValue == "0:12" })
         XCTAssertEqual(session.entries.first?.text, "Decision")
         XCTAssertEqual(MeetingNoteDocument.parse(try meeting.read(.notes)).first?.text, "Decision")
         editor.setSelectedRange(NSRange(location: 3, length: 2))
-        first.detach()
-        let second = MeetingTypedNotesHost(view: view)
-        second.showWindow(nil)
-        second.window?.makeFirstResponder(editor)
+        first.contentView = nil
+        let second = notesTestWindow(view)
+        defer { second.close() }
+        second.makeFirstResponder(editor)
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 3, length: 2))
         editor.undoManager?.undo()
         XCTAssertEqual(session.entries.first?.text, "")
         XCTAssertEqual(try MeetingTypedNotesFile.read(in: meeting), "")
         XCTAssertEqual(session.entries.first?.time, .recording(12))
-        second.detach()
     }
 
     func testShiftEnterAddsALineBreakInTheSameRow() throws {
         let meeting = try MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: localDate(2026, 11, 3, 10, 0))
         let session = try MeetingTypedNotesSession(meeting: meeting)
         let view = MeetingTypedNotesView(session: session, requestUpdate: {})
-        let host = MeetingTypedNotesHost(view: view)
-        host.showWindow(nil)
-        defer { host.detach() }
+        let window = notesTestWindow(view)
+        defer { window.close() }
         let editor = try XCTUnwrap(descendants(view).compactMap { $0 as? NoteRowTextView }.first)
+        window.makeFirstResponder(editor)
         editor.insertText("First", replacementRange: editor.selectedRange())
         let shiftEnter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.shift], timestamp: 0,
-                                                        windowNumber: host.window?.windowNumber ?? 0, context: nil,
+                                                        windowNumber: window.windowNumber, context: nil,
                                                         characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
         editor.keyDown(with: shiftEnter)
         XCTAssertEqual(session.entries.map(\.text), ["First\n"])
@@ -219,8 +216,8 @@ final class MeetingCombinedPanelTests: XCTestCase {
         let meeting = try MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: localDate(2026, 11, 3, 10, 0))
         let session = try MeetingTypedNotesSession(meeting: meeting)
         let view = MeetingTypedNotesView(session: session, requestUpdate: {})
-        let host = MeetingTypedNotesHost(view: view)
-        host.showWindow(nil)
+        let window = notesTestWindow(view)
+        defer { window.close() }
         let editor = try XCTUnwrap(descendants(view).compactMap { $0 as? NoteRowTextView }.first)
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
                                                      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
@@ -238,7 +235,6 @@ final class MeetingCombinedPanelTests: XCTestCase {
         XCTAssertEqual(session.entries.first?.attachments, [])
         XCTAssertNotNil(MeetingScreenshotStore(meeting: meeting).read(named: name))
         board.releaseGlobally()
-        host.detach()
     }
 
     func testDroppingFileImportsPngIntoOriginalMeeting() throws {

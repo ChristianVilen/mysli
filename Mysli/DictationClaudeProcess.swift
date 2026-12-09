@@ -164,7 +164,7 @@ final class DictationClaudeProcess: DictationClaudeChild {
             process.executableURL = URL(fileURLWithPath: path)
             process.arguments = DictationClaudeWire.arguments
             process.currentDirectoryURL = folder
-            let search = SummaryCLI.userToolDirectories(home: home) + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+            let search = SummaryCLI.searchPath(running: path, home: home)
             process.environment = ProcessInfo.processInfo.environment.merging(["PATH": search.joined(separator: ":")]) { $1 }
             process.standardInput = stdin
             process.standardOutput = stdout

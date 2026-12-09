@@ -3,7 +3,7 @@ import XCTest
 @testable import Mysli
 
 @MainActor
-final class MeetingTypedNotesWindowTests: XCTestCase {
+final class MeetingTypedNotesViewTests: XCTestCase {
     private func meeting() throws -> MeetingFolder {
         let meeting = try MeetingFolder.create(in: try makeTemporaryDirectory(), startingAt: localDate(2026, 10, 30, 10, 0))
         try meeting.saveDisplayTitle("Release planning")
@@ -14,33 +14,15 @@ final class MeetingTypedNotesWindowTests: XCTestCase {
         view.subviews.flatMap { [$0] + descendants($0) }
     }
 
-    func testTheWindowIsTitledWithTheDisplayTitleAndNativeEditingSaves() throws {
-        let meeting = try meeting()
-        let session = try MeetingTypedNotesSession(meeting: meeting)
-        let editor = MeetingTypedNotesHost(session: session, requestUpdate: {},
-                                                       activation: .fake(), present: { _ in })
-        editor.show()
-        defer { editor.close() }
-        let window = try XCTUnwrap(editor.window)
-        let field = try XCTUnwrap(descendants(try XCTUnwrap(window.contentView)).compactMap { $0 as? NSTextView }.first)
-        XCTAssertEqual(window.title, "Release planning")
-
-        field.insertText("Mira owns the release checklist.", replacementRange: NSRange(location: 0, length: 0))
-
-        XCTAssertEqual(MeetingNoteDocument.parse(try meeting.read(.notes)).map(\.text), ["Mira owns the release checklist."])
-    }
-
     func testUpdateButtonUsesItsBoundSessionAndTracksGenerationState() throws {
         let meeting = try meeting()
         try meeting.write("# Transcript", to: .transcript)
         try meeting.write("# Summary", to: .summary)
         let session = try MeetingTypedNotesSession(meeting: meeting)
         var requests = 0
-        let editor = MeetingTypedNotesHost(session: session, requestUpdate: { requests += 1 },
-                                                       activation: .fake(), present: { _ in })
-        editor.show()
-        defer { editor.close() }
-        let buttons = descendants(try XCTUnwrap(editor.window?.contentView)).compactMap { $0 as? NSButton }
+        let window = notesTestWindow(MeetingTypedNotesView(session: session, requestUpdate: { requests += 1 }))
+        defer { window.close() }
+        let buttons = descendants(try XCTUnwrap(window.contentView)).compactMap { $0 as? NSButton }
         let update = try XCTUnwrap(buttons.first { $0.title == "Update summary" })
         XCTAssertTrue(update.isEnabled)
         update.performClick(nil)
@@ -54,35 +36,17 @@ final class MeetingTypedNotesWindowTests: XCTestCase {
         XCTAssertTrue(session.summaryMessage.contains("changed"))
     }
 
-    func testClosingAndReopeningAnUnsavedWindowKeepsTheDraftAndSharedActivation() throws {
-        let meeting = try meeting()
-        let session = try MeetingTypedNotesSession(meeting: meeting)
-        var policies: [NSApplication.ActivationPolicy] = []
-        let editor = MeetingTypedNotesHost(session: session, requestUpdate: {},
-                                                       activation: .fake(setPolicy: { policies.append($0) }), present: { _ in })
-        editor.show()
-        session.setFirstRow(String(repeating: "x", count: MeetingTypedNotesFile.maximumBytes + 1))
-        XCTAssertTrue(session.hasUnsavedChanges)
-        editor.close()
-        editor.show()
-        XCTAssertEqual(session.firstRowText?.count, MeetingTypedNotesFile.maximumBytes + 1)
-        XCTAssertEqual(policies, [.regular, .accessory, .regular])
-        editor.close()
-    }
-
     func testFailedSaveRetainsDraftAndReloadRequiresConfirmation() throws {
         let meeting = try meeting()
         let session = try MeetingTypedNotesSession(meeting: meeting)
         var allowReload = false
         var confirmations = 0
-        let editor = MeetingTypedNotesHost(session: session, requestUpdate: {}, activation: .fake(),
-                                           present: { _ in }, confirmReload: { _ in
+        let window = notesTestWindow(MeetingTypedNotesView(session: session, requestUpdate: {}, confirmReload: { _ in
             confirmations += 1
             return allowReload
-        })
-        editor.show()
-        defer { editor.close() }
-        let content = try XCTUnwrap(editor.window?.contentView)
+        }))
+        defer { window.close() }
+        let content = try XCTUnwrap(window.contentView)
         let field = try XCTUnwrap(descendants(content).compactMap { $0 as? NSTextView }.first)
         try meeting.write("External notes", to: .notes)
         field.insertText("My draft", replacementRange: NSRange(location: 0, length: 0))
@@ -107,43 +71,20 @@ final class MeetingTypedNotesWindowTests: XCTestCase {
         XCTAssertTrue(retry.isHiddenOrHasHiddenAncestor)
     }
 
-    func testDetachingSharedViewReleasesActivationWithoutClosingItsSession() throws {
-        let session = try MeetingTypedNotesSession(meeting: meeting())
-        var policies: [NSApplication.ActivationPolicy] = []
-        let view = MeetingTypedNotesView(session: session, requestUpdate: {})
-        let host = MeetingTypedNotesHost(view: view, activation: .fake(setPolicy: { policies.append($0) }),
-                                        present: { _ in })
-        var closes = 0
-        host.onClose = { closes += 1 }
-        host.show()
-        host.detach()
-        XCTAssertEqual(policies, [.regular, .accessory])
-        XCTAssertEqual(closes, 0)
-        XCTAssertNil(view.window)
-        let next = MeetingTypedNotesHost(view: view, activation: .fake(), present: { _ in })
-        next.show()
-        defer { next.close() }
-        session.setFirstRow("Retained session")
-        XCTAssertEqual(descendants(view).compactMap { $0 as? NSTextView }.map(\.string), ["Retained session"])
-    }
-
-    /// Writes pictures of the notes window when MYSLI_TYPED_NOTES_SNAPSHOTS names a folder:
+    /// Writes pictures of the notes view when MYSLI_TYPED_NOTES_SNAPSHOTS names a folder:
     ///
     ///     TEST_RUNNER_MYSLI_TYPED_NOTES_SNAPSHOTS="$HOME/notes-snapshots" xcodebuild -project Mysli.xcodeproj \
-    ///         -scheme Mysli test -only-testing:MysliTests/MeetingTypedNotesWindowTests/testNativeSnapshots
+    ///         -scheme Mysli test -only-testing:MysliTests/MeetingTypedNotesViewTests/testNativeSnapshots
     func testNativeSnapshots() throws {
         guard let path = ProcessInfo.processInfo.environment["MYSLI_TYPED_NOTES_SNAPSHOTS"] else {
-            throw XCTSkip("Set MYSLI_TYPED_NOTES_SNAPSHOTS for native notes window images.")
+            throw XCTSkip("Set MYSLI_TYPED_NOTES_SNAPSHOTS for native notes view images.")
         }
         let directory = URL(fileURLWithPath: path, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let session = try MeetingTypedNotesSession(meeting: meeting())
         session.setFirstRow("# Decisions\n\nShip the release on Monday after QA signs off.\n\n# Action items\n\n- Mira: send the release checklist.\n- Jon: confirm the rollback steps.\n\n# Questions\n\nDo we need a separate notice for the pilot group?")
-        let editor = MeetingTypedNotesHost(session: session, requestUpdate: {},
-                                                       activation: .fake(), present: { _ in })
-        editor.show()
-        defer { editor.close() }
-        let window = try XCTUnwrap(editor.window)
+        let window = notesTestWindow(MeetingTypedNotesView(session: session, requestUpdate: {}))
+        defer { window.close() }
         let view = try XCTUnwrap(window.contentView)
         window.orderFront(nil)
         for (name, appearance, size, phase, state, saveError) in [
@@ -192,11 +133,8 @@ final class MeetingTypedNotesWindowTests: XCTestCase {
         let session = try MeetingTypedNotesSession(meeting: meeting())
         session.setFirstRow("A saved note")
         session.context = { (.idle, .summarizing(snapshot: "Earlier note")) }
-        let editor = MeetingTypedNotesHost(session: session, requestUpdate: {},
-                                                       activation: .fake(), present: { _ in })
-        editor.show()
-        defer { editor.close() }
-        let window = try XCTUnwrap(editor.window)
+        let window = notesTestWindow(MeetingTypedNotesView(session: session, requestUpdate: {}))
+        defer { window.close() }
         window.setContentSize(NSSize(width: 460, height: 330))
         let content = try XCTUnwrap(window.contentView)
         content.layoutSubtreeIfNeeded()

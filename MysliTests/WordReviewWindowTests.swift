@@ -16,7 +16,7 @@ final class WordReviewWindowTests: XCTestCase {
     private var lockURL: URL!
     private var ordinary: Set<String> = []
     private var requested: [MeetingFolder] = []
-    private var opened: [URL] = []
+    private var viewed: [MeetingFolder] = []
     private var policies: [NSApplication.ActivationPolicy] = []
     private var activations = 0
     private var controller: WordReviewController!
@@ -34,7 +34,7 @@ final class WordReviewWindowTests: XCTestCase {
                                        now: { localDate(2026, 10, 28, 10, 0) }),
             isOrdinary: { [unowned self] in ordinary.contains($0) },
             requestUpdate: { [unowned self] in requested.append($0) },
-            openURL: { [unowned self] in opened.append($0) })
+            viewMeeting: { [unowned self] in viewed.append($0) })
         sut = WordReviewWindowController(controller: controller,
                                          activation: .fake(setPolicy: { [unowned self] in policies.append($0) },
                                                            activateApp: { [unowned self] in activations += 1 }))
@@ -298,7 +298,7 @@ final class WordReviewWindowTests: XCTestCase {
         sut.show(meeting)
 
         click("Open Summary")
-        XCTAssertEqual(opened, [meeting.url(for: .summary)])
+        XCTAssertEqual(viewed, [meeting])
         click("Next Meeting")
         XCTAssertEqual(texts.first, "Meeting on 2026-10-24 at 09:00")
         XCTAssertEqual(field?.stringValue, "Jyri")

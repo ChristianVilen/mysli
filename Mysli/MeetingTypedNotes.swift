@@ -83,7 +83,7 @@ final class MeetingTypedNotesSession {
         do {
             lock = try FileLock.acquire(at: meeting.url.appendingPathComponent(".notes.lock"))
         } catch FileLockError.held {
-            throw MeetingStepError("Another Mysli has these notes open. Close that notes window and try again.")
+            throw MeetingStepError("Another Mysli has these notes open. Close the notes in that Mysli and try again.")
         }
         text = try MeetingTypedNotesFile.read(in: meeting)
         savedText = text
@@ -184,7 +184,7 @@ final class MeetingTypedNotesSession {
 
     func save() {
         do {
-            guard lock != nil else { throw MeetingStepError("Reopen the notes window before editing this meeting.") }
+            guard lock != nil else { throw MeetingStepError("Reopen the notes before editing this meeting.") }
             try MeetingTypedNotesFile.validate(text)
             // Finds an outside edit, but is no lock: an edit by a text editor between this read
             // and the atomic rename is lost.

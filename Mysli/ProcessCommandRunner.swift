@@ -82,13 +82,28 @@ final class ProcessCommandRunner: CommandRunning {
                              stderr: String(decoding: try Data(contentsOf: stderrURL), as: UTF8.self))
     }
 
-    /// SIGTERM lets the CLI clean up. SIGKILL follows for a child that ignores it.
+    /// SIGTERM lets the CLI clean up. SIGKILL follows for a child that ignores it. Both go to the whole
+    /// process group: a command that a login shell or a CLI started stays alive when only its parent gets
+    /// the signal. Measured on 2026-12-08: `Process` makes its child the leader of a new group, and the
+    /// commands of a shell without a terminal stay in that group.
     private func stop(_ process: Process) {
-        process.terminate()
+        guard process.isRunning else { return }
+        let pid = process.processIdentifier
+        guard getpgid(pid) == pid else {
+            process.terminate()
+            let grace = killGrace
+            Task {
+                try? await Task.sleep(for: grace)
+                if process.isRunning { kill(pid, SIGKILL) }
+            }
+            return
+        }
+        kill(-pid, SIGTERM)
         let grace = killGrace
         Task {
             try? await Task.sleep(for: grace)
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            // Not only while the leader runs: the leader can end at SIGTERM and leave a child that ignores it.
+            kill(-pid, SIGKILL)
         }
     }
 

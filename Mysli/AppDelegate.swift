@@ -92,7 +92,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         processor: MeetingProcessor(transcribers: meetingTranscribers,
                                     roomLabeller: roomLabeller,
                                     summarizer: Summarizer(
-                                        keys: apiKeys.store, transport: httpTransport,
+                                        keys: apiKeys.store, transport: httpTransport, shellPaths: .shared,
                                         context: MeetingContextFile(url: { [settings] in settings.meetingContextFile })),
                                     knownWords: { [knownWords] in knownWords.read() },
                                     isOrdinary: OrdinaryWords.dictionaryCheck(language: { [settings] in settings.meetingLocale }),
@@ -104,14 +104,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     )
     private lazy var meetingControlsPanel = MeetingControlsPanel(recorder: meetingRecorder, settings: settings)
     private lazy var notesHosting = MeetingNotesHosting(panel: meetingControlsPanel, recorder: meetingRecorder,
-                                                        notes: meetingNotes)
+                                                        notes: meetingNotes,
+                                                        showInViewer: { [weak self] in self?.viewMeeting($0, pane: .notes) })
+    /// Made at the first user action that shows a meeting, so a refresh never makes the window.
+    private var meetingViewer: MeetingViewerWindowController?
     private(set) var calendarReminders: CalendarReminderController?
     private var calendarReminderStartup: Task<Void, Never>?
     private lazy var wordReview = WordReviewController(
         root: { [settings] in settings.meetingsFolder },
         knownWords: knownWords,
         isOrdinary: OrdinaryWords.dictionaryCheck(language: { [settings] in settings.meetingLocale }),
-        requestUpdate: { [weak self] in self?.meetingNotes.updateNotes($0) }
+        requestUpdate: { [weak self] in self?.meetingNotes.updateNotes($0) },
+        viewMeeting: { [weak self] in self?.viewMeeting($0) }
     )
     private lazy var wordReviewWindow = WordReviewWindowController(controller: wordReview)
     private lazy var statusMenu = StatusMenu(sections: [
@@ -131,7 +135,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                     meetingNotesBusy: meetingNotes.isBusy)
     })
     private lazy var updates: AppUpdating = SparkleUpdater.start(relaunchGate: updateRelaunch) ?? UpdatesOff()
-    private lazy var settingsWindow = SettingsWindowController(settings: settings, apiKeys: apiKeys,
+    private lazy var settingsWindow = SettingsWindowController(settings: settings, apiKeys: apiKeys, shellPaths: .shared,
         onboarding: onboarding, permissionActions: .init(
         accessibility: { [weak self] in self?.permissions.requestAccessibility() },
         screenRecording: { [weak self] in self?.permissions.requestScreenRecording() },
@@ -231,9 +235,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         setupMeetingNotes()
         UNUserNotificationCenter.current().delegate = SystemNotifier.shared
         SystemNotifier.shared.onCheckWords = { [weak self] in self?.wordReviewWindow.show($0) }
+        SystemNotifier.shared.onViewMeeting = { [weak self] in self?.viewMeeting($0) }
         setupCalendarReminders()
         setupHotkey()
         Task { [apiKeys] in await apiKeys.load() }
+        Task { await ShellToolPaths.shared.lookUp() }
         setupDictation()
         onboarding.onApplyChoices = { [weak self] in
             self?.tools.apply($0)
@@ -403,7 +409,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 permissions.stopPolling()
             }
         }
-        settingsWindow.onMeetingsFolderChanged = { [weak self] _ in self?.meetingNotes.meetingsFolderChanged() }
+        settingsWindow.onMeetingsFolderChanged = { [weak self] _ in
+            self?.meetingNotes.meetingsFolderChanged()
+            self?.meetingViewer?.refresh()
+        }
         statusMenu.onShowLog = { [weak self] in self?.logWindow.show() }
         statusMenu.onOpenKeyboardSettings = { [weak self] in self?.permissions.openSettings(.keyboardShortcuts) }
         statusMenu.onShowScreenshotShortcuts = { [weak self] in self?.settingsWindow.show(.screenshots) }
@@ -492,13 +501,51 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.speechModels.activityChanged()
             self?.calendarReminders?.recorderDidChange()
             self?.notesHosting.activeMeetingChanged()
+            self?.meetingViewer?.refresh()
         }
         meetingRecorder.onShowPermissions = { [weak self] in self?.settingsWindow.show(.permissions) }
         meetingNotes.onCheckWords = { [weak self] in self?.wordReviewWindow.show($0) }
         meetingNotes.onOpenTypedNotes = { [weak self] in self?.openTypedNotes($0) }
+        meetingNotes.onMeetingsChanged = { [weak self] in self?.meetingViewer?.refresh() }
+        meetingNotes.onShowMeetings = { [weak self] in self?.showMeetings() }
+        notesHosting.onPanelReleasedNotes = { [weak self] in self?.meetingViewer?.refresh() }
         meetingControlsPanel.onWriteNotes = { [weak self] in self?.meetingNotes.openCurrentTypedNotes() }
         meetingControlsPanel.bindRecorder()
         wordReviewWindow.bindController()
+    }
+
+    /// Only call from a user action: a click on a notification, a button, or a menu item.
+    private func viewMeeting(_ meeting: MeetingFolder, pane: MeetingViewerPane = .transcript) {
+        meetingViewerForUserAction().show(meeting, pane: pane)
+    }
+
+    /// Only call from a user action.
+    private func showMeetings() {
+        meetingViewerForUserAction().showLibrary()
+    }
+
+    private func meetingViewerForUserAction() -> MeetingViewerWindowController {
+        let viewer = meetingViewer ?? makeMeetingViewer()
+        meetingViewer = viewer
+        return viewer
+    }
+
+    private func makeMeetingViewer() -> MeetingViewerWindowController {
+        MeetingViewerWindowController(services: MeetingViewerServices(
+            meetingsFolder: { [settings] in settings.meetingsFolder },
+            recordingMeeting: { [weak self] in self?.meetingRecorder.activeMeeting },
+            hasJob: { [weak self] in self?.meetingNotes.hasJob(for: $0) ?? false },
+            wordsToCheck: { [weak self] meeting in
+                guard let self else { return 0 }
+                return WordReview.openQuestionCount(of: meeting, in: settings.meetingsFolder, knownWords: knownWords.read())
+            },
+            checkWords: { [weak self] in self?.wordReviewWindow.show($0) },
+            canUpdateSummary: { [weak self] in self?.meetingNotes.canUpdateSummary($0) ?? false },
+            updateSummary: { [weak self] in self?.meetingNotes.updateSummary($0) },
+            updateNotes: { [weak self] in self?.meetingNotes.updateNotes($0) },
+            retry: { [weak self] in self?.meetingNotes.retry($0) },
+            notesView: { [weak self] in try self?.notesHosting.notesView(for: $0) },
+            leftNotes: { [weak self] in self?.notesHosting.viewerLeft($0) }))
     }
 
     private func openTypedNotes(_ meeting: MeetingFolder) {

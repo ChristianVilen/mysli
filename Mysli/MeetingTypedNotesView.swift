@@ -36,14 +36,20 @@ final class MeetingTypedNotesView: NSView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         let document = NotesDocumentView()
         document.onDrop = { [weak self] in self?.dropImage(from: $0) ?? false }
+        document.onClick = { [weak self] in self?.focusEndOfNotes() }
         document.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 12),
             stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -12),
             stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 12),
-            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -12)
+            // Not equal: in an area taller than the notes, an equal pin stretches the first row.
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: document.bottomAnchor, constant: -12)
         ])
+        let documentFitsNotes = document.heightAnchor.constraint(equalToConstant: 0)
+        // Below the priority that lets the scroll area take the free height.
+        documentFitsNotes.priority = NSLayoutConstraint.Priority(1)
+        documentFitsNotes.isActive = true
         scroll.documentView = document
         scroll.frame = NSRect(x: 0, y: 0, width: 444, height: 220)
         scroll.hasVerticalScroller = true
@@ -143,6 +149,13 @@ final class MeetingTypedNotesView: NSView {
     func focus() {
         let editor = focusedEntry.flatMap { rows[$0]?.editor } ?? session.entries.first.flatMap { rows[$0.id]?.editor }
         if let editor { window?.makeFirstResponder(editor) }
+    }
+
+    /// A click in the empty area below the rows continues the last note.
+    private func focusEndOfNotes() {
+        guard let editor = session.entries.last.flatMap({ rows[$0.id]?.editor }) else { return }
+        window?.makeFirstResponder(editor)
+        editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
     }
 
     private func render() {
@@ -269,6 +282,9 @@ private final class MeetingNoteRowView: NSStackView {
 private final class NotesDocumentView: NSView {
     override var isFlipped: Bool { true }
     var onDrop: ((NSPasteboard) -> Bool)?
+    var onClick: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) { onClick?() }
 
     override init(frame: NSRect) {
         super.init(frame: frame)

@@ -228,11 +228,6 @@ class FakeNotifier: Notifying {
         let title: String
         let body: String
         let click: NotificationClick?
-
-        var url: URL? {
-            guard case .open(let url)? = click else { return nil }
-            return url
-        }
     }
 
     private(set) var permissionRequests = 0

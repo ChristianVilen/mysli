@@ -73,7 +73,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         return page
     }
     private lazy var ai = SettingsLazy { [unowned self] in
-        let page = AISettingsView(settings: settings, apiKeys: apiKeys, openURL: openURL)
+        let page = AISettingsView(settings: settings, apiKeys: apiKeys, shellPaths: shellPaths, place: .settings, openURL: openURL)
         page.onChange = { [weak self] in self?.showAIChoices() }
         return page
     }
@@ -88,6 +88,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     var speechModelRow: SpeechModelRow { speech.value }
     var helpPage: SettingsHelpView { help.value }
     private let apiKeys: APIKeys
+    private let shellPaths: ShellToolPaths
     private var displayObserver: NSObjectProtocol?
     var onToolChanged: ((MysliTool, Bool) -> Void)?
     var onKeepScreenOnChanged: ((Bool) -> Void)?
@@ -101,6 +102,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     init(settings: Settings,
          apiKeys: APIKeys,
+         shellPaths: ShellToolPaths = .inert,
          onboarding: Onboarding? = nil,
          permissionActions: PermissionActions = .inert,
          microphones: any DictationMicrophoneListing = FixedMicrophones(),
@@ -125,6 +127,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         screenshotSection = ScreenshotShortcutSection(openKeyboardSettings: permissionActions.keyboardSettings)
         updatesSection = SettingsUpdatesView(updates: updates)
         self.apiKeys = apiKeys
+        self.shellPaths = shellPaths
         meetingLanguage = MeetingLanguagePopUp(settings: settings, languages: meetingLanguages)
         self.chooseFolder = chooseFolder
         self.chooseContext = chooseContext
@@ -148,8 +151,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             installCurrentContent()
         }
         refreshPermissionRequirements()
-        // Once the AI page exists, its own key observer runs `showAIChoices`.
+        // Once the AI page exists, its own key and shell path observers run `showAIChoices`.
         apiKeys.addObserver { [weak self] in
+            guard let self, ai.made == nil else { return }
+            showAIChoices()
+        }
+        shellPaths.addObserver { [weak self] in
             guard let self, ai.made == nil else { return }
             showAIChoices()
         }
@@ -204,8 +211,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                                         setDictationKey: { [weak self] in self?.setDictationKey($0) },
                                         meetingLanguageChanged: { [weak self] in self?.onMeetingLanguageChanged?() })
         let view = OnboardingView(model: onboarding, settings: settings, actions: actions, permissionActions: permissionActions,
-                                  apiKeys: apiKeys, meetingLanguages: meetingLanguages, speechModels: speechModels,
-                                  openURL: openURL, repeatingCheck: repeatingCheck)
+                                  apiKeys: apiKeys, shellPaths: shellPaths, meetingLanguages: meetingLanguages,
+                                  speechModels: speechModels, openURL: openURL, repeatingCheck: repeatingCheck)
         view.onChange = { [weak self] in self?.onboardingChanged() }
         onboardingView = view
     }
@@ -573,7 +580,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             microphoneDevices = microphones.inputDevices()
             showMicrophones()
         }
-        if page == .ai { speechModelRow.check() }
+        if page == .ai {
+            speechModelRow.check()
+            aiPage.lookForTools()
+        }
         if changed { applyDisplayOptions(.current) }
         sidebar.select(page)
         updateKeyViewLoop()

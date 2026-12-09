@@ -83,6 +83,21 @@ final class MeetingFolderTests: XCTestCase {
         XCTAssertEqual(title("Design review"), "Design review")
     }
 
+    func testTheStartIsTheLocalTimeInTheFolderName() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Helsinki")!
+        let root = URL(fileURLWithPath: "/tmp/meetings", isDirectory: true)
+        func start(_ name: String) -> Date? {
+            MeetingFolder(url: root.appendingPathComponent(name, isDirectory: true)).start(calendar: calendar)
+        }
+        let expected = calendar.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 10, minute: 30))
+        XCTAssertEqual(start("2026-12-08_10-30"), expected)
+        XCTAssertEqual(start("2026-12-08_10-30-2"), expected)
+        XCTAssertNil(start("2026-12-08_10-30 copy"))
+        XCTAssertNil(start("2026-13-45_10-30"))
+        XCTAssertNil(start("Budget"))
+    }
+
     func testCreateMakesTheDatedFolderAndItsAudioFolder() throws {
         let root = try makeTemporaryDirectory().appendingPathComponent("Meetings", isDirectory: true)
 

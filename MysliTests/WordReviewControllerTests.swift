@@ -39,7 +39,7 @@ final class WordReviewControllerTests: XCTestCase {
                                        now: { localDate(2026, 10, 28, 10, 0) }),
             isOrdinary: { [unowned self] in ordinary.contains($0) },
             requestUpdate: { [unowned self] in requested.append($0) },
-            openURL: { _ in })
+            viewMeeting: { _ in })
         sut.onChange = { [unowned self] in changes += 1 }
     }
 

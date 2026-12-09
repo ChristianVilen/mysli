@@ -116,7 +116,7 @@ final class MeetingSummarizerTests: XCTestCase {
         runner.results["agy"] = .success(CommandResult(termination: .exited(1), stdout: "", stderr: ""))
         runner.results["claude"] = .reply(defaultNotes)
         let summarizer = Summarizer(runner: runner, keys: InMemoryAPIKeyStore(), transport: FakeHTTPTransport(),
-                                    home: URL(fileURLWithPath: "/Users/test"),
+                                    shellPaths: .inert, home: URL(fileURLWithPath: "/Users/test"),
                                     isExecutable: { _ in true }, context: MeetingContextFile(url: { file }))
         _ = await summarizer.summarize(transcript: transcript, knownWords: knownWords, engines: .automatic)
         let expected = SummaryPrompt.make(transcript: transcript, knownWords: knownWords, context: "Konvio background")
@@ -224,7 +224,7 @@ final class MeetingSummarizerTests: XCTestCase {
 
         XCTAssertEqual(lines, [
             "Antigravity (agy) is not installed. Install it, then open Terminal, run agy once, and log in. "
-                + "Mysli looked for it at /opt/homebrew/bin/agy, /usr/local/bin/agy.",
+                + "Mysli looked for it at /opt/homebrew/bin/agy, /usr/local/bin/agy, and in the PATH of your login shell.",
             "claude could not start: The file is not executable.",
             "agy exited with status 1: error: authentication failed or timed out",
             "claude exited with status 2",
@@ -269,7 +269,7 @@ final class MeetingSummarizerTests: XCTestCase {
     private func summarizer(_ runner: FakeCommandRunner,
                             installed: Set<String> = ["/opt/homebrew/bin/agy", "/opt/homebrew/bin/claude"],
                             transport: FakeHTTPTransport = FakeHTTPTransport(), keys: [LLMProvider: String] = [:]) -> Summarizer {
-        Summarizer(runner: runner, keys: InMemoryAPIKeyStore(keys), transport: transport,
+        Summarizer(runner: runner, keys: InMemoryAPIKeyStore(keys), transport: transport, shellPaths: .inert,
                    home: URL(fileURLWithPath: "/Users/test", isDirectory: true),
                    isExecutable: { installed.contains($0) })
     }

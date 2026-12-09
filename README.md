@@ -113,7 +113,7 @@ Mysli records a call, transcribes it on your Mac, and asks an AI tool for a summ
 ### Before the first meeting
 
 - Give Mysli a summary tool in one of these two ways:
-  - Install Antigravity (`agy`), Claude Code (`claude`), or both in `/opt/homebrew/bin`, `/usr/local/bin`, or `~/.local/bin`. Log in to each tool once in Terminal.
+  - Install Antigravity (`agy`), Claude Code (`claude`), or both in `/opt/homebrew/bin`, `/usr/local/bin`, or `~/.local/bin`, or in any folder on the PATH of your login shell. Log in to each tool once in Terminal.
   - [Save an API key](#use-an-api-key) for the Claude API or the Gemini API, and select that API under **Summary tool** on the AI page of Settings.
 
   If the selected tool is not installed or has no key, Settings and the setup window show a warning.
@@ -133,7 +133,7 @@ A small panel floats near the top-right corner of the screen. It has the recorde
 
 **Pause** leaves part of a call out. Mysli saves no audio until you resume. The macOS microphone indicator stays on, because Mysli keeps the capture running so that Resume always works. Each time you resume, Mysli adds 3 seconds of silence to the audio files and the transcript. The timer excludes those gaps.
 
-**Stop** ends the recording. Mysli starts the transcript and summary once your notes are saved. A notification tells you when the notes are ready. Click it to open the summary, or the review window when there are words to check. If the recording stops by itself, for example because its display went away, the panel gives the reason and stays until you close it.
+**Stop** ends the recording. Mysli starts the transcript and summary once your notes are saved. A notification tells you when the notes are ready. Click it to [read the meeting in Mysli](#read-a-meeting), or to open the review window when there are words to check. If the recording stops by itself, for example because its display went away, the panel gives the reason and stays until you close it.
 
 ### Write your own notes
 
@@ -143,11 +143,40 @@ While recording or paused, opening the notes also shows the live transcript abov
 - Paste or drop a screenshot into a row to attach it. Mysli saves the image in the `attachments` folder of the meeting and links it from `notes.md`.
 - Each edit saves to `notes.md` in the meeting folder. Notes hold up to 64 KiB of text.
 - You can write while the recording is paused and after Stop. Notes that you add after Stop say **After recording**.
-- **Recent Meeting Notes** in the menu reopens the last five meetings and any unsaved drafts.
+- **Recent Meeting Notes** in the menu reopens the last five meetings and any unsaved drafts. The meeting that records now opens in the panel. Every other meeting opens in the [meeting window](#read-a-meeting), with **Notes** selected.
+- When you start a new recording, the notes of the meeting before leave the panel. No window opens for them. Open them again from **Recent Meeting Notes**.
 
 The first summary uses the transcript and your saved notes. Later edits do not change the summary until you choose **Update summary**, which rewrites only `summary.md`. If the update fails, the previous summary stays.
 
-If a save fails, the window keeps your draft and offers **Retry save**. After Stop, a successful save lets the transcript and summary start. If `notes.md` changed in another editor, copy the draft text that you need before you choose **Reload saved notes**. Quit asks before it discards unsaved text.
+If a save fails, Mysli keeps your draft and offers **Retry save**. After Stop, a successful save lets the transcript and summary start. If `notes.md` changed in another editor, copy the draft text that you need before you choose **Reload saved notes**. Quit asks before it discards unsaved text.
+
+### Read a meeting
+
+The meeting window shows your meetings inside Mysli. The sidebar lists every meeting in the meetings folder, newest first. Click a meeting to read it. The summary is in the middle. On the right, **Transcript** shows `transcript.md` and **Notes** shows your typed notes, which you can still edit. The summary and the transcript are read only. To change them, edit the files in the meeting folder.
+
+The window opens only when you ask for it, because other people can see it when you share your screen. It opens when you:
+
+- click a "Meeting Notes Ready" or "Notes Updated" notification, or the notification of a failed step
+- click **Open Summary** in the review window
+- choose a meeting under **Recent Meeting Notes**
+- choose **Meetings…** in the menu
+
+A mark at the right of a meeting in the sidebar shows its state. A meeting with a summary has no mark.
+
+- A red ring: Mysli records the meeting now.
+- An hourglass: the transcript or the summary is not ready yet.
+- An orange triangle: a step failed.
+
+Type in **Filter** to find a meeting by its title or its date, for example `release`, `dec`, `today`, or `2026-12`. The filter does not search the text of the meetings. The meeting that you read stays open when the filter hides it in the list. To hide the sidebar, click the sidebar button in the toolbar.
+
+The toolbar has these actions:
+
+- **Retry** shows when a step of the meeting failed. The window shows the reason in place of the summary, and **Retry** tries that meeting again.
+- **Copy Summary** puts the text of `summary.md` on the clipboard.
+- **Check Words** shows when the meeting has words to check, with their number. It opens the review window.
+- The **More** menu has **Show in Finder**, **Open in Default App**, **Update Summary**, and **Update Notes**. **Open in Default App** gives `summary.md` to the app that macOS uses for Markdown files.
+
+For a meeting that records now, the window says that its notes are in the panel. It never shows the live transcript.
 
 ### Read the live transcript
 
@@ -230,7 +259,7 @@ The summary tool also reports words that it suspects are wrong. Mysli also finds
 - An answer goes into the list, and Mysli stops asking about that word in every meeting.
 - A name always gets ✓. Another word gets no ✓ when its wrong form is ordinary words of the language, for example "my key".
 - After the last word, Mysli updates the notes when the list learned a word of the meeting. It makes the transcript and the summary again with your answers. Then the window shows the next meeting with words to check, or closes. If you skip every word, Mysli does not update the notes.
-- An answer also closes the same word in other meetings. Those meetings do not update by themselves. When you open one from its notification, click **Update Notes**.
+- An answer also closes the same word in other meetings. Those meetings do not update by themselves. To update one, open it from its notification and click **Update Notes** in the review window, or choose **Update Notes** in the **More** menu of the meeting window.
 
 The update builds `transcript.md` again from the text that speech recognition wrote. It replaces changes that you made to `transcript.md` by hand. To fix a word, add it to the list instead.
 
@@ -270,7 +299,7 @@ Treat the names as best effort. Names can be missing or wrong. The video gallery
 
 ### When a meeting fails
 
-- If a step fails, the meeting folder gets an `error.md` with the reason, and the menu shows **Retry Failed Meeting**. Retry continues from the failed step.
+- If a step fails, the meeting folder gets an `error.md` with the reason. Click the notification, or select the meeting in the [meeting window](#read-a-meeting), to read the reason. **Retry** in the toolbar of that window tries that meeting again. **Retry Failed Meeting** in the menu tries every failed meeting again. Retry continues from the failed step.
 - If Mysli quits or crashes, it resumes pending work at the next launch if **Meetings** is on and the recording is in the selected meetings folder.
 - If nobody spoke and you typed no notes, Mysli reports that it found no speech and keeps the audio. A silent meeting with notes still gets a summary.
 - If a model download fails, that meeting uses Apple speech recognition or keeps "Me", and the next meeting tries again. The AI page of Settings shows the failure, and **Try Again** starts the download again.
@@ -294,7 +323,7 @@ Dictation needs the Whisper model (about 1.5 GB). When you turn on Dictation, My
 Polish needs one of these:
 
 - A [saved Claude API key](#use-an-api-key). Mysli then sends each dictation to the Claude API. **Polish model** on the AI page selects Haiku 5.5, the default, or Sonnet 5.5.
-- Claude Code (`claude`) in `/opt/homebrew/bin`, `/usr/local/bin`, or `~/.local/bin`, logged in once in Terminal. Mysli uses Claude Code with Haiku only while no Claude API key is saved.
+- Claude Code (`claude`) in `/opt/homebrew/bin`, `/usr/local/bin`, or `~/.local/bin`, or in any folder on the PATH of your login shell, logged in once in Terminal. Mysli uses Claude Code with Haiku only while no Claude API key is saved.
 
 Without a key and without Claude Code, Mysli pastes the text that it cleaned on your Mac, and the menu and Settings show a warning. A Gemini API key has no effect on dictation.
 

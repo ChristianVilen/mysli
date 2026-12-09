@@ -49,7 +49,7 @@ final class MeetingNotesCheckWordsTests: MeetingNotesTestCase {
         try reviewedMeeting(at: localDate(2026, 10, 24, 9, 0), asking: ["Quorix"], skipped: 1)
         sut.menuWillOpen()
 
-        XCTAssertEqual(visibleTitles, ["Meeting Notes", "Start Recording Meeting", "Check Words (3)…", "Recent Meeting Notes", "Open Meetings Folder", ""])
+        XCTAssertEqual(visibleTitles, ["Meeting Notes", "Start Recording Meeting", "Check Words (3)…", "Meetings…", "Recent Meeting Notes", "Open Meetings Folder", ""])
     }
 
     func testTheMenuListsTheProgressThenCheckWordsThenRetry() async throws {
@@ -66,7 +66,7 @@ final class MeetingNotesCheckWordsTests: MeetingNotesTestCase {
 
         XCTAssertEqual(visibleTitles, ["Meeting Notes", "Start Recording Meeting",
                                        "Transcribing: Meeting on 2026-10-22 at 09:00", "1 more meeting waiting",
-                                       "Check Words (1)…", "Retry Failed Meeting", "Recent Meeting Notes", "Open Meetings Folder", ""])
+                                       "Check Words (1)…", "Retry Failed Meeting", "Meetings…", "Recent Meeting Notes", "Open Meetings Folder", ""])
     }
 
     func testChoosingCheckWordsAsksForTheOldestUnfinishedReview() throws {
@@ -94,16 +94,16 @@ final class MeetingNotesCheckWordsTests: MeetingNotesTestCase {
 
         XCTAssertEqual(visibleTitles, ["Meeting Notes", "Start Recording Meeting",
                                        "Summarizing: Meeting on 2026-10-22 at 09:00", "1 more meeting waiting",
-                                       "Open Meetings Folder", ""])
+                                       "Meetings…", "Open Meetings Folder", ""])
         gate.letOneThrough()
         await waitUntil { gate.runs == 2 && gate.waiting == 1 }
         XCTAssertEqual(visibleTitles, ["Meeting Notes", "Start Recording Meeting",
-                                       "Updating notes: Meeting on 2026-10-23 at 09:00", "Open Meetings Folder", ""])
+                                       "Updating notes: Meeting on 2026-10-23 at 09:00", "Meetings…", "Open Meetings Folder", ""])
         gate.letOneThrough()
         await sut.waitUntilIdle()
         XCTAssertEqual(notifications, ["Meeting Notes Ready: Meeting on 2026-10-22 at 09:00. Click to open the summary.",
                                        "Notes Updated: Meeting on 2026-10-23 at 09:00. Click to open the summary."])
-        XCTAssertEqual(notifier.posted.last?.click, .open(reviewed.url(for: .summary)))
+        XCTAssertEqual(notifier.posted.last?.click, .viewMeeting(reviewed))
     }
 
     func testTheSameUpdateNotesAskedAgainWhileItWaitsOrRunsRunsOnceAlsoThroughASymlink() async throws {
@@ -146,7 +146,7 @@ final class MeetingNotesCheckWordsTests: MeetingNotesTestCase {
         await sut.waitUntilIdle()
 
         XCTAssertEqual(notifications, ["Notes Not Updated: Meeting on 2026-10-23 at 09:00. The summary tool did not answer, so the summary did not change. The transcript has your answers."])
-        XCTAssertEqual(notifier.posted.last?.click, .open(reviewed.url(for: .summary)))
+        XCTAssertEqual(notifier.posted.last?.click, .viewMeeting(reviewed))
     }
 
     func testAnUpdateThatFailsBeforeTheSummaryToolClaimsNothingAboutTheTranscript() async throws {
@@ -157,7 +157,7 @@ final class MeetingNotesCheckWordsTests: MeetingNotesTestCase {
         await sut.waitUntilIdle()
 
         XCTAssertEqual(notifications, ["Notes Not Updated: Meeting on 2026-10-23 at 09:00. Mysli could not update the notes, so the summary did not change."])
-        XCTAssertEqual(notifier.posted.last?.click, .open(reviewed.url(for: .summary)))
+        XCTAssertEqual(notifier.posted.last?.click, .viewMeeting(reviewed))
     }
 
     func testAnUpdateOfABusyOrGoneMeetingSaysWhyTheNotesDidNotChange() async throws {

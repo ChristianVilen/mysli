@@ -3,15 +3,19 @@ import Cocoa
 /// Every AI choice: the summary tool and its model, the dictation polish model, the API keys, and
 /// whether each command-line tool is installed. The AI page of Settings shows one, and onboarding
 /// can show another. Each one reads `Settings` and `APIKeys` again at `refresh()` and after each
-/// change of the keys, so two of them stay correct side by side.
+/// change of the keys or of the shell paths, so two of them stay correct side by side.
 @MainActor
 final class AISettingsView: NSStackView {
+    enum Place { case setup, settings }
+
     let summaryTool = NSPopUpButton()
     let summaryModel = NSPopUpButton()
     let dictationModel = NSPopUpButton()
     let apiKeyRows: SettingsAPIKeysView
     private let settings: Settings
     private let apiKeys: APIKeys
+    private let shellPaths: ShellToolPaths
+    private let place: Place
     private let summaryToolMissing = SettingsNote()
     private let dictationToolMissing = SettingsNote()
     private var cliRows: [(cli: SummaryCLI, status: NSTextField, detail: NSTextField)] = []
@@ -28,9 +32,12 @@ final class AISettingsView: NSStackView {
     private var showsSummaryModel: Bool { settings.summaryTool.provider != nil }
     private var showsDictationModel: Bool { apiKeys.saved.contains(.anthropic) }
 
-    init(settings: Settings, apiKeys: APIKeys, openURL: @escaping (URL) -> Void) {
+    init(settings: Settings, apiKeys: APIKeys, shellPaths: ShellToolPaths, place: Place,
+         openURL: @escaping (URL) -> Void) {
         self.settings = settings
         self.apiKeys = apiKeys
+        self.shellPaths = shellPaths
+        self.place = place
         apiKeyRows = SettingsAPIKeysView(keys: apiKeys, openURL: openURL)
         super.init(frame: .zero)
         orientation = .vertical
@@ -61,21 +68,34 @@ final class AISettingsView: NSStackView {
             refreshKeyDependents()
             onChange?()
         }
+        shellPaths.addObserver { [weak self] in
+            guard let self else { return }
+            refresh()
+            onChange?()
+        }
         refresh()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// Shows the saved choices and looks for the command-line tools again. Writes nothing.
+    /// Shows the saved choices and looks for the command-line tools again. Writes nothing. It only reads the
+    /// last answer of the login shell, because it runs at each update of the page and a shell takes time.
     func refresh() {
         summaryTool.select(summaryTool.itemArray.first { $0.representedObject as? SummaryTool == settings.summaryTool })
         dictationModel.select(dictationModel.itemArray.first { $0.representedObject as? AnthropicModel == settings.dictationModel })
         for (cli, status, detail) in cliRows {
-            let installed = cli.installedPath() != nil
-            status.stringValue = installed ? "Installed" : "Not installed"
-            detail.stringValue = installed ? Self.usage(of: cli) : "\(Self.usage(of: cli)) \(cli.setUpHint)"
+            let path = cli.installedPath()
+            status.stringValue = path == nil ? "Not installed" : "Installed"
+            detail.stringValue = path.map { "\(Self.usage(of: cli)) Found at \(($0 as NSString).abbreviatingWithTildeInPath)." }
+                ?? "\(Self.usage(of: cli)) \(cli.setUpHint)"
         }
         refreshKeyDependents()
+    }
+
+    /// Asks the login shell for the tools again. Call it when the page comes on screen. The page updates
+    /// itself when the answer changes a path.
+    func lookForTools() {
+        Task { [shellPaths] in await shellPaths.lookUp() }
     }
 
     /// The summary tool in words, with its model when it has one.
@@ -142,7 +162,7 @@ final class AISettingsView: NSStackView {
             dictationToolMissing,
             SettingsLayout.sectionTitle("API keys"), apiKeyRows,
             SettingsLayout.sectionTitle("Command-line tools"), tools,
-            SettingsNote("Mysli looks for each tool in /opt/homebrew/bin, /usr/local/bin, and ~/.local/bin.")
+            SettingsNote("Mysli looks for each tool in /opt/homebrew/bin, /usr/local/bin, and ~/.local/bin, and then in the PATH of your login shell.")
         ] {
             SettingsLayout.add(view, to: self)
         }
@@ -150,8 +170,10 @@ final class AISettingsView: NSStackView {
 
     private func refreshKeyDependents() {
         let hasKey: (LLMProvider) -> Bool = apiKeys.saved.contains
-        summaryToolMissing.show(MissingToolNote.summary(for: settings.summaryTool, hasKey: hasKey))
-        dictationToolMissing.show(MissingToolNote.dictation(hasKey: hasKey, keyRejected: apiKeys.claudeKey == .rejected))
+        let later = place == .setup ? " You can continue now and set this up later in \(SettingsPage.ai.settingsPath)." : ""
+        summaryToolMissing.show(MissingToolNote.summary(for: settings.summaryTool, hasKey: hasKey).map { $0 + later })
+        dictationToolMissing.show(MissingToolNote.dictation(hasKey: hasKey, keyRejected: apiKeys.claudeKey == .rejected)
+            .map { $0 + later })
         summaryModel.removeAllItems()
         if let provider = settings.summaryTool.provider {
             let choices = LLMModel.summaryChoices(for: provider)

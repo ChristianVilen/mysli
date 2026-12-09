@@ -248,12 +248,18 @@ enum Transcript {
     /// Everything after the speaker legend, so the summary CLI gets no header and no failure lines.
     /// `markdown` has no known-words note: it is a `CorrectedTranscript.body`.
     static func contentForSummary(_ markdown: String) -> String {
+        speakerLegend(in: markdown).map { String($0.after) } ?? markdown
+    }
+
+    /// The first known legend that a blank line follows, as written, and everything after that blank line.
+    static func speakerLegend(in markdown: String) -> (legend: Substring, after: Substring)? {
         for legend in Legend.allCases {
             if let boundary = markdown.range(of: legend.rawValue + "\n\n") {
-                return String(markdown[boundary.upperBound...])
+                return (markdown[boundary.lowerBound..<markdown.index(boundary.upperBound, offsetBy: -2)],
+                        markdown[boundary.upperBound...])
             }
         }
-        return markdown
+        return nil
     }
 
     /// Corrects only spoken text, leaving headers and labels unchanged. Without replacements,
@@ -349,8 +355,9 @@ enum Transcript {
 
     /// Every legend that any app version wrote. `markdown` writes `teamsRooms`, `teamsMicrophone`,
     /// `rooms`, or `microphone`. `contentForSummary` must still find a legend in a transcript that
-    /// waits for its summary across an app update, so add a case for a new legend, and never edit or
-    /// delete one. The `kuKa` cases come from Ku-Ka, the app's old name.
+    /// waits for its summary across an app update, and `TranscriptPage` in every old transcript, so add
+    /// a case for a new legend, and never edit or delete one. The `kuKa` cases come from Ku-Ka, the
+    /// app's old name.
     private enum Legend: String, CaseIterable {
         case teamsRooms = "\"Room 1\", \"Room 2\", and so on are voices on the microphone of the Mac that recorded the meeting. The microphone hears the person who recorded the meeting and anyone in the same room. This Mac told the voices apart and numbered them in the order they first spoke. Two people with similar voices can share one label, and one person can get two labels. No label tells which voice is the person who recorded the meeting. Labels ending in \"(Teams)\" come from best-effort Teams meeting UI observations. They can be wrong and do not prove action ownership. \"Them\" is system audio without a supported name."
         case kuKaTeamsRooms = "\"Room 1\", \"Room 2\", and so on are voices on the microphone of the Mac that recorded the meeting. The microphone hears the person who recorded the meeting and anyone in the same room. Ku-Ka told the voices apart on this Mac and numbered them in the order they first spoke. Two people with similar voices can share one label, and one person can get two labels. No label tells which voice is the person who recorded the meeting. Labels ending in \"(Teams)\" come from best-effort Teams meeting UI observations. They can be wrong and do not prove action ownership. \"Them\" is system audio without a supported name."

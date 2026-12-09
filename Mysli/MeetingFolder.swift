@@ -175,6 +175,30 @@ struct MeetingFolder: Hashable {
         return formatter.string(from: date)
     }
 
+    /// The start in a folder name as `folderName(startingAt:)` writes it, such as "2026-12-08_10-30",
+    /// with the "-2" that `create` adds for a second meeting in the same minute.
+    struct StartName {
+        let start: Date
+        /// 1 for the first meeting of the minute, 2 for the next one, and so on.
+        let number: Int
+
+        init?(_ name: String, calendar: Calendar) {
+            guard let match = name.wholeMatch(of: #/(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})(?:-(\d+))?/#) else { return nil }
+            let components = DateComponents(calendar: calendar, timeZone: calendar.timeZone,
+                                            year: Int(match.1), month: Int(match.2), day: Int(match.3),
+                                            hour: Int(match.4), minute: Int(match.5))
+            guard components.isValidDate, let start = components.date else { return nil }
+            self.start = start
+            number = match.6.flatMap { Int($0) } ?? 1
+        }
+    }
+
+    /// The start from the folder name, or nil for another name or digits that are not a date.
+    func start(calendar: Calendar) -> Date? {
+        StartName(name, calendar: calendar)?.start
+    }
+
+    // `title` keeps its own pattern: it also words a name whose digits are not a valid date.
     var title: String {
         if let displayTitle { return displayTitle }
         guard let match = name.wholeMatch(of: #/(\d{4}-\d{2}-\d{2})_(\d{2})-(\d{2})(?:-(\d+))?/#) else {

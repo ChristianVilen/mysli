@@ -4,21 +4,27 @@ import UserNotifications
 enum NotificationClick: Equatable {
     case open(URL)
     case checkWords(MeetingFolder)
+    /// Shows the meeting in the meeting viewer.
+    case viewMeeting(MeetingFolder)
 
     /// "url" is also the key of every notification before Check Words, so those still open.
     private static let openKey = "url"
     private static let checkWordsKey = "checkWords"
+    private static let viewMeetingKey = "viewMeeting"
 
     var userInfo: [String: String] {
         switch self {
         case .open(let url): return [Self.openKey: url.absoluteString]
         case .checkWords(let meeting): return [Self.checkWordsKey: meeting.url.absoluteString]
+        case .viewMeeting(let meeting): return [Self.viewMeetingKey: meeting.url.absoluteString]
         }
     }
 
     init?(userInfo: [AnyHashable: Any]) {
         if let string = userInfo[Self.checkWordsKey] as? String, let url = URL(string: string) {
             self = .checkWords(MeetingFolder(url: url))
+        } else if let string = userInfo[Self.viewMeetingKey] as? String, let url = URL(string: string) {
+            self = .viewMeeting(MeetingFolder(url: url))
         } else if let string = userInfo[Self.openKey] as? String, let url = URL(string: string) {
             self = .open(url)
         } else {
@@ -42,6 +48,7 @@ final class SystemNotifier: NSObject, Notifying, UNUserNotificationCenterDelegat
     private let open: (URL) -> Void
 
     var onCheckWords: (@MainActor (MeetingFolder) -> Void)?
+    var onViewMeeting: (@MainActor (MeetingFolder) -> Void)?
     var onCalendarReminder: (@MainActor (CalendarReminderAction, UUID) async -> Void)?
 
     @MainActor
@@ -77,6 +84,7 @@ final class SystemNotifier: NSObject, Notifying, UNUserNotificationCenterDelegat
         switch click {
         case .open(let url): open(url)
         case .checkWords(let meeting): onCheckWords?(meeting)
+        case .viewMeeting(let meeting): onViewMeeting?(meeting)
         }
     }
 
