@@ -31,21 +31,29 @@ jobs:
       - name: Test
         run: xcodebuild -project Mysli.xcodeproj -scheme Mysli -destination 'platform=macOS' test
 
-      - name: Get next version
+      - name: Get the version
         id: version
         env:
           BUMP: ${{ inputs.bump }}
         run: |
-          PREVIOUS=$(git tag --list 'V*' --sort=-version:refname | head -1)
-          LAST=${PREVIOUS:-V0.0.0}
-          IFS=. read -r MAJOR MINOR PATCH <<< "${LAST#V}"
-          case "$BUMP" in
-            major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
-            minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
-            patch) PATCH=$((PATCH + 1)) ;;
-            *) echo "Unknown bump: $BUMP" >&2; exit 1 ;;
-          esac
-          VERSION="${MAJOR}.${MINOR}.${PATCH}"
+          TAGS=$(git tag --list 'V*' --sort=-version:refname)
+          # A run again after a failure finds the tag that the first run pushed, and keeps its version.
+          CURRENT=$(git tag --points-at HEAD --list 'V*' --sort=-version:refname | head -1)
+          if [ -n "$CURRENT" ]; then
+            PREVIOUS=$(awk -v tag="$CURRENT" 'found { print; exit } $0 == tag { found = 1 }' <<< "$TAGS")
+            VERSION="${CURRENT#V}"
+          else
+            PREVIOUS=$(head -1 <<< "$TAGS")
+            LAST=${PREVIOUS:-V0.0.0}
+            IFS=. read -r MAJOR MINOR PATCH <<< "${LAST#V}"
+            case "$BUMP" in
+              major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
+              minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
+              patch) PATCH=$((PATCH + 1)) ;;
+              *) echo "Unknown bump: $BUMP" >&2; exit 1 ;;
+            esac
+            VERSION="${MAJOR}.${MINOR}.${PATCH}"
+          fi
           {
             echo "tag=V$VERSION"
             echo "version=$VERSION"
@@ -132,15 +140,22 @@ jobs:
       - name: Create Release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          git tag "${{ steps.version.outputs.tag }}"
-          git push origin "${{ steps.version.outputs.tag }}"
-          gh release create "${{ steps.version.outputs.tag }}" \
-            Mysli.zip \
-            Mysli.dmg \
-            appcast.xml \
-            --title "Mysli ${{ steps.version.outputs.tag }}" \
-            --notes-file "$RUNNER_TEMP/release-notes.md"
+          if ! git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then
+            git tag "$TAG"
+            git push origin "$TAG"
+          fi
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" Mysli.zip Mysli.dmg appcast.xml --clobber
+          else
+            gh release create "$TAG" \
+              Mysli.zip \
+              Mysli.dmg \
+              appcast.xml \
+              --title "Mysli $TAG" \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi
 
       - name: Get SHA256
         id: sha
@@ -158,5 +173,9 @@ jobs:
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git add Casks/mysli.rb
-          git commit -m "Update Mysli to ${{ steps.version.outputs.tag }}"
-          git push
+          if git diff --cached --quiet; then
+            echo "The cask already has this version and checksum."
+          else
+            git commit -m "Update Mysli to ${{ steps.version.outputs.tag }}"
+            git push
+          fi
