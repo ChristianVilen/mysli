@@ -59,10 +59,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var dictationPanel = DictationPanel()
     private lazy var dictationSetup = DictationSetup(settings: settings, permissions: permissions, controller: dictation,
         configureKey: { [dictationKeys] in dictationKeys.configure(mode: $0) },
-        requestFnPermission: { [weak self] in
-            guard let self else { return }
-            if !dictationKeys.requestPermission() { permissions.openSettings(.inputMonitoring) }
-        })
+        requestFnPermission: { [weak self] in self?.permissions.requestInputMonitoring() })
     private var dictationPermissionTask: Task<Void, Never>?
     private var dictationQuitWait: Task<Void, Never>?
     private lazy var meetingRecorder = MeetingRecorder(
@@ -135,16 +132,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                     meetingNotesBusy: meetingNotes.isBusy)
     })
     private lazy var updates: AppUpdating = SparkleUpdater.start(relaunchGate: updateRelaunch) ?? UpdatesOff()
-    private lazy var settingsWindow = SettingsWindowController(settings: settings, apiKeys: apiKeys, shellPaths: .shared,
-        onboarding: onboarding, permissionActions: .init(
+    private lazy var permissionActions = PermissionActions(
         accessibility: { [weak self] in self?.permissions.requestAccessibility() },
         screenRecording: { [weak self] in self?.permissions.requestScreenRecording() },
         microphone: { [weak self] in Task { _ = await self?.permissions.requestMicrophone() } },
         calendar: { [weak self] in Task { await self?.permissions.requestCalendar() } },
         notifications: { [weak self] in Task { await self?.permissions.requestNotifications() } },
         keyboardSettings: { [weak self] in self?.permissions.openSettings(.keyboardShortcuts) },
-        inputMonitoring: { [weak self] in self?.requestDictationAccess() }), microphones: microphones,
+        inputMonitoring: { [weak self] in self?.requestDictationAccess() })
+    private lazy var settingsWindow = SettingsWindowController(settings: settings, apiKeys: apiKeys, shellPaths: .shared,
+        onboarding: onboarding, permissionActions: permissionActions, microphones: microphones,
         meetingLanguages: AppleLiveTranscriber(), speechModels: speechModels, updates: updates)
+    private lazy var permissionGuide = PermissionGuideController(
+        permissions: permissions, actions: permissionActions,
+        required: { [unowned self] in onboarding.isFinished ? settings.requiredPermissions : onboarding.requiredPermissions },
+        settingsFrame: { [systemSettings = SystemSettingsWindow()] in systemSettings.frame() }, screens: SystemScreens(),
+        schedule: { DictationTimer.schedule($0, $1) }, frameTicks: PermissionGuideController.everyDisplayFrame)
     private lazy var calendarSource = EventKitCalendarSource()
     private lazy var permissions = PermissionsManager(
         calendarAccess: { [unowned self] in calendarSource.authorization },
@@ -277,6 +280,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupPermissions() {
         permissionHandlingEnabled = true
         permissions.onChange = { [weak self] in self?.permissionsChanged() }
+        permissions.onPaneOpened = { [weak self] in self?.permissionGuide.paneOpened($0) }
+        permissions.onPollTick = { [weak self] in self?.permissionGuide.pollTick() }
         permissions.startMonitoring()
         // An accessory app rarely becomes active, so also re-check every time
         // the status menu opens — otherwise a revocation made in System
@@ -294,6 +299,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             case .permissions: settingsWindow.show(.permissions)
             case .none: break
             }
+            // After the Mysli window shows, so that System Settings comes in front of it, and the guide
+            // takes it as the window to bring back when the guide closes.
+            // Not in the earlier setup steps: the user has not reached the permissions there.
+            if onboarding.isFinished || onboarding.step == .permissions { permissionGuide.resumeAtLaunch() }
         }
     }
 
@@ -336,6 +345,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         dictationSetup.refresh()
         updateStatus()
         settingsWindow.renderPermissions(permissions.snapshot)
+        permissionGuide.render(permissions.snapshot)
         // A calendar grant from the Permissions page lets reminders that wait for access start.
         Task { await calendarReminders?.refresh() }
     }
@@ -404,9 +414,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             if visible {
                 permissions.refresh()
                 permissionsChanged()
-                permissions.startPolling()
+                permissions.startPolling(for: .permissionsPage)
             } else {
-                permissions.stopPolling()
+                permissions.stopPolling(for: .permissionsPage)
             }
         }
         settingsWindow.onMeetingsFolderChanged = { [weak self] _ in
