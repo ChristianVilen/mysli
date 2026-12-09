@@ -20,6 +20,9 @@ struct WordReviewScreen: Equatable {
         let suggestion: String
         /// The heard form is ordinary words, so a right word is saved without ✓. The page says so.
         let isOrdinary: Bool
+
+        /// The `WordQuestion.key` of the question. An answer carries it back, so that it answers this question.
+        var key: String { WordQuestion.key(of: heard) }
     }
 
     /// The quote split around the first whole-token match of the heard form, so the view can set
@@ -101,9 +104,9 @@ final class WordReviewController {
 
     /// Text equal to the heard form counts as correct as heard. Other text is saved with ✓, or
     /// without it when the question is not a name and its heard form is ordinary words.
-    func save(rightWord text: String) {
+    func save(rightWord text: String, forQuestion key: String) {
         let word = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        answerOpenQuestion { _, question in
+        answer(key) { _, question in
             if word == question.heard {
                 try knownWords.add(.correctAsHeard(question.heard))
             } else {
@@ -112,12 +115,12 @@ final class WordReviewController {
         }
     }
 
-    func keepAsHeard() {
-        answerOpenQuestion { _, question in try knownWords.add(.correctAsHeard(question.heard)) }
+    func keepAsHeard(question key: String) {
+        answer(key) { _, question in try knownWords.add(.correctAsHeard(question.heard)) }
     }
 
-    func skip() {
-        answerOpenQuestion { meeting, question in try meeting.saveSkip(question) }
+    func skip(question key: String) {
+        answer(key) { meeting, question in try meeting.saveSkip(question) }
     }
 
     /// Asks for Update Notes once, on the finished page of a meeting whose words the list learned.
@@ -159,12 +162,16 @@ final class WordReviewController {
         screen = nil
     }
 
+    /// Answers the question with `key` only while it is open. An editor or a second Mysli can close it
+    /// after the window showed it; then nothing is written and the window shows the current state.
     /// An answer that leaves no open question asks for Update Notes when the list learned a word of
     /// this meeting, then shows the next meeting with open questions, or closes. Other meetings
     /// whose questions the same answer closed keep their offer on the finished page.
-    private func answerOpenQuestion(_ write: (MeetingFolder, WordQuestion) throws -> Void) {
+    private func answer(_ key: String, _ write: (MeetingFolder, WordQuestion) throws -> Void) {
         error = nil
-        guard let meeting, let question = meeting.wordReview(knownWords: knownWords.read())?.openQuestions.first else {
+        guard let meeting,
+              let question = meeting.wordReview(knownWords: knownWords.read())?.openQuestions.first(where: { $0.key == key })
+        else {
             render(knownWords.read())
             return
         }

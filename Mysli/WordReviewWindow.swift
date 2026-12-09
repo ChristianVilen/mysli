@@ -235,15 +235,18 @@ final class WordReviewWindowController: NSWindowController, NSWindowDelegate, NS
     }
 
     @objc private func saveClicked() {
-        controller.save(rightWord: field.stringValue)
+        guard let question = questionInField else { return }
+        controller.save(rightWord: field.stringValue, forQuestion: question.key)
     }
 
     @objc private func skipClicked() {
-        controller.skip()
+        guard let question = questionInField else { return }
+        controller.skip(question: question.key)
     }
 
     @objc private func correctAsHeardClicked() {
-        controller.keepAsHeard()
+        guard let question = questionInField else { return }
+        controller.keepAsHeard(question: question.key)
     }
 
     @objc private func openSummaryClicked() {
