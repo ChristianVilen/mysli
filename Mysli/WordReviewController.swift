@@ -70,22 +70,23 @@ final class WordReviewController {
     private let knownWords: KnownWordsFile
     private let isOrdinary: @MainActor (String) -> Bool?
     private let requestUpdate: @MainActor (MeetingFolder) -> Void
-    private let openURL: (URL) -> Void
+    private let viewMeeting: @MainActor (MeetingFolder) -> Void
 
     private var meeting: MeetingFolder?
     private var isUpdating = false
     private var error: String?
 
+    /// `viewMeeting` shows a meeting in the meeting viewer.
     init(root: @escaping () -> URL,
          knownWords: KnownWordsFile,
          isOrdinary: @escaping @MainActor (String) -> Bool?,
          requestUpdate: @escaping @MainActor (MeetingFolder) -> Void,
-         openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
+         viewMeeting: @escaping @MainActor (MeetingFolder) -> Void) {
         self.root = root
         self.knownWords = knownWords
         self.isOrdinary = isOrdinary
         self.requestUpdate = requestUpdate
-        self.openURL = openURL
+        self.viewMeeting = viewMeeting
     }
 
     /// Nil: the oldest meeting with open questions, or closes when there is none. A meeting: its
@@ -133,7 +134,7 @@ final class WordReviewController {
 
     func openSummary() {
         error = nil
-        if let meeting { openURL(meeting.url(for: .summary)) }
+        if let meeting { viewMeeting(meeting) }
         render(knownWords.read())
     }
 

@@ -9,45 +9,71 @@ protocol MeetingNotesSlot: AnyObject {
     var onCloseNotes: (() -> Void)? { get set }
 }
 
-/// Decides where each open notes editor is: in the panel while its meeting records, and in its
-/// own window otherwise. Each meeting keeps one view, so a move keeps the draft, the cursor, and
-/// undo. A new recording takes the panel, so the notes of the meeting before move to a window.
+/// Decides where each notes editor is: in the panel while its meeting records, and in the meeting
+/// viewer otherwise. Each meeting keeps one view, so a move keeps the draft, the cursor, and undo.
+/// A new recording takes the panel, so the notes of the meeting before leave it, and no window
+/// opens for them: only a user action opens the viewer.
 @MainActor
 final class MeetingNotesHosting {
     private let panel: MeetingNotesSlot
     private let recorder: MeetingRecorder
     private let notes: MeetingNotesController
-    private let makeWindow: (MeetingTypedNotesView) -> MeetingTypedNotesHost
+    private let showInViewer: (MeetingFolder) -> Void
     /// Also holds a closed editor whose draft is not saved, so the next open shows that draft.
     private var views: [MeetingFolder: MeetingTypedNotesView] = [:]
     private var panelMeeting: MeetingFolder?
-    private var windows: [MeetingFolder: MeetingTypedNotesHost] = [:]
+    private var viewerMeeting: MeetingFolder?
 
+    /// The panel let go of the notes of a meeting, so the viewer can take them now.
+    var onPanelReleasedNotes: (() -> Void)?
+
+    /// `showInViewer` shows the meeting in the viewer with its Notes pane.
     init(panel: MeetingNotesSlot, recorder: MeetingRecorder, notes: MeetingNotesController,
-         makeWindow: @escaping (MeetingTypedNotesView) -> MeetingTypedNotesHost = { MeetingTypedNotesHost(view: $0) }) {
+         showInViewer: @escaping (MeetingFolder) -> Void) {
         self.panel = panel
         self.recorder = recorder
         self.notes = notes
-        self.makeWindow = makeWindow
+        self.showInViewer = showInViewer
         panel.onCloseNotes = { [weak self] in self?.closePanelNotes() }
     }
 
+    /// Only call from a user action. Throws only for the meeting that records now: the viewer
+    /// shows the error of any other meeting in its Notes pane.
     func open(_ meeting: MeetingFolder) throws {
-        let view = try views[meeting] ?? makeView(for: meeting)
-        views[meeting] = view
         if meeting == recorder.activeMeeting {
+            let view = try views[meeting] ?? makeView(for: meeting)
+            views[meeting] = view
             panelMeeting = meeting
             panel.attachNotes(view)
-        } else {
-            showInWindow(meeting, view)
+            return
         }
+        if panelMeeting == meeting {
+            panelMeeting = nil
+            panel.detachNotes()
+        }
+        showInViewer(meeting)
+    }
+
+    /// The notes editor for the viewer, or nil while the notes are in the panel.
+    func notesView(for meeting: MeetingFolder) throws -> MeetingTypedNotesView? {
+        guard meeting != panelMeeting, meeting != recorder.activeMeeting else { return nil }
+        let view = try views[meeting] ?? makeView(for: meeting)
+        views[meeting] = view
+        viewerMeeting = meeting
+        return view
+    }
+
+    /// The viewer no longer shows `meeting`.
+    func viewerLeft(_ meeting: MeetingFolder) {
+        guard viewerMeeting == meeting else { return }
+        viewerMeeting = nil
+        release(meeting)
     }
 
     /// Call on every change of the recorder's phase.
     func activeMeetingChanged() {
-        guard let shown = panelMeeting, let active = recorder.activeMeeting, active != shown,
-              let view = views[shown] else { return }
-        showInWindow(shown, view)
+        guard let shown = panelMeeting, let active = recorder.activeMeeting, active != shown else { return }
+        closePanelNotes()
     }
 
     private func makeView(for meeting: MeetingFolder) throws -> MeetingTypedNotesView {
@@ -55,29 +81,12 @@ final class MeetingNotesHosting {
                               requestUpdate: { [weak notes] in notes?.updateSummary(meeting) })
     }
 
-    private func showInWindow(_ meeting: MeetingFolder, _ view: MeetingTypedNotesView) {
-        if let window = windows[meeting] {
-            window.show()
-            return
-        }
-        if panelMeeting == meeting {
-            panelMeeting = nil
-            panel.detachNotes()
-        }
-        let window = makeWindow(view)
-        window.onClose = { [weak self] in
-            self?.windows.removeValue(forKey: meeting)
-            self?.release(meeting)
-        }
-        windows[meeting] = window
-        window.show()
-    }
-
     private func closePanelNotes() {
         guard let meeting = panelMeeting else { return }
         panelMeeting = nil
         panel.detachNotes()
         release(meeting)
+        onPanelReleasedNotes?()
     }
 
     private func release(_ meeting: MeetingFolder) {

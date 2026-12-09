@@ -40,10 +40,6 @@ import SwiftUI
     MeetingPreviews.controlsWithNotes(recording: false)
 }
 
-#Preview("Saved meeting notes", traits: .fixedLayout(width: 600, height: 500)) {
-    MeetingPreviews.savedNotes()
-}
-
 #Preview("Recording audio meter", traits: .fixedLayout(width: 260, height: 62)) {
     MeetingPreviews.audioMeter(.init(microphone: 0.7, system: 0.35))
 }
@@ -102,33 +98,13 @@ private enum MeetingPreviews {
 
     static func controlsWithNotes(recording: Bool) -> NSViewController {
         do {
-            let (session, directory) = try notesSession(completed: false)
+            let (session, directory) = try notesSession()
             session.context = { recording ? (.recording, .idle) : (.idle, .processing) }
             session.noteTime = { recording ? .recording(784) : .afterRecording }
             let notes = MeetingTypedNotesView(session: session, requestUpdate: {}, confirmReload: { _ in false })
             notes.showSampleNotesOnly()
             return controls(recording ? .recording : .saved, recordedTime: 784,
                             transcript: recording ? transcript : nil, notes: (notes, directory))
-        } catch {
-            return unavailable(error)
-        }
-    }
-
-    static func savedNotes() -> NSViewController {
-        do {
-            let (session, directory) = try notesSession(completed: true)
-            let notes = MeetingTypedNotesView(
-                session: session, requestUpdate: {
-                    let snapshot = session.savedText
-                    session.context = { (.idle, .updated(snapshot: snapshot)) }
-                }, confirmReload: { _ in false })
-            notes.showSampleNotesOnly()
-            let host = MeetingTypedNotesHost(view: notes, activation: inertActivation(), present: { _ in })
-            guard let window = host.window, let view = window.contentView else {
-                return unavailable(MeetingStepError("The notes window has no content."))
-            }
-            window.contentView = nil
-            return AppKitPreview.host(view, retaining: [host, directory] as NSArray)
         } catch {
             return unavailable(error)
         }
@@ -146,40 +122,20 @@ private enum MeetingPreviews {
             root: { root },
             knownWords: KnownWordsFile(url: { root.appending(path: "known-words.md") },
                                        lockURL: root.appending(path: "known-words.lock")),
-            isOrdinary: { _ in false }, requestUpdate: { _ in }, openURL: { _ in })
+            isOrdinary: { _ in false }, requestUpdate: { _ in }, viewMeeting: { _ in })
         let host = WordReviewWindowController(controller: controller, activation: inertActivation())
         let view = host.previewContent(WordReviewScreen(page: page, error: nil))
         return AppKitPreview.host(view, retaining: host)
     }
 
-    private static func notesSession(completed: Bool) throws -> (MeetingTypedNotesSession, MeetingPreviewDirectory) {
+    private static func notesSession() throws -> (MeetingTypedNotesSession, MeetingPreviewDirectory) {
         let directory = try MeetingPreviewDirectory(url: isolatedURL())
         let meeting = try MeetingFolder.create(in: directory.url, startingAt: Date(timeIntervalSince1970: 1_790_000_000))
         try meeting.saveDisplayTitle("Release planning")
-        var entries = [
+        let entries = [
             MeetingNoteEntry(time: .recording(755), text: "Mention the keyboard shortcut and export format in the release notes."),
             MeetingNoteEntry(time: .recording(771), text: "Maikki will send the release checklist."),
         ]
-        if completed {
-            let image = NSImage(size: NSSize(width: 260, height: 100), flipped: false) { rect in
-                NSColor.systemIndigo.withAlphaComponent(0.15).setFill()
-                rect.fill()
-                ("Release checklist" as NSString).draw(at: NSPoint(x: 16, y: 60), withAttributes: [
-                    .font: NSFont.boldSystemFont(ofSize: 16), .foregroundColor: NSColor.labelColor,
-                ])
-                ("Review notes   ·   Check export   ·   Publish" as NSString).draw(at: NSPoint(x: 16, y: 32), withAttributes: [
-                    .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor,
-                ])
-                return true
-            }
-            if let imageData = image.tiffRepresentation {
-                let screenshot = try MeetingScreenshot.decode(imageData)
-                let attachment = try MeetingScreenshotStore(meeting: meeting).write(screenshot)
-                entries.append(MeetingNoteEntry(time: .afterRecording, text: "Checklist from the call.", attachments: [attachment]))
-            }
-            try meeting.write("# Transcript", to: .transcript)
-            try meeting.write("# Release planning", to: .summary)
-        }
         try meeting.write(MeetingNoteDocument.render(entries), to: .notes)
         return (try MeetingTypedNotesSession(meeting: meeting), directory)
     }

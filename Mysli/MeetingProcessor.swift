@@ -352,6 +352,9 @@ struct MeetingProcessor {
 
     private func seconds(since start: Date) -> Int { Int(now().timeIntervalSince(start).rounded()) }
 
+    /// The last line of `error.md`. The viewer removes it, because it has a Retry button.
+    nonisolated static let retryHint = "Choose Retry Failed Meeting in the Mysli menu to try again."
+
     static func failureText(step: MeetingStep, message: String, at date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -363,7 +366,7 @@ struct MeetingProcessor {
 
         \(message)
 
-        Choose Retry Failed Meeting in the Mysli menu to try again.
+        \(Self.retryHint)
 
         """
     }

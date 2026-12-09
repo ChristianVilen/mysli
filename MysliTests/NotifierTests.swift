@@ -14,6 +14,12 @@ final class NotifierTests: XCTestCase {
         XCTAssertEqual(NotificationClick(userInfo: NotificationClick.open(summary).userInfo), .open(summary))
         XCTAssertEqual(NotificationClick(userInfo: NotificationClick.open(meeting.url).userInfo), .open(meeting.url))
         XCTAssertEqual(NotificationClick(userInfo: NotificationClick.checkWords(meeting).userInfo), .checkWords(meeting))
+        XCTAssertEqual(NotificationClick(userInfo: NotificationClick.viewMeeting(meeting).userInfo), .viewMeeting(meeting))
+    }
+
+    func testAViewerClickKeepsItsUserInfoKeyForNotificationsThatArePostedAlready() {
+        XCTAssertEqual(NotificationClick(userInfo: ["viewMeeting": "file:///Users/test/Meetings/2026-10-23_14-02/"]),
+                       .viewMeeting(MeetingFolder(url: URL(fileURLWithPath: "/Users/test/Meetings/2026-10-23_14-02"))))
     }
 
     func testAUserInfoWithoutAClickGivesNil() {
@@ -27,17 +33,21 @@ final class NotifierTests: XCTestCase {
                        .open(URL(fileURLWithPath: "/Users/test/Meetings/2026-10-23_14-02/summary.md")))
     }
 
-    func testAClickOpensItsFileOrCallsCheckWordsWithItsMeeting() throws {
+    func testAClickOpensItsFileOrCallsCheckWordsOrTheViewerWithItsMeeting() throws {
         let meeting = try meeting()
         var opened: [URL] = []
         var checked: [MeetingFolder] = []
+        var viewed: [MeetingFolder] = []
         let notifier = SystemNotifier(open: { opened.append($0) })
         notifier.onCheckWords = { checked.append($0) }
+        notifier.onViewMeeting = { viewed.append($0) }
 
         notifier.perform(.open(meeting.url(for: .summary)))
         notifier.perform(.checkWords(meeting))
+        notifier.perform(.viewMeeting(meeting))
 
         XCTAssertEqual(opened, [meeting.url(for: .summary)])
         XCTAssertEqual(checked, [meeting])
+        XCTAssertEqual(viewed, [meeting])
     }
 }

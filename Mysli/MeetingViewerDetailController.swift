@@ -1,0 +1,408 @@
+import AppKit
+
+enum MeetingViewerPane: Equatable {
+    case transcript
+    case notes
+}
+
+/// What the viewer reads from a meeting folder. The stage comes from the files at each read.
+struct MeetingViewerFiles: Equatable {
+    enum Document<Page: Equatable>: Equatable {
+        case page(Page, markdown: String)
+        case missing
+        case unreadable(String)
+
+        var markdown: String? {
+            guard case .page(_, let markdown) = self else { return nil }
+            return markdown
+        }
+    }
+
+    var folderExists: Bool
+    var stage: MeetingStage?
+    var title: String
+    var summary: Document<SummaryPage>
+    var transcript: Document<TranscriptPage>
+    /// `error.md`, read only while the stage is failed. Missing at any other stage.
+    var failure: Document<FailureReason>
+
+    @concurrent
+    static func read(_ meeting: MeetingFolder) async -> MeetingViewerFiles {
+        var isFolder: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: meeting.url.path, isDirectory: &isFolder) && isFolder.boolValue
+        let stage = meeting.stage()
+        var failure = Document<FailureReason>.missing
+        if case .failed = stage { failure = document(.failure, of: meeting, parse: FailureReason.init(markdown:)) }
+        return MeetingViewerFiles(folderExists: exists, stage: stage, title: meeting.title,
+                                  summary: document(.summary, of: meeting, parse: SummaryPage.init(markdown:)),
+                                  transcript: document(.transcript, of: meeting, parse: TranscriptPage.init(markdown:)),
+                                  failure: failure)
+    }
+
+    private static func document<Page>(_ document: MeetingDocument, of meeting: MeetingFolder,
+                                       parse: (String) -> Page) -> Document<Page> {
+        do {
+            let markdown = try meeting.read(document)
+            return .page(parse(markdown), markdown: markdown)
+        } catch CocoaError.fileReadNoSuchFile {
+            return .missing
+        } catch {
+            return .unreadable(error.localizedDescription)
+        }
+    }
+}
+
+/// The viewer's content for one meeting: the summary column, and a card on the right with the
+/// transcript or the typed notes. It is a view controller of its own, so a split view can hold it
+/// beside a list of meetings.
+@MainActor
+final class MeetingViewerDetailController: NSViewController {
+    private static let margin: CGFloat = 10
+    /// The longest summary line, for comfortable reading.
+    private static let readingWidth: CGFloat = 640
+
+    private let services: MeetingViewerServices
+    private(set) var meeting: MeetingFolder?
+    /// The last read of `meeting`'s files. Nil until the first read ends.
+    private(set) var files: MeetingViewerFiles?
+    private(set) var isRecording = false
+    /// Fires when the meeting, its files, or its recording state changes.
+    var onChange: (() -> Void)?
+    /// The read of the files that runs now, or the last one.
+    private(set) var loadTask: Task<Void, Never>?
+    /// What the detail says while it shows no meeting.
+    private var emptyMessage: String?
+
+    var pane: MeetingViewerPane { panes.selectedSegment == 1 ? .notes : .transcript }
+
+    private let summaryScroll = NSTextView.scrollableTextView()
+    private let summaryView: NSTextView
+    private let transcriptScroll = NSTextView.scrollableTextView()
+    private let transcriptView: NSTextView
+    private let panes = NSSegmentedControl(labels: ["Transcript", "Notes"], trackingMode: .selectOne,
+                                           target: nil, action: nil)
+    private let card = MeetingViewerCard()
+    private let notesHolder = NSView()
+    private let notesMessage = NSTextField.makeWrappingLabel(size: 13, color: .secondaryLabelColor)
+    private let wholeMessage = NSTextField.makeWrappingLabel(size: 15, color: .secondaryLabelColor)
+    private var notesView: MeetingTypedNotesView?
+
+    init(services: MeetingViewerServices) {
+        self.services = services
+        summaryView = summaryScroll.documentView as! NSTextView
+        transcriptView = transcriptScroll.documentView as! NSTextView
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func loadView() {
+        let root = MeetingViewerBackground(frame: NSRect(x: 0, y: 0, width: 1100, height: 700))
+        view = root
+        let safe = root.safeAreaLayoutGuide
+
+        Self.makeReadOnly(summaryView, label: "Summary")
+        summaryScroll.drawsBackground = false
+        Self.makeReadOnly(transcriptView, label: "Transcript")
+        transcriptView.textContainerInset = NSSize(width: 14, height: 10)
+        transcriptScroll.drawsBackground = false
+        // The card already sits below the toolbar.
+        transcriptScroll.automaticallyAdjustsContentInsets = false
+
+        panes.selectedSegment = 0
+        panes.target = self
+        panes.action = #selector(paneChanged)
+        panes.setAccessibilityLabel("Transcript or notes")
+        notesMessage.alignment = .center
+        wholeMessage.alignment = .center
+        wholeMessage.preferredMaxLayoutWidth = 440
+        wholeMessage.isHidden = true
+
+        let edge = MeetingPanelFill(color: .separatorColor, rounded: .none)
+        for child in [panes, edge, transcriptScroll, notesHolder, notesMessage] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            card.addSubview(child)
+        }
+        for child in [summaryScroll, card, wholeMessage] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(child)
+        }
+        let cardWidth = card.widthAnchor.constraint(equalTo: safe.widthAnchor, multiplier: 0.4)
+        cardWidth.priority = .defaultHigh
+        var constraints = [
+            summaryScroll.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            summaryScroll.trailingAnchor.constraint(equalTo: card.leadingAnchor, constant: -Self.margin / 2),
+            summaryScroll.topAnchor.constraint(equalTo: root.topAnchor),
+            summaryScroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            card.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.margin),
+            card.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -Self.margin),
+            card.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -Self.margin),
+            cardWidth,
+            card.widthAnchor.constraint(greaterThanOrEqualToConstant: 320),
+            card.widthAnchor.constraint(lessThanOrEqualToConstant: 460),
+            panes.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
+            panes.centerXAnchor.constraint(equalTo: card.centerXAnchor),
+            edge.topAnchor.constraint(equalTo: panes.bottomAnchor, constant: 10),
+            edge.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            edge.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            edge.heightAnchor.constraint(equalToConstant: 0.5),
+            notesMessage.centerYAnchor.constraint(equalTo: notesHolder.centerYAnchor),
+            notesMessage.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 24),
+            notesMessage.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -24),
+            wholeMessage.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            wholeMessage.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+            wholeMessage.widthAnchor.constraint(lessThanOrEqualToConstant: 440),
+            wholeMessage.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 40),
+        ]
+        for pane in [transcriptScroll, notesHolder] {
+            constraints += [
+                pane.topAnchor.constraint(equalTo: edge.bottomAnchor),
+                pane.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+                pane.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+                pane.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            ]
+        }
+        NSLayoutConstraint.activate(constraints)
+        updateLayout()
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        let side = max(28, floor((summaryScroll.contentSize.width - Self.readingWidth) / 2))
+        if summaryView.textContainerInset.width != side {
+            summaryView.textContainerInset = NSSize(width: side, height: 18)
+        }
+    }
+
+    /// Shows `meeting` and reads its files. The task ends when the files are on screen.
+    @discardableResult
+    func show(_ meeting: MeetingFolder, pane: MeetingViewerPane) -> Task<Void, Never>? {
+        loadViewIfNeeded()
+        if meeting != self.meeting {
+            leave()
+            self.meeting = meeting
+            summaryView.string = ""
+            transcriptView.string = ""
+        }
+        panes.selectedSegment = pane == .notes ? 1 : 0
+        return reload()
+    }
+
+    /// Stops showing the meeting, so the notes can go back to their owner.
+    func leave() {
+        guard let meeting else { return }
+        loadTask?.cancel()
+        loadTask = nil
+        notesView?.removeFromSuperview()
+        notesView = nil
+        self.meeting = nil
+        files = nil
+        isRecording = false
+        emptyMessage = nil
+        updateLayout()
+        services.leftNotes(meeting)
+    }
+
+    /// Shows no meeting: only `message` in the middle, or nothing while it is nil.
+    func showNothing(message: String?) {
+        loadViewIfNeeded()
+        leave()
+        emptyMessage = message
+        updateLayout()
+        onChange?()
+    }
+
+    /// Reads the meeting's files again, and asks for its notes when the Notes pane is selected.
+    @discardableResult
+    func reload() -> Task<Void, Never>? {
+        guard let meeting else { return nil }
+        isRecording = services.recordingMeeting() == meeting
+        updateLayout()
+        onChange?()
+        loadTask?.cancel()
+        let task = Task { [weak self] in
+            let files = await MeetingViewerFiles.read(meeting)
+            // The cancel and this check both run on the main actor, so only the latest read gets here.
+            guard let self, !Task.isCancelled else { return }
+            apply(files)
+        }
+        loadTask = task
+        return task
+    }
+
+    func focusNotes() {
+        notesView?.focus()
+    }
+
+    private func apply(_ new: MeetingViewerFiles) {
+        let old = files
+        files = new
+        if old?.summary != new.summary || old?.stage != new.stage || old?.title != new.title || old?.failure != new.failure {
+            setText(summaryText(new), in: summaryScroll, keepingPlace: old != nil)
+        }
+        if old?.transcript != new.transcript || old?.stage != new.stage {
+            setText(transcriptText(new), in: transcriptScroll, keepingPlace: old != nil)
+        }
+        updateLayout()
+        onChange?()
+    }
+
+    private func summaryText(_ files: MeetingViewerFiles) -> NSAttributedString {
+        if case .failed(let step) = files.stage {
+            var reason: FailureReason
+            switch files.failure {
+            case .page(let found, _):
+                reason = found
+            case .unreadable(let why):
+                reason = FailureReason(markdown: "Mysli could not read the reason. \(why)")
+            case .missing:
+                reason = FailureReason(markdown: "Mysli could not read the reason.")
+            }
+            reason.heading = reason.heading ?? step.failureHeading
+            return MeetingDocumentRenderer.failure(reason, title: files.title)
+        }
+        switch files.summary {
+        case .page(let page, _):
+            return MeetingDocumentRenderer.summary(page, title: files.title)
+        case .unreadable(let reason):
+            return MeetingDocumentRenderer.summaryMessage("Mysli could not read summary.md. \(reason)", title: files.title)
+        case .missing:
+            return MeetingDocumentRenderer.summaryMessage("The summary is not ready yet.", title: files.title)
+        }
+    }
+
+    private func transcriptText(_ files: MeetingViewerFiles) -> NSAttributedString {
+        switch files.transcript {
+        case .page(let page, _):
+            return MeetingDocumentRenderer.transcript(page)
+        case .unreadable(let reason):
+            return MeetingDocumentRenderer.message("Mysli could not read transcript.md. \(reason)")
+        case .missing:
+            return MeetingDocumentRenderer.message(files.stage == .done ? "This meeting has no transcript."
+                                                                       : "The transcript is not ready yet.")
+        }
+    }
+
+    /// A new read of the same meeting keeps the scroll position. Another meeting starts at the top.
+    private func setText(_ text: NSAttributedString, in scroll: NSScrollView, keepingPlace: Bool) {
+        let origin = scroll.contentView.bounds.origin
+        (scroll.documentView as? NSTextView)?.textStorage?.setAttributedString(text)
+        scroll.contentView.scroll(to: keepingPlace ? origin : NSPoint(x: 0, y: -scroll.contentInsets.top))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    /// What the detail shows.
+    private enum Content {
+        /// No meeting: only the message in the middle, or nothing while it is nil.
+        case nothing(message: String?)
+        case recording
+        case folderMissing
+        /// The summary column and the card.
+        case meeting(MeetingFolder)
+    }
+
+    private var content: Content {
+        guard let meeting else { return .nothing(message: emptyMessage) }
+        if isRecording { return .recording }
+        if files?.folderExists == false { return .folderMissing }
+        return .meeting(meeting)
+    }
+
+    private func updateLayout() {
+        let shown: MeetingFolder?
+        let message: String?
+        switch content {
+        case .nothing(let text):
+            (shown, message) = (nil, text)
+        case .recording:
+            (shown, message) = (nil, "This meeting is recording now. Its notes are in the floating meeting panel.")
+        case .folderMissing:
+            (shown, message) = (nil, "Mysli cannot find this meeting. Its folder was moved or deleted.")
+        case .meeting(let meeting):
+            (shown, message) = (meeting, nil)
+        }
+        wholeMessage.stringValue = message ?? ""
+        wholeMessage.isHidden = message == nil
+        summaryScroll.isHidden = shown == nil
+        card.isHidden = shown == nil
+        let showsNotes = pane == .notes
+        transcriptScroll.isHidden = showsNotes
+        notesHolder.isHidden = !showsNotes
+        if showsNotes, let shown {
+            requestNotesView(for: shown)
+            notesMessage.isHidden = notesView != nil
+        } else {
+            notesMessage.isHidden = true
+        }
+    }
+
+    /// Call only while the Notes pane shows, because a notes session locks the notes of its meeting.
+    private func requestNotesView(for meeting: MeetingFolder) {
+        guard notesView == nil else { return }
+        do {
+            if let view = try services.notesView(meeting) {
+                embed(view)
+            } else {
+                notesMessage.stringValue = "The notes of this meeting are open in the floating meeting panel."
+            }
+        } catch {
+            notesMessage.stringValue = error.localizedDescription
+        }
+    }
+
+    /// Frames, not constraints, because the meeting panel also lays this view out by frame.
+    private func embed(_ view: MeetingTypedNotesView) {
+        notesView = view
+        self.view.layoutSubtreeIfNeeded()
+        view.translatesAutoresizingMaskIntoConstraints = true
+        view.autoresizingMask = [.width, .height]
+        view.frame = notesHolder.bounds
+        view.isHidden = false
+        notesHolder.addSubview(view)
+    }
+
+    @objc private func paneChanged() {
+        updateLayout()
+        if pane == .notes { focusNotes() }
+    }
+
+    private static func makeReadOnly(_ text: NSTextView, label: String) {
+        text.isEditable = false
+        text.isSelectable = true
+        text.isRichText = true
+        text.drawsBackground = false
+        text.isAutomaticLinkDetectionEnabled = false
+        text.setAccessibilityLabel(label)
+    }
+}
+
+/// The reading surface behind the summary.
+private final class MeetingViewerBackground: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.textBackgroundColor.setFill()
+        dirtyRect.fill()
+    }
+}
+
+/// The transcript and the notes sit on the drawer's solid colour, as in the meeting panel.
+private final class MeetingViewerCard: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = MeetingControlsPanel.Layout.cornerRadius
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        layer?.borderWidth = 0.5
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = MeetingControlsPanel.Colors.drawer.cgColor
+            layer?.borderColor = NSColor.separatorColor.cgColor
+        }
+    }
+}

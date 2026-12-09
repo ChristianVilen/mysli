@@ -10,7 +10,7 @@ TEST_RUNNER_MYSLI_TYPED_NOTES_SNAPSHOTS="$task_output/notes-ui" \
 TEST_RUNNER_MYSLI_PANEL_SNAPSHOTS="$task_output/panel-after" \
 xcodebuild -project Mysli.xcodeproj -scheme Mysli -destination 'platform=macOS' \
     -derivedDataPath "$task_output/build" "$@" test \
-    -only-testing:MysliTests/MeetingTypedNotesWindowTests \
+    -only-testing:MysliTests/MeetingTypedNotesViewTests \
     -only-testing:MysliTests/MeetingTypedNotesFileTests \
     -only-testing:MysliTests/MeetingTypedNotesLifecycleTests \
     -only-testing:MysliTests/MeetingTypedNotesProcessorTests \

@@ -63,7 +63,8 @@ Keep this file short. Add a rule only when an agent would break it without being
 - Keep `@concurrent` on long async work. The sample queue and the main actor share state only through short `OSAllocatedUnfairLock` copies, and neither waits for the other.
 - The Apple live transcript never goes to disk. Show meeting text only when the user expands the panel, because macOS cannot hide it from screen sharing.
 - The early Whisper transcripts are a different thing. Only `EarlyTranscriptWorker` writes them, while the recorder holds the folder lock. It never downloads a model, and a failure ends only the early text, never the recording.
-- `MeetingNotesController` owns the `onChange` and `onEnded` callbacks of the recorder. Only `MeetingNotesHosting` moves a notes view between the panel and a window.
+- `MeetingNotesController` owns the `onChange` and `onEnded` callbacks of the recorder. Only `MeetingNotesHosting` moves a notes view between the panel and the meeting viewer.
+- The meeting viewer opens only after a user action, never by itself, because macOS cannot hide it from screen sharing (decided by the user, 2026-12-08). A refresh never shows it. It never shows the live transcript or the early transcripts.
 - Typed notes write to `MeetingRecorder.activeMeeting` and stay bound to that folder. Never take the folder from the current Settings.
 - Screenshots enter the notes only by paste or drop. The summary tool never gets the images.
 - Turn calendar reminders on and off only through `calendarReminders.setEnabled(_:)`, never with a defaults write. `docs/calendar-recording-reminders.md` gives the details.

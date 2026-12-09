@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import Mysli
 
@@ -14,6 +15,17 @@ extension MeetingTypedNotesSession {
     }
 
     var firstRowText: String? { entries.first?.text }
+}
+
+/// A plain window that holds `view` and is never on screen. A notes view needs a window for
+/// its first responder and its alerts.
+@MainActor
+func notesTestWindow(_ view: NSView, size: NSSize = NSSize(width: 600, height: 500)) -> NSWindow {
+    let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .resizable],
+                          backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = view
+    return window
 }
 
 /// The text of each row that notes.md holds.

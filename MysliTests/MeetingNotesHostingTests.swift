@@ -5,81 +5,96 @@ import XCTest
 @MainActor
 final class MeetingNotesHostingTests: MeetingNotesTestCase {
     private var slot: FakeNotesSlot!
-    private var windows: [MeetingTypedNotesHost] = []
+    private var shownInViewer: [MeetingFolder] = []
+    private var panelReleases = 0
     private var hosting: MeetingNotesHosting!
 
     override func setUpWithError() throws {
         try super.setUpWithError()
         slot = FakeNotesSlot()
-        windows = []
-        hosting = MeetingNotesHosting(panel: slot, recorder: recorder, notes: sut, makeWindow: { [unowned self] view in
-            let window = MeetingTypedNotesHost(view: view, activation: .fake(), present: { _ in })
-            windows.append(window)
-            return window
-        })
+        shownInViewer = []
+        panelReleases = 0
+        hosting = MeetingNotesHosting(panel: slot, recorder: recorder, notes: sut,
+                                      showInViewer: { [unowned self] in shownInViewer.append($0) })
+        hosting.onPanelReleasedNotes = { [unowned self] in panelReleases += 1 }
         sut.onStateChange = { [unowned self] in hosting.activeMeetingChanged() }
     }
 
-    override func tearDown() {
-        for window in windows { window.detach() }
-        super.tearDown()
-    }
-
-    private func recordAndStop() async throws -> MeetingFolder {
+    private func recordWithNotesInThePanel() async throws -> (MeetingFolder, MeetingTypedNotesView) {
         await recorder.toggleRecording()
         let meeting = try XCTUnwrap(recorder.activeMeeting)
+        try hosting.open(meeting)
+        return (meeting, try XCTUnwrap(slot.attached))
+    }
+
+    private func makeUnsaved(_ view: MeetingTypedNotesView) throws {
+        try view.session.meeting.write("Changed elsewhere", to: .notes)
+        view.session.setFirstRow("Unsaved draft")
+        XCTAssertTrue(view.session.hasUnsavedChanges)
+    }
+
+    func testNotesOfTheRecordingMeetingOpenInThePanelAndNeverInTheViewer() async throws {
+        let (meeting, view) = try await recordWithNotesInThePanel()
+
+        XCTAssertEqual(view.session.meeting, meeting)
+        XCTAssertTrue(shownInViewer.isEmpty)
+        XCTAssertNil(try hosting.notesView(for: meeting))
+    }
+
+    func testNotesOfAnotherMeetingOpenInTheViewerWithOneViewForTheMeeting() throws {
+        let meeting = try leftoverMeeting(at: localDate(2026, 10, 22, 9, 0))
+
+        try hosting.open(meeting)
+
+        XCTAssertEqual(shownInViewer, [meeting])
+        XCTAssertNil(slot.attached)
+        let view = try XCTUnwrap(hosting.notesView(for: meeting))
+        XCTAssertEqual(view.session.meeting, meeting)
+        XCTAssertTrue(try hosting.notesView(for: meeting) === view)
+    }
+
+    func testTheViewerGetsNotesThatStayInThePanelAfterStopOnlyWhenThePanelLetsGo() async throws {
+        let (meeting, view) = try await recordWithNotesInThePanel()
+        try makeUnsaved(view)
         recorder.stopRecording()
-        await sut.waitUntilIdle()
-        return meeting
+        XCTAssertTrue(slot.attached === view)
+        XCTAssertNil(try hosting.notesView(for: meeting))
+
+        slot.onCloseNotes?()
+
+        XCTAssertEqual(panelReleases, 1)
+        XCTAssertTrue(try hosting.notesView(for: meeting) === view)
     }
 
-    func testNotesOfTheRecordingMeetingOpenInThePanel() async throws {
-        await recorder.toggleRecording()
-        let meeting = try XCTUnwrap(recorder.activeMeeting)
+    func testOpeningAStoppedMeetingWhoseNotesAreInThePanelMovesThemToTheViewer() async throws {
+        let (meeting, view) = try await recordWithNotesInThePanel()
+        recorder.stopRecording()
 
-        try hosting.open(meeting)
-
-        XCTAssertEqual(slot.attached?.session.meeting, meeting)
-        XCTAssertTrue(windows.isEmpty)
-    }
-
-    func testNotesOfAMeetingThatIsNotRecordingOpenInOneWindow() async throws {
-        let meeting = try await recordAndStop()
-
-        try hosting.open(meeting)
         try hosting.open(meeting)
 
         XCTAssertNil(slot.attached)
-        XCTAssertEqual(windows.count, 1)
-        XCTAssertEqual((windows[0].window?.contentView as? MeetingTypedNotesView)?.session.meeting, meeting)
+        XCTAssertEqual(shownInViewer, [meeting])
+        XCTAssertTrue(try hosting.notesView(for: meeting) === view)
     }
 
-    func testNotesStayInThePanelAfterStopAndMoveToAWindowWhenTheNextRecordingStarts() async throws {
-        await recorder.toggleRecording()
-        let first = try XCTUnwrap(recorder.activeMeeting)
-        try hosting.open(first)
-        let view = try XCTUnwrap(slot.attached)
-        view.session.setFirstRow("Decision")
+    func testANewRecordingTakesThePanelWithoutOpeningAWindowAndKeepsAnUnsavedDraft() async throws {
+        let (first, view) = try await recordWithNotesInThePanel()
+        try makeUnsaved(view)
         recorder.stopRecording()
-        await sut.waitUntilIdle()
-        XCTAssertTrue(slot.attached === view)
 
         await recorder.toggleRecording()
 
         XCTAssertNotEqual(recorder.activeMeeting, first)
         XCTAssertNil(slot.attached)
-        XCTAssertTrue(windows.last?.window?.contentView === view)
-        XCTAssertEqual(view.session.firstRowText, "Decision")
+        XCTAssertTrue(shownInViewer.isEmpty)
+        XCTAssertEqual(panelReleases, 1)
+        XCTAssertTrue(try hosting.notesView(for: first) === view)
+        XCTAssertEqual(view.session.firstRowText, "Unsaved draft")
     }
 
     func testClosingUnsavedNotesInThePanelKeepsTheDraftForTheNextOpen() async throws {
-        await recorder.toggleRecording()
-        let meeting = try XCTUnwrap(recorder.activeMeeting)
-        try hosting.open(meeting)
-        let view = try XCTUnwrap(slot.attached)
-        try meeting.write("Changed elsewhere", to: .notes)
-        view.session.setFirstRow("Unsaved draft")
-        XCTAssertTrue(view.session.hasUnsavedChanges)
+        let (meeting, view) = try await recordWithNotesInThePanel()
+        try makeUnsaved(view)
 
         slot.onCloseNotes?()
         XCTAssertNil(slot.attached)
@@ -89,28 +104,28 @@ final class MeetingNotesHostingTests: MeetingNotesTestCase {
     }
 
     func testClosingSavedNotesInThePanelReleasesTheSessionOnce() async throws {
-        await recorder.toggleRecording()
-        let meeting = try XCTUnwrap(recorder.activeMeeting)
-        try hosting.open(meeting)
-        let view = try XCTUnwrap(slot.attached)
+        let (meeting, view) = try await recordWithNotesInThePanel()
 
         slot.onCloseNotes?()
         slot.onCloseNotes?()
 
         XCTAssertNil(slot.attached)
+        XCTAssertEqual(panelReleases, 1)
         XCTAssertFalse(try sut.typedNotes(for: meeting) === view.session)
     }
 
-    func testClosingTheWindowOfSavedNotesReleasesThem() async throws {
-        let meeting = try await recordAndStop()
-        try hosting.open(meeting)
-        let firstView = try XCTUnwrap(windows.first?.window?.contentView)
+    func testWhenTheViewerLeavesAMeetingItReleasesSavedNotesAndKeepsAnUnsavedDraft() throws {
+        let saved = try leftoverMeeting(at: localDate(2026, 10, 22, 9, 0))
+        let unsaved = try leftoverMeeting(at: localDate(2026, 10, 23, 9, 0))
+        let savedView = try XCTUnwrap(hosting.notesView(for: saved))
+        hosting.viewerLeft(saved)
+        let unsavedView = try XCTUnwrap(hosting.notesView(for: unsaved))
+        try makeUnsaved(unsavedView)
+        hosting.viewerLeft(unsaved)
 
-        windows[0].close()
-        try hosting.open(meeting)
-
-        XCTAssertEqual(windows.count, 2)
-        XCTAssertFalse(windows[1].window?.contentView === firstView)
+        XCTAssertFalse(try hosting.notesView(for: saved) === savedView)
+        hosting.viewerLeft(saved)
+        XCTAssertTrue(try hosting.notesView(for: unsaved) === unsavedView)
     }
 }
 
