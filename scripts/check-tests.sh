@@ -26,10 +26,12 @@ if [ -z "$result" ]; then
 fi
 [ -n "$result" ] || { echo "No test result found. Run the tests, or pass a .xcresult path." >&2; exit 2; }
 
+tests=$(xcrun xcresulttool get test-results tests --path "$result") || { echo "Cannot read $result." >&2; exit 2; }
 # Every test that ran, slowest first, as "Class/testName() seconds".
-durations=$(xcrun xcresulttool get test-results tests --path "$result" | jq -r '
+durations=$(jq -r '
     [.. | objects | select(.nodeType == "Test Case" and .result != "Skipped")]
-    | sort_by(-.durationInSeconds)[] | "\(.nodeIdentifier) \(.durationInSeconds * 1000 | round / 1000)"')
+    | sort_by(-.durationInSeconds)[] | "\(.nodeIdentifier) \(.durationInSeconds * 1000 | round / 1000)"' <<< "$tests")
+[ -n "$durations" ] || { echo "$result has no test that ran." >&2; exit 2; }
 slow=$(awk -v limit="$limit" '$2 > limit' <<< "$durations")
 
 while read -r test seconds; do
