@@ -206,6 +206,15 @@ final class ImageStoreTests: XCTestCase {
         XCTAssertEqual(mockClipboard.clearedCount, 1)
     }
 
+    func testDeleteKeepsANewerCopyFromAnotherApp() throws {
+        let result = try sut.store(cgImage: MockScreenCapture.make1x1Image())
+        mockClipboard.changeCount += 1
+
+        sut.delete(at: result.fileURL)
+
+        XCTAssertEqual(mockClipboard.clearedCount, 0)
+    }
+
     func testDeleteOfOtherFileKeepsClipboard() throws {
         // The clipboard holds the most recent capture; deleting an older
         // screenshot must not wipe it.

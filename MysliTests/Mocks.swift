@@ -28,18 +28,24 @@ class MockFileManager: FileManaging {
 }
 
 class MockClipboard: ClipboardManaging {
+    /// Grows with each write, like the real pasteboard. A test raises it to
+    /// act as another app that copies something.
+    var changeCount = 0
     var copiedCount = 0
     var clearedCount = 0
     var lastTiffData: Data?
     var lastPngData: Data?
 
-    func copyImage(tiffData: Data?, pngData: Data) {
+    func copyImage(tiffData: Data?, pngData: Data) -> Int {
+        changeCount += 1
         copiedCount += 1
         lastTiffData = tiffData
         lastPngData = pngData
+        return changeCount
     }
 
     func clearClipboard() {
+        changeCount += 1
         clearedCount += 1
     }
 }

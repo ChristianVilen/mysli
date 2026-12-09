@@ -11,7 +11,10 @@ protocol FileManaging {
 }
 
 protocol ClipboardManaging {
-    func copyImage(tiffData: Data?, pngData: Data)
+    /// Grows with every write to the pasteboard, by any app.
+    var changeCount: Int { get }
+    /// Returns the change count of this write.
+    func copyImage(tiffData: Data?, pngData: Data) -> Int
     func clearClipboard()
 }
 
@@ -29,13 +32,18 @@ extension FileManager: FileManaging {
 }
 
 class SystemClipboard: ClipboardManaging {
-    func copyImage(tiffData: Data?, pngData: Data) {
+    var changeCount: Int { NSPasteboard.general.changeCount }
+
+    /// `clearContents()` returns the change count of this write; the
+    /// `setData` calls after it do not raise the count.
+    func copyImage(tiffData: Data?, pngData: Data) -> Int {
         let pb = NSPasteboard.general
-        pb.clearContents()
+        let changeCount = pb.clearContents()
         if let tiffData {
             pb.setData(tiffData, forType: .tiff)
         }
         pb.setData(pngData, forType: .png)
+        return changeCount
     }
 
     func clearClipboard() {
@@ -78,9 +86,11 @@ final class ImageStore: ImageStoring {
     let clipboard: ClipboardManaging
     let clipboardTIFFMaxPixels: Int
     private let now: () -> Date
-    /// The stored file whose image was last copied to the clipboard. Deleting
-    /// any other file leaves the clipboard alone.
-    private var lastCopiedURL: URL?
+    /// The stored file whose image was last copied to the clipboard, and the
+    /// pasteboard change count of that copy. Deleting the file clears the
+    /// clipboard only while the count is the same, so a newer copy from any
+    /// app stays. Deleting any other file leaves the clipboard alone.
+    private var lastCopy: (url: URL, changeCount: Int)?
     /// Content hashes (via the shared `ContentHash`) of every PNG
     /// this session copied to the clipboard for a given file URL — a set,
     /// not a single value, because `saveAnnotated` re-saving to an existing
@@ -167,9 +177,11 @@ final class ImageStore: ImageStoring {
 
     func delete(at url: URL) {
         try? fileManager.removeItem(at: url)
-        if url == lastCopiedURL {
-            clipboard.clearClipboard()
-            lastCopiedURL = nil
+        if let lastCopy, lastCopy.url == url {
+            if clipboard.changeCount == lastCopy.changeCount {
+                clipboard.clearClipboard()
+            }
+            self.lastCopy = nil
         }
         if let hashes = contentHashes.removeValue(forKey: url), let onDeletedHash {
             // See `onDeletedHash`: delete(at:) runs on the main thread, but
@@ -231,8 +243,8 @@ final class ImageStore: ImageStoring {
             contentHashes[url, default: []].insert(ContentHash.of(png))
 
             let tiff = PasteboardImage.tiffFlavor(for: bitmap, maxPixels: clipboardTIFFMaxPixels)
-            clipboard.copyImage(tiffData: tiff, pngData: png)
-            lastCopiedURL = url
+            let changeCount = clipboard.copyImage(tiffData: tiff, pngData: png)
+            lastCopy = (url, changeCount)
         }
     }
 
