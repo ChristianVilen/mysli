@@ -53,9 +53,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         recorder: DictationMicrophone(microphones: microphones,
                                       selectedMicrophone: { [settings] in settings.dictationMicrophone }),
         speech: DictationSpeech(transcriber: whisperTranscriber),
-        polisher: dictationPolisher, paster: dictationPasteboard,
+        polisher: dictationPolisher, paster: dictationPasteboard, targeting: dictationContext,
         now: { ProcessInfo.processInfo.systemUptime }, schedule: { DictationTimer.schedule($0, $1) },
-        prepareText: { [dictationContext] in await dictationContext.prepareText($0) })
+        prepareText: { [dictationContext] in await dictationContext.prepareText($0, for: $1) })
     private lazy var dictationPanel = DictationPanel()
     private lazy var dictationSetup = DictationSetup(settings: settings, permissions: permissions, controller: dictation,
         configureKey: { [dictationKeys] in dictationKeys.configure(mode: $0) },

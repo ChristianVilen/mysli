@@ -335,7 +335,8 @@ If the Claude API does not accept your key, Mysli pastes the text that it cleane
 - A pill near the bottom of the screen shows the microphone level and the name of the microphone. It shows a triangle during the last ten seconds.
 - After the paste, a triangle means that the text has no Claude polish. A cross means an error.
 - **Didn't hear anything** means that Mysli found no speech, so it pastes nothing. The notice names the microphone that it used.
-- **Paste last dictation again** in the menu pastes the last text again without a new request.
+- Mysli pastes only into the app and the field that had focus when you released the key. **Not pasted: the focus changed** means that you moved to another app or field before the paste. The text stays in memory.
+- **Paste last dictation again** in the menu pastes the last text again without a new request, into the field that has focus now.
 - Mysli restores your previous clipboard after the paste, unless you copied something new. Dictation adds nothing to clipboard history.
 
 ### Choose the microphone
@@ -371,8 +372,8 @@ Claude gets:
 
 - the text that Mysli cleaned on your Mac, with spoken formatting already converted
 - every correct spelling from the known-words list, without its notes, dates, or ✓ marks
-- the name of the front app
-- up to 500 characters before the cursor, while **Send text near the cursor** is on, as it is by default
+- the name of the front app when you released the key
+- up to 500 characters before the cursor when you released the key, while **Send text near the cursor** is on, as it is by default
 
 Mysli never reads text from secure fields. Audio never leaves your Mac.
 

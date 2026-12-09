@@ -3,20 +3,45 @@ import XCTest
 
 final class DictationContextTests: XCTestCase {
     @MainActor
-    func testFinalTextDoesNotReadAppOrCursorContext() async {
+    func testContextComesFromTheKeyReleaseAndPreparationReadsNothingNew() async {
         let ax = ContextAX()
+        let editor = ContextNode()
+        editor.selection = CFRange(location: 6, length: 0)
+        editor.text = "before"
+        ax.node = editor
+        var app = DictationFrontApp(pid: 1, name: "Editor")
         var appReads = 0
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let context = DictationContext(knownWords: KnownWordsFile(url: { url }), nearbyText: { true },
-            frontApp: { appReads += 1; return .init(pid: 123, name: "Editor") }, accessibility: ax)
-        for (heard, expected) in [("git push", "git push"), ("new line", "\n")] {
-            guard case .final(let text)? = await context.prepareText(heard) else {
-                return XCTFail("Expected final local text")
-            }
-            XCTAssertEqual(text.value, expected)
+            frontApp: { appReads += 1; return app }, accessibility: ax)
+        let target = await context.target(in: context.frontApp())
+        app = .init(pid: 2, name: "Chat")
+        let chat = ContextNode()
+        chat.selection = CFRange(location: 11, length: 0)
+        chat.text = "in the chat"
+        ax.node = chat
+        guard case .polish(let request)? = await context.prepareText("please send this", for: target) else {
+            return XCTFail("Expected prose to need polish")
         }
-        XCTAssertEqual(appReads, 0)
-        XCTAssertEqual(ax.focusReads, 0)
+        XCTAssertEqual(request.appName, "Editor")
+        XCTAssertEqual(request.precedingText, "before")
+        guard case .final(let command)? = await context.prepareText("git push", for: target) else {
+            return XCTFail("Expected final local text")
+        }
+        XCTAssertEqual(command.value, "git push")
+        XCTAssertEqual(appReads, 1)
+        XCTAssertEqual(ax.focusReads, [1])
+    }
+
+    func testAFieldIsTheSameByItsElementOrByItsWindowRoleAndFrame() {
+        let frame = CGRect(x: 10, y: 20, width: 300, height: 40)
+        let field = DictationField(element: 1, window: 10, role: "AXTextArea", frame: frame)
+        XCTAssertTrue(field.isSame(as: DictationField(element: 1, window: 11, role: "AXGroup", frame: .zero)))
+        XCTAssertTrue(field.isSame(as: DictationField(element: 2, window: 10, role: "AXTextArea", frame: frame)))
+        XCTAssertFalse(field.isSame(as: DictationField(element: 2, window: 10, role: "AXTextArea",
+                                                       frame: frame.offsetBy(dx: 0, dy: 40))))
+        XCTAssertFalse(field.isSame(as: DictationField(element: 2, window: 11, role: "AXTextArea", frame: frame)))
+        XCTAssertFalse(field.isSame(as: DictationField(element: 2, window: 10, role: "AXTextField", frame: frame)))
     }
 
     func testNativeProtectionQueryUsesPublicAttributeAndRequiresBoolean() {
@@ -78,76 +103,73 @@ final class DictationContextTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appendingPathComponent("words.md")
         try "- kestrell → **Kestrel** ✓ (2026-11-10 private note)\n## Correct as heard\n- Mysli (secret)\n- Kestrel\n".write(to: url, atomically: true, encoding: .utf8)
-        let ax = ContextAX()
         let context = DictationContext(knownWords: KnownWordsFile(url: { url }), nearbyText: { false },
-                                       frontApp: { .init(pid: 123, name: "Editor") }, accessibility: ax)
-        let prepared = await context.prepareText("git checkout kestrell")
+                                       accessibility: ContextAX())
+        let target = DictationTarget(app: .init(pid: 123, name: "Editor"), field: nil, precedingText: nil)
+        let prepared = await context.prepareText("git checkout kestrell", for: target)
         guard case .final(let command)? = prepared else { return XCTFail("Expected a final command") }
         XCTAssertEqual(command.value, "git checkout kestrell")
-        XCTAssertEqual(ax.focusReads, 0)
-        let prose = await context.prepareText("please send kestrell")
+        let prose = await context.prepareText("please send kestrell", for: target)
         guard case .polish(let first)? = prose else { return XCTFail("Expected prose to need polish") }
         XCTAssertEqual(first.localText.value, "Please send Kestrel.")
         XCTAssertEqual(first.correctSpellings, ["Kestrel", "Mysli"])
         XCTAssertEqual(first.appName, "Editor")
         XCTAssertNil(first.precedingText)
         try "## Correct as heard\n- Updated\n".write(to: url, atomically: true, encoding: .utf8)
-        guard case .polish(let second)? = await context.prepareText("please send this") else {
+        guard case .polish(let second)? = await context.prepareText("please send this", for: target) else {
             return XCTFail("Expected prose to need polish")
         }
         XCTAssertEqual(second.correctSpellings, ["Updated"])
         XCTAssertEqual(second.localText.value, "Please send this.")
-        let empty = await context.prepareText("um.")
+        let empty = await context.prepareText("um.", for: target)
         XCTAssertNil(empty)
     }
 
-    func testMissingGrantAndReadFailureKeepAppName() async {
+    @MainActor
+    func testMissingGrantAndReadFailureKeepTheAppWithoutAField() async {
         let ax = ContextAX()
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let context = DictationContext(knownWords: KnownWordsFile(url: { url }),
                                       nearbyText: { true }, frontApp: { .init(pid: 123, name: "Editor") }, accessibility: ax)
         ax.trusted = false
-        guard case .polish(let denied)? = await context.prepareText("please send this") else {
-            return XCTFail("Expected prose to need polish")
-        }
-        XCTAssertEqual(denied.appName, "Editor")
+        let denied = await context.target(in: context.frontApp())
+        XCTAssertEqual(denied.app?.name, "Editor")
+        XCTAssertNil(denied.field)
         XCTAssertNil(denied.precedingText)
-        XCTAssertEqual(ax.focusReads, 0)
+        let deniedField = await context.focusedField(pid: 123)
+        XCTAssertNil(deniedField)
+        XCTAssertEqual(ax.focusReads, [])
         ax.trusted = true
-        guard case .polish(let failed)? = await context.prepareText("please send this") else {
-            return XCTFail("Expected prose to need polish")
-        }
-        XCTAssertEqual(failed.appName, "Editor")
+        let failed = await context.target(in: context.frontApp())
+        XCTAssertEqual(failed.app?.name, "Editor")
+        XCTAssertNil(failed.field)
         XCTAssertNil(failed.precedingText)
+        XCTAssertEqual(ax.focusReads, [123])
     }
 
-    func testOptionalNearbyTextAndNoContentAvoidPrivateReads() async {
+    @MainActor
+    func testTheFieldIsAlwaysReadButNearbyTextOnlyWhileTheUserSharesIt() async {
         let ax = ContextAX()
         let node = ContextNode()
         node.selection = CFRange(location: 6, length: 8)
         node.text = "before"
         ax.node = node
+        let app = DictationFrontApp(pid: 1, name: "Editor")
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let context = DictationContext(knownWords: KnownWordsFile(url: { url }), nearbyText: { true },
-                                      frontApp: { .init(pid: 1, name: "Editor") }, accessibility: ax)
-        let empty = await context.prepareText("um.")
-        XCTAssertNil(empty)
-        XCTAssertEqual(ax.focusReads, 0)
-        guard case .polish(let request)? = await context.prepareText("please send this") else {
-            return XCTFail("Expected prose to need polish")
-        }
-        XCTAssertEqual(request.precedingText, "before")
+        let on = DictationContext(knownWords: KnownWordsFile(url: { url }), nearbyText: { true },
+                                  frontApp: { app }, accessibility: ax)
+        let shared = await on.target(in: app)
+        XCTAssertNotNil(shared.field)
+        XCTAssertEqual(shared.precedingText, "before")
         XCTAssertEqual(node.ranges.map(\.length), [6])
         node.ranges = []
         let off = DictationContext(knownWords: KnownWordsFile(url: { url }), nearbyText: { false },
-                                  frontApp: { .init(pid: 1, name: "Editor") }, accessibility: ax)
-        guard case .polish(let withoutText)? = await off.prepareText("please send this") else {
-            return XCTFail("Expected prose to need polish")
-        }
-        XCTAssertEqual(withoutText.appName, "Editor")
-        XCTAssertNil(withoutText.precedingText)
+                                   frontApp: { app }, accessibility: ax)
+        let unshared = await off.target(in: app)
+        XCTAssertNotNil(unshared.field)
+        XCTAssertNil(unshared.precedingText)
         XCTAssertTrue(node.ranges.isEmpty)
-        XCTAssertEqual(ax.focusReads, 1)
+        XCTAssertEqual(ax.focusReads, [1, 1])
     }
 }
 
@@ -168,7 +190,10 @@ private final class ContextNode: DictationContextNode {
 
 private final class ContextAX: DictationContextAccessibility {
     var trusted = true
-    var focusReads = 0
+    var focusReads: [Int32] = []
     var node: ContextNode?
-    func focusedNode(pid: Int32) -> (any DictationContextNode)? { focusReads += 1; return node }
+    func focus(pid: Int32) -> (field: DictationField?, node: any DictationContextNode)? {
+        focusReads.append(pid)
+        return node.map { (DictationField(element: ObjectIdentifier($0), window: 0, role: "AXTextArea", frame: .zero), $0) }
+    }
 }

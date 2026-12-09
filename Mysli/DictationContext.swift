@@ -11,7 +11,9 @@ protocol DictationContextNode {
 
 protocol DictationContextAccessibility {
     var trusted: Bool { get }
-    func focusedNode(pid: Int32) -> (any DictationContextNode)?
+    /// The focused element of the app. Nil when it cannot be read within 0.1 s. The field is nil when its window,
+    /// role, or frame cannot be read in that time.
+    func focus(pid: Int32) -> (field: DictationField?, node: any DictationContextNode)?
 }
 
 struct DictationFrontApp {
@@ -25,10 +27,41 @@ struct DictationFrontApp {
     }
 }
 
+/// The focused element of an app, in a form that two reads can compare.
+struct DictationField {
+    let element: AnyHashable
+    let window: AnyHashable
+    let role: String
+    let frame: CGRect
+
+    /// For an AXUIElement, `==` is CFEqual. Web and Electron apps can give a new element for the same field
+    /// over time, so the same window, role, and frame also count as the same field.
+    func isSame(as other: Self) -> Bool {
+        element == other.element || (window == other.window && role == other.role && frame == other.frame)
+    }
+}
+
+/// Where a dictation goes, as it was at key release.
+struct DictationTarget {
+    let app: DictationFrontApp?
+    /// Nil when Accessibility is off or the field could not be read. Then only the app counts.
+    let field: DictationField?
+    let precedingText: String?
+}
+
+protocol DictationTargeting {
+    /// Makes no call to the target app, so key release can call it.
+    @MainActor func frontApp() -> DictationFrontApp?
+    /// Reads the focused field of the app off the main actor, and the text before the cursor while the user shares it.
+    @MainActor func target(in app: DictationFrontApp?) async -> DictationTarget
+    /// Reads off the main actor. Nil when Accessibility is off or the field cannot be read within 0.1 s.
+    @MainActor func focusedField(pid: Int32) async -> DictationField?
+}
+
 struct DictationContext {
     private let knownWords: KnownWordsFile
     private let nearbyText: @MainActor () -> Bool
-    private let frontApp: @MainActor () -> DictationFrontApp?
+    private let readFrontApp: @MainActor () -> DictationFrontApp?
     private let accessibility: any DictationContextAccessibility
 
     init(knownWords: KnownWordsFile, nearbyText: @escaping @MainActor () -> Bool,
@@ -36,12 +69,12 @@ struct DictationContext {
          accessibility: any DictationContextAccessibility = DictationAXContext()) {
         self.knownWords = knownWords
         self.nearbyText = nearbyText
-        self.frontApp = frontApp
+        self.readFrontApp = frontApp
         self.accessibility = accessibility
     }
 
     @concurrent
-    func prepareText(_ heard: String) async -> DictationPreparation? {
+    func prepareText(_ heard: String, for target: DictationTarget) async -> DictationPreparation? {
         let list = knownWords.read()
         guard let prepared = DictationText.local(heard, knownWords: list) else { return nil }
         let local: PasteText
@@ -52,15 +85,8 @@ struct DictationContext {
         var seen = Set<String>()
         let spellings = (list.words.map(\.right) + list.correctAsHeard.map(\.text))
             .filter { seen.insert($0).inserted }
-        let app = await frontApp()
-        let sharesText = await nearbyText()
-        var preceding: String?
-        if sharesText, let app, accessibility.trusted,
-           let node = accessibility.focusedNode(pid: app.pid) {
-            preceding = Self.precedingText(in: node)
-        }
         return .polish(DictationPolishRequest(localText: local, correctSpellings: spellings,
-                                             appName: app?.name ?? "", precedingText: preceding))
+                                             appName: target.app?.name ?? "", precedingText: target.precedingText))
     }
 
     static func precedingText(in node: any DictationContextNode) -> String? {
@@ -82,18 +108,70 @@ struct DictationContext {
     }
 }
 
+extension DictationContext: DictationTargeting {
+    @MainActor func frontApp() -> DictationFrontApp? { readFrontApp() }
+
+    @MainActor func target(in app: DictationFrontApp?) async -> DictationTarget {
+        await readTarget(in: app, sharingText: nearbyText())
+    }
+
+    @MainActor func focusedField(pid: Int32) async -> DictationField? {
+        await readField(pid: pid)
+    }
+
+    @concurrent
+    private func readTarget(in app: DictationFrontApp?, sharingText: Bool) async -> DictationTarget {
+        guard let app, accessibility.trusted, let focus = accessibility.focus(pid: app.pid) else {
+            return DictationTarget(app: app, field: nil, precedingText: nil)
+        }
+        return DictationTarget(app: app, field: focus.field,
+                               precedingText: sharingText ? Self.precedingText(in: focus.node) : nil)
+    }
+
+    @concurrent
+    private func readField(pid: Int32) async -> DictationField? {
+        guard accessibility.trusted else { return nil }
+        return accessibility.focus(pid: pid)?.field
+    }
+}
+
 private struct DictationAXContext: DictationContextAccessibility {
     var trusted: Bool { AXIsProcessTrusted() }
 
-    func focusedNode(pid: Int32) -> (any DictationContextNode)? {
+    func focus(pid: Int32) -> (field: DictationField?, node: any DictationContextNode)? {
+        let deadline = ContinuousClock.now + .milliseconds(100)
         let app = AXUIElementCreateApplication(pid)
         guard AXUIElementSetMessagingTimeout(app, 0.1) == .success else { return nil }
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &value) == .success,
               let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         let element = unsafeBitCast(value, to: AXUIElement.self)
+        let field = Self.field(of: element, until: deadline)
         guard AXUIElementSetMessagingTimeout(element, 0.1) == .success else { return nil }
-        return DictationAXNode(element: element)
+        return (field, DictationAXNode(element: element))
+    }
+
+    /// Reads the window, role, and frame in one message, in the time that is left of the 0.1 s.
+    private static func field(of element: AXUIElement, until deadline: ContinuousClock.Instant) -> DictationField? {
+        let left = ContinuousClock.now.duration(to: deadline) / .seconds(1)
+        guard left > 0, AXUIElementSetMessagingTimeout(element, Float(left)) == .success else { return nil }
+        let names = [kAXWindowAttribute, kAXRoleAttribute, kAXPositionAttribute, kAXSizeAttribute] as CFArray
+        var values: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element, names, .stopOnError, &values) == .success,
+              let values = values as? [AnyObject], values.count == 4,
+              CFGetTypeID(values[0]) == AXUIElementGetTypeID(), let role = values[1] as? String,
+              let origin = value(values[2], .cgPoint, empty: CGPoint.zero),
+              let size = value(values[3], .cgSize, empty: CGSize.zero) else { return nil }
+        let window = unsafeBitCast(values[0], to: AXUIElement.self)
+        return DictationField(element: element, window: window, role: role, frame: CGRect(origin: origin, size: size))
+    }
+
+    private static func value<T: BitwiseCopyable>(_ object: AnyObject, _ type: AXValueType, empty: T) -> T? {
+        guard CFGetTypeID(object) == AXValueGetTypeID() else { return nil }
+        let axValue = unsafeBitCast(object, to: AXValue.self)
+        var result = empty
+        guard AXValueGetType(axValue) == type, AXValueGetValue(axValue, type, &result) else { return nil }
+        return result
     }
 }
 

@@ -59,14 +59,13 @@ final class DictationPolisherTests: XCTestCase {
 
     func testSpokenPunctuationStillReachesClaudeAsProse() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let context = DictationContext(
-            knownWords: KnownWordsFile(url: { url }), nearbyText: { false },
-            frontApp: { .init(pid: 123, name: "Editor") })
+        let context = DictationContext(knownWords: KnownWordsFile(url: { url }), nearbyText: { false })
+        let target = DictationTarget(app: .init(pid: 123, name: "Editor"), field: nil, precedingText: nil)
         let child = Child()
         child.reply = .success("Items: milk; eggs.")
         let polisher = DictationPolisher(launch: { child }, schedule: DictationTestClock().schedule)
         await polisher.prepare()
-        let prepared = await context.prepareText("items colon milk semicolon eggs")
+        let prepared = await context.prepareText("items colon milk semicolon eggs", for: target)
         guard case .polish(let request) = try XCTUnwrap(prepared) else {
             polisher.stop()
             return XCTFail("Expected prose to need polish")
