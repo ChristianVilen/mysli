@@ -10,6 +10,8 @@ struct MeetingViewerServices {
     /// A job for the meeting waits in the queue or runs.
     var hasJob: (MeetingFolder) -> Bool
     var wordsToCheck: (MeetingFolder) -> Int
+    /// Read at each read of a meeting, never kept.
+    var knownWords: () -> KnownWordsList
     var checkWords: (MeetingFolder) -> Void
     var canUpdateSummary: (MeetingFolder) -> Bool
     var updateSummary: (MeetingFolder) -> Void
@@ -27,6 +29,7 @@ struct MeetingViewerServices {
          recordingMeeting: @escaping () -> MeetingFolder?,
          hasJob: @escaping (MeetingFolder) -> Bool,
          wordsToCheck: @escaping (MeetingFolder) -> Int,
+         knownWords: @escaping () -> KnownWordsList,
          checkWords: @escaping (MeetingFolder) -> Void,
          canUpdateSummary: @escaping (MeetingFolder) -> Bool,
          updateSummary: @escaping (MeetingFolder) -> Void,
@@ -44,6 +47,7 @@ struct MeetingViewerServices {
         self.recordingMeeting = recordingMeeting
         self.hasJob = hasJob
         self.wordsToCheck = wordsToCheck
+        self.knownWords = knownWords
         self.checkWords = checkWords
         self.canUpdateSummary = canUpdateSummary
         self.updateSummary = updateSummary

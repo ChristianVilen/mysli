@@ -41,6 +41,10 @@ struct WordReviewScreen: Equatable {
         let isUpdating: Bool
         /// Meetings with open questions. Next Meeting shows when this is more than 0.
         let otherMeetings: Int
+        /// The titles of the other meetings whose questions an answer in this window closed, oldest
+        /// first, without the meetings that this window asked Update Notes for. The page offers
+        /// Update Notes for them.
+        let changedMeetings: [String]
     }
 
     let page: Page
@@ -76,8 +80,14 @@ final class WordReviewController {
     private let viewMeeting: @MainActor (MeetingFolder) -> Void
 
     private var meeting: MeetingFolder?
+    /// Update Notes was asked from the page on screen.
     private var isUpdating = false
     private var error: String?
+    /// Until the window closes: the keys that an answer in this window added to the list. The same line
+    /// closes the question in every meeting.
+    private var answeredKeys: Set<String> = []
+    /// Until the window closes: the meetings that this window asked Update Notes for.
+    private var updatedMeetings: Set<MeetingFolder> = []
 
     /// `viewMeeting` shows a meeting in the meeting viewer.
     init(root: @escaping () -> URL,
@@ -128,11 +138,39 @@ final class WordReviewController {
     func updateNotes() {
         error = nil
         let list = knownWords.read()
-        if let meeting, !isUpdating, let review = meeting.wordReview(knownWords: list), review.isFinished, review.hasLearnedWords {
+        if let meeting, !updatedMeetings.contains(meeting), let review = meeting.wordReview(knownWords: list),
+           review.isFinished, review.hasLearnedWords {
             isUpdating = true
-            requestUpdate(meeting)
+            update(meeting)
         }
         render(list)
+    }
+
+    /// Asks for Update Notes once for each meeting that the finished page lists as changed. These
+    /// meetings never update by themselves, because only the meeting in the window does.
+    func updateChangedMeetings() {
+        error = nil
+        let list = knownWords.read()
+        let changed = changedMeetings(among: WordReview.all(in: root(), knownWords: list))
+        if !changed.isEmpty {
+            isUpdating = true
+            for meeting in changed { update(meeting) }
+        }
+        render(list)
+    }
+
+    private func update(_ meeting: MeetingFolder) {
+        updatedMeetings.insert(meeting)
+        requestUpdate(meeting)
+    }
+
+    /// The other meetings with a question that an answer in this window closed, without the meetings
+    /// that this window asked Update Notes for.
+    private func changedMeetings(among reviews: [WordReview]) -> [MeetingFolder] {
+        guard !answeredKeys.isEmpty else { return [] }
+        return reviews
+            .filter { $0.meeting != meeting && !updatedMeetings.contains($0.meeting) && !$0.known.isDisjoint(with: answeredKeys) }
+            .map(\.meeting)
     }
 
     func openSummary() {
@@ -159,14 +197,16 @@ final class WordReviewController {
         meeting = nil
         isUpdating = false
         error = nil
+        answeredKeys = []
+        updatedMeetings = []
         screen = nil
     }
 
     /// Answers the question with `key` only while it is open. An editor or a second Mysli can close it
     /// after the window showed it; then nothing is written and the window shows the current state.
     /// An answer that leaves no open question asks for Update Notes when the list learned a word of
-    /// this meeting, then shows the next meeting with open questions, or closes. Other meetings
-    /// whose questions the same answer closed keep their offer on the finished page.
+    /// this meeting, then shows the next meeting with open questions. After the last meeting, the
+    /// finished page stays when it lists other meetings that the answers changed; else the window closes.
     private func answer(_ key: String, _ write: (MeetingFolder, WordQuestion) throws -> Void) {
         error = nil
         guard let meeting,
@@ -184,13 +224,18 @@ final class WordReviewController {
         }
         // Read again: the answer can close questions of other meetings too.
         let list = knownWords.read()
+        if list.knows(question.heard) { answeredKeys.insert(question.key) }
         guard let review = meeting.wordReview(knownWords: list), review.isFinished else {
             render(list)
             return
         }
-        if review.hasLearnedWords { requestUpdate(meeting) }
-        if let next = nextMeeting(list) {
+        if review.hasLearnedWords { update(meeting) }
+        let reviews = WordReview.all(in: root(), knownWords: list)
+        if let next = reviews.first(where: { !$0.isFinished })?.meeting {
             show(next)
+        } else if !changedMeetings(among: reviews).isEmpty {
+            isUpdating = review.hasLearnedWords
+            render(list)
         } else {
             close()
         }
@@ -202,10 +247,13 @@ final class WordReviewController {
             return
         }
         guard let question = review.openQuestions.first else {
+            let reviews = WordReview.all(in: root(), knownWords: list)
             screen = WordReviewScreen(
-                page: .finished(.init(meetingTitle: meeting.title, canUpdateNotes: review.hasLearnedWords && !isUpdating,
+                page: .finished(.init(meetingTitle: meeting.title,
+                                      canUpdateNotes: review.hasLearnedWords && !updatedMeetings.contains(meeting),
                                       isUpdating: isUpdating,
-                                      otherMeetings: WordReview.unfinished(in: root(), knownWords: list).count)),
+                                      otherMeetings: reviews.count { !$0.isFinished },
+                                      changedMeetings: changedMeetings(among: reviews).map(\.title))),
                 error: error)
             return
         }

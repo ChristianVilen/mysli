@@ -8,6 +8,10 @@ import SwiftUI
     MeetingViewerSample.preview(.done, pane: .transcript)
 }
 
+#Preview("Meeting viewer · Needs Update Notes", traits: .fixedLayout(width: 1100, height: 650)) {
+    MeetingViewerSample.preview(.needsUpdateNotes, pane: .transcript)
+}
+
 #Preview("Meeting viewer · Notes", traits: .fixedLayout(width: 1100, height: 650)) {
     MeetingViewerSample.preview(.done, pane: .notes)
 }
@@ -41,6 +45,8 @@ import SwiftUI
 enum MeetingViewerSample {
     enum State: CaseIterable {
         case done
+        /// Done, and `learnedWords` learned a word of its questions.
+        case needsUpdateNotes
         case recording
         case waitingForSummary
         case failedSummary
@@ -55,7 +61,11 @@ enum MeetingViewerSample {
         try meeting.write(MeetingNoteDocument.render(notes(in: meeting)), to: .notes)
         guard state != .recording else { return meeting }
         try meeting.write(transcript, to: .transcript)
-        if state == .done { try meeting.write(summary, to: .summary) }
+        if state == .done || state == .needsUpdateNotes { try meeting.write(summary, to: .summary) }
+        if state == .needsUpdateNotes {
+            try meeting.write(#"{"questions": [{"heard": "slow sync", "kind": "term", "quote": "What about the slow sync that the beta testers reported?"}]}"#,
+                              to: .questions)
+        }
         if state == .failedSummary {
             try meeting.write(MeetingProcessor.failureText(
                 step: .summarize,
@@ -71,10 +81,12 @@ enum MeetingViewerSample {
                          notesView: @escaping (MeetingFolder) throws -> MeetingTypedNotesView?) -> MeetingViewerServices {
         MeetingViewerServices(
             meetingsFolder: { root }, recordingMeeting: { recording }, hasJob: { _ in false },
-            wordsToCheck: { _ in wordsToCheck }, checkWords: { _ in }, canUpdateSummary: { _ in false }, updateSummary: { _ in },
-            updateNotes: { _ in }, retry: { _ in }, notesView: notesView, leftNotes: { _ in }, openURL: { _ in },
-            showInFinder: { _ in }, copy: { _ in })
+            wordsToCheck: { _ in wordsToCheck }, knownWords: { learnedWords }, checkWords: { _ in },
+            canUpdateSummary: { _ in false }, updateSummary: { _ in }, updateNotes: { _ in }, retry: { _ in },
+            notesView: notesView, leftNotes: { _ in }, openURL: { _ in }, showInFinder: { _ in }, copy: { _ in })
     }
+
+    static let learnedWords = KnownWordsList(markdown: "- slow sync → **SlowSync** ✓\n")
 
     /// The "now" of the library samples: Tuesday 8 December 2026 at 15:00, local time.
     static let libraryNow = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 15))!

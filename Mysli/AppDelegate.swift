@@ -539,6 +539,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return 0 }
                 return WordReview.openQuestionCount(of: meeting, in: settings.meetingsFolder, knownWords: knownWords.read())
             },
+            knownWords: { [knownWords] in knownWords.read() },
             checkWords: { [weak self] in self?.wordReviewWindow.show($0) },
             canUpdateSummary: { [weak self] in self?.meetingNotes.canUpdateSummary($0) ?? false },
             updateSummary: { [weak self] in self?.meetingNotes.updateSummary($0) },

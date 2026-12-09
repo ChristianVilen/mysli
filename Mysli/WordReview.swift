@@ -89,11 +89,15 @@ struct WordReview: Equatable {
     /// The list learned a word of this meeting since Mysli asked, so Update Notes can change something.
     var hasLearnedWords: Bool { !known.isEmpty }
 
-    /// Done meetings whose review has open questions, oldest first.
-    static func unfinished(in root: URL, knownWords: KnownWordsList) -> [WordReview] {
+    /// Done meetings with questions, oldest first.
+    static func all(in root: URL, knownWords: KnownWordsList) -> [WordReview] {
         MeetingFolder.all(in: root)
             .compactMap { meeting, stage in stage == .done ? meeting.wordReview(knownWords: knownWords) : nil }
-            .filter { !$0.isFinished }
+    }
+
+    /// Done meetings whose review has open questions, oldest first.
+    static func unfinished(in root: URL, knownWords: KnownWordsList) -> [WordReview] {
+        all(in: root, knownWords: knownWords).filter { !$0.isFinished }
     }
 
     /// The open questions of `meeting`, or with nil, of every done meeting in `root`: the number
@@ -119,6 +123,19 @@ extension MeetingFolder {
         return WordReview(meeting: self, questions: questions,
                           skipped: Set(questions.map(\.key)).intersection(storedSkips().map(WordQuestion.key(of:))),
                           known: Set(questions.filter { knownWords.knows($0.heard) }.map(\.key)))
+    }
+
+    /// The meeting is done, the list learned a word of it since Mysli asked, and Update Notes would
+    /// write a different `transcript.md`. So it turns false when Update Notes ran with this list. It
+    /// corrects the whole transcript again, about 0.2 s for a 2-hour meeting, so never call it on the
+    /// main actor. It writes nothing: without the heard copy it reads `transcript.md` as
+    /// `heardTranscript()` would.
+    func needsUpdateNotes(knownWords: KnownWordsList) -> Bool {
+        guard stage() == .done, wordReview(knownWords: knownWords)?.hasLearnedWords == true,
+              let saved = try? read(.transcript)
+        else { return false }
+        let heard = (try? read(.heardTranscript)) ?? Transcript.withoutCorrectionNote(saved)
+        return Transcript.corrected(heard, by: knownWords.corrector).markdown != saved
     }
 
     /// For the summarize step only, before `summary.md`. Without questions it removes `review.json`,

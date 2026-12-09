@@ -58,7 +58,8 @@ import SwiftUI
 
 #Preview("Check Words · Finished") {
     MeetingPreviews.wordReview(.finished(.init(
-        meetingTitle: "Release planning", canUpdateNotes: true, isUpdating: false, otherMeetings: 1)))
+        meetingTitle: "Release planning", canUpdateNotes: true, isUpdating: false, otherMeetings: 1,
+        changedMeetings: ["Weekly sync", "Customer call: Acme"])))
 }
 
 @MainActor

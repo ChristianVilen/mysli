@@ -127,7 +127,7 @@ final class WordReviewControllerTests: XCTestCase {
 
         XCTAssertEqual(sut.screen, WordReviewScreen(
             page: .finished(.init(meetingTitle: "Meeting on 2026-10-23 at 09:00", canUpdateNotes: true, isUpdating: false,
-                                  otherMeetings: 0)),
+                                  otherMeetings: 0, changedMeetings: [])),
             error: nil))
     }
 
@@ -397,7 +397,7 @@ final class WordReviewControllerTests: XCTestCase {
 
         XCTAssertEqual(requested, [meeting])
         XCTAssertEqual(finishedPage, .init(meetingTitle: "Meeting on 2026-10-23 at 09:00", canUpdateNotes: false,
-                                           isUpdating: true, otherMeetings: 0))
+                                           isUpdating: true, otherMeetings: 0, changedMeetings: []))
     }
 
     func testUpdateNotesAsksNothingWhileAQuestionIsOpenOrEveryAnswerIsSkip() throws {
@@ -423,8 +423,30 @@ final class WordReviewControllerTests: XCTestCase {
         XCTAssertEqual(questionPage?.number, 2)
         skip()
         XCTAssertEqual(requested, [first, second], "the list learned Convio, a word of both meetings")
+        XCTAssertNil(sut.screen, "the window updated both meetings, so no meeting is left to list")
         XCTAssertEqual(skipped(in: second), ["yuri"])
         XCTAssertEqual(list?.components(separatedBy: "**Konvio**").count, 2, "one line for Convio: \(list ?? "no list")")
+    }
+
+    func testTheLastAnswerListsTheOtherMeetingsThatItChangedAndOneClickUpdatesOnlyThem() throws {
+        let first = try reviewedMeeting(at: localDate(2026, 10, 22, 9, 0), asking: [convio])
+        let second = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [convio])
+        try reviewedMeeting(at: localDate(2026, 10, 24, 9, 0), asking: [yuri], skipped: ["Yuri"])
+        sut.show(first)
+
+        save("Konvio")
+
+        XCTAssertEqual(requested, [first], "only the meeting in the window updates by itself")
+        XCTAssertEqual(finishedPage, .init(meetingTitle: "Meeting on 2026-10-22 at 09:00", canUpdateNotes: false,
+                                           isUpdating: true, otherMeetings: 0,
+                                           changedMeetings: ["Meeting on 2026-10-23 at 09:00"]))
+
+        sut.updateChangedMeetings()
+        sut.updateChangedMeetings()
+
+        XCTAssertEqual(requested, [first, second])
+        XCTAssertEqual(finishedPage?.changedMeetings, [])
+        XCTAssertEqual(finishedPage?.isUpdating, true)
     }
 
     func testNextMeetingShowsTheOldestOtherMeetingWithOpenQuestions() throws {

@@ -25,9 +25,10 @@ struct MeetingViewerFiles: Equatable {
     var transcript: Document<TranscriptPage>
     /// `error.md`, read only while the stage is failed. Missing at any other stage.
     var failure: Document<FailureReason>
+    var needsUpdateNotes: Bool
 
     @concurrent
-    static func read(_ meeting: MeetingFolder) async -> MeetingViewerFiles {
+    static func read(_ meeting: MeetingFolder, knownWords: KnownWordsList) async -> MeetingViewerFiles {
         var isFolder: ObjCBool = false
         let exists = FileManager.default.fileExists(atPath: meeting.url.path, isDirectory: &isFolder) && isFolder.boolValue
         let stage = meeting.stage()
@@ -36,7 +37,8 @@ struct MeetingViewerFiles: Equatable {
         return MeetingViewerFiles(folderExists: exists, stage: stage, title: meeting.title,
                                   summary: document(.summary, of: meeting, parse: SummaryPage.init(markdown:)),
                                   transcript: document(.transcript, of: meeting, parse: TranscriptPage.init(markdown:)),
-                                  failure: failure)
+                                  failure: failure,
+                                  needsUpdateNotes: meeting.needsUpdateNotes(knownWords: knownWords))
     }
 
     private static func document<Page>(_ document: MeetingDocument, of meeting: MeetingFolder,
@@ -86,6 +88,11 @@ final class MeetingViewerDetailController: NSViewController {
     private let notesMessage = NSTextField.makeWrappingLabel(size: 13, color: .secondaryLabelColor)
     private let wholeMessage = NSTextField.makeWrappingLabel(size: 15, color: .secondaryLabelColor)
     private var notesView: MeetingTypedNotesView?
+    /// Between the pane control and the pane, while the meeting needs Update Notes.
+    private let updateNotesBar = NSView()
+    private lazy var updateNotesButton = NSButton(title: "Update Notes", target: self, action: #selector(updateNotesClicked))
+    private var panesBelowControl: [NSLayoutConstraint] = []
+    private var panesBelowUpdateNotesBar: [NSLayoutConstraint] = []
 
     init(services: MeetingViewerServices) {
         self.services = services
@@ -119,7 +126,16 @@ final class MeetingViewerDetailController: NSViewController {
         wholeMessage.isHidden = true
 
         let edge = MeetingPanelFill(color: .separatorColor, rounded: .none)
-        for child in [panes, edge, transcriptScroll, notesHolder, notesMessage] {
+        let updateNotesNote = NSTextField.makeWrappingLabel(size: 12, color: .secondaryLabelColor)
+        updateNotesNote.stringValue =
+            "The known-words list learned words from this meeting. Update Notes applies them to the transcript."
+        updateNotesButton.toolTip = "Makes the transcript and the summary again with the known words. It replaces changes that you made to the transcript by hand."
+        let updateNotesEdge = MeetingPanelFill(color: .separatorColor, rounded: .none)
+        for child in [updateNotesNote, updateNotesButton, updateNotesEdge] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            updateNotesBar.addSubview(child)
+        }
+        for child in [panes, edge, updateNotesBar, transcriptScroll, notesHolder, notesMessage] {
             child.translatesAutoresizingMaskIntoConstraints = false
             card.addSubview(child)
         }
@@ -153,14 +169,28 @@ final class MeetingViewerDetailController: NSViewController {
             wholeMessage.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
             wholeMessage.widthAnchor.constraint(lessThanOrEqualToConstant: 440),
             wholeMessage.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 40),
+            updateNotesBar.topAnchor.constraint(equalTo: edge.bottomAnchor),
+            updateNotesBar.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            updateNotesBar.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            updateNotesNote.topAnchor.constraint(equalTo: updateNotesBar.topAnchor, constant: 10),
+            updateNotesNote.leadingAnchor.constraint(equalTo: updateNotesBar.leadingAnchor, constant: 14),
+            updateNotesNote.trailingAnchor.constraint(equalTo: updateNotesBar.trailingAnchor, constant: -14),
+            updateNotesButton.topAnchor.constraint(equalTo: updateNotesNote.bottomAnchor, constant: 6),
+            updateNotesButton.leadingAnchor.constraint(equalTo: updateNotesNote.leadingAnchor),
+            updateNotesEdge.topAnchor.constraint(equalTo: updateNotesButton.bottomAnchor, constant: 10),
+            updateNotesEdge.leadingAnchor.constraint(equalTo: updateNotesBar.leadingAnchor),
+            updateNotesEdge.trailingAnchor.constraint(equalTo: updateNotesBar.trailingAnchor),
+            updateNotesEdge.bottomAnchor.constraint(equalTo: updateNotesBar.bottomAnchor),
+            updateNotesEdge.heightAnchor.constraint(equalToConstant: 0.5),
         ]
         for pane in [transcriptScroll, notesHolder] {
             constraints += [
-                pane.topAnchor.constraint(equalTo: edge.bottomAnchor),
                 pane.leadingAnchor.constraint(equalTo: card.leadingAnchor),
                 pane.trailingAnchor.constraint(equalTo: card.trailingAnchor),
                 pane.bottomAnchor.constraint(equalTo: card.bottomAnchor),
             ]
+            panesBelowControl.append(pane.topAnchor.constraint(equalTo: edge.bottomAnchor))
+            panesBelowUpdateNotesBar.append(pane.topAnchor.constraint(equalTo: updateNotesBar.bottomAnchor))
         }
         NSLayoutConstraint.activate(constraints)
         updateLayout()
@@ -220,8 +250,9 @@ final class MeetingViewerDetailController: NSViewController {
         updateLayout()
         onChange?()
         loadTask?.cancel()
+        let knownWords = services.knownWords()
         let task = Task { [weak self] in
-            let files = await MeetingViewerFiles.read(meeting)
+            let files = await MeetingViewerFiles.read(meeting, knownWords: knownWords)
             // The cancel and this check both run on the main actor, so only the latest read gets here.
             guard let self, !Task.isCancelled else { return }
             apply(files)
@@ -325,6 +356,11 @@ final class MeetingViewerDetailController: NSViewController {
         wholeMessage.isHidden = message == nil
         summaryScroll.isHidden = shown == nil
         card.isHidden = shown == nil
+        // A job for the meeting can be the Update Notes that the bar asked for.
+        let needsUpdateNotes = shown.map { files?.needsUpdateNotes == true && !services.hasJob($0) } ?? false
+        updateNotesBar.isHidden = !needsUpdateNotes
+        NSLayoutConstraint.deactivate(needsUpdateNotes ? panesBelowControl : panesBelowUpdateNotesBar)
+        NSLayoutConstraint.activate(needsUpdateNotes ? panesBelowUpdateNotesBar : panesBelowControl)
         let showsNotes = pane == .notes
         transcriptScroll.isHidden = showsNotes
         notesHolder.isHidden = !showsNotes
@@ -359,6 +395,10 @@ final class MeetingViewerDetailController: NSViewController {
         view.frame = notesHolder.bounds
         view.isHidden = false
         notesHolder.addSubview(view)
+    }
+
+    @objc private func updateNotesClicked() {
+        if let meeting { services.updateNotes(meeting) }
     }
 
     @objc private func paneChanged() {

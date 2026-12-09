@@ -309,6 +309,25 @@ final class WordReviewTests: XCTestCase {
         XCTAssertEqual(WordReview.unfinished(in: root.appendingPathComponent("missing"), knownWords: .empty), [])
     }
 
+    func testADoneMeetingNeedsUpdateNotesOnlyWhenAWordThatTheListLearnedWouldChangeItsTranscript() throws {
+        let meeting = try makeMeeting()
+        try meeting.write("**[00:12:31] Them:** We should ask Convio about the rollout.\n", to: .transcript)
+        try meeting.saveQuestions([try question("Convio", quote: "We should ask Convio about the rollout.")])
+        let learned = KnownWordsList(markdown: "- Convio → **Konvio** ✓\n")
+        XCTAssertFalse(meeting.needsUpdateNotes(knownWords: learned), "not done, so Update Notes cannot run")
+
+        try meeting.write("# Summary", to: .summary)
+
+        XCTAssertTrue(meeting.needsUpdateNotes(knownWords: learned))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: meeting.url(for: .heardTranscript).path),
+                       "without a heard copy it reads transcript.md and writes nothing")
+        XCTAssertFalse(meeting.needsUpdateNotes(knownWords: .empty))
+        XCTAssertFalse(meeting.needsUpdateNotes(knownWords: KnownWordsList(markdown: "## Correct as heard\n\n- **Convio**\n")),
+                       "the transcript stays the same")
+        XCTAssertFalse(meeting.needsUpdateNotes(knownWords: KnownWordsList(markdown: "- rollout → **launch** ✓\n")),
+                       "the list learned no word of this meeting")
+    }
+
     func testAQuestionWhoseWordTheListLearnedSinceIsNotOpenAndCountsAsLearned() throws {
         let root = try makeTemporaryDirectory()
         let meeting = try makeMeeting(in: root)

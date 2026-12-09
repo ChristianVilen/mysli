@@ -292,6 +292,22 @@ final class WordReviewWindowTests: XCTestCase {
         XCTAssertEqual(buttonTitles, ["Open Summary", "Close"])
     }
 
+    func testTheLastAnswerShowsTheOtherMeetingsThatItChangedAndOneButtonUpdatesThem() throws {
+        let first = try reviewedMeeting(on: 22, asking: [convio])
+        let second = try reviewedMeeting(on: 23, asking: [convio])
+        sut.show(first)
+
+        click("Save")
+
+        XCTAssertEqual(texts.filter { $0.contains("Meeting on 2026-10-23 at 09:00") }.count, 1, "\(texts)")
+        XCTAssertEqual(buttonTitles, ["Update Notes for These Meetings", "Open Summary", "Close"])
+        click("Update Notes for These Meetings")
+
+        XCTAssertEqual(requested, [first, second])
+        XCTAssertEqual(buttonTitles, ["Open Summary", "Close"])
+        XCTAssertFalse(texts.contains { $0.contains("Meeting on 2026-10-23 at 09:00") }, "\(texts)")
+    }
+
     func testOpenSummaryNextMeetingAndCloseReachTheController() throws {
         let meeting = try reviewedMeeting(on: 23, asking: [convio], skipped: ["Convio"])
         try reviewedMeeting(on: 24, asking: [yuri])
