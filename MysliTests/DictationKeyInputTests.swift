@@ -62,7 +62,6 @@ final class DictationKeyInputTests: XCTestCase {
         keys.configure(mode: .fn)
         XCTAssertEqual(system.reservedShortcuts, [])
         XCTAssertEqual(events, [.cancelled])
-        XCTAssertEqual(source.requests, 0)
         try keys.start { events.append($0) }
         source.send(.flagsChanged(keyCode: 63, fn: true))
         keys.stop()
@@ -150,15 +149,13 @@ final class DictationKeyInputTests: XCTestCase {
         XCTAssertEqual(events, [.pressed, .unavailable, .pressed])
     }
 
-    func testStartChecksPermissionButOnlySetupRequestsIt() throws {
+    func testStartFailsWithoutPermissionAndWorksOnceItIsGranted() throws {
         let source = FakeFnSource()
         source.isAvailable = false
         let keys = SystemDictationKeyInput(manager: HotkeyManager(), source: source)
         XCTAssertThrowsError(try keys.start { _ in })
-        XCTAssertEqual(source.requests, 0)
         XCTAssertFalse(keys.isAvailable)
-        XCTAssertTrue(keys.requestPermission())
-        XCTAssertEqual(source.requests, 1)
+        source.isAvailable = true
         try keys.start { _ in }
         XCTAssertTrue(keys.isAvailable)
         keys.stop()
@@ -185,10 +182,8 @@ final class DictationKeyInputTests: XCTestCase {
 @MainActor
 final class FakeFnSource: FnEventSource {
     var isAvailable = true
-    var requests = 0
     var fails = false
     var receive: ((FnKeyEvent) -> Void)?
-    func requestPermission() -> Bool { requests += 1; isAvailable = true; return true }
     func start(_ receive: @escaping (FnKeyEvent) -> Void) throws {
         if fails { throw DictationKeyFailure.source }
         self.receive = receive

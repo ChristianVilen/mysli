@@ -15,7 +15,6 @@ enum FnKeyEvent {
 @MainActor
 protocol FnEventSource: AnyObject {
     var isAvailable: Bool { get }
-    func requestPermission() -> Bool
     func start(_ receive: @escaping (FnKeyEvent) -> Void) throws
     func stop()
 }
@@ -52,14 +51,6 @@ final class SystemDictationKeyInput: DictationKeyInput {
                 $0.shortcut == .dictation || (cancellable && $0.shortcut == .dictationEscape)
             }
         }
-    }
-
-    @discardableResult
-    func requestPermission() -> Bool {
-        guard mode == .fn else { return true }
-        let granted = source.requestPermission()
-        onAvailabilityChange?()
-        return granted
     }
 
     /// Stops input. The owner starts it again in the new mode.
@@ -204,7 +195,6 @@ final class PassiveFnEventSource: FnEventSource {
     private var receive: ((FnKeyEvent) -> Void)?
 
     var isAvailable: Bool { CGPreflightListenEventAccess() }
-    func requestPermission() -> Bool { CGRequestListenEventAccess() }
 
     func start(_ receive: @escaping (FnKeyEvent) -> Void) throws {
         stop()

@@ -68,12 +68,14 @@ enum NotificationAccess: Equatable {
 
 /// macOS offers no callback when the user grants a permission in System
 /// Settings, so status is re-read either on demand (`refresh()`) or on a
-/// short timer while the Permissions page is visible (`startPolling()`).
+/// short timer while the Permissions page or the permission guide needs it
+/// (`startPolling(for:)`).
 @MainActor
 final class PermissionsManager {
-    /// Marks that the system Accessibility prompt has been shown once. See
-    /// `requestAccessibility()`.
-    private static let didPromptForAccessibilityKey = "didPromptForAccessibility"
+    enum PollingNeed { case permissionsPage, guide }
+
+    /// Starts a repeating timer that runs `tick` on the main actor. The returned closure stops it.
+    typealias PollTimer = @MainActor (_ tick: @escaping @MainActor () -> Void) -> () -> Void
 
     private(set) var accessibility = false
     private(set) var screenRecording = false
@@ -84,6 +86,9 @@ final class PermissionsManager {
 
     /// Notification reads can call this after `refresh()` returns.
     var onChange: (@MainActor () -> Void)?
+    /// Called each time a System Settings pane opens for a permission. Not for a system prompt,
+    /// and not for the keyboard panes.
+    var onPaneOpened: (@MainActor (MysliPermission) -> Void)?
 
     private let isAccessibilityTrusted: () -> Bool
     private let hasScreenCaptureAccess: () -> Bool
@@ -95,10 +100,9 @@ final class PermissionsManager {
     private let notificationAccess: @MainActor () async -> NotificationAccess
     private let requestNotificationAccess: @MainActor () async -> Bool
     private let openURL: (URL) -> Bool
-    private let showAccessibilityPrompt: () -> Void
-    private let defaults: UserDefaults
-    private let pollInterval: TimeInterval
-    private var timer: Timer?
+    private let startPollTimer: PollTimer
+    private var pollingNeeds: Set<PollingNeed> = []
+    private var stopPollTimer: (() -> Void)?
     private var notificationRevision = 0
     private var notificationRefresh: Task<Void, Never>?
 
@@ -108,9 +112,9 @@ final class PermissionsManager {
                            inputMonitoring: inputMonitoring)
     }
 
-    /// The probes, the opener and the prompt default to the real system
-    /// calls; tests inject stand-ins. Calendar and notification probes are supplied by the app,
-    /// so their defaults never reach EventKit or the notification center.
+    /// The probes and the opener default to the real system calls; tests inject stand-ins.
+    /// Calendar and notification probes are supplied by the app, so their defaults never reach
+    /// EventKit or the notification center.
     init(
         isAccessibilityTrusted: @escaping () -> Bool = { AXIsProcessTrusted() },
         hasScreenCaptureAccess: @escaping () -> Bool = { CGPreflightScreenCaptureAccess() },
@@ -122,13 +126,7 @@ final class PermissionsManager {
         notificationAccess: @escaping @MainActor () async -> NotificationAccess = { .notDetermined },
         requestNotificationAccess: @escaping @MainActor () async -> Bool = { false },
         openURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
-        showAccessibilityPrompt: @escaping () -> Void = {
-            _ = AXIsProcessTrustedWithOptions(
-                [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            )
-        },
-        defaults: UserDefaults = .standard,
-        pollInterval: TimeInterval = 0.5
+        startPollTimer: @escaping PollTimer = PermissionsManager.everyHalfSecond
     ) {
         self.isAccessibilityTrusted = isAccessibilityTrusted
         self.hasScreenCaptureAccess = hasScreenCaptureAccess
@@ -140,9 +138,7 @@ final class PermissionsManager {
         self.notificationAccess = notificationAccess
         self.requestNotificationAccess = requestNotificationAccess
         self.openURL = openURL
-        self.showAccessibilityPrompt = showAccessibilityPrompt
-        self.defaults = defaults
-        self.pollInterval = pollInterval
+        self.startPollTimer = startPollTimer
     }
 
     /// Re-read every status without prompting the user.
@@ -175,7 +171,7 @@ final class PermissionsManager {
         await refreshAndWait()
         switch notifications {
         case .granted: return
-        case .denied: openSettings(.notifications)
+        case .denied: openPane(for: .notifications)
         case .notDetermined:
             _ = await requestNotificationAccess()
             await refreshAndWait()
@@ -189,35 +185,23 @@ final class PermissionsManager {
         case .full:
             return
         case .denied:
-            openSettings(.calendars)
+            openPane(for: .calendar)
         case .notDetermined:
             _ = await requestCalendarAccess()
             refresh()
         }
     }
 
-    /// Open the Accessibility pane, and show the system prompt on the first
-    /// request only.
-    ///
-    /// That prompt is what puts Mysli in the Accessibility list — opening the
-    /// pane alone does not — so it must run at least once, or the user finds
-    /// no row to switch on.
     func requestAccessibility() {
-        if !defaults.bool(forKey: Self.didPromptForAccessibilityKey) {
-            defaults.set(true, forKey: Self.didPromptForAccessibilityKey)
-            showAccessibilityPrompt()
-        }
-        openSettings(.accessibility)
+        openPane(for: .accessibility)
     }
 
-    /// Show the system Screen Recording prompt and open that pane. The
-    /// request call is also what registers the app in the Screen Recording
-    /// list — without it the app may not appear there at all.
-    /// Unlike Accessibility, it prompts on every request: it is not a modal over the
-    /// Permissions page, and macOS asks for this grant again about once a month anyway.
     func requestScreenRecording() {
-        CGRequestScreenCaptureAccess()
-        openSettings(.screenCapture)
+        openPane(for: .screenRecording)
+    }
+
+    func requestInputMonitoring() {
+        openPane(for: .inputMonitoring)
     }
 
     /// Shows the system prompt when the user was never asked; macOS shows it
@@ -227,7 +211,7 @@ final class PermissionsManager {
         case .granted:
             return true
         case .denied:
-            openSettings(.microphone)
+            openPane(for: .microphone)
             return false
         case .notDetermined:
             _ = await requestMicrophoneAccess()
@@ -236,9 +220,19 @@ final class PermissionsManager {
         }
     }
 
-    func openSettings(_ pane: SettingsPane) {
-        for url in pane.urls where openURL(url) { return }
+    /// Returns false when no URL of the pane opened.
+    @discardableResult
+    func openSettings(_ pane: SettingsPane) -> Bool {
+        for url in pane.urls where openURL(url) { return true }
         Log.permissions.error("Could not open the System Settings pane for \(String(describing: pane), privacy: .public)")
+        return false
+    }
+
+    /// Opens the System Settings pane of `permission` and tells the guide. It never shows a system prompt.
+    /// Opening a pane does not put Mysli in its list, so the permission guide offers the app icon to drag.
+    func openPane(for permission: MysliPermission) {
+        guard openSettings(permission.settingsPane) else { return }
+        onPaneOpened?(permission)
     }
 
     /// Keep status fresh outside the Permissions page: re-read whenever the
@@ -257,20 +251,43 @@ final class PermissionsManager {
         }
     }
 
-    /// Poll every `pollInterval` (0.5s) so a grant made in System Settings
-    /// shows up live. Only meant to run while the Permissions page is visible.
-    func startPolling() {
-        guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) { [weak self] _ in
-            // Timers scheduled from the main thread fire on the main run loop.
-            MainActor.assumeIsolated {
-                self?.refresh()
-            }
+    /// Poll on the injected timer (every 0.5s by default) so a grant made in System Settings
+    /// shows up live. The timer runs while at least one need has started and not stopped.
+    func startPolling(for need: PollingNeed) {
+        pollingNeeds.insert(need)
+        guard stopPollTimer == nil else { return }
+        stopPollTimer = startPollTimer { [weak self] in
+            self?.refresh()
         }
     }
 
-    func stopPolling() {
-        timer?.invalidate()
-        timer = nil
+    func stopPolling(for need: PollingNeed) {
+        pollingNeeds.remove(need)
+        guard pollingNeeds.isEmpty else { return }
+        stopPollTimer?()
+        stopPollTimer = nil
+    }
+
+    static let pollPeriod: TimeInterval = 0.5
+
+    static let everyHalfSecond: PollTimer = { tick in
+        let timer = Timer.scheduledTimer(withTimeInterval: pollPeriod, repeats: true) { _ in
+            // Timers scheduled from the main thread fire on the main run loop.
+            MainActor.assumeIsolated { tick() }
+        }
+        return { timer.invalidate() }
+    }
+}
+
+private extension MysliPermission {
+    var settingsPane: SettingsPane {
+        switch self {
+        case .accessibility: .accessibility
+        case .screenRecording: .screenCapture
+        case .microphone: .microphone
+        case .calendar: .calendars
+        case .notifications: .notifications
+        case .inputMonitoring: .inputMonitoring
+        }
     }
 }

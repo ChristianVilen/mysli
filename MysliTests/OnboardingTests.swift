@@ -289,6 +289,18 @@ final class OnboardingTests: XCTestCase {
         XCTAssertEqual(reload().launchDestination(for: granted), .none)
     }
 
+    func testThePermissionGuideMayResumeAtLaunchOnlyFromThePermissionsStepOrAfterSetup() {
+        XCTAssertFalse(sut.guideMayResumeAtLaunch)
+        sut.advance()
+        sut.setTool(.keepAwake, enabled: true)
+        XCTAssertFalse(sut.guideMayResumeAtLaunch)
+        sut.advance()
+        XCTAssertEqual(sut.step, .permissions)
+        XCTAssertTrue(sut.guideMayResumeAtLaunch)
+        sut.advance()
+        XCTAssertTrue(reload().guideMayResumeAtLaunch)
+    }
+
     func testResumeGoesToChooseToolsWhenTheSavedStepNoLongerAppliesAndWritesNothing() {
         func resumed() -> Onboarding {
             let before = defaults.persistentDomain(forName: suite)! as NSDictionary

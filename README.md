@@ -429,7 +429,12 @@ Once a day, Mysli asks GitHub for the newest version. When there is an update, M
 | Fn dictation       | Input Monitoring also        |
 | Calendar reminders | Calendar, Notifications      |
 
-The **Permissions** page in Settings shows only the rows that your tools need, and the rows update while the page is open. Click **Allow** or **Grant** on a row. Mysli shows the system prompt or opens the corresponding settings pane.
+The **Permissions** page in Settings shows only the rows that your tools need, and the rows update while the page is open. Click **Allow** or **Grant** on a row.
+
+- For Microphone, Calendar, and Notifications, macOS asks you one time. If you refused before, Mysli opens the settings pane. Set the Mysli switch on.
+- For Accessibility, Screen Recording, and Input Monitoring, Mysli opens the settings pane and shows a small panel beside System Settings. Drag the Mysli icon from the panel into the list, or click **+** in the list and select Mysli. macOS asks for Touch ID or your password. If Mysli is already in the list, set its switch on.
+
+The panel shows the same rows as the Permissions page. It follows the System Settings window, and you can drag it to a different place. It hides while the System Settings window is minimized or on a different Space. It closes when your tools have all their access, or when you close System Settings. If Mysli starts while System Settings is open and a permission is still missing, for example after macOS asks you to quit and reopen Mysli, the panel opens again for that permission.
 
 - **Accessibility** lets Mysli move windows, paste clipboard items and dictation, and read text near the cursor. Mysli detects the grant without a restart.
 - **Screen Recording** allows screenshots and the Mac audio track of a meeting. macOS can ask you to quit and reopen Mysli.

@@ -101,6 +101,14 @@ final class Onboarding {
         return settings.requiredPermissions.allGranted(in: snapshot) ? .none : .permissions
     }
 
+    /// The setup choices until setup finishes, then the tools that are on in Settings.
+    var currentRequiredPermissions: RequiredPermissions {
+        isFinished ? settings.requiredPermissions : requiredPermissions
+    }
+
+    /// In the setup steps before the permissions, the user has not reached the permissions yet.
+    var guideMayResumeAtLaunch: Bool { isFinished || step == .permissions }
+
     /// The reminder choice belongs to the Meetings step, which saves it at once, so Continue keeps it.
     private var currentSelection: ToolSelection {
         ToolSelection(tools: selectedTools, calendarReminders: settings.calendarRecordingRemindersEnabled)

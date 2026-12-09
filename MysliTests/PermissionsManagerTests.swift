@@ -3,20 +3,6 @@ import XCTest
 
 @MainActor
 final class PermissionsManagerTests: XCTestCase {
-    private static let defaultsSuite = "PermissionsManagerTests"
-    private var defaults: UserDefaults!
-
-    override func setUp() {
-        super.setUp()
-        defaults = UserDefaults(suiteName: Self.defaultsSuite)!
-        defaults.removePersistentDomain(forName: Self.defaultsSuite)
-    }
-
-    override func tearDown() {
-        defaults.removePersistentDomain(forName: Self.defaultsSuite)
-        super.tearDown()
-    }
-
     func testRefreshReadsProbesAndUpdatesStatuses() {
         let sut = PermissionsManager(
             isAccessibilityTrusted: { true },
@@ -114,24 +100,60 @@ final class PermissionsManagerTests: XCTestCase {
         XCTAssertTrue(sut.accessibility)
     }
 
+    @MainActor private final class FakePollTimer {
+        private(set) var starts = 0
+        private(set) var isRunning = false
+        private var tick: (@MainActor () -> Void)?
+
+        var start: PermissionsManager.PollTimer {
+            { [self] tick in
+                starts += 1
+                isRunning = true
+                self.tick = tick
+                return { [self] in isRunning = false }
+            }
+        }
+
+        func fire() { if isRunning { tick?() } }
+    }
+
     func testPollingPicksUpAGrantWithoutManualRefresh() {
         var axGranted = false
+        let timer = FakePollTimer()
         let sut = PermissionsManager(
             isAccessibilityTrusted: { axGranted },
             hasScreenCaptureAccess: { true },
-            pollInterval: 0.001
+            startPollTimer: timer.start
         )
         sut.refresh()
 
-        let changed = expectation(description: "onChange fired by the poll timer")
-        sut.onChange = { changed.fulfill() }
+        var changes = 0
+        sut.onChange = { changes += 1 }
 
         axGranted = true
-        sut.startPolling()
+        sut.startPolling(for: .permissionsPage)
+        timer.fire()
 
-        wait(for: [changed], timeout: 2)
-        sut.stopPolling()
+        XCTAssertEqual(changes, 1)
         XCTAssertTrue(sut.accessibility)
+    }
+
+    func testPollingStopsOnlyWhenEveryNeedHasStopped() {
+        let timer = FakePollTimer()
+        let sut = PermissionsManager(
+            isAccessibilityTrusted: { true },
+            hasScreenCaptureAccess: { true },
+            startPollTimer: timer.start
+        )
+        sut.startPolling(for: .permissionsPage)
+        sut.startPolling(for: .guide)
+        XCTAssertEqual(timer.starts, 1)
+
+        sut.stopPolling(for: .guide)
+        XCTAssertTrue(timer.isRunning)
+
+        sut.stopPolling(for: .permissionsPage)
+        XCTAssertFalse(timer.isRunning)
     }
 
     func testRefreshReadsTheMicrophoneAndReportsAChange() {
@@ -263,6 +285,31 @@ final class PermissionsManagerTests: XCTestCase {
         XCTAssertEqual(sut.microphone, .granted)
     }
 
+    func testOnPaneOpenedFiresOnlyWhenAPaneOpensForAPermission() async {
+        var urlOpens = true
+        let sut = PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+                                     microphoneAccess: { .notDetermined },
+                                     requestMicrophoneAccess: { true },
+                                     openURL: { _ in urlOpens })
+        sut.refresh()
+        var announced: [MysliPermission] = []
+        sut.onPaneOpened = { announced.append($0) }
+
+        sut.requestAccessibility()
+        XCTAssertEqual(announced, [.accessibility])
+
+        urlOpens = false
+        sut.requestScreenRecording()
+        XCTAssertEqual(announced, [.accessibility], "no URL opened")
+
+        urlOpens = true
+        _ = await sut.requestMicrophone()
+        XCTAssertEqual(announced, [.accessibility], "a system prompt is not a pane")
+
+        sut.openSettings(.keyboardShortcuts)
+        XCTAssertEqual(announced, [.accessibility], "the keyboard panes are not a permission")
+    }
+
     func testRequestMicrophoneOpensItsSettingsPaneWhenDenied() async {
         var opened: [String] = []
         var prompts = 0
@@ -277,43 +324,5 @@ final class PermissionsManagerTests: XCTestCase {
         XCTAssertFalse(granted)
         XCTAssertEqual(prompts, 0)
         XCTAssertEqual(opened, ["x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Microphone"])
-    }
-
-    // MARK: - Accessibility prompt
-
-    func testAccessibilityPromptShowsOnlyOnTheFirstRequest() {
-        var prompts = 0
-        var opened = 0
-        let sut = PermissionsManager(
-            isAccessibilityTrusted: { false },
-            hasScreenCaptureAccess: { false },
-            openURL: { _ in opened += 1; return true },
-            showAccessibilityPrompt: { prompts += 1 },
-            defaults: defaults
-        )
-
-        sut.requestAccessibility()
-        sut.requestAccessibility()
-
-        XCTAssertEqual(prompts, 1)
-        XCTAssertEqual(opened, 2, "The Settings pane should open on every request")
-    }
-
-    func testAccessibilityPromptIsNotShownAgainInALaterRun() {
-        var prompts = 0
-        func makeSUT() -> PermissionsManager {
-            PermissionsManager(
-                isAccessibilityTrusted: { false },
-                hasScreenCaptureAccess: { false },
-                openURL: { _ in true },
-                showAccessibilityPrompt: { prompts += 1 },
-                defaults: defaults
-            )
-        }
-
-        makeSUT().requestAccessibility()
-        makeSUT().requestAccessibility()
-
-        XCTAssertEqual(prompts, 1)
     }
 }

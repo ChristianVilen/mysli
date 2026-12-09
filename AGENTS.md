@@ -37,6 +37,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 - Key equivalents come only from `StatusMenu.applicationMenu()`. No window handles one itself.
 - Launch, opening a window, and a refresh never write a preference. Only a user action writes one. The only exception is the `SU…` keys that Sparkle writes for its own state (decided by the user, 2026-12-03).
 - Post every notification through `Notifying`. `SystemNotifier` is the only notification delegate. Ask for notification permission only when the user starts something that notifies.
+- Never show the macOS system prompt for Accessibility, Screen Recording, or Input Monitoring. `PermissionsManager` opens the pane, and the permission guide gives the app icon to drag into the list (decided by the user, 2026-12-09).
 - The marks on the status icon differ by shape, not only by colour.
 - Shortcuts use Carbon `RegisterEventHotKey`. Only dictation may use one passive Fn event tap, decided by the user, 2026-11-10. Never block or change its events or poll Secure Input. Only `CarbonHotkeyRegistrar` holds Carbon registration state.
 - Never change macOS preferences. On a shortcut conflict, send the user to Keyboard Settings. A warning never blames another app or promises that lock and unlock fix it.

@@ -113,7 +113,8 @@ final class PermissionListView: NSView {
     private let separators: [NSBox?]
     var controls: [NSButton] { rows.filter { !$0.view.isHidden }.map { $0.view.grantButton } }
 
-    init(actions: PermissionActions, spacing: CGFloat = 6, inset: CGFloat = SettingsLayout.groupInset) {
+    /// `inGlass` false leaves out the glass group, for a list on a background that is glass already.
+    init(actions: PermissionActions, spacing: CGFloat = 6, inset: CGFloat = SettingsLayout.groupInset, inGlass: Bool = true) {
         rows = MysliPermission.allCases.map { permission in
             let grant: () -> Void = switch permission {
             case .accessibility: actions.accessibility
@@ -132,29 +133,33 @@ final class PermissionListView: NSView {
             return separator
         }
         super.init(frame: .zero)
-        let glass = SettingsGlass()
         let stack = SettingsLayout.stack(spacing: spacing)
         for (row, separator) in zip(rows, separators) {
             if let separator { SettingsLayout.add(separator, to: stack) }
             SettingsLayout.add(row.view, to: stack)
         }
-        SettingsLayout.fill(stack, in: glass.content, inset: inset)
-        SettingsLayout.fill(glass, in: self)
+        if inGlass {
+            let glass = SettingsGlass()
+            SettingsLayout.fill(stack, in: glass.content, inset: inset)
+            SettingsLayout.fill(glass, in: self)
+        } else {
+            SettingsLayout.fill(stack, in: self, inset: inset)
+        }
         render(.init(accessibility: false, screenRecording: false, microphone: .notDetermined,
                      calendar: .notDetermined, notifications: .notDetermined))
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func showRequired(_ required: RequiredPermissions) {
+    func show(_ permissions: [MysliPermission]) {
         var shownAbove = false
         for (row, separator) in zip(rows, separators) {
-            let shown = required.permissions.contains(row.permission)
+            let shown = permissions.contains(row.permission)
             row.view.isHidden = !shown
             separator?.isHidden = !(shown && shownAbove)
             shownAbove = shownAbove || shown
         }
-        isHidden = required.permissions.isEmpty
+        isHidden = permissions.isEmpty
     }
 
     func render(_ snapshot: PermissionSnapshot) {

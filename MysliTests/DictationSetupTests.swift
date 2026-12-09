@@ -13,8 +13,7 @@ final class DictationSetupTests: XCTestCase {
         var prompts = 0
         let permissions = PermissionsManager(isAccessibilityTrusted: { granted }, hasScreenCaptureAccess: { false },
             microphoneAccess: { granted ? .granted : .notDetermined }, inputMonitoringAccess: { granted },
-            requestMicrophoneAccess: { prompts += 1; return false }, openURL: { _ in prompts += 1; return true },
-            showAccessibilityPrompt: { prompts += 1 }, defaults: defaults)
+            requestMicrophoneAccess: { prompts += 1; return false }, openURL: { _ in prompts += 1; return true })
         let f = DictationFixture()
         var modes: [DictationKeyMode] = []
         let setup = DictationSetup(settings: settings, permissions: permissions, controller: f.controller,
@@ -52,7 +51,7 @@ final class DictationSetupTests: XCTestCase {
         let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
         settings.dictationEnabled = true
         let permissions = PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { false },
-            microphoneAccess: { .granted }, inputMonitoringAccess: { true }, defaults: defaults)
+            microphoneAccess: { .granted }, inputMonitoringAccess: { true })
         let f = DictationFixture()
         var modes: [DictationKeyMode] = []
         let setup = DictationSetup(settings: settings, permissions: permissions, controller: f.controller,
@@ -85,7 +84,8 @@ final class DictationSetupTests: XCTestCase {
             let permissions = PermissionsManager(isAccessibilityTrusted: { false }, hasScreenCaptureAccess: { false },
                 microphoneAccess: { .notDetermined }, inputMonitoringAccess: { false },
                 requestMicrophoneAccess: { requests.append("mic"); return false },
-                openURL: { _ in true }, showAccessibilityPrompt: { requests.append("ax") }, defaults: defaults)
+                openURL: { requests.append($0.absoluteString.hasSuffix("?Privacy_Accessibility") ? "ax" : $0.absoluteString)
+                    return true })
             let f = DictationFixture()
             let setup = DictationSetup(settings: settings, permissions: permissions, controller: f.controller,
                 configureKey: { _ in }, requestFnPermission: { requests.append("fn") })

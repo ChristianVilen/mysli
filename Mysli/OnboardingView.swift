@@ -488,7 +488,7 @@ final class OnboardingView: NSView {
         resumedBanner.isHidden = !model.wasResumed
         resumedBanner.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.08).cgColor
         let required = model.requiredPermissions.permissions
-        permissionList.showRequired(model.requiredPermissions)
+        permissionList.show(model.requiredPermissions.permissions)
         permissionList.render(snapshot)
         let allowed = required.filter { snapshot.status(for: $0) == .granted }.count
         progress.maxValue = Double(max(1, required.count))

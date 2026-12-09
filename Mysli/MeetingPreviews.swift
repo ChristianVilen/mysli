@@ -81,8 +81,7 @@ private enum MeetingPreviews {
             permissions: PermissionsManager(
                 isAccessibilityTrusted: { false }, hasScreenCaptureAccess: { false },
                 microphoneAccess: { .denied }, inputMonitoringAccess: { false },
-                requestMicrophoneAccess: { false }, openURL: { _ in false },
-                showAccessibilityPrompt: {}, defaults: defaults.values),
+                requestMicrophoneAccess: { false }, openURL: { _ in false }),
             root: { isolatedURL() }, capture: services, liveTranscriber: services,
             teamsSpeakerObserver: services, notifier: services,
             alertStartFailure: { _, _ in false }, closeSavedNoticeLater: { _ in })

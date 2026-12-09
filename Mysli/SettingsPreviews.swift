@@ -109,7 +109,7 @@ enum SettingsPreviews {
 
     static func permissionList() -> NSViewController {
         let list = PermissionListView(actions: .inert)
-        list.showRequired(RequiredPermissions(tools: Set(MysliTool.allCases), calendarReminders: true))
+        list.show(RequiredPermissions(tools: Set(MysliTool.allCases), calendarReminders: true).permissions)
         list.render(permissionSnapshot)
         let stack = SettingsLayout.stack()
         SettingsLayout.add(list, to: stack)
