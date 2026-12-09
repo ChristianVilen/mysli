@@ -41,6 +41,11 @@ release bump="patch":
 install-local: build-release
     #!/bin/bash
     set -e
+    # Copy and check the new app before the old one moves, so that a failed copy leaves the working app in place.
+    staging=$(mktemp -d /Applications/.Mysli-install.XXXXXX)
+    trap 'mv "$staging" "$HOME/.Trash/" 2>/dev/null || true' EXIT
+    ditto build/release/Build/Products/Release/Mysli.app "$staging/Mysli.app"
+    codesign --verify --deep --strict "$staging/Mysli.app"
     osascript -e 'tell application "Mysli" to quit' 2>/dev/null || true
     # Sparkle installs a downloaded update when Mysli quits. Wait, so that it cannot write over this build.
     # Every Sparkle app names its updater Autoupdate, so match the bundle identifier that Sparkle gives it.
@@ -56,6 +61,7 @@ install-local: build-release
     if [ -d /Applications/Mysli.app ]; then
         mv /Applications/Mysli.app "$HOME/.Trash/Mysli-$(date +%Y%m%d-%H%M%S).app"
     fi
-    ditto build/release/Build/Products/Release/Mysli.app /Applications/Mysli.app
+    mv "$staging/Mysli.app" /Applications/Mysli.app
+    rmdir "$staging"
     echo "Installed to /Applications/Mysli.app"
     open /Applications/Mysli.app
