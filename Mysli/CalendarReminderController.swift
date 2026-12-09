@@ -326,7 +326,7 @@ final class CalendarReminderController {
             let event = try await source.occurrence(id: item.event.id)
             guard valid(stamp), await accessIsReady(stamp), offer?.token == token else { return }
             offer = nil
-            guard event == item.event, item.event.eligible else { return }
+            guard let event, event == item.event, item.event.eligible else { return }
             switch item.kind {
             case .end(_, let session):
                 guard case .associated(var link) = recordingLink, link.session == session,
@@ -342,8 +342,9 @@ final class CalendarReminderController {
                 }
             case .start:
                 // No start-time check: an early reminder records at once, and a moved event has
-                // already failed the comparison above.
-                guard action == .start, item.event.end > now(),
+                // already failed the comparison above. The rule checks the video link, which that
+                // comparison leaves out.
+                guard action == .start, StartOfferRule(settings).wants(event), item.event.end > now(),
                       recorder.activeSessionID == nil else { return }
                 let session = await recorder.startRecording(title: item.event.displayTitle)
                 guard valid(stamp), await accessIsReady(stamp), let session,

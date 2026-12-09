@@ -267,6 +267,20 @@ final class CalendarReminderTests: XCTestCase {
         XCTAssertTrue(notices.visible.isEmpty)
     }
 
+    /// `CalendarOccurrence ==` leaves out the video link, so the comparison alone misses this change.
+    func testStartRechecksTheVideoLinkChoiceOnTheFreshRead() async {
+        settings.calendarRemindersNeedVideoLink = true
+        var online = event()
+        online.videoLink = true
+        source.events = [online]
+        await sut.setEnabled(true)
+        let token = notices.visible.first?.token ?? UUID()
+        source.events[0].videoLink = false
+        await sut.handle(.start, token: token)
+        XCTAssertTrue(recorder.titles.isEmpty)
+        XCTAssertTrue(notices.visible.isEmpty)
+    }
+
     func testRecorderCallbackDuringAcceptedStartKeepsAssociationAndConsumesDoubleClick() async {
         source.events = [event()]
         await sut.setEnabled(true)
