@@ -187,6 +187,7 @@ function setUpBowl(hero: HTMLElement, stage: HTMLElement) {
 		stopEntrance();
 		layout(true);
 	});
+	document.documentElement.classList.add("js-ready");
 
 	measure();
 	for (const piece of pieces) move(piece.element, pose(piece), { immediate: true });

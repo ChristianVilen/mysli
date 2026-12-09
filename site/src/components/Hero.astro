@@ -56,7 +56,7 @@ import ToolSheet from "./ToolSheet.astro";
 		</div>
 	</div>
 
-	<div class="tool-picker needs-js" role="group" aria-label="Explore a tool">
+	<div class="tool-picker" role="group" aria-label="Explore a tool">
 		{tools.map((tool) => (
 			<button type="button" aria-expanded="false" aria-controls={`sheet-${tool.id}`} data-open={tool.id} style={`--tool-color: ${tool.color}`}>{tool.name}</button>
 		))}
@@ -233,12 +233,13 @@ import ToolSheet from "./ToolSheet.astro";
 		overflow: visible;
 		pointer-events: none;
 	}
-	:global(html.js) .piece {
+	:global(html.js-ready) .piece {
 		cursor: pointer;
 	}
-	:global(html.js) .piece :global(svg :is(path, circle, ellipse)) {
+	:global(html.js-ready) .piece :global(svg :is(path, circle, ellipse)) {
 		pointer-events: visiblePainted;
 	}
+	/* Hidden from the first paint until the entrance starts. If the bowl script never runs, they appear at rest. */
 	:global(html.js) .bowl-stage:not(.is-live) .piece {
 		visibility: hidden;
 		animation: show-pieces 0s 2.5s forwards;
@@ -285,6 +286,13 @@ import ToolSheet from "./ToolSheet.astro";
 		margin-top: 1.75rem;
 		padding-top: 0.9rem;
 		border-top: 1px solid var(--rule);
+	}
+	/* While the bowl script loads, or if it fails, the picker keeps its space but cannot be seen or used, so the page below does not move. */
+	:global(html:not(.js)) .tool-picker {
+		display: none;
+	}
+	:global(html.js:not(.js-ready)) .tool-picker {
+		visibility: hidden;
 	}
 	.tool-picker button {
 		position: relative;

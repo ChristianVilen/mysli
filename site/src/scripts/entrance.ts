@@ -35,7 +35,7 @@ export function playEntrance<T extends Falling>(
 		move(
 			piece.element,
 			{
-				x: (index - 2) * box.width * 0.15,
+				x: (index - (pieces.length - 1) / 2) * box.width * 0.15,
 				y: Math.min(-box.width * 0.52 - 60, aboveWindow),
 				r: piece.turn + (index % 2 ? 40 : -30),
 				s: scale,

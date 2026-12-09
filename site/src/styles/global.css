@@ -53,8 +53,14 @@ p {
 	clip-path: inset(50%);
 	white-space: nowrap;
 }
-html:not(.js) .needs-js,
-html.js .no-js {
+/*
+ * Two classes on <html>. The inline script in the head adds `js` before the first paint, so layout
+ * that depends on the script uses it and the page does not jump. The bowl script adds `js-ready`
+ * after it attaches its handlers. A control that needs the script shows only then, so if the module
+ * does not load, the visitor gets the links that work without it.
+ */
+html:not(.js-ready) .needs-js,
+html.js-ready .no-js {
 	display: none !important;
 }
 .skip-link {
