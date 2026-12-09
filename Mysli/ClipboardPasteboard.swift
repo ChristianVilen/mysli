@@ -5,6 +5,10 @@ import Cocoa
 protocol PasteboardReading: AnyObject {
     var changeCount: Int { get }
 
+    /// True while the content carries an `org.nspasteboard` concealed,
+    /// transient, or auto-generated marker.
+    var hasOptOutMarker: Bool { get }
+
     /// Reads whatever is currently on the pasteboard as a `ClipboardItem`.
     /// Returns nil when the content is marked (password managers set
     /// concealed/transient/auto-generated types); when the pasteboard
@@ -52,6 +56,8 @@ final class SystemPasteboard: PasteboardReading, PasteboardWriting {
     }
 
     var changeCount: Int { pasteboard.changeCount }
+
+    var hasOptOutMarker: Bool { !Set(pasteboard.types ?? []).isDisjoint(with: Self.markerTypes) }
 
     func readCurrentItem(now: Date) -> ClipboardItem? {
         let types = Set(pasteboard.types ?? [])

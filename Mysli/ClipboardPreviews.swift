@@ -50,6 +50,7 @@ private enum ClipboardPreview {
 
 private final class PreviewClipboardIO: PasteboardReading, PasteboardWriting, KeystrokeSending {
     var changeCount: Int { 0 }
+    var hasOptOutMarker: Bool { false }
     func readCurrentItem(now: Date) -> ClipboardItem? { nil }
     func write(_ item: ClipboardItem, withFormatting: Bool) -> Int { changeCount }
     func sendPasteKeystroke() throws {}

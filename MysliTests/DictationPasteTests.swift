@@ -213,6 +213,7 @@ final class DictationPasteTests: XCTestCase {
 @MainActor
 final class DictationTestPasteboard: DictationPasteboardAccess, @MainActor PasteboardReading, @MainActor PasteboardWriting {
     var changeCount = 0
+    var hasOptOutMarker: Bool { false }
     var contents: DictationPasteSnapshot = []
     var incomplete = false
     var raceOnRead = false

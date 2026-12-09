@@ -71,6 +71,65 @@ final class ClipboardHistoryControllerTests: XCTestCase {
         XCTAssertTrue(controller.visibleItems.isEmpty)
     }
 
+    func testMarkedCopyThatLandsDuringTheReadIsNeverRecorded() {
+        controller.enable()
+        copyToPasteboard(text("before"))
+        let secret = text("hunter2")
+        let pasteboard = self.pasteboard!
+        pasteboard.duringRead = {
+            pasteboard.duringRead = nil
+            pasteboard.currentItem = secret
+            pasteboard.hasOptOutMarker = true
+            pasteboard.changeCount += 1
+        }
+
+        controller.pollNow()
+        controller.pollNow()
+
+        XCTAssertEqual(pasteboard.readCount, 2, "the next poll must look at the content that changed during the read")
+        XCTAssertFalse(controller.visibleItems.contains { $0.contentHash == secret.contentHash })
+    }
+
+    func testReadIsDroppedWhenAMarkerArrivesDuringItWithoutANewChangeCount() {
+        controller.enable()
+        copyToPasteboard(text("hunter2"))
+        let pasteboard = self.pasteboard!
+        pasteboard.duringRead = { pasteboard.hasOptOutMarker = true }
+
+        controller.pollNow()
+
+        XCTAssertTrue(controller.visibleItems.isEmpty)
+    }
+
+    func testMarkerThatArrivesAfterThePollRemovesOnlyThatCopy() {
+        controller.enable()
+        let older = text("older")
+        copyToPasteboard(older)
+        controller.pollNow()
+        copyToPasteboard(text("hunter2"))
+        controller.pollNow()
+
+        pasteboard.hasOptOutMarker = true // same change count: the writer added its marker in a later call
+        controller.pollNow()
+
+        XCTAssertEqual(controller.visibleItems.map(\.contentHash), [older.contentHash])
+    }
+
+    func testMarkedLaterCopyLeavesTheRecordedItem() {
+        controller.enable()
+        let item = text("hello")
+        copyToPasteboard(item)
+        controller.pollNow()
+
+        pasteboard.currentItem = nil
+        pasteboard.hasOptOutMarker = true
+        pasteboard.changeCount += 1
+        controller.pollNow()
+        controller.pollNow()
+
+        XCTAssertEqual(controller.visibleItems.map(\.contentHash), [item.contentHash])
+    }
+
     func testPasteMovesItemToTopPreservingRichFlavors() {
         controller.enable()
         let rich = text("rich", rtf: Data([0x01]))

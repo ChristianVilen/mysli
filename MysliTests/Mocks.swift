@@ -195,16 +195,22 @@ class FakePasteboard: PasteboardReading, PasteboardWriting {
     var changeCount = 0
     /// Scripted result for the next `readCurrentItem` call.
     var currentItem: ClipboardItem?
+    var hasOptOutMarker = false
     private(set) var readCount = 0
     private(set) var lastNow: Date?
     private(set) var writes: [(item: ClipboardItem, withFormatting: Bool)] = []
     /// Fires synchronously from `write`, before it returns — lets a test
     /// observe exactly when a write happened relative to other calls.
     var onWrite: (() -> Void)?
+    /// Fires inside `readCurrentItem`, after the marker check and before the
+    /// content is read: where another app's write can slip in.
+    var duringRead: (() -> Void)?
 
     func readCurrentItem(now: Date) -> ClipboardItem? {
         readCount += 1
         lastNow = now
+        guard !hasOptOutMarker else { return nil }
+        duringRead?()
         return currentItem
     }
 
