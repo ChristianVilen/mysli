@@ -28,6 +28,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Test
+        run: xcodebuild -project Mysli.xcodeproj -scheme Mysli -destination 'platform=macOS' test
+
       - name: Get next version
         id: version
         env:

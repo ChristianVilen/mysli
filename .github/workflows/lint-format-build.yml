@@ -28,7 +28,7 @@ jobs:
         working-directory: site
       - run: pnpm run lint
         working-directory: site
-      - run: pnpm run format:fix
+      - run: pnpm run check
         working-directory: site
       - run: pnpm run build
         working-directory: site
