@@ -481,6 +481,8 @@ final class MeetingRecorder {
         alert.addButton(withTitle: offersPermissions ? "Open Permissions" : "OK")
         if offersPermissions { alert.addButton(withTitle: "Cancel") }
         NSApp.activate()
-        return offersPermissions && alert.runModal() == .alertFirstButtonReturn
+        // Not inside the `&&`: that skipped the alert for every failure without a Permissions button.
+        let response = alert.runModal()
+        return offersPermissions && response == .alertFirstButtonReturn
     }
 }
