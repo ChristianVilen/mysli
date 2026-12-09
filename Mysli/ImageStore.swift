@@ -86,6 +86,11 @@ final class ImageStore: ImageStoring {
     let clipboard: ClipboardManaging
     let clipboardTIFFMaxPixels: Int
     private let now: () -> Date
+    /// Captures store from pool threads, at the same time as each other and
+    /// as the main thread deletes. The lock makes the name choice, the
+    /// write, the clipboard copy, and the two properties below one step, so
+    /// two captures in the same second get two files.
+    private let lock = NSLock()
     /// The stored file whose image was last copied to the clipboard, and the
     /// pasteboard change count of that copy. Deleting the file clears the
     /// clipboard only while the count is the same, so a newer copy from any
@@ -172,18 +177,23 @@ final class ImageStore: ImageStoring {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: url])
         }
-        try writeAndCopy(cgImage: cgImage, to: url)
+        _ = try writeAndCopy(cgImage: cgImage) { url }
     }
 
     func delete(at url: URL) {
-        try? fileManager.removeItem(at: url)
-        if let lastCopy, lastCopy.url == url {
-            if clipboard.changeCount == lastCopy.changeCount {
-                clipboard.clearClipboard()
+        // The removal is under the lock too, so a store in the same second
+        // cannot take the freed name before the state below is cleared.
+        let hashes = lock.withLock {
+            try? fileManager.removeItem(at: url)
+            if let lastCopy, lastCopy.url == url {
+                if clipboard.changeCount == lastCopy.changeCount {
+                    clipboard.clearClipboard()
+                }
+                self.lastCopy = nil
             }
-            self.lastCopy = nil
+            return contentHashes.removeValue(forKey: url)
         }
-        if let hashes = contentHashes.removeValue(forKey: url), let onDeletedHash {
+        if let hashes, let onDeletedHash {
             // See `onDeletedHash`: delete(at:) runs on the main thread, but
             // ImageStore isn't @MainActor, so the compiler can't see it.
             MainActor.assumeIsolated {
@@ -209,9 +219,7 @@ final class ImageStore: ImageStoring {
     private func store(cgImage: CGImage, fileName: String) throws -> CaptureResult {
         defer { MemoryReclaim.schedule() }
         let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
-        let fileURL = try destinationURL(for: fileName)
-
-        try writeAndCopy(cgImage: cgImage, to: fileURL)
+        let fileURL = try writeAndCopy(cgImage: cgImage) { try destinationURL(for: fileName) }
         return CaptureResult(image: image, fileURL: fileURL)
     }
 
@@ -223,28 +231,32 @@ final class ImageStore: ImageStoring {
         return uniqueURL(for: fileName, in: dir)
     }
 
-    /// Encodes a CGImage to PNG exactly once, writes those bytes to disk,
-    /// and only after a successful write copies them (plus an optional TIFF
-    /// rep) to the clipboard and adds their content hash to the set
-    /// recorded against `url`. Two independent NSBitmapImageRep
-    /// PNG encodings of the same CGImage are not guaranteed byte-identical,
-    /// and the hash that matters is the one for the bytes the clipboard
-    /// received — the poller reads those back into clipboard history — so
-    /// disk and clipboard must share one encoding rather than each making
-    /// their own.
-    private func writeAndCopy(cgImage: CGImage, to url: URL) throws {
+    /// Encodes a CGImage to PNG exactly once, writes those bytes to the URL
+    /// that `destination` returns, and only after a successful write copies
+    /// them (plus an optional TIFF rep) to the clipboard and adds their
+    /// content hash to the set recorded against that URL. Two independent
+    /// NSBitmapImageRep PNG encodings of the same CGImage are not guaranteed
+    /// byte-identical, and the hash that matters is the one for the bytes
+    /// the clipboard received — the poller reads those back into clipboard
+    /// history — so disk and clipboard must share one encoding rather than
+    /// each making their own. The encoding runs outside `lock`;
+    /// `destination` runs inside it.
+    private func writeAndCopy(cgImage: CGImage, to destination: () throws -> URL) throws -> URL {
         try autoreleasepool {
             let bitmap = NSBitmapImageRep(cgImage: cgImage)
             guard let png = bitmap.representation(using: .png, properties: [:]) else {
-                throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: url])
+                throw CocoaError(.fileWriteUnknown)
             }
-
-            try fileManager.writeImageData(png, to: url)
-            contentHashes[url, default: []].insert(ContentHash.of(png))
-
+            let hash = ContentHash.of(png)
             let tiff = PasteboardImage.tiffFlavor(for: bitmap, maxPixels: clipboardTIFFMaxPixels)
-            let changeCount = clipboard.copyImage(tiffData: tiff, pngData: png)
-            lastCopy = (url, changeCount)
+
+            return try lock.withLock {
+                let url = try destination()
+                try fileManager.writeImageData(png, to: url)
+                contentHashes[url, default: []].insert(hash)
+                lastCopy = (url, clipboard.copyImage(tiffData: tiff, pngData: png))
+                return url
+            }
         }
     }
 
