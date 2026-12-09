@@ -250,6 +250,17 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
         XCTAssertEqual(notifications, [])
     }
 
+    func testCaptureThatFailsAfterMakingItsFilesLeavesNoFolder() async {
+        capture.startError = TestError(errorDescription: "The stream did not start.")
+        capture.startErrorAfterFiles = true
+
+        await recorder.toggleRecording()
+
+        XCTAssertEqual(recorder.phase, .idle)
+        XCTAssertEqual(meetingNames(), [])
+        XCTAssertEqual(alerts, ["The stream did not start."])
+    }
+
     func testMissingScreenRecordingSaysWhyAndOffersThePermissionsWindow() async {
         screenRecording = false
 

@@ -286,8 +286,16 @@ final class MeetingRecorder {
                 if let title = session.title { try meeting.saveDisplayTitle(title) }
                 // Read the origin just before starting capture to align both tracks and click times.
                 let clock = RecordingClock(origin: hostNow())
-                let handle = try await capture.start(into: meeting, clock: clock) { [weak self] reason in
-                    self?.handleInterruption(of: meeting, reason: reason)
+                let handle: ActiveRecording
+                do {
+                    handle = try await capture.start(into: meeting, clock: clock) { [weak self] reason in
+                        self?.handleInterruption(of: meeting, reason: reason)
+                    }
+                } catch {
+                    // The capture never ran, so the track files that it made hold no audio. Without
+                    // them the folder has no stage, and the catch below removes it before recovery sees it.
+                    for track in MeetingTrack.allCases { try? FileManager.default.removeItem(at: meeting.audioURL(track)) }
+                    throw error
                 }
                 guard activeSessionID == session.id, !Task.isCancelled else {
                     handle.stop()

@@ -268,6 +268,8 @@ class FakeActiveRecording: ActiveRecording {
 
 class FakeMeetingAudioCapture: MeetingAudioCapturing {
     var startError: Error?
+    /// Throws `startError` only after the track files exist, as when the stream does not start.
+    var startErrorAfterFiles = false
     /// Ends the capture with this reason before `start` returns.
     var endsWhileStarting: String?
     private(set) var recordings: [FakeActiveRecording] = []
@@ -278,10 +280,11 @@ class FakeMeetingAudioCapture: MeetingAudioCapturing {
     func start(into meeting: MeetingFolder, clock: RecordingClock,
                onInterrupted: @escaping @MainActor (String) -> Void) async throws -> ActiveRecording {
         clocks.append(clock)
-        if let startError { throw startError }
+        if let startError, !startErrorAfterFiles { throw startError }
         for track in MeetingTrack.allCases {
             FileManager.default.createFile(atPath: meeting.audioURL(track).path, contents: Data())
         }
+        if let startError { throw startError }
         interruptHandler = onInterrupted
         let recording = FakeActiveRecording()
         recordings.append(recording)
