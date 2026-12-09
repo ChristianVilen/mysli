@@ -33,15 +33,19 @@ final class ClipboardPanel: FloatingPanel {
 
     /// Thumbnails only — each one is at most 2× `Metrics.thumbnailBox`, so
     /// the panel never holds a full-size bitmap.
-    private let thumbnails = ClipboardThumbnailCache()
+    private let thumbnails: ClipboardThumbnailCache
 
     /// Guards against re-entry: `orderOut` makes the panel resign key, and
     /// `resignKey` dismisses.
     private var isDismissing = false
 
-    init(controller: ClipboardHistoryController, screens: Screens = SystemScreens()) {
+    init(controller: ClipboardHistoryController, screens: Screens = SystemScreens(),
+         runThumbnailDecode: @escaping ClipboardThumbnailCache.DecodeRunner = ClipboardThumbnailCache.decodeOffMainThread) {
         self.controller = controller
         self.screens = screens
+        thumbnails = ClipboardThumbnailCache(runDecode: runThumbnailDecode, isListed: { [controller] hash in
+            controller.visibleItems.contains { $0.contentHash == hash }
+        })
         super.init(contentRect: NSRect(origin: .zero, size: Metrics.size))
 
         // Mysli never activates; the NSPanel default would hide it as soon as it appears.
@@ -51,6 +55,7 @@ final class ClipboardPanel: FloatingPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
         buildChrome()
+        thumbnails.onThumbnailReady = { [weak self] hash in self?.reloadRow(ofItemHash: hash) }
     }
 
     /// Claims the controller callbacks. The owner calls this once after construction,
@@ -153,6 +158,14 @@ final class ClipboardPanel: FloatingPanel {
 
         tableView.reloadData()
         syncSelection()
+    }
+
+    /// Looks the row up when the thumbnail is ready, not when its decode
+    /// started: the list can change while the decode runs.
+    private func reloadRow(ofItemHash hash: String) {
+        guard case .list = controller.mode,
+              let row = controller.visibleItems.firstIndex(where: { $0.contentHash == hash }) else { return }
+        tableView.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(integer: 0))
     }
 
     /// Caps the chooser header even on displays wide enough to show the whole preview.

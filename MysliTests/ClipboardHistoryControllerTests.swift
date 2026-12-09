@@ -565,7 +565,8 @@ final class ClipboardHistoryControllerTests: XCTestCase {
     func testWritesAPictureOfEachPanelState() throws {
         let folder = try pictureFolder("MYSLI_CLIPBOARD_SNAPSHOTS",
                                        skipMessage: "Set MYSLI_CLIPBOARD_SNAPSHOTS to a folder to write pictures of the clipboard panel.")
-        let panel = ClipboardPanel(controller: controller, screens: FakeScreens())
+        let decodes = HeldThumbnailDecodes()
+        let panel = ClipboardPanel(controller: controller, screens: FakeScreens(), runThumbnailDecode: decodes.run)
         defer { panel.close() }
         panel.bindController()
         let content = try XCTUnwrap(panel.contentView)
@@ -590,6 +591,8 @@ final class ClipboardHistoryControllerTests: XCTestCase {
             text("Mira Lindqvist\nRelease manager"),
             text("https://example.com/agenda"),
         ])
+        content.layoutSubtreeIfNeeded()
+        for index in 0..<decodes.startedCount { decodes.finish(index) }
         try snap("02-history")
         search("invoice")
         try snap("03-search-no-result")

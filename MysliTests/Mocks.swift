@@ -231,6 +231,32 @@ class FakePasteboard: PasteboardReading, PasteboardWriting {
     }
 }
 
+/// Holds each thumbnail decode until the test finishes it.
+@MainActor
+final class HeldThumbnailDecodes {
+    private var jobs: [(decode: @Sendable () -> CGImage?, finish: @MainActor (CGImage?) -> Void)] = []
+
+    var startedCount: Int { jobs.count }
+
+    func run(_ decode: @escaping @Sendable () -> CGImage?, _ finish: @escaping @MainActor (CGImage?) -> Void) {
+        jobs.append((decode, finish))
+    }
+
+    func finish(_ index: Int) {
+        jobs[index].finish(jobs[index].decode())
+    }
+}
+
+extension ClipboardItem {
+    /// A small screenshot. Each width gives different bytes, so a different content hash.
+    static func testImage(width: Int) -> ClipboardItem {
+        let context = CGContext(data: nil, width: width, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!
+        let png = NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!
+        return .image(png: png, pixelSize: CGSize(width: width, height: 4), copiedAt: Date(timeIntervalSince1970: 0))
+    }
+}
+
 class FakeKeystrokeSender: KeystrokeSending {
     private(set) var sendCount = 0
 
