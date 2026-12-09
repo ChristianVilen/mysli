@@ -172,6 +172,48 @@ final class MeetingTypedNotesLifecycleTests: MeetingNotesTestCase {
         XCTAssertTrue(try XCTUnwrap(runner.calls.last?.arguments.last).contains("Do not lose this decision"))
     }
 
+    func testRecoveryWaitsForTheDraftAndKeepsTheTeamsNamesOfTheRecording() async throws {
+        let speakers = RecordingSpeakerSource()
+        speakerSource = speakers
+        sut = makeController()
+        await recorder.toggleRecording()
+        let meeting = try XCTUnwrap(recorder.activeMeeting)
+        await waitUntil { speakers.starts == 1 }
+        for index in 0...6 { speakers.yield(1_000 + Double(index) * 0.5, sequence: index, name: "Alice") }
+        for _ in 0..<20 { await Task.yield() }
+        hostTime = HostTime(seconds: 1_003)
+        let notes = try sut.typedNotes(for: meeting)
+        try FileManager.default.createDirectory(at: meeting.url(for: .notes), withIntermediateDirectories: false)
+        notes.setFirstRow("Do not lose this decision")
+        recorder.stopRecording()
+
+        sut.resumeUnfinished()
+        XCTAssertFalse(sut.hasJob(for: meeting))
+        await sut.waitUntilIdle()
+        XCTAssertEqual(runner.calls.count, 0)
+
+        try FileManager.default.removeItem(at: meeting.url(for: .notes))
+        notes.save()
+        await sut.waitUntilIdle()
+        XCTAssertEqual(runner.calls.count, 1)
+        XCTAssertTrue(try XCTUnwrap(runner.calls.last?.arguments.last).contains("Do not lose this decision"))
+        XCTAssertTrue(try meeting.read(.transcript).contains("Alice (Teams):** Let's ship on Friday"))
+    }
+
+    func testRecoveryWhileRecordingLeavesTheMeetingToStop() async throws {
+        await recorder.toggleRecording()
+        let meeting = try XCTUnwrap(recorder.activeMeeting)
+
+        sut.resumeUnfinished()
+        XCTAssertFalse(sut.hasJob(for: meeting))
+        await sut.waitUntilIdle()
+
+        recorder.stopRecording()
+        await sut.waitUntilIdle()
+        XCTAssertEqual(runner.calls.count, 1)
+        XCTAssertEqual(meeting.stage(), .done)
+    }
+
     func testEditingDuringSummaryKeepsTheNewerNotesMarkedForAnExplicitUpdate() async throws {
         let held = TypedNotesGate()
         gate = held

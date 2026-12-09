@@ -171,6 +171,8 @@ class MeetingNotesTestCase: XCTestCase {
     var gate: CommandRunning?
     /// Read by the next `makeController()`. When false, the summarizer finds no CLI.
     var summaryToolInstalled = true
+    /// Read by the next `makeController()`. When set, Teams names are on and come from this source.
+    var speakerSource: RecordingSpeakerSource?
     var clock = localDate(2026, 10, 23, 14, 2)
     var hostTime = HostTime(seconds: 1_000)
     var meterInterval: TimeInterval = 0.1
@@ -229,6 +231,8 @@ class MeetingNotesTestCase: XCTestCase {
             root: { [unowned self] in root },
             capture: capture,
             liveTranscriber: liveTranscriber,
+            teamsSpeakerNamesEnabled: { [speakerSource] in speakerSource != nil },
+            teamsSpeakerObserver: speakerSource ?? RecordingSpeakerSource(),
             notifier: notifier,
             alertStartFailure: { [unowned self] reason, offersPermissions in
                 alerts.append(reason)

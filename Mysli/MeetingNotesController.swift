@@ -159,9 +159,15 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     /// Takes only folders that Mysli named. Processing rewrites the transcript and trashes the audio,
     /// so it never starts by itself on a folder that the user put in the meetings folder.
     func resumeUnfinished() {
-        for (meeting, stage) in MeetingFolder.all(in: root()) where meeting.hasRecordingName {
+        for (meeting, stage) in MeetingFolder.all(in: root()) where meeting.hasRecordingName && !isHandledHere(meeting) {
             if case .pending = stage { enqueue(.process(RecordedMeeting(folder: meeting, speakers: .empty))) }
         }
+    }
+
+    /// This Mysli records the meeting, waits for its draft to be saved, or has a job for it. Each of
+    /// these queues the meeting itself, at the right time and with the Teams names of the recording.
+    private func isHandledHere(_ meeting: MeetingFolder) -> Bool {
+        recorder.activeMeeting == meeting || awaitingNotes.contains { $0.folder == meeting } || hasJob(for: meeting)
     }
 
     /// Quit: stops the recording and the processing. Each meeting waits for the next launch.
