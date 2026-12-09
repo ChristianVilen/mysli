@@ -46,6 +46,7 @@ final class ShellToolPaths: @unchecked Sendable {
 
     /// Asks the login shell for each CLI that is not in the fixed folders. A call during a lookup waits for
     /// that lookup. A timeout, a failed start, or an answer that cannot be read keeps the old paths.
+    /// A cancelled caller returns at once, and the lookup continues for the other callers.
     @concurrent
     func lookUp() async {
         let missing = SummaryCLI.allCases.filter { !$0.candidatePaths(home: home).contains(where: isExecutable) }
@@ -56,7 +57,13 @@ final class ShellToolPaths: @unchecked Sendable {
             state.lookup = started
             return started
         }
-        await lookup.value
+        // `lookup.value` does not return early for a cancelled caller. The iteration of a stream does.
+        let (finished, finish) = AsyncStream<Void>.makeStream()
+        Task {
+            await lookup.value
+            finish.finish()
+        }
+        for await _ in finished {}
     }
 
     @concurrent

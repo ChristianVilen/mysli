@@ -99,6 +99,42 @@ final class ProcessCommandRunnerTests: XCTestCase {
         XCTAssertTrue(ended, "the child kept running after cancellation")
     }
 
+    func testCancellingTheCallerAlsoStopsACommandThatTheChildStarted() async throws {
+        let runner = ProcessCommandRunner(killGrace: .milliseconds(20))
+        let pidFile = try makeTemporaryDirectory().appendingPathComponent("pid")
+        let run = Task {
+            try await runner.run(executable: URL(fileURLWithPath: "/bin/sh"),
+                                 arguments: ["-c", "sleep 10 & echo $! > '\(pidFile.path)'; wait"], input: nil,
+                                 searchPath: self.searchPath, timeout: .seconds(60))
+        }
+        let grandchild = try await startedChild(writingItsIDTo: pidFile)
+        defer { kill(grandchild, SIGKILL) }
+
+        run.cancel()
+        _ = try? await run.value
+
+        let ended = await processEnds(grandchild)
+        XCTAssertTrue(ended, "the command that the child started kept running after cancellation")
+    }
+
+    func testACommandThatTheChildStartedAndThatIgnoresTerminateIsKilledAfterTheGracePeriod() async throws {
+        let runner = ProcessCommandRunner(killGrace: .milliseconds(20))
+        let pidFile = try makeTemporaryDirectory().appendingPathComponent("pid")
+        let script = "sh -c \"trap '' TERM; echo \\$\\$ > '\(pidFile.path)'; exec sleep 10\" & wait"
+        let run = Task {
+            try await runner.run(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script], input: nil,
+                                 searchPath: self.searchPath, timeout: .seconds(60))
+        }
+        let grandchild = try await startedChild(writingItsIDTo: pidFile)
+        defer { kill(grandchild, SIGKILL) }
+
+        run.cancel()
+        _ = try? await run.value
+
+        let ended = await processEnds(grandchild)
+        XCTAssertTrue(ended, "the command that ignores SIGTERM was not killed")
+    }
+
     /// The runner returns after it sends SIGTERM, and the child ends a moment later.
     private func processEnds(_ pid: pid_t) async -> Bool {
         let deadline = Date().addingTimeInterval(2)
