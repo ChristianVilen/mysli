@@ -53,10 +53,11 @@ final class ClipboardPanel: FloatingPanel {
         buildChrome()
     }
 
-    /// Claims both controller callbacks. The owner calls this once after construction,
+    /// Claims the controller callbacks. The owner calls this once after construction,
     /// so other listeners can see the slots are taken and avoid overwriting them.
     func bindController() {
         controller.onListChanged = { [weak self] in self?.reload() }
+        controller.onSelectionChanged = { [weak self] in self?.syncSelection() }
         controller.onPanelShouldClose = { [weak self] in self?.dismiss() }
     }
 

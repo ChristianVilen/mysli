@@ -81,9 +81,12 @@ final class ClipboardHistoryController {
         }
     }
 
-    /// Fired whenever anything the panel renders changes: the item list,
-    /// the selection, or the mode.
+    /// Fired when the item list or the mode changes, which needs a full
+    /// reload of the panel's rows.
     var onListChanged: (@MainActor () -> Void)?
+    /// Fired when only `selectionIndex` changed, so the panel can update
+    /// two rows instead of reloading all of them.
+    var onSelectionChanged: (@MainActor () -> Void)?
     /// Fired when the panel should close: after Esc in list mode, or right
     /// before a paste hands focus back to the previously active app.
     var onPanelShouldClose: (@MainActor () -> Void)?
@@ -254,19 +257,19 @@ final class ClipboardHistoryController {
     func moveSelectionUp() {
         guard selectionIndex > 0 else { return }
         selectionIndex -= 1
-        onListChanged?()
+        onSelectionChanged?()
     }
 
     func moveSelectionDown() {
         guard selectionIndex < maxSelectionIndex else { return }
         selectionIndex += 1
-        onListChanged?()
+        onSelectionChanged?()
     }
 
     /// Jumps the selection straight to `index`, clamped into whatever the
     /// panel is showing — what a click on a row needs, and one
-    /// `onListChanged` instead of the one per row that walking there with
-    /// `moveSelectionUp()` / `moveSelectionDown()` would fire.
+    /// `onSelectionChanged` instead of the one per row that walking there
+    /// with `moveSelectionUp()` / `moveSelectionDown()` would fire.
     ///
     /// Works in both modes, and needs no mode check of its own:
     /// `maxSelectionIndex` already knows whether the rows on screen are
@@ -274,7 +277,7 @@ final class ClipboardHistoryController {
     /// correctly either way.
     func selectRow(_ index: Int) {
         selectionIndex = min(max(index, 0), maxSelectionIndex)
-        onListChanged?()
+        onSelectionChanged?()
     }
 
     /// Drops one item from the history by content hash — e.g. when the

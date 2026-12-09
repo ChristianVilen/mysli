@@ -382,18 +382,21 @@ final class ClipboardHistoryControllerTests: XCTestCase {
         XCTAssertTrue(fired)
     }
 
-    func testOnListChangedFiresAfterMoveSelectionDown() {
+    func testMoveSelectionDownFiresOnlySelectionChanged() {
         controller.enable()
         copyToPasteboard(text("a"))
         controller.pollNow()
         copyToPasteboard(text("b"))
         controller.pollNow()
-        var fired = false
-        controller.onListChanged = { fired = true }
+        var selectionFired = false
+        var listFired = false
+        controller.onSelectionChanged = { selectionFired = true }
+        controller.onListChanged = { listFired = true }
 
         controller.moveSelectionDown()
 
-        XCTAssertTrue(fired)
+        XCTAssertTrue(selectionFired)
+        XCTAssertFalse(listFired, "a selection move must not reload the whole list")
     }
 
     func testOnListChangedFiresOnChooserEnterAndExit() {
@@ -444,7 +447,7 @@ final class ClipboardHistoryControllerTests: XCTestCase {
         controller.pollNow()
         // Newest first: [rich, a].
         var fireCount = 0
-        controller.onListChanged = { fireCount += 1 }
+        controller.onSelectionChanged = { fireCount += 1 }
 
         controller.selectRow(1)
         XCTAssertEqual(controller.selectionIndex, 1)
@@ -467,11 +470,11 @@ final class ClipboardHistoryControllerTests: XCTestCase {
 
         controller.selectRow(1)
         XCTAssertEqual(controller.selectionIndex, 1)
-        XCTAssertEqual(fireCount, 5, "one for entering the chooser, one for the jump")
+        XCTAssertEqual(fireCount, 4)
 
         controller.selectRow(5)
         XCTAssertEqual(controller.selectionIndex, 1, "clamped to the chooser's last row")
-        XCTAssertEqual(fireCount, 6)
+        XCTAssertEqual(fireCount, 5)
     }
 
     func testSetSearchQueryIsIgnoredInChooserMode() {
