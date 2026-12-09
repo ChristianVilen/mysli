@@ -186,7 +186,11 @@ final class ClipboardHistoryController {
     /// state dropped. Call this right before presenting the panel so it
     /// always opens on "everything, newest first, top row highlighted"
     /// regardless of how it was left last time.
+    ///
+    /// Polls first: a copy made since the last timer tick would otherwise
+    /// miss the top row, and a paste of that row overwrites the copy.
     func prepareForPresentation() {
+        pollNow()
         resetToListMode()
         searchQuery = ""
         refilter()

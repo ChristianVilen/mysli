@@ -541,6 +541,19 @@ final class ClipboardHistoryControllerTests: XCTestCase {
         XCTAssertEqual(controller.visibleItems.map(\.previewLabel), ["banana", "apple rich", "apple"])
     }
 
+    func testOpeningBeforeTheNextPollPastesTheNewestCopy() {
+        controller.enable()
+        copyToPasteboard(text("older"))
+        controller.pollNow()
+        let newest = text("newest")
+        copyToPasteboard(newest)
+
+        controller.prepareForPresentation()
+        controller.enterPressed()
+
+        XCTAssertEqual(pasteboard.writes.map(\.item.contentHash), [newest.contentHash])
+    }
+
     #if DEBUG
     /// Writes one PNG per panel state, in light and dark, when MYSLI_CLIPBOARD_SNAPSHOTS names a folder:
     ///
