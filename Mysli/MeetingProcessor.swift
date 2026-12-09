@@ -83,7 +83,7 @@ struct MeetingProcessor {
         defer { lock.release() }
         guard meeting.stage() == .done else { return .notReady }
         do {
-            let typedNotes = try MeetingTypedNotesFile.read(in: meeting)
+            let typedNotes = try TypedNotes(in: meeting)
             let content: String
             let list: KnownWordsList
             switch source {
@@ -288,9 +288,9 @@ struct MeetingProcessor {
         } catch {
             Log.meeting.error("Could not delete the early text of \(meeting.name, privacy: .public) (code \((error as NSError).code)): \(error.localizedDescription)")
         }
-        let typedNotes = try MeetingTypedNotesFile.read(in: meeting)
+        let typedNotes = try TypedNotes(in: meeting)
         let (content, list) = try correctedContent(in: meeting)
-        if Transcript.isSilent(content), typedNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if Transcript.isSilent(content), typedNotes.forTool.isEmpty {
             try meeting.write(SummaryDocument.noSpeech(title: meeting.title), to: .summary)
             return .noSpeech
         }
@@ -327,14 +327,26 @@ struct MeetingProcessor {
         return (content, list)
     }
 
+    /// A blank row stays in the saved file but never reaches the tool, so only `forTool` tells
+    /// whether a meeting has notes.
+    private struct TypedNotes {
+        let saved: String
+        let forTool: String
+
+        init(in meeting: MeetingFolder) throws {
+            saved = try MeetingTypedNotesFile.read(in: meeting)
+            forTool = MeetingNoteDocument.summaryText(MeetingNoteDocument.parse(saved))
+        }
+    }
+
     private func summarizeContent(_ content: String, in meeting: MeetingFolder, list: KnownWordsList,
-                                  typedNotes: String, engines: [SummaryEngine],
+                                  typedNotes: TypedNotes, engines: [SummaryEngine],
                                   summaryInput: (String) -> Void) async throws -> SummaryResult {
-        // The saved text, not `summaryText`: the notes editor compares this snapshot with its own text.
-        summaryInput(typedNotes)
+        // The saved text, not `forTool`: the notes editor compares this snapshot with its own text.
+        summaryInput(typedNotes.saved)
         let summaryStart = now()
         let result = await summarizer.summarize(transcript: content, knownWords: list.relevant(to: content), engines: engines,
-                                                typedNotes: MeetingNoteDocument.summaryText(MeetingNoteDocument.parse(typedNotes)))
+                                                typedNotes: typedNotes.forTool)
         Log.meeting.notice("Step time: summary tool answered after \(seconds(since: summaryStart)) s")
         try Task.checkCancellation()
         switch result {

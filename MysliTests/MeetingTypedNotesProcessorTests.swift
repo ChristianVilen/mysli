@@ -31,6 +31,18 @@ final class MeetingTypedNotesProcessorTests: MeetingProcessorTestCase {
         XCTAssertEqual(try meeting.read(.summary), "# Meeting on 2026-10-23 at 14:02\n\n## Summary\nShip Friday.\n")
     }
 
+    func testSilentRecordingWithOnlyBlankNoteRowsKeepsItsAudio() async throws {
+        let meeting = try makeMeeting()
+        whisper.byFileName = [:]
+        try meeting.write(MeetingNoteDocument.render([MeetingNoteEntry(time: .recording(1), text: "  ")]), to: .notes)
+
+        let outcome = await process(meeting)
+
+        XCTAssertEqual(outcome, .noSpeech)
+        XCTAssertEqual(trashed, [])
+        XCTAssertTrue(runner.calls.isEmpty)
+    }
+
     func testSummaryOnlyUpdatePreservesTranscriptHeardCopyAndReviewFiles() async throws {
         let meeting = try makeMeeting()
         _ = await process(meeting)
