@@ -33,8 +33,8 @@ final class ImageStoreTests: XCTestCase {
 
     // MARK: - store()
 
-    func testStoreWritesDiskCopiesClipboardAndReturnsResult() {
-        let result = sut.store(cgImage: MockScreenCapture.makeImage(width: 8, height: 6))
+    func testStoreWritesDiskCopiesClipboardAndReturnsResult() throws {
+        let result = try sut.store(cgImage: MockScreenCapture.makeImage(width: 8, height: 6))
 
         XCTAssertEqual(mockFileManager.createdDirectories.count, 1)
         XCTAssertTrue(mockFileManager.createdDirectories[0].path.hasSuffix("Screenshots"))
@@ -45,17 +45,24 @@ final class ImageStoreTests: XCTestCase {
         XCTAssertEqual(Int(result.image.size.width), 8)
     }
 
+    func testFailedWriteThrowsAndCopiesNothing() {
+        mockFileManager.writeError = CocoaError(.fileWriteOutOfSpace)
+
+        XCTAssertThrowsError(try sut.store(cgImage: MockScreenCapture.make1x1Image()))
+        XCTAssertEqual(mockClipboard.copiedCount, 0)
+    }
+
     // MARK: - File naming
 
-    func testThirdStoreInSameSecondCountsUp() {
+    func testThirdStoreInSameSecondCountsUp() throws {
         // File names have one-second resolution; a later capture in the
         // same second must not overwrite an earlier one on disk.
         let frozen = Date(timeIntervalSince1970: 1_700_000_000)
         let sut = ImageStore(fileManager: mockFileManager, clipboard: mockClipboard, now: { frozen })
 
-        let first = sut.store(cgImage: MockScreenCapture.make1x1Image())
-        let second = sut.store(cgImage: MockScreenCapture.make1x1Image())
-        let third = sut.store(cgImage: MockScreenCapture.make1x1Image())
+        let first = try sut.store(cgImage: MockScreenCapture.make1x1Image())
+        let second = try sut.store(cgImage: MockScreenCapture.make1x1Image())
+        let third = try sut.store(cgImage: MockScreenCapture.make1x1Image())
 
         let firstBase = first.fileURL.deletingPathExtension().lastPathComponent
         XCTAssertEqual(second.fileURL.lastPathComponent, "\(firstBase)-2.png")
@@ -78,7 +85,7 @@ final class ImageStoreTests: XCTestCase {
 
     // MARK: - saveAnnotated()
 
-    func testSaveAnnotatedWritesFileAndCopiesToClipboard() {
+    func testSaveAnnotatedWritesFileAndCopiesToClipboard() throws {
         let image = NSImage(size: NSSize(width: 10, height: 10))
         image.lockFocus()
         NSColor.red.setFill()
@@ -86,11 +93,19 @@ final class ImageStoreTests: XCTestCase {
         image.unlockFocus()
 
         let url = URL(fileURLWithPath: "/tmp/mysli-test/annotated.png")
-        sut.saveAnnotated(image: image, to: url)
+        try sut.saveAnnotated(image: image, to: url)
 
         XCTAssertEqual(mockFileManager.writtenFiles.count, 1)
         XCTAssertEqual(mockFileManager.writtenFiles[0].url, url)
         XCTAssertEqual(mockClipboard.copiedCount, 1)
+    }
+
+    func testFailedAnnotatedSaveThrowsAndCopiesNothing() {
+        mockFileManager.writeError = CocoaError(.fileWriteNoPermission)
+        let url = URL(fileURLWithPath: "/tmp/mysli-test/Screenshots/annotated.png")
+
+        XCTAssertThrowsError(try sut.saveAnnotated(image: makeCaptureImage(width: 4, height: 4), to: url))
+        XCTAssertEqual(mockClipboard.copiedCount, 0)
     }
 
     // MARK: - storeCombined()
@@ -162,16 +177,16 @@ final class ImageStoreTests: XCTestCase {
         ImageStore(fileManager: mockFileManager, clipboard: mockClipboard, clipboardTIFFMaxPixels: tiffMaxPixels)
     }
 
-    func testClipboardIncludesTiffAtOrBelowThreshold() {
+    func testClipboardIncludesTiffAtOrBelowThreshold() throws {
         let sut = makeStore(tiffMaxPixels: 100)
-        _ = sut.store(cgImage: MockScreenCapture.makeImage(width: 10, height: 10))
+        _ = try sut.store(cgImage: MockScreenCapture.makeImage(width: 10, height: 10))
         XCTAssertNotNil(mockClipboard.lastTiffData)
         XCTAssertNotNil(mockClipboard.lastPngData)
     }
 
-    func testClipboardSkipsTiffAboveThreshold() {
+    func testClipboardSkipsTiffAboveThreshold() throws {
         let sut = makeStore(tiffMaxPixels: 100)
-        _ = sut.store(cgImage: MockScreenCapture.makeImage(width: 11, height: 10))
+        _ = try sut.store(cgImage: MockScreenCapture.makeImage(width: 11, height: 10))
         XCTAssertEqual(mockClipboard.copiedCount, 1)
         XCTAssertNil(mockClipboard.lastTiffData)
         XCTAssertNotNil(mockClipboard.lastPngData)
@@ -185,35 +200,35 @@ final class ImageStoreTests: XCTestCase {
         XCTAssertEqual(mockFileManager.removedItems, [url])
     }
 
-    func testDeleteOfLastCopiedCaptureClearsClipboard() {
-        let result = sut.store(cgImage: MockScreenCapture.make1x1Image())
+    func testDeleteOfLastCopiedCaptureClearsClipboard() throws {
+        let result = try sut.store(cgImage: MockScreenCapture.make1x1Image())
         sut.delete(at: result.fileURL)
         XCTAssertEqual(mockClipboard.clearedCount, 1)
     }
 
-    func testDeleteOfOtherFileKeepsClipboard() {
+    func testDeleteOfOtherFileKeepsClipboard() throws {
         // The clipboard holds the most recent capture; deleting an older
         // screenshot must not wipe it.
-        _ = sut.store(cgImage: MockScreenCapture.make1x1Image())
+        _ = try sut.store(cgImage: MockScreenCapture.make1x1Image())
         sut.delete(at: URL(fileURLWithPath: "/tmp/mysli-test/Screenshots/older.png"))
         XCTAssertEqual(mockClipboard.clearedCount, 0)
     }
 
-    func testDeleteAfterSaveAnnotatedToSameURLClearsClipboard() {
+    func testDeleteAfterSaveAnnotatedToSameURLClearsClipboard() throws {
         // saveAnnotated re-copies the annotated image, so its URL becomes
         // the one the clipboard tracks.
         let url = URL(fileURLWithPath: "/tmp/mysli-test/Screenshots/annotated.png")
-        sut.saveAnnotated(image: makeCaptureImage(width: 4, height: 4), to: url)
+        try sut.saveAnnotated(image: makeCaptureImage(width: 4, height: 4), to: url)
         sut.delete(at: url)
         XCTAssertEqual(mockClipboard.clearedCount, 1)
     }
 
     // MARK: - Content hash tracking
 
-    func testStoreRemembersContentHashPerFile() {
-        let first = sut.store(cgImage: MockScreenCapture.makeImage(width: 4, height: 4, red: 1, green: 0, blue: 0))
+    func testStoreRemembersContentHashPerFile() throws {
+        let first = try sut.store(cgImage: MockScreenCapture.makeImage(width: 4, height: 4, red: 1, green: 0, blue: 0))
         let firstPngData = mockClipboard.lastPngData!
-        let second = sut.store(cgImage: MockScreenCapture.makeImage(width: 4, height: 4, red: 0, green: 0, blue: 1))
+        let second = try sut.store(cgImage: MockScreenCapture.makeImage(width: 4, height: 4, red: 0, green: 0, blue: 1))
         let secondPngData = mockClipboard.lastPngData!
 
         var reportedHashes: [String] = []
@@ -230,10 +245,10 @@ final class ImageStoreTests: XCTestCase {
         ])
     }
 
-    func testDeleteOfUnknownURLReportsNothing() {
+    func testDeleteOfUnknownURLReportsNothing() throws {
         // The map must be non-empty for this to be a meaningful check —
         // otherwise it would also pass with delete(at:) always silent.
-        _ = sut.store(cgImage: MockScreenCapture.make1x1Image())
+        _ = try sut.store(cgImage: MockScreenCapture.make1x1Image())
 
         var callCount = 0
         sut.onDeletedHash = { _ in callCount += 1 }
@@ -243,17 +258,17 @@ final class ImageStoreTests: XCTestCase {
         XCTAssertEqual(callCount, 0)
     }
 
-    func testDeleteAfterAnnotationReportsBothHashes() {
+    func testDeleteAfterAnnotationReportsBothHashes() throws {
         // The pre-annotation capture is nearly always already its own
         // clipboard-history row by the time annotating (which can take
         // seconds) finishes and re-saves to the same URL — the 0.5s poller
         // will have already read the original PNG off the clipboard. So
         // deleting the file must report both hashes, or the original row is
         // left behind with no file backing it.
-        let captured = sut.store(cgImage: MockScreenCapture.makeImage(width: 4, height: 4, red: 1, green: 0, blue: 0))
+        let captured = try sut.store(cgImage: MockScreenCapture.makeImage(width: 4, height: 4, red: 1, green: 0, blue: 0))
         let capturedPngData = mockClipboard.lastPngData!
 
-        sut.saveAnnotated(image: makeCaptureImage(width: 4, height: 4, red: 0, green: 1, blue: 0), to: captured.fileURL)
+        try sut.saveAnnotated(image: makeCaptureImage(width: 4, height: 4, red: 0, green: 1, blue: 0), to: captured.fileURL)
         let annotatedPngData = mockClipboard.lastPngData!
 
         var reportedHashes: Set<String> = []

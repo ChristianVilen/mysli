@@ -7,12 +7,14 @@ class MockFileManager: FileManaging {
     var createdDirectories: [URL] = []
     var writtenFiles: [(data: Data, url: URL)] = []
     var removedItems: [URL] = []
+    var writeError: Error?
 
     func createDirectory(at url: URL, withIntermediateDirectories createIntermediates: Bool, attributes: [FileAttributeKey: Any]?) throws {
         createdDirectories.append(url)
     }
 
     func writeImageData(_ data: Data, to url: URL) throws {
+        if let writeError { throw writeError }
         writtenFiles.append((data, url))
     }
 
@@ -143,6 +145,7 @@ class FakeImageStore: ImageStoring {
     private(set) var annotatedCalls: [(image: NSImage, url: URL)] = []
     private(set) var deletedURLs: [URL] = []
     var combinedResultToReturn: CaptureResult?
+    var annotatedSaveError: Error?
 
     func store(cgImage: CGImage) -> CaptureResult {
         storedImages.append(cgImage)
@@ -155,8 +158,9 @@ class FakeImageStore: ImageStoring {
         return combinedResultToReturn
     }
 
-    func saveAnnotated(image: NSImage, to url: URL) {
+    func saveAnnotated(image: NSImage, to url: URL) throws {
         annotatedCalls.append((image, url))
+        if let annotatedSaveError { throw annotatedSaveError }
     }
 
     func delete(at url: URL) {

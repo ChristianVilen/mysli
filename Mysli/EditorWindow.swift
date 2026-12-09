@@ -11,6 +11,7 @@ class EditorWindow: NSPanel, NSWindowDelegate {
     private let cropOverlay: CropOverlayView
     private let fileURL: URL
     private let store: ImageStoring
+    private let showSaveFailure: @MainActor (_ window: NSWindow, _ reason: String) -> Void
 
     /// The crop box in image-view coordinates; nil when there is none.
     var cropRect: CGRect? {
@@ -18,10 +19,12 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         set { cropOverlay.cropRect = newValue }
     }
 
-    init(image: NSImage, fileURL: URL, store: ImageStoring, screens: Screens = SystemScreens()) {
+    init(image: NSImage, fileURL: URL, store: ImageStoring, screens: Screens = SystemScreens(),
+         showSaveFailure: @escaping @MainActor (NSWindow, String) -> Void = EditorWindow.showSaveFailureSheet) {
         drawingView = DrawingView(image: image)
         self.fileURL = fileURL
         self.store = store
+        self.showSaveFailure = showSaveFailure
 
         // Size to fit image, capped at 80% of screen (uncapped without screens)
         var w = image.size.width
@@ -99,8 +102,22 @@ class EditorWindow: NSPanel, NSWindowDelegate {
     }
 
     @objc func doneTapped() {
-        store.saveAnnotated(image: drawingView.compositeImage(croppedTo: cropRect), to: fileURL)
+        do {
+            try store.saveAnnotated(image: drawingView.compositeImage(croppedTo: cropRect), to: fileURL)
+        } catch {
+            Log.capture.error("Edited screenshot not saved (code \((error as NSError).code)): \(error.localizedDescription)")
+            showSaveFailure(self, error.localizedDescription)
+            return
+        }
         close()
+    }
+
+    static func showSaveFailureSheet(on window: NSWindow, reason: String) {
+        let alert = NSAlert()
+        alert.messageText = "Edits Not Saved"
+        alert.informativeText = reason
+        alert.addButton(withTitle: "OK")
+        alert.beginSheetModal(for: window)
     }
 
     @objc func deleteTapped() {

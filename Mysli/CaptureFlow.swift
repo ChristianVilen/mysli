@@ -8,10 +8,12 @@ protocol SelectionRunning {
     func run(on layout: [ScreenGeometry], mouseLocation: CGPoint) async -> SelectionResult
 }
 
+/// Each method returns nil when the capture itself fails, and throws when
+/// the screenshot could not be saved.
 protocol CaptureProviding {
-    func capture(rect: CGRect, screenFrame: CGRect, primaryHeight: CGFloat) async -> CaptureResult?
-    func captureWindow(windowID: CGWindowID) async -> CaptureResult?
-    func captureFullScreen(screenFrame: CGRect, primaryHeight: CGFloat) async -> CaptureResult?
+    func capture(rect: CGRect, screenFrame: CGRect, primaryHeight: CGFloat) async throws -> CaptureResult?
+    func captureWindow(windowID: CGWindowID) async throws -> CaptureResult?
+    func captureFullScreen(screenFrame: CGRect, primaryHeight: CGFloat) async throws -> CaptureResult?
 }
 
 @MainActor
@@ -36,6 +38,7 @@ final class CaptureFlow {
     private let thumbnails: ThumbnailPresenting
     private let thumbnailDuration: () -> TimeInterval
     private let flash: (ScreenGeometry) -> Void
+    private let alertSaveFailure: @MainActor (_ reason: String) -> Void
     private let settleDelay: TimeInterval
 
     init(selection: SelectionRunning,
@@ -43,12 +46,14 @@ final class CaptureFlow {
          thumbnails: ThumbnailPresenting,
          thumbnailDuration: @escaping () -> TimeInterval,
          flash: @escaping (ScreenGeometry) -> Void = { FlashView.flash(on: $0) },
+         alertSaveFailure: @escaping @MainActor (String) -> Void = CaptureFlow.showSaveFailureAlert,
          settleDelay: TimeInterval = 0.05) {
         self.selection = selection
         self.capture = capture
         self.thumbnails = thumbnails
         self.thumbnailDuration = thumbnailDuration
         self.flash = flash
+        self.alertSaveFailure = alertSaveFailure
         self.settleDelay = settleDelay
     }
 
@@ -60,11 +65,11 @@ final class CaptureFlow {
             switch await selection.run(on: layout, mouseLocation: mouseLocation) {
             case .rect(let rect, let screen):
                 await settleAndShow(screen: screen) {
-                    await self.capture.capture(rect: rect, screenFrame: screen.frame, primaryHeight: primaryHeight)
+                    try await self.capture.capture(rect: rect, screenFrame: screen.frame, primaryHeight: primaryHeight)
                 }
             case .window(let windowID, let screen):
                 await settleAndShow(screen: screen) {
-                    await self.capture.captureWindow(windowID: windowID)
+                    try await self.capture.captureWindow(windowID: windowID)
                 }
             case .cancelled:
                 break
@@ -72,22 +77,45 @@ final class CaptureFlow {
 
         case .fullScreen:
             guard let screen = ScreenGeometry.under(mouseLocation, in: layout) ?? layout.first else { return }
-            guard let result = await capture.captureFullScreen(screenFrame: screen.frame, primaryHeight: primaryHeight) else { return }
+            guard let result = await savedCapture({
+                try await self.capture.captureFullScreen(screenFrame: screen.frame, primaryHeight: primaryHeight)
+            }) else { return }
             flash(screen)
             show(result: result, screen: screen)
         }
     }
 
-    private func settleAndShow(screen: ScreenGeometry, _ produce: () async -> CaptureResult?) async {
+    private func settleAndShow(screen: ScreenGeometry, _ produce: () async throws -> CaptureResult?) async {
         // The overlay has just closed; give it a moment to disappear before capturing
         if settleDelay > 0 {
             try? await Task.sleep(nanoseconds: UInt64(settleDelay * 1_000_000_000))
         }
-        guard let result = await produce() else { return }
+        guard let result = await savedCapture(produce) else { return }
         show(result: result, screen: screen)
+    }
+
+    /// Nil when the capture failed or the screenshot could not be saved.
+    /// Only a failed save gets an alert.
+    private func savedCapture(_ produce: () async throws -> CaptureResult?) async -> CaptureResult? {
+        do {
+            return try await produce()
+        } catch {
+            Log.capture.error("Screenshot not saved (code \((error as NSError).code)): \(error.localizedDescription)")
+            alertSaveFailure(error.localizedDescription)
+            return nil
+        }
     }
 
     private func show(result: CaptureResult, screen: ScreenGeometry) {
         thumbnails.add(image: result.image, result: result, screen: screen, duration: thumbnailDuration())
+    }
+
+    static func showSaveFailureAlert(reason: String) {
+        let alert = NSAlert()
+        alert.messageText = "Screenshot Not Saved"
+        alert.informativeText = reason
+        alert.addButton(withTitle: "OK")
+        NSApp.activate()
+        alert.runModal()
     }
 }

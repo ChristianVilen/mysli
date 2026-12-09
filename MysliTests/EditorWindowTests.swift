@@ -6,6 +6,8 @@ final class EditorWindowTests: XCTestCase {
     private var store: FakeImageStore!
     private var fileURL: URL!
     private var editor: EditorWindow!
+    private var closeCount = 0
+    private var shownSaveFailures: [String] = []
 
     /// 1000x800 visible: the 80% cap (800x640) stays above the editor's
     /// minimum content width, so the cap test and the minimum-width test
@@ -19,7 +21,11 @@ final class EditorWindowTests: XCTestCase {
     override func setUp() async throws {
         store = FakeImageStore()
         fileURL = URL(fileURLWithPath: "/tmp/mysli-test/shot.png")
-        editor = EditorWindow(image: NSImage(size: NSSize(width: 20, height: 20)), fileURL: fileURL, store: store, screens: screens)
+        closeCount = 0
+        shownSaveFailures = []
+        editor = EditorWindow(image: NSImage(size: NSSize(width: 20, height: 20)), fileURL: fileURL, store: store, screens: screens,
+                              showSaveFailure: { [unowned self] _, reason in self.shownSaveFailures.append(reason) })
+        editor.onClose = { [unowned self] in self.closeCount += 1 }
     }
 
     override func tearDown() {
@@ -34,6 +40,16 @@ final class EditorWindowTests: XCTestCase {
         XCTAssertEqual(store.annotatedCalls.count, 1)
         XCTAssertEqual(store.annotatedCalls[0].url, fileURL)
         XCTAssertTrue(store.deletedURLs.isEmpty)
+        XCTAssertEqual(closeCount, 1)
+    }
+
+    func testDoneKeepsTheEditorOpenAndShowsTheReasonWhenTheSaveFails() {
+        store.annotatedSaveError = NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "The disk is full."])
+
+        editor.doneTapped()
+
+        XCTAssertEqual(closeCount, 0)
+        XCTAssertEqual(shownSaveFailures, ["The disk is full."])
     }
 
     func testDeleteRemovesItsOwnFile() {
