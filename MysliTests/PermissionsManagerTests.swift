@@ -100,48 +100,60 @@ final class PermissionsManagerTests: XCTestCase {
         XCTAssertTrue(sut.accessibility)
     }
 
+    @MainActor private final class FakePollTimer {
+        private(set) var starts = 0
+        private(set) var isRunning = false
+        private var tick: (@MainActor () -> Void)?
+
+        var start: PermissionsManager.PollTimer {
+            { [self] tick in
+                starts += 1
+                isRunning = true
+                self.tick = tick
+                return { [self] in isRunning = false }
+            }
+        }
+
+        func fire() { if isRunning { tick?() } }
+    }
+
     func testPollingPicksUpAGrantWithoutManualRefresh() {
         var axGranted = false
+        let timer = FakePollTimer()
         let sut = PermissionsManager(
             isAccessibilityTrusted: { axGranted },
             hasScreenCaptureAccess: { true },
-            pollInterval: 0.001
+            startPollTimer: timer.start
         )
         sut.refresh()
 
-        let changed = expectation(description: "onChange fired by the poll timer")
-        sut.onChange = { changed.fulfill() }
+        var changes = 0
+        sut.onChange = { changes += 1 }
 
         axGranted = true
         sut.startPolling(for: .permissionsPage)
+        timer.fire()
 
-        wait(for: [changed], timeout: 2)
-        sut.stopPolling(for: .permissionsPage)
+        XCTAssertEqual(changes, 1)
         XCTAssertTrue(sut.accessibility)
     }
 
     func testPollingStopsOnlyWhenEveryNeedHasStopped() {
-        var axGranted = false
-        var probes = 0
+        let timer = FakePollTimer()
         let sut = PermissionsManager(
-            isAccessibilityTrusted: { probes += 1; return axGranted },
+            isAccessibilityTrusted: { true },
             hasScreenCaptureAccess: { true },
-            pollInterval: 0.001
+            startPollTimer: timer.start
         )
-        sut.refresh()
         sut.startPolling(for: .permissionsPage)
         sut.startPolling(for: .guide)
-        sut.stopPolling(for: .guide)
+        XCTAssertEqual(timer.starts, 1)
 
-        let changed = expectation(description: "the poll still runs for the page")
-        sut.onChange = { changed.fulfill() }
-        axGranted = true
-        wait(for: [changed], timeout: 2)
+        sut.stopPolling(for: .guide)
+        XCTAssertTrue(timer.isRunning)
 
         sut.stopPolling(for: .permissionsPage)
-        let probesAtStop = probes
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
-        XCTAssertEqual(probes, probesAtStop)
+        XCTAssertFalse(timer.isRunning)
     }
 
     func testRefreshReadsTheMicrophoneAndReportsAChange() {

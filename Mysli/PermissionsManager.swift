@@ -74,6 +74,9 @@ enum NotificationAccess: Equatable {
 final class PermissionsManager {
     enum PollingNeed { case permissionsPage, guide }
 
+    /// Starts a repeating timer that runs `tick` on the main actor. The returned closure stops it.
+    typealias PollTimer = @MainActor (_ tick: @escaping @MainActor () -> Void) -> () -> Void
+
     private(set) var accessibility = false
     private(set) var screenRecording = false
     private(set) var microphone = MicrophoneAccess.notDetermined
@@ -97,9 +100,9 @@ final class PermissionsManager {
     private let notificationAccess: @MainActor () async -> NotificationAccess
     private let requestNotificationAccess: @MainActor () async -> Bool
     private let openURL: (URL) -> Bool
-    private let pollInterval: TimeInterval
+    private let startPollTimer: PollTimer
     private var pollingNeeds: Set<PollingNeed> = []
-    private var timer: Timer?
+    private var stopPollTimer: (() -> Void)?
     private var notificationRevision = 0
     private var notificationRefresh: Task<Void, Never>?
 
@@ -123,7 +126,7 @@ final class PermissionsManager {
         notificationAccess: @escaping @MainActor () async -> NotificationAccess = { .notDetermined },
         requestNotificationAccess: @escaping @MainActor () async -> Bool = { false },
         openURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
-        pollInterval: TimeInterval = 0.5
+        startPollTimer: @escaping PollTimer = PermissionsManager.everyHalfSecond
     ) {
         self.isAccessibilityTrusted = isAccessibilityTrusted
         self.hasScreenCaptureAccess = hasScreenCaptureAccess
@@ -135,7 +138,7 @@ final class PermissionsManager {
         self.notificationAccess = notificationAccess
         self.requestNotificationAccess = requestNotificationAccess
         self.openURL = openURL
-        self.pollInterval = pollInterval
+        self.startPollTimer = startPollTimer
     }
 
     /// Re-read every status without prompting the user.
@@ -248,24 +251,31 @@ final class PermissionsManager {
         }
     }
 
-    /// Poll every `pollInterval` (0.5s) so a grant made in System Settings
+    /// Poll on the injected timer (every 0.5s by default) so a grant made in System Settings
     /// shows up live. The timer runs while at least one need has started and not stopped.
     func startPolling(for need: PollingNeed) {
         pollingNeeds.insert(need)
-        guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) { [weak self] _ in
-            // Timers scheduled from the main thread fire on the main run loop.
-            MainActor.assumeIsolated {
-                self?.refresh()
-            }
+        guard stopPollTimer == nil else { return }
+        stopPollTimer = startPollTimer { [weak self] in
+            self?.refresh()
         }
     }
 
     func stopPolling(for need: PollingNeed) {
         pollingNeeds.remove(need)
         guard pollingNeeds.isEmpty else { return }
-        timer?.invalidate()
-        timer = nil
+        stopPollTimer?()
+        stopPollTimer = nil
+    }
+
+    static let pollPeriod: TimeInterval = 0.5
+
+    static let everyHalfSecond: PollTimer = { tick in
+        let timer = Timer.scheduledTimer(withTimeInterval: pollPeriod, repeats: true) { _ in
+            // Timers scheduled from the main thread fire on the main run loop.
+            MainActor.assumeIsolated { tick() }
+        }
+        return { timer.invalidate() }
     }
 }
 
