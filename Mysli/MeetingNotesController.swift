@@ -164,10 +164,11 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         }
     }
 
-    /// This Mysli records the meeting, waits for its draft to be saved, or has a job for it. Each of
-    /// these queues the meeting itself, at the right time and with the Teams names of the recording.
+    /// This Mysli starts or records the meeting, waits for its draft to be saved, or has a job for it. Each
+    /// of these queues the meeting itself, at the right time and with the Teams names of the recording.
     private func isHandledHere(_ meeting: MeetingFolder) -> Bool {
-        recorder.activeMeeting == meeting || awaitingNotes.contains { $0.folder == meeting } || hasJob(for: meeting)
+        recorder.activeMeeting == meeting || recorder.startingMeeting == meeting
+            || awaitingNotes.contains { $0.folder == meeting } || hasJob(for: meeting)
     }
 
     /// Quit: stops the recording and the processing. Each meeting waits for the next launch.

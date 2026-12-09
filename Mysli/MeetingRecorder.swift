@@ -132,6 +132,8 @@ final class MeetingRecorder {
     }
     /// Runs only while recording; the displayed time stops while paused.
     private var displayTimer: Timer?
+    /// Not in `state`, so that the panel does not hear of it. Counts only while its session starts.
+    private var startingFolder: (session: UUID, folder: MeetingFolder)?
 
     /// Fires on every change of `phase`, Starting and quit included: what the menu and the
     /// status icon show. The menu reads the recorded time at each tick.
@@ -148,6 +150,12 @@ final class MeetingRecorder {
     var activeMeeting: MeetingFolder? {
         guard case .active(let meeting) = state else { return nil }
         return meeting.folder
+    }
+    /// The folder of a recording that has not started yet. The capture makes its track files before
+    /// the meeting is active.
+    var startingMeeting: MeetingFolder? {
+        guard case .starting(let session) = state, let startingFolder, startingFolder.session == session.id else { return nil }
+        return startingFolder.folder
     }
     var activeSessionID: UUID? {
         switch state {
@@ -281,6 +289,7 @@ final class MeetingRecorder {
         }
         do {
             let meeting = try MeetingFolder.create(in: root(), startingAt: now())
+            startingFolder = (session.id, meeting)
             do {
                 let lock = try meeting.lock()
                 if let title = session.title { try meeting.saveDisplayTitle(title) }

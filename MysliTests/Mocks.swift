@@ -272,6 +272,8 @@ class FakeMeetingAudioCapture: MeetingAudioCapturing {
     var startErrorAfterFiles = false
     /// Ends the capture with this reason before `start` returns.
     var endsWhileStarting: String?
+    /// Awaited after the track files exist, so a test can hold the recorder in Starting.
+    var holdAfterFiles: (@MainActor () async -> Void)?
     private(set) var recordings: [FakeActiveRecording] = []
     private(set) var clocks: [RecordingClock] = []
     private var interruptHandler: (@MainActor (String) -> Void)?
@@ -285,6 +287,7 @@ class FakeMeetingAudioCapture: MeetingAudioCapturing {
             FileManager.default.createFile(atPath: meeting.audioURL(track).path, contents: Data())
         }
         if let startError { throw startError }
+        await holdAfterFiles?()
         interruptHandler = onInterrupted
         let recording = FakeActiveRecording()
         recordings.append(recording)

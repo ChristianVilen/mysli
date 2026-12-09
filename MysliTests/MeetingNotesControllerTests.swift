@@ -321,6 +321,27 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: audio.path))
     }
 
+    func testRecoveryWhileARecordingStartsLeavesItsFolderToTheRecorder() async throws {
+        var release: CheckedContinuation<Void, Never>?
+        capture.holdAfterFiles = { await withCheckedContinuation { release = $0 } }
+        let start = Task { await recorder.toggleRecording() }
+        await waitUntil { release != nil }
+        XCTAssertEqual(recorder.phase, .starting)
+        let meeting = try XCTUnwrap(MeetingFolder.all(in: root).first?.0)
+
+        sut.resumeUnfinished()
+        XCTAssertFalse(sut.hasJob(for: meeting))
+        await sut.waitUntilIdle()
+
+        release?.resume()
+        await start.value
+        XCTAssertEqual(recorder.activeMeeting, meeting)
+        recorder.stopRecording()
+        await sut.waitUntilIdle()
+        XCTAssertEqual(meeting.stage(), .done)
+        XCTAssertEqual(notifications, ["Meeting Notes Ready: Meeting on 2026-10-23 at 14:02. Click to open the summary."])
+    }
+
     func testRetryRunsFailedMeetingsFromTheStepThatFailed() async throws {
         let failed = try leftoverMeeting(at: localDate(2026, 10, 22, 10, 0), failure: "agy exited with status 1", transcript: true)
         sut.menuWillOpen()
