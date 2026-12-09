@@ -94,7 +94,8 @@ class ThumbnailStackManager {
 
     private func makePanel(image: NSImage) -> ThumbnailPanel {
         let visible = currentVisibleFrame ?? screens.mainOrPrimary?.visibleFrame ?? .zero
-        let size = ThumbnailPanel.thumbSize(for: image)
+        let layout = ThumbnailPanel.layout(for: image.size, in: visible)
+        let size = layout.panel
         let frame = NSRect(
             x: visible.maxX - size.width - ThumbnailPanel.padding,
             y: visible.minY + ThumbnailPanel.padding,
@@ -102,7 +103,7 @@ class ThumbnailStackManager {
             height: size.height
         )
 
-        let panel = ThumbnailPanel(image: image, frame: frame)
+        let panel = ThumbnailPanel(image: image, frame: frame, imageSize: layout.image)
 
         panel.onDismiss = { [weak self, weak panel] in
             guard let self, let panel else { return }
@@ -132,7 +133,8 @@ class ThumbnailStackManager {
         for btn in combineButtons { btn.close() }
         combineButtons.removeAll()
 
-        let baseX = visible.maxX - ThumbnailPanel.thumbWidth - ThumbnailPanel.padding
+        let rightEdge = visible.maxX - ThumbnailPanel.padding
+        let columnCenterX = rightEdge - ThumbnailPanel.thumbWidth / 2
         var y = visible.minY + ThumbnailPanel.padding
 
         // Stack from bottom: oldest (last) at bottom, newest (first) at top
@@ -140,7 +142,7 @@ class ThumbnailStackManager {
 
         for (i, entry) in reversed {
             let size = entry.panel.frame.size
-            let newFrame = NSRect(x: baseX, y: y, width: size.width, height: size.height)
+            let newFrame = NSRect(x: rightEdge - size.width, y: y, width: size.width, height: size.height)
 
             if animated {
                 NSAnimationContext.runAnimationGroup { ctx in
@@ -157,7 +159,7 @@ class ThumbnailStackManager {
             let aboveIndex = i - 1
             if aboveIndex >= 0 {
                 let btnFrame = NSRect(
-                    x: baseX + (ThumbnailPanel.thumbWidth - CombineButton.buttonWidth) / 2,
+                    x: columnCenterX - CombineButton.buttonWidth / 2,
                     y: y + (ThumbnailPanel.gap - CombineButton.buttonHeight) / 2,
                     width: CombineButton.buttonWidth,
                     height: CombineButton.buttonHeight
