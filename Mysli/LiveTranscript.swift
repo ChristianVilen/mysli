@@ -71,11 +71,11 @@ struct LiveTranscript: Equatable {
     /// Recorded seconds between the newest result's end and the moment it arrived.
     private var lag: TimeInterval = 0
 
-    /// The newest volatile result of a track, replaced as a whole by the next one.
+    /// The newest volatile result of a track, replaced as a whole by the next volatile one. A
+    /// final replaces only the phrases that it overlaps.
     private struct Tail: Equatable {
-        let start: TimeInterval
         let end: TimeInterval
-        let phrases: [TranscriptSegment]
+        var phrases: [TranscriptSegment]
         /// Shows as final. A later result for the same audio still replaces it.
         var isSettled = false
     }
@@ -140,12 +140,20 @@ struct LiveTranscript: Equatable {
         }
         let oldTail = tails[track]
         if result.isFinal {
-            if let oldTail, oldTail.start < result.end { tails[track] = nil }
-            // The real final of a tail kept below replaces it.
-            finals[track, default: []].removeAll { $0.start < result.end && result.start < $0.end }
+            func overlapsResult(_ phrase: TranscriptSegment) -> Bool { phrase.start < result.end && result.start < phrase.end }
+            if var tail = oldTail {
+                tail.phrases.removeAll(where: overlapsResult)
+                // Earlier text that the analyzer finished. As below, its final may never come.
+                let isFinished = { (phrase: TranscriptSegment) in phrase.end <= result.finalizedThrough }
+                finals[track, default: []].append(contentsOf: tail.phrases.filter(isFinished))
+                tail.phrases.removeAll(where: isFinished)
+                tails[track] = tail.phrases.isEmpty ? nil : tail
+            }
+            // The real final of tail text kept as final replaces it.
+            finals[track, default: []].removeAll(where: overlapsResult)
             finals[track, default: []].append(contentsOf: phrases)
         } else {
-            tails[track] = phrases.isEmpty ? nil : Tail(start: result.start, end: result.end, phrases: phrases)
+            tails[track] = phrases.isEmpty ? nil : Tail(end: result.end, phrases: phrases)
             // Apple may never send a final for a volatile text that stopped changing. Keep it.
             if let oldTail, oldTail.end <= result.finalizedThrough {
                 finals[track, default: []].append(contentsOf: oldTail.phrases)

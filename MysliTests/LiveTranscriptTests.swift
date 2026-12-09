@@ -38,6 +38,23 @@ final class LiveTranscriptTests: XCTestCase {
                               speech(.them, 8, "Next", isFinal: false)])
     }
 
+    /// Apple may send no final for volatile text that stopped changing, so the next final can be
+    /// for later audio.
+    func testAFinalForLaterAudioKeepsTheEarlierVolatileTextAsFinal() {
+        apply(volatile(.system, 1, 2, "Hello there"), final(.system, 4, 5, "How are you?"))
+
+        XCTAssertEqual(rows, [speech(.them, 1, "Hello there"), speech(.them, 4, "How are you?")])
+    }
+
+    func testAFinalReplacesOnlyTheVolatilePhrasesItOverlaps() {
+        apply(.result(LiveResult(track: .system, start: 1, end: 5,
+                                 phrases: [phrase(1, 2, "Hello there."), phrase(4, 4.8, "How are")],
+                                 isFinal: false, finalizedThrough: 0)),
+              final(.system, 4, 5, "How are you?"))
+
+        XCTAssertEqual(rows, [speech(.them, 1, "Hello there."), speech(.them, 4, "How are you?")])
+    }
+
     func testAVolatileTailThatALaterFinalizationTimePassesBecomesFinalAndStays() {
         apply(volatile(.microphone, 1, 3, "Sounds good"),
               volatile(.microphone, 4, 5, "and then", finalizedThrough: 3.5))
