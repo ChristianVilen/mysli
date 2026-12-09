@@ -18,7 +18,7 @@ final class PermissionListViewTests: XCTestCase {
 
     func testNeededRowsRenderGrantsAndRequestTheirOwnAccess() {
         let list = makeList()
-        list.showRequired(RequiredPermissions(tools: Set(MysliTool.allCases), calendarReminders: true))
+        list.show(RequiredPermissions(tools: Set(MysliTool.allCases), calendarReminders: true).permissions)
         list.render(.init(accessibility: true, screenRecording: false, microphone: .notDetermined,
                           calendar: .denied, notifications: .notDetermined))
         XCTAssertEqual(list.rows.filter { !$0.view.isHidden }.map(\.permission),
@@ -36,10 +36,10 @@ final class PermissionListViewTests: XCTestCase {
         let list = makeList()
         list.render(.init(accessibility: false, screenRecording: true, microphone: .granted,
                           calendar: .denied, notifications: .denied))
-        list.showRequired(RequiredPermissions(tools: [.keepAwake], calendarReminders: false))
+        list.show(RequiredPermissions(tools: [.keepAwake], calendarReminders: false).permissions)
         XCTAssertTrue(list.isHidden)
         XCTAssertTrue(list.controls.isEmpty)
-        list.showRequired(RequiredPermissions(tools: [.meetings], calendarReminders: false))
+        list.show(RequiredPermissions(tools: [.meetings], calendarReminders: false).permissions)
         XCTAssertFalse(list.isHidden)
         XCTAssertEqual(list.rows.filter { !$0.view.isHidden }.map(\.permission), [.screenRecording, .microphone])
         XCTAssertEqual(list.controls.map(\.isEnabled), [false, false])

@@ -120,6 +120,30 @@ final class PermissionsManagerTests: XCTestCase {
         XCTAssertTrue(sut.accessibility)
     }
 
+    func testPollingStopsOnlyWhenEveryNeedHasStopped() {
+        var axGranted = false
+        var probes = 0
+        let sut = PermissionsManager(
+            isAccessibilityTrusted: { probes += 1; return axGranted },
+            hasScreenCaptureAccess: { true },
+            pollInterval: 0.001
+        )
+        sut.refresh()
+        sut.startPolling(for: .permissionsPage)
+        sut.startPolling(for: .guide)
+        sut.stopPolling(for: .guide)
+
+        let changed = expectation(description: "the poll still runs for the page")
+        sut.onChange = { changed.fulfill() }
+        axGranted = true
+        wait(for: [changed], timeout: 2)
+
+        sut.stopPolling(for: .permissionsPage)
+        let probesAtStop = probes
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+        XCTAssertEqual(probes, probesAtStop)
+    }
+
     func testRefreshReadsTheMicrophoneAndReportsAChange() {
         var microphone = MicrophoneAccess.notDetermined
         let sut = PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
@@ -247,6 +271,31 @@ final class PermissionsManagerTests: XCTestCase {
         XCTAssertTrue(granted)
         XCTAssertEqual(prompts, 1)
         XCTAssertEqual(sut.microphone, .granted)
+    }
+
+    func testOnPaneOpenedFiresOnlyWhenAPaneOpensForAPermission() async {
+        var urlOpens = true
+        let sut = PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+                                     microphoneAccess: { .notDetermined },
+                                     requestMicrophoneAccess: { true },
+                                     openURL: { _ in urlOpens })
+        sut.refresh()
+        var announced: [MysliPermission] = []
+        sut.onPaneOpened = { announced.append($0) }
+
+        sut.requestAccessibility()
+        XCTAssertEqual(announced, [.accessibility])
+
+        urlOpens = false
+        sut.requestScreenRecording()
+        XCTAssertEqual(announced, [.accessibility], "no URL opened")
+
+        urlOpens = true
+        _ = await sut.requestMicrophone()
+        XCTAssertEqual(announced, [.accessibility], "a system prompt is not a pane")
+
+        sut.openSettings(.keyboardShortcuts)
+        XCTAssertEqual(announced, [.accessibility], "the keyboard panes are not a permission")
     }
 
     func testRequestMicrophoneOpensItsSettingsPaneWhenDenied() async {

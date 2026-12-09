@@ -72,7 +72,7 @@ final class PermissionGuideIconView: NSView, NSDraggingSource {
         shapeGlow()
     }
 
-    // The panel only orders out when the guide closes, so this view stays in its window. The occlusion
+    // The panel only orders out, it never closes, so this view stays in its window. The occlusion
     // state of the window tells when the panel is on screen and the glow can pulse.
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)

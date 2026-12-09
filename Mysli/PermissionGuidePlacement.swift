@@ -26,3 +26,31 @@ enum PermissionGuidePlacement {
         return left >= visible.minX ? left : nil
     }
 }
+
+/// The move by hand from the default place. It lasts until the guide closes, and Mysli saves nothing.
+struct PermissionGuideMove {
+    private(set) var offset = CGVector.zero
+    private var offsetAtStart: CGVector?
+    var isMoving: Bool { offsetAtStart != nil }
+
+    mutating func began() {
+        offsetAtStart = offset
+    }
+
+    /// `distance` is from where the move began.
+    mutating func moved(by distance: CGSize) {
+        guard let start = offsetAtStart else { return }
+        offset = CGVector(dx: start.dx + distance.width, dy: start.dy + distance.height)
+    }
+
+    /// Keeps only the part of the move that the visible area let through. Otherwise a panel pushed past
+    /// the screen edge would stay at the edge when System Settings moves away from it. Without a visible
+    /// area, which means no screen, the offset stays as it is.
+    mutating func ended(settings: CGRect?, panel: CGSize, visible: CGRect?) {
+        offsetAtStart = nil
+        guard let visible else { return }
+        let placed = PermissionGuidePlacement.frame(settings: settings, panel: panel, visible: visible, offset: offset)
+        let unmoved = PermissionGuidePlacement.frame(settings: settings, panel: panel, visible: visible, offset: .zero)
+        offset = CGVector(dx: placed.minX - unmoved.minX, dy: placed.minY - unmoved.minY)
+    }
+}

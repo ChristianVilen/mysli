@@ -52,42 +52,42 @@ final class PermissionGuideTests: XCTestCase {
         guide.paneOpened(for: .accessibility, required: required([.screenshots]))
         let allowed = snapshot(granted: [.accessibility, .screenRecording])
 
-        XCTAssertEqual(guide.update(snapshot: snapshot(granted: [.screenRecording]), settingsWindowVisible: true), .stay)
-        XCTAssertEqual(guide.update(snapshot: allowed, settingsWindowVisible: true), .closeAfterDelay)
-        XCTAssertEqual(guide.update(snapshot: allowed, settingsWindowVisible: true), .stay)
+        XCTAssertEqual(guide.update(snapshot: snapshot(granted: [.screenRecording]), settingsWindowExists: true), .stay)
+        XCTAssertEqual(guide.update(snapshot: allowed, settingsWindowExists: true), .closeAfterDelay)
+        XCTAssertEqual(guide.update(snapshot: allowed, settingsWindowExists: true), .stay)
     }
 
     func testAnotherPaneAfterTheCloseWasReportedReportsItAgainOnceThatPermissionIsAllowed() {
         var guide = PermissionGuide()
         guide.paneOpened(for: .screenRecording, required: required([.screenshots]))
-        XCTAssertEqual(guide.update(snapshot: snapshot(granted: [.screenRecording]), settingsWindowVisible: true),
+        XCTAssertEqual(guide.update(snapshot: snapshot(granted: [.screenRecording]), settingsWindowExists: true),
                        .closeAfterDelay)
 
         guide.paneOpened(for: .accessibility, required: required([.screenshots]))
 
-        XCTAssertEqual(guide.update(snapshot: snapshot(granted: [.screenRecording]), settingsWindowVisible: true), .stay)
+        XCTAssertEqual(guide.update(snapshot: snapshot(granted: [.screenRecording]), settingsWindowExists: true), .stay)
         XCTAssertEqual(guide.update(snapshot: snapshot(granted: [.screenRecording, .accessibility]),
-                                    settingsWindowVisible: true), .closeAfterDelay)
+                                    settingsWindowExists: true), .closeAfterDelay)
     }
 
-    func testTheGuideClosesAtOnceWhenSettingsClosesAfterItWasSeen() {
+    func testTheGuideClosesAtOnceWhenTheSettingsWindowIsGoneAfterItExisted() {
         var guide = PermissionGuide()
         guide.paneOpened(for: .accessibility, required: required([.screenshots]))
         let missing = snapshot(granted: [])
 
-        XCTAssertEqual(guide.update(snapshot: missing, settingsWindowVisible: true), .stay)
-        XCTAssertEqual(guide.update(snapshot: missing, settingsWindowVisible: false), .closeNow)
+        XCTAssertEqual(guide.update(snapshot: missing, settingsWindowExists: true), .stay)
+        XCTAssertEqual(guide.update(snapshot: missing, settingsWindowExists: false), .closeNow)
         XCTAssertFalse(guide.isOpen)
         XCTAssertEqual(guide.shown, [])
     }
 
-    func testTheGuideStaysOpenWhileTheSettingsWindowWasNeverSeen() {
+    func testTheGuideStaysOpenWhileTheSettingsWindowNeverExisted() {
         var guide = PermissionGuide()
         guide.paneOpened(for: .accessibility, required: required([.screenshots]))
         let missing = snapshot(granted: [])
 
-        XCTAssertEqual(guide.update(snapshot: missing, settingsWindowVisible: false), .stay)
-        XCTAssertEqual(guide.update(snapshot: missing, settingsWindowVisible: false), .stay)
+        XCTAssertEqual(guide.update(snapshot: missing, settingsWindowExists: false), .stay)
+        XCTAssertEqual(guide.update(snapshot: missing, settingsWindowExists: false), .stay)
         XCTAssertTrue(guide.isOpen)
     }
 
@@ -95,23 +95,23 @@ final class PermissionGuideTests: XCTestCase {
         var guide = PermissionGuide()
 
         XCTAssertEqual(guide.update(snapshot: snapshot(granted: Set(MysliPermission.allCases)),
-                                    settingsWindowVisible: true), .stay)
-        XCTAssertEqual(guide.update(snapshot: snapshot(granted: []), settingsWindowVisible: false), .stay)
+                                    settingsWindowExists: true), .stay)
+        XCTAssertEqual(guide.update(snapshot: snapshot(granted: []), settingsWindowExists: false), .stay)
     }
 
     func testAfterCloseANewPaneStartsFresh() {
         var guide = PermissionGuide()
         let allowed = snapshot(granted: Set(MysliPermission.allCases))
         guide.paneOpened(for: .accessibility, required: required([.screenshots]))
-        XCTAssertEqual(guide.update(snapshot: allowed, settingsWindowVisible: true), .closeAfterDelay)
+        XCTAssertEqual(guide.update(snapshot: allowed, settingsWindowExists: true), .closeAfterDelay)
 
         guide.close()
         XCTAssertFalse(guide.isOpen)
         guide.paneOpened(for: .microphone, required: required([]))
 
         XCTAssertEqual(guide.shown, [.microphone])
-        XCTAssertEqual(guide.update(snapshot: snapshot(granted: []), settingsWindowVisible: false), .stay)
-        XCTAssertEqual(guide.update(snapshot: allowed, settingsWindowVisible: true), .closeAfterDelay)
+        XCTAssertEqual(guide.update(snapshot: snapshot(granted: []), settingsWindowExists: false), .stay)
+        XCTAssertEqual(guide.update(snapshot: allowed, settingsWindowExists: true), .closeAfterDelay)
     }
 
     func testAtLaunchTheGuideResumesForTheFirstMissingRequiredPermissionWhileSettingsIsOpen() {

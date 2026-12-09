@@ -22,7 +22,7 @@ final class PermissionGuidePanel: FloatingPanel {
 /// The content of the permission guide: the app icon to drag, the instruction, and the checklist.
 /// It uses no system service, so a preview can show it without the panel.
 @MainActor
-final class PermissionGuideView: NSView {
+final class PermissionGuideView: PanelDragView {
     private enum Layout {
         static let width: CGFloat = 360
         static let inset: CGFloat = 20
@@ -31,26 +31,22 @@ final class PermissionGuideView: NSView {
         // Room for the glow of the icon, so that the panel edge does not cut it and it stays off the text.
         static let aboveIcon: CGFloat = 28
         static let belowIcon: CGFloat = 22
+        static let belowText: CGFloat = 18
+        static let initialHeight: CGFloat = 320
     }
-
-    var onMoveBegan: (() -> Void)?
-    /// The distance from where the move began, in screen points.
-    var onMoved: ((CGSize) -> Void)?
-    var onMoveEnded: (() -> Void)?
 
     private let list: PermissionListView
     private let icon = PermissionGuideIconView(appURL: Bundle.main.bundleURL)
-    private let headline = SettingsLayout.label("", size: 15)
+    private let headline = SettingsLayout.label("")
     private let detail = SettingsLayout.label("", size: 12, secondary: true)
     private let background = SettingsGlass(radius: Layout.cornerRadius)
     private let onClose: () -> Void
     private var displayObserver: NSObjectProtocol?
-    private var moveStart: CGPoint?
 
     init(actions: PermissionActions, onClose: @escaping () -> Void) {
         list = PermissionListView(actions: actions, inset: 0, inGlass: false)
         self.onClose = onClose
-        super.init(frame: NSRect(x: 0, y: 0, width: Layout.width, height: 320))
+        super.init(frame: NSRect(x: 0, y: 0, width: Layout.width, height: Layout.initialHeight))
         buildContent()
         displayObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
@@ -87,40 +83,8 @@ final class PermissionGuideView: NSView {
         return fittingSize
     }
 
-    /// A press on a button or on the icon keeps its own meaning. A press anywhere else, labels included,
-    /// comes here and moves the panel.
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard let hit = super.hitTest(point) else { return nil }
-        var view: NSView? = hit
-        while let current = view, current !== self {
-            if Self.handlesItsOwnPress(current) { return hit }
-            view = current.superview
-        }
-        return self
-    }
-
-    // Mysli is not the active app while the guide shows, so the first click must count.
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func mouseDown(with event: NSEvent) {
-        moveStart = NSEvent.mouseLocation
-        onMoveBegan?()
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard let moveStart else { return }
-        // Not the location in the window: the window moves during the drag.
-        let point = NSEvent.mouseLocation
-        onMoved?(CGSize(width: point.x - moveStart.x, height: point.y - moveStart.y))
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard moveStart != nil else { return }
-        moveStart = nil
-        onMoveEnded?()
-    }
-
-    private static func handlesItsOwnPress(_ view: NSView) -> Bool {
+    /// Labels and image views are controls too, but only an editable one keeps its press.
+    override func keepsItsOwnPress(_ view: NSView) -> Bool {
         switch view {
         case is PermissionGuideIconView: true
         case let field as NSTextField: field.isEditable
@@ -157,7 +121,7 @@ final class PermissionGuideView: NSView {
         SettingsLayout.add(text, to: stack)
         SettingsLayout.add(list, to: stack)
         stack.setCustomSpacing(Layout.belowIcon, after: icon)
-        stack.setCustomSpacing(18, after: text)
+        stack.setCustomSpacing(Layout.belowText, after: text)
 
         let content = background.content
         for view in [stack, close] {

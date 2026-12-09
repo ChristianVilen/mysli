@@ -225,51 +225,10 @@ final class MeetingTranscriptFade: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// Moves something by dragging and reports the offset from where the drag began, in screen
-/// points. Mysli is never the active app, so the first click must count.
-class MeetingPanelDragView: NSView {
-    var onBegan: (() -> Void)?
-    var onMoved: ((CGSize) -> Void)?
-    var onEnded: (() -> Void)?
-    /// The pointer in screen coordinates. Not the event's window location: the window moves
-    /// during the drag, so converting that through its current frame makes the drag jitter.
-    var mouseLocation: () -> CGPoint = { NSEvent.mouseLocation }
-    private var start: CGPoint?
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func mouseDown(with event: NSEvent) {
-        start = mouseLocation()
-        onBegan?()
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard let start else { return }
-        let point = mouseLocation()
-        onMoved?(CGSize(width: point.x - start.x, height: point.y - start.y))
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard start != nil else { return }
-        start = nil
-        onEnded?()
-    }
-}
-
 /// The pill's content. A press anywhere but on a button drags the panel, labels included.
-final class MeetingPillView: MeetingPanelDragView {
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        guard let hit = super.hitTest(point) else { return nil }
-        var view: NSView? = hit
-        while let current = view, current !== self {
-            if current is NSButton { return hit }
-            view = current.superview
-        }
-        return self
-    }
-}
+final class MeetingPillView: PanelDragView {}
 
-final class MeetingDrawerGrip: MeetingPanelDragView {
+final class MeetingDrawerGrip: PanelDragView {
     override func draw(_ dirtyRect: NSRect) {
         NSColor.separatorColor.setFill()
         let handle = NSRect(x: bounds.midX - 17, y: bounds.midY - 2, width: 34, height: 4)

@@ -27,6 +27,6 @@ final class SettingsPermissionsView: NSStackView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func showRequired(_ required: RequiredPermissions) {
-        permissionList.showRequired(required)
+        permissionList.show(required.permissions)
     }
 }

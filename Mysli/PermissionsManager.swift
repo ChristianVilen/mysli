@@ -86,8 +86,6 @@ final class PermissionsManager {
     /// Called each time a System Settings pane opens for a permission. Not for a system prompt,
     /// and not for the keyboard panes.
     var onPaneOpened: (@MainActor (MysliPermission) -> Void)?
-    /// Called on each poll tick, after `refresh()`.
-    var onPollTick: (@MainActor () -> Void)?
 
     private let isAccessibilityTrusted: () -> Bool
     private let hasScreenCaptureAccess: () -> Bool
@@ -191,20 +189,14 @@ final class PermissionsManager {
         }
     }
 
-    /// Opens the Accessibility pane without a system prompt. Opening the pane does not put Mysli in
-    /// its list, so the permission guide offers the app icon to drag into the list.
     func requestAccessibility() {
         openPane(for: .accessibility)
     }
 
-    /// Opens the Screen Recording pane without a system prompt. Opening the pane does not put Mysli
-    /// in its list, so the permission guide offers the app icon to drag into the list.
     func requestScreenRecording() {
         openPane(for: .screenRecording)
     }
 
-    /// Opens the Input Monitoring pane without a system prompt. Opening the pane does not put Mysli
-    /// in its list, so the permission guide offers the app icon to drag into the list.
     func requestInputMonitoring() {
         openPane(for: .inputMonitoring)
     }
@@ -234,6 +226,7 @@ final class PermissionsManager {
     }
 
     /// Opens the System Settings pane of `permission` and tells the guide. It never shows a system prompt.
+    /// Opening a pane does not put Mysli in its list, so the permission guide offers the app icon to drag.
     func openPane(for permission: MysliPermission) {
         guard openSettings(permission.settingsPane) else { return }
         onPaneOpened?(permission)
@@ -264,7 +257,6 @@ final class PermissionsManager {
             // Timers scheduled from the main thread fire on the main run loop.
             MainActor.assumeIsolated {
                 self?.refresh()
-                self?.onPollTick?()
             }
         }
     }

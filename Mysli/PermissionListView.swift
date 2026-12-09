@@ -151,10 +151,6 @@ final class PermissionListView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func showRequired(_ required: RequiredPermissions) {
-        show(required.permissions)
-    }
-
     func show(_ permissions: [MysliPermission]) {
         var shownAbove = false
         for (row, separator) in zip(rows, separators) {

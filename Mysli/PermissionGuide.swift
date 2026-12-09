@@ -12,7 +12,7 @@ struct PermissionGuide {
 
     private var everSelected: Set<MysliPermission> = []
     private var closeReported = false
-    /// System Settings can take a few poll ticks to show its window after Mysli asks for a pane,
+    /// System Settings can take a moment to show its window after Mysli asks for a pane,
     /// so an absent window means "closed by the user" only after the guide has seen it once.
     private var settingsWindowSeen = false
 
@@ -25,12 +25,12 @@ struct PermissionGuide {
         shown = MysliPermission.allCases.filter { required.permissions.contains($0) || everSelected.contains($0) }
     }
 
-    /// Call on each poll tick. After each `paneOpened`, this returns `.closeAfterDelay` one time when every
-    /// shown permission is allowed; the caller then calls `close()` after the delay. `.closeNow` has
-    /// already closed the guide.
-    mutating func update(snapshot: PermissionSnapshot, settingsWindowVisible: Bool) -> Step {
+    /// Call when the statuses or the System Settings window can have changed. A minimized window, or one on another
+    /// Space, exists. After each `paneOpened`, this returns `.closeAfterDelay` one time when every shown permission
+    /// is allowed; the caller then calls `close()` after the delay. `.closeNow` has already closed the guide.
+    mutating func update(snapshot: PermissionSnapshot, settingsWindowExists: Bool) -> Step {
         guard isOpen else { return .stay }
-        if settingsWindowVisible {
+        if settingsWindowExists {
             settingsWindowSeen = true
         } else if settingsWindowSeen {
             close()

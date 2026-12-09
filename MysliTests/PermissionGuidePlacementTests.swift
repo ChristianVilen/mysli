@@ -64,4 +64,28 @@ final class PermissionGuidePlacementTests: XCTestCase {
                                                       offset: CGVector(dx: -2000, dy: 2000)),
                        CGRect(x: 0, y: 515, width: 280, height: 360))
     }
+
+    func testAMoveAddsToTheOffsetOfTheEarlierMoves() {
+        let settings = CGRect(x: 300, y: 200, width: 700, height: 600)
+        var move = PermissionGuideMove()
+        move.began()
+        move.moved(by: CGSize(width: -40, height: 30))
+        move.ended(settings: settings, panel: panel, visible: visible)
+
+        move.began()
+        move.moved(by: CGSize(width: -10, height: 5))
+
+        XCTAssertEqual(move.offset, CGVector(dx: -50, dy: 35))
+    }
+
+    func testWhenAMoveEndsTheOffsetKeepsOnlyThePartThatTheVisibleAreaLetThrough() {
+        let settings = CGRect(x: 300, y: 200, width: 700, height: 600)
+        var move = PermissionGuideMove()
+        move.began()
+        move.moved(by: CGSize(width: 1000, height: -1000))
+
+        move.ended(settings: settings, panel: panel, visible: visible)
+
+        XCTAssertEqual(move.offset, CGVector(dx: 148, dy: -440))
+    }
 }

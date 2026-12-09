@@ -145,9 +145,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         meetingLanguages: AppleLiveTranscriber(), speechModels: speechModels, updates: updates)
     private lazy var permissionGuide = PermissionGuideController(
         permissions: permissions, actions: permissionActions,
-        required: { [unowned self] in onboarding.isFinished ? settings.requiredPermissions : onboarding.requiredPermissions },
-        settingsFrame: { [systemSettings = SystemSettingsWindow()] in systemSettings.frame() }, screens: SystemScreens(),
-        schedule: { DictationTimer.schedule($0, $1) }, frameTicks: PermissionGuideController.everyDisplayFrame)
+        required: { [unowned self] in onboarding.currentRequiredPermissions },
+        systemSettings: { [window = SystemSettingsWindow()] in window.state() }, screens: SystemScreens(),
+        schedule: { DictationTimer.schedule($0, $1) }, frameTicks: DisplayFrameTicks.start)
     private lazy var calendarSource = EventKitCalendarSource()
     private lazy var permissions = PermissionsManager(
         calendarAccess: { [unowned self] in calendarSource.authorization },
@@ -281,7 +281,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         permissionHandlingEnabled = true
         permissions.onChange = { [weak self] in self?.permissionsChanged() }
         permissions.onPaneOpened = { [weak self] in self?.permissionGuide.paneOpened($0) }
-        permissions.onPollTick = { [weak self] in self?.permissionGuide.pollTick() }
         permissions.startMonitoring()
         // An accessory app rarely becomes active, so also re-check every time
         // the status menu opens — otherwise a revocation made in System
@@ -294,15 +293,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             await permissions.refreshAndWait()
             permissionsChanged()
-            switch onboarding.launchDestination(for: permissions.snapshot) {
+            let destination = onboarding.launchDestination(for: permissions.snapshot)
+            switch destination {
             case .onboarding: settingsWindow.show()
             case .permissions: settingsWindow.show(.permissions)
             case .none: break
             }
-            // After the Mysli window shows, so that System Settings comes in front of it, and the guide
-            // takes it as the window to bring back when the guide closes.
-            // Not in the earlier setup steps: the user has not reached the permissions there.
-            if onboarding.isFinished || onboarding.step == .permissions { permissionGuide.resumeAtLaunch() }
+            // After the Mysli window shows, so that System Settings comes in front of it.
+            if onboarding.guideMayResumeAtLaunch {
+                permissionGuide.resumeAtLaunch(returningTo: destination == .none ? nil : settingsWindow.window)
+            }
         }
     }
 
