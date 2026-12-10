@@ -57,6 +57,8 @@ struct KnownWordsList: Equatable, Sendable {
     /// Every line of the text with its own ending, so `adding` can insert by position.
     private let lines: [Line]
     private let knownTokens: Set<[String]>
+    private let replacements: [Replacement]
+    private let replacedTokens: Set<[String]>
 
     init(markdown: String) {
         lines = Self.lines(of: markdown)
@@ -70,6 +72,8 @@ struct KnownWordsList: Equatable, Sendable {
         }
         self.correctAsHeard = correctAsHeard
         knownTokens = Set((words.flatMap(Self.phrases) + correctAsHeard).map(\.tokens))
+        replacements = Self.replacements(of: words, correctAsHeard: correctAsHeard)
+        replacedTokens = Set(replacements.map(\.heard.tokens))
     }
 
     /// Two lists are equal when they say the same words. The text they come from can differ in line
@@ -83,7 +87,15 @@ struct KnownWordsList: Equatable, Sendable {
     /// ignored: matching ignores it too, and "Konvio" as a form of "Konvio Group" would otherwise
     /// rewrite the right form "Konvio". A form may differ from its own right form only in case, so
     /// "chatgpt → ChatGPT" fixes the case.
-    var corrector: Corrector {
+    var corrector: Corrector { Corrector(replacements: replacements) }
+
+    /// True when `corrector` replaces `heard`, so a transcript can change for it. Case is ignored.
+    func replaces(_ heard: String) -> Bool {
+        guard let tokens = Phrase(heard)?.tokens else { return false }
+        return replacedTokens.contains(tokens)
+    }
+
+    private static func replacements(of words: [KnownWord], correctAsHeard: [Phrase]) -> [Replacement] {
         var confirmingWords: [[String]: Int] = [:]
         for word in words {
             for form in word.heard where form.isConfirmed { confirmingWords[form.phrase.tokens, default: 0] += 1 }
@@ -93,14 +105,14 @@ struct KnownWordsList: Equatable, Sendable {
             if let phrase = Phrase(word.right) { rightFormsByTokens[phrase.tokens, default: []].insert(word.right) }
         }
         let correctAsHeard = Set(correctAsHeard.map(\.tokens))
-        return Corrector(replacements: words.flatMap { word in
+        return words.flatMap { word in
             word.heard
                 .filter {
                     $0.isConfirmed && confirmingWords[$0.phrase.tokens] == 1 && !correctAsHeard.contains($0.phrase.tokens)
                         && rightFormsByTokens[$0.phrase.tokens, default: []].subtracting([word.right]).isEmpty
                 }
                 .map { Replacement(heard: $0.phrase, right: word.right) }
-        })
+        }
     }
 
     /// True when the list already has an opinion about `heard`: it is a heard form in any state, a

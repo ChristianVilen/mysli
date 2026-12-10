@@ -258,9 +258,9 @@ The summary tool also reports words that it suspects are wrong. Mysli also finds
 
 - An answer goes into the list, and Mysli stops asking about that word in every meeting.
 - A name always gets ✓. Another word gets no ✓ when its wrong form is ordinary words of the language, for example "my key".
-- After the last word, Mysli updates the notes when the list learned a word of the meeting. It makes the transcript and the summary again with your answers. Then the window shows the next meeting with words to check, or closes. If you skip every word, Mysli does not update the notes.
-- An answer also closes the same word in other meetings. Those meetings do not update by themselves. When the window would close, it lists them instead, and **Update Notes for These Meetings** updates all of them.
-- The meeting window shows a note and **Update Notes** on a meeting whose transcript the list would change, also after you edit the list by hand. You can also choose **Update Notes** in its **More** menu.
+- After the last word, Mysli updates the notes when the list replaces a word of the meeting, that is, the word has a line with ✓. It makes the transcript and the summary again with your answers. Then the window shows the next meeting with words to check, or closes. **It Is Correct as Heard**, a word without ✓, and **Skip** change no text, so they do not update the notes.
+- An answer also closes the same word in other meetings. Those meetings do not update by themselves. When the window would close, it lists the meetings whose word an answer with ✓ replaced, and **Update Notes for These Meetings** updates all of them.
+- The meeting window shows a note and **Update Notes** on a meeting whose transcript the list would change, also after you edit the list by hand. A change that you make to `transcript.md` by hand does not show the note. You can also choose **Update Notes** in its **More** menu.
 
 The update builds `transcript.md` again from the text that speech recognition wrote. It replaces changes that you made to `transcript.md` by hand. To fix a word, add it to the list instead.
 

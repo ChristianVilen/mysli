@@ -59,8 +59,8 @@ extension MeetingListing {
 extension WordReview {
     /// Reads the meetings folder on the main actor and delivers before the request returns, so a test
     /// reads the window at once.
-    static let atOnce: WordReviewScanRunner = { root, knownWords, deliver in
-        deliver(WordReview.all(in: root, knownWords: knownWords))
+    static let atOnce: WordReviewScanRunner = { root, knownWords, meeting, deliver in
+        deliver(WordReview.scan(in: root, knownWords: knownWords, checking: meeting))
     }
 }
 

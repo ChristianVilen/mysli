@@ -194,7 +194,7 @@ final class WordReviewControllerTests: XCTestCase {
 
         XCTAssertEqual(list?.hasSuffix("- my key → **Maikki** (provisional: ordinary words, so only the summary checks it; added 2026-10-28)\n"),
                        true, list ?? "no list")
-        XCTAssertEqual(requested, [meeting], "the list knows a provisional form too")
+        XCTAssertEqual(requested, [], "a form without ✓ replaces no text")
         XCTAssertFalse(hasSkipFile(meeting))
     }
 
@@ -484,8 +484,8 @@ final class WordReviewControllerTests: XCTestCase {
 
     func testTheWindowWaitsForTheFolderScanAndTakesItsStepsInTheOrderOfTheActions() throws {
         var scans: [@MainActor () -> Void] = []
-        sut = makeController(scanReviews: { root, list, deliver in
-            scans.append { deliver(WordReview.all(in: root, knownWords: list)) }
+        sut = makeController(scanReviews: { root, list, meeting, deliver in
+            scans.append { deliver(WordReview.scan(in: root, knownWords: list, checking: meeting)) }
         })
         let finished = try reviewedMeeting(at: localDate(2026, 10, 22, 9, 0), asking: [convio], skipped: ["Convio"])
         try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [yuri])

@@ -285,6 +285,13 @@ enum Transcript {
         return String(markdown[..<note.lowerBound])
     }
 
+    /// The pairs of the known-words note, such as "Convio → Konvio (2).", without the text after its
+    /// line. Empty without a note.
+    static func correctionNote(_ markdown: String) -> Substring {
+        guard let note = markdown.range(of: CorrectedTranscript.noteStart, options: .backwards) else { return "" }
+        return markdown[note.upperBound...].prefix { $0 != "\n" }
+    }
+
     /// Matches quotes in spoken text using `Phrase.fold`; returns a place such as "Them at 00:12:31".
     static func place(of quote: String, in markdown: String) -> String? {
         let quote = Phrase.fold(quote)

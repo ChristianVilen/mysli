@@ -123,7 +123,7 @@ private enum MeetingPreviews {
             root: { root },
             knownWords: KnownWordsFile(url: { root.appending(path: "known-words.md") },
                                        lockURL: root.appending(path: "known-words.lock")),
-            scanReviews: { _, _, _ in },
+            scanReviews: { _, _, _, _ in },
             isOrdinary: { _ in false }, requestUpdate: { _ in }, viewMeeting: { _ in })
         let host = WordReviewWindowController(controller: controller, activation: inertActivation())
         let view = host.previewContent(WordReviewScreen(page: page, error: nil))
