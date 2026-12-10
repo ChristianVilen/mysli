@@ -7,13 +7,15 @@ final class FakeOverlayPresenter: OverlayPresenting {
     private(set) var dismissCount = 0
     private(set) var lastLayout: [ScreenGeometry] = []
     private(set) var lastKeyScreen: ScreenGeometry?
+    var makesOverlays = true
     private var handler: ((OverlayEvent) -> Void)?
 
-    func present(on layout: [ScreenGeometry], keyScreen: ScreenGeometry?, handler: @escaping (OverlayEvent) -> Void) {
+    func present(on layout: [ScreenGeometry], keyScreen: ScreenGeometry?, handler: @escaping (OverlayEvent) -> Void) -> Bool {
         presentCount += 1
         lastLayout = layout
         lastKeyScreen = keyScreen
         self.handler = handler
+        return makesOverlays
     }
 
     func dismissAll() {
@@ -117,6 +119,28 @@ final class SelectionSessionTests: XCTestCase {
         let result = await session.run(on: [], mouseLocation: .zero)
         XCTAssertEqual(result, .cancelled)
         XCTAssertEqual(presenter.presentCount, 0)
+    }
+
+    func testNoOverlayMadeCancelsAndAllowsANextRun() async {
+        presenter.makesOverlays = false
+        let task = Task { await self.session.run(on: [screen], mouseLocation: mouseOnScreen) }
+        for _ in 0..<100 where presenter.presentCount == 0 { await Task.yield() }
+        for _ in 0..<20 { await Task.yield() }
+        let finishedByItself = presenter.dismissCount == 1
+        // Release a hung session so a failing run ends instead of waiting forever.
+        if !finishedByItself { presenter.emit(.cancelled) }
+        let result = await task.value
+
+        XCTAssertTrue(finishedByItself, "a session with no overlay must not wait for an event")
+        XCTAssertEqual(result, .cancelled)
+
+        presenter.makesOverlays = true
+        let next = await startRun(mouseLocation: mouseOnScreen)
+        for _ in 0..<20 where presenter.presentCount < 2 { await Task.yield() }
+        XCTAssertEqual(presenter.presentCount, 2)
+        presenter.emit(.cancelled)
+        let nextResult = await next.value
+        XCTAssertEqual(nextResult, .cancelled)
     }
 
     // MARK: - Key-screen election
