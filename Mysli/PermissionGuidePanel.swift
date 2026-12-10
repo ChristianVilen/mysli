@@ -36,7 +36,8 @@ final class PermissionGuideView: PanelDragView {
     }
 
     private let list: PermissionListView
-    private let icon = PermissionGuideIconView(appURL: Bundle.main.bundleURL)
+    private let appName: String
+    private let icon: PermissionGuideIconView
     private let headline = SettingsLayout.label("")
     private let detail = SettingsLayout.label("", size: 12, secondary: true)
     private let background = SettingsGlass(radius: Layout.cornerRadius)
@@ -45,6 +46,9 @@ final class PermissionGuideView: PanelDragView {
 
     init(actions: PermissionActions, onClose: @escaping () -> Void) {
         list = PermissionListView(actions: actions, inset: 0, inGlass: false)
+        let appName = Bundle.main.appName
+        self.appName = appName
+        icon = PermissionGuideIconView(appURL: Bundle.main.bundleURL, appName: appName)
         self.onClose = onClose
         super.init(frame: NSRect(x: 0, y: 0, width: Layout.width, height: Layout.initialHeight))
         buildContent()
@@ -66,9 +70,9 @@ final class PermissionGuideView: PanelDragView {
 
     func show(_ guide: PermissionGuide) {
         list.show(guide.shown)
-        headline.stringValue = guide.instruction?.headline ?? ""
-        detail.stringValue = guide.instruction?.detail ?? ""
-        detail.isHidden = guide.instruction?.detail == nil
+        headline.stringValue = guide.instruction?.headline(appName: appName) ?? ""
+        detail.stringValue = guide.instruction?.detail(appName: appName) ?? ""
+        detail.isHidden = guide.instruction?.detail(appName: appName) == nil
         icon.isDragEnabled = guide.canDrag
     }
 
@@ -144,16 +148,17 @@ final class PermissionGuideView: PanelDragView {
 }
 
 private extension PermissionGuide.Instruction {
-    var headline: String {
+    func headline(appName: String) -> String {
         switch self {
         case .dragIntoList: "Drag this icon into the list in System Settings"
-        case .switchOn: "Set the Mysli switch on in System Settings"
+        case .switchOn: "Set the \(appName) switch on in System Settings"
         }
     }
 
-    var detail: String? {
+    func detail(appName: String) -> String? {
         switch self {
-        case .dragIntoList: "If Mysli is already in the list, set its switch on. You can also click + and select Mysli."
+        case .dragIntoList:
+            "If \(appName) is already in the list, set its switch on. You can also click + and select \(appName)."
         case .switchOn: nil
         }
     }

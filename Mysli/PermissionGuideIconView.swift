@@ -21,6 +21,7 @@ final class PermissionGuideIconView: NSView, NSDraggingSource {
     }
 
     private let appURL: URL
+    private let dragLabel: String
     private let imageView = NSImageView()
     private let glowView = NSView()
     private let glow = CALayer()
@@ -29,14 +30,14 @@ final class PermissionGuideIconView: NSView, NSDraggingSource {
     var isDragEnabled = true {
         didSet {
             alphaValue = isDragEnabled ? 1 : 0.35
-            setAccessibilityLabel(isDragEnabled ? Self.dragLabel : "Mysli app icon")
+            setAccessibilityLabel(isDragEnabled ? dragLabel : "Mysli app icon")
             updateGlow()
         }
     }
-    private static let dragLabel = "Mysli app icon. Drag it into the list in System Settings."
 
-    init(appURL: URL) {
+    init(appURL: URL, appName: String) {
         self.appURL = appURL
+        dragLabel = "\(appName) app icon. Drag it into the list in System Settings."
         super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))
         glow.shadowOffset = .zero
         glow.shadowOpacity = Glow.restOpacity
@@ -53,7 +54,7 @@ final class PermissionGuideIconView: NSView, NSDraggingSource {
         addSubview(imageView)
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
-        setAccessibilityLabel(Self.dragLabel)
+        setAccessibilityLabel(dragLabel)
         shapeGlow()
         applyGlowColor()
     }
