@@ -1,0 +1,235 @@
+import AppKit
+import XCTest
+@testable import Mysli
+
+final class MeetingViewerNavigationTests: XCTestCase {
+    private func descendants(_ view: NSView) -> [NSView] {
+        view.subviews.flatMap { [$0] + descendants($0) }
+    }
+
+    @MainActor
+    func testTranscriptTimestampLookupFindsNearestLineAtOrBeforeTargetAndFallsBackToFirstLine() {
+        let markdown = """
+        # Release planning
+        Duration: 00:05:00
+
+        **[00:00:05] Them:** Opening remarks.
+        **[00:01:30] Me:** First check-in.
+        **[00:01:30] Them:** Simultaneous reply.
+        **[00:03:00] Me:** Closing notes.
+        """
+        let page = TranscriptPage(markdown: markdown)
+        let rendered = MeetingDocumentRenderer.renderedTranscript(page)
+        let nsString = rendered.text.string as NSString
+
+        XCTAssertEqual(rendered.lines.map(\.seconds), [5, 90, 90, 180])
+
+        // Exact match on first line
+        let at5 = RenderedTranscript.lineRange(atOrBefore: 5, in: rendered.lines)
+        XCTAssertTrue(at5.map { nsString.substring(with: $0) }?.contains("Opening remarks.") == true)
+
+        // Between 00:01:30 and 00:03:00 picks the first line at 00:01:30
+        let at105 = RenderedTranscript.lineRange(atOrBefore: 105, in: rendered.lines)
+        let at105Text = at105.map { nsString.substring(with: $0) } ?? ""
+        XCTAssertTrue(at105Text.contains("00:01:30"))
+        XCTAssertTrue(at105Text.contains("First check-in."))
+        XCTAssertFalse(at105Text.contains("Simultaneous reply."))
+
+        // Past the end picks the last line
+        let at500 = RenderedTranscript.lineRange(atOrBefore: 500, in: rendered.lines)
+        XCTAssertTrue(at500.map { nsString.substring(with: $0) }?.contains("Closing notes.") == true)
+
+        // Before the first spoken line falls back to the first spoken line
+        let at0 = RenderedTranscript.lineRange(atOrBefore: 0, in: rendered.lines)
+        XCTAssertEqual(at0, at5)
+
+        // Empty transcript has no line range
+        XCTAssertNil(RenderedTranscript.lineRange(atOrBefore: 10, in: []))
+    }
+
+    func testNotesFindIndexMapsMultipleRowsAndSkipsEmptyRows() {
+        let first = MeetingNoteEntry(time: .recording(10), text: "Alpha note")
+        let empty = MeetingNoteEntry(time: .recording(20), text: "")
+        let second = MeetingNoteEntry(time: .afterRecording, text: "Beta follow-up")
+
+        let index = MeetingNotesFindIndex(entries: [first, empty, second])
+        XCTAssertEqual(index.segments.count, 2)
+        XCTAssertEqual(index.totalLength, ("Alpha note" as NSString).length + ("Beta follow-up" as NSString).length)
+
+        let secondStart = ("Alpha note" as NSString).length
+        let mappedLocal = index.localRange(for: NSRange(location: secondStart + 5, length: 9))
+        XCTAssertEqual(mappedLocal?.entryID, second.id)
+        XCTAssertEqual(mappedLocal?.range, NSRange(location: 5, length: 9))
+
+        let mappedGlobal = index.globalRange(for: second.id, localRange: NSRange(location: 5, length: 9))
+        XCTAssertEqual(mappedGlobal, NSRange(location: secondStart + 5, length: 9))
+    }
+
+    @MainActor
+    func testClickingRecordingTimestampInNotesJumpsToNearestTranscriptLineWithBriefHighlight() async throws {
+        let root = try makeTemporaryDirectory()
+        let meeting = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 10, 10, 0))
+        try meeting.saveDisplayTitle("Sync")
+        try meeting.write("# Sync\nKey decisions.", to: .summary)
+        try meeting.write("""
+        # Sync
+        Duration: 00:05:00
+
+        **[00:00:05] Them:** Kickoff topic.
+        **[00:01:30] Me:** Ship the release on Friday.
+        **[00:03:00] Them:** Wrap up.
+        """, to: .transcript)
+        try meeting.write(MeetingNoteDocument.render([
+            MeetingNoteEntry(time: .recording(105), text: "Confirmed Friday ship date"),
+            MeetingNoteEntry(time: .afterRecording, text: "Send follow-up email"),
+            MeetingNoteEntry(time: .undated, text: "General reminder"),
+        ]), to: .notes)
+
+        var openSession: MeetingTypedNotesSession?
+        var openNotesView: MeetingTypedNotesView?
+        let services = MeetingViewerServices(
+            meetingsFolder: { root },
+            recordingMeeting: { nil },
+            hasJob: { _ in false },
+            wordsToCheck: { _ in 0 },
+            knownWords: { .empty },
+            checkWords: { _ in },
+            canUpdateSummary: { _ in false },
+            updateSummary: { _ in },
+            updateNotes: { _ in },
+            canRetry: { _ in false },
+            retry: { _ in },
+            notesView: { folder in
+                let session = try openSession ?? MeetingTypedNotesSession(meeting: folder)
+                openSession = session
+                let view = openNotesView ?? MeetingTypedNotesView(session: session, requestUpdate: {})
+                openNotesView = view
+                return view
+            },
+            leftNotes: { _ in }
+        )
+
+        var clearHighlight: (@MainActor () -> Void)?
+        let detail = MeetingViewerDetailController(services: services, scheduleHighlightClear: { action in
+            clearHighlight = action
+            return { clearHighlight = nil }
+        })
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 700),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = detail
+        defer {
+            detail.leave()
+            window.close()
+        }
+
+        await detail.show(meeting, pane: .notes)?.value
+
+        let notesView = try XCTUnwrap(detail.embeddedNotesView)
+        let buttons = descendants(notesView).compactMap { $0 as? NSButton }.filter { !$0.isHidden }
+        let timestampButton = try XCTUnwrap(buttons.first { $0.attributedTitle.string == RecordedTime.format(105) })
+
+        // Non-recording timestamps stay plain labels, never clickable buttons.
+        XCTAssertNil(buttons.first { $0.attributedTitle.string == "After recording" || $0.title == "After recording" })
+        XCTAssertNil(buttons.first { $0.attributedTitle.string == "Undated" || $0.title == "Undated" })
+
+        timestampButton.performClick(nil)
+
+        XCTAssertEqual(detail.pane, .transcript)
+        XCTAssertEqual(detail.highlightedSource, .transcript)
+        let highlightedRange = try XCTUnwrap(detail.highlightedRange)
+        let highlightedText = (detail.transcriptTextView.string as NSString).substring(with: highlightedRange)
+        XCTAssertTrue(highlightedText.contains("00:01:30"))
+        XCTAssertTrue(highlightedText.contains("Ship the release on Friday."))
+        XCTAssertNotNil(detail.transcriptTextView.layoutManager?.temporaryAttribute(
+            .backgroundColor, atCharacterIndex: highlightedRange.location, effectiveRange: nil
+        ))
+
+        // Firing the brief highlight timer clears the temporary highlight.
+        try XCTUnwrap(clearHighlight)()
+        XCTAssertNil(detail.highlightedRange)
+        XCTAssertNil(detail.transcriptTextView.layoutManager?.temporaryAttribute(
+            .backgroundColor, atCharacterIndex: highlightedRange.location, effectiveRange: nil
+        ))
+
+        // Leaving the viewer detaches the timestamp jump handler so the notes view stays plain outside the viewer.
+        detail.leave()
+        XCTAssertNil(notesView.onTimestampClick)
+    }
+
+    @MainActor
+    func testCommandFMenuItemOpensNativeFindBarOnFocusedPane() throws {
+        let root = try makeTemporaryDirectory()
+        let meeting = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 10, 11, 0))
+        try meeting.saveDisplayTitle("Architecture")
+        try meeting.write("# Architecture\nSummary needle text.", to: .summary)
+        try meeting.write("# Architecture\nDuration: 00:01:00\n\n**[00:00:10] Me:** Transcript needle text.", to: .transcript)
+        try meeting.write(MeetingNoteDocument.render([
+            MeetingNoteEntry(time: .recording(10), text: "Notes needle text"),
+        ]), to: .notes)
+
+        var openSession: MeetingTypedNotesSession?
+        let services = MeetingViewerServices(
+            meetingsFolder: { root },
+            recordingMeeting: { nil },
+            hasJob: { _ in false },
+            wordsToCheck: { _ in 0 },
+            knownWords: { .empty },
+            checkWords: { _ in },
+            canUpdateSummary: { _ in false },
+            updateSummary: { _ in },
+            updateNotes: { _ in },
+            canRetry: { _ in false },
+            retry: { _ in },
+            notesView: { folder in
+                let session = try openSession ?? MeetingTypedNotesSession(meeting: folder)
+                openSession = session
+                return MeetingTypedNotesView(session: session, requestUpdate: {})
+            },
+            leftNotes: { _ in openSession = nil }
+        )
+
+        let controller = MeetingViewerWindowController(services: services, present: { _ in })
+        let window = try XCTUnwrap(controller.window)
+        defer {
+            controller.content.leave()
+            controller.close()
+        }
+
+        let find = try XCTUnwrap(StatusMenu(sections: []).applicationMenu().items
+            .compactMap(\.submenu).flatMap(\.items).first { $0.keyEquivalent == "f" })
+        XCTAssertNil(find.target)
+        let action = try XCTUnwrap(find.action)
+
+        // With no meeting shown, Find… is disabled.
+        XCTAssertFalse(controller.validateMenuItem(find))
+
+        controller.detail.show(meeting, pane: .transcript)
+        XCTAssertTrue(controller.validateMenuItem(find))
+
+        // Sidebar focused -> defaults to Summary find bar.
+        window.makeFirstResponder(controller.content.sidebar.tableView)
+        XCTAssertTrue(window.tryToPerform(action, with: find))
+        XCTAssertTrue(controller.detail.isSummaryFindBarVisible)
+        XCTAssertFalse(controller.detail.isTranscriptFindBarVisible)
+
+        // Transcript focused -> opens Transcript find bar and hides Summary find bar.
+        window.makeFirstResponder(controller.detail.transcriptTextView)
+        XCTAssertTrue(window.tryToPerform(action, with: find))
+        XCTAssertTrue(controller.detail.isTranscriptFindBarVisible)
+        XCTAssertFalse(controller.detail.isSummaryFindBarVisible)
+
+        // Notes focused -> opens Notes find bar and hides Transcript find bar.
+        controller.detail.show(meeting, pane: .notes)
+        controller.detail.focusNotes()
+        XCTAssertTrue(window.tryToPerform(action, with: find))
+        XCTAssertTrue(controller.detail.isNotesFindBarVisible)
+        XCTAssertFalse(controller.detail.isTranscriptFindBarVisible)
+
+        // Summary focused -> opens Summary find bar and hides Notes find bar.
+        window.makeFirstResponder(controller.detail.summaryTextView)
+        XCTAssertTrue(window.tryToPerform(action, with: find))
+        XCTAssertTrue(controller.detail.isSummaryFindBarVisible)
+        XCTAssertFalse(controller.detail.isNotesFindBarVisible)
+    }
+}

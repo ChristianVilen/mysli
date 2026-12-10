@@ -64,6 +64,7 @@ final class MeetingViewerDetailController: NSViewController {
     private static let readingWidth: CGFloat = 640
 
     private let services: MeetingViewerServices
+    private let scheduleHighlightClear: (@escaping @MainActor () -> Void) -> () -> Void
     private(set) var meeting: MeetingFolder?
     /// The last read of `meeting`'s files. Nil until the first read ends.
     private(set) var files: MeetingViewerFiles?
@@ -76,11 +77,23 @@ final class MeetingViewerDetailController: NSViewController {
     private var emptyMessage: String?
     /// A search match waiting to be scrolled to and highlighted once the document is rendered.
     private var pendingHighlight: MeetingSearchSnippet?
-    /// The last search highlight applied in the detail view.
+    /// The last search or timestamp-jump highlight applied in the detail view.
     private(set) var highlightedSource: MeetingSearchSource?
     private(set) var highlightedRange: NSRange?
+    private var highlightClearCancel: (() -> Void)?
+    private var renderedTranscriptLines: [RenderedTranscript.LineRange] = []
 
     var pane: MeetingViewerPane { panes.selectedSegment == 1 ? .notes : .transcript }
+    var canShowFind: Bool {
+        if case .meeting = content { return true }
+        return false
+    }
+    var summaryTextView: NSTextView { summaryView }
+    var transcriptTextView: NSTextView { transcriptView }
+    var embeddedNotesView: MeetingTypedNotesView? { notesView }
+    var isSummaryFindBarVisible: Bool { summaryScroll.isFindBarVisible }
+    var isTranscriptFindBarVisible: Bool { transcriptScroll.isFindBarVisible }
+    var isNotesFindBarVisible: Bool { notesView?.isFindBarVisible == true }
 
     private let summaryScroll = NSTextView.scrollableTextView()
     private let summaryView: NSTextView
@@ -99,8 +112,10 @@ final class MeetingViewerDetailController: NSViewController {
     private var panesBelowControl: [NSLayoutConstraint] = []
     private var panesBelowUpdateNotesBar: [NSLayoutConstraint] = []
 
-    init(services: MeetingViewerServices) {
+    init(services: MeetingViewerServices,
+         scheduleHighlightClear: @escaping (@escaping @MainActor () -> Void) -> () -> Void = MeetingViewerDetailController.afterHighlightDelay) {
         self.services = services
+        self.scheduleHighlightClear = scheduleHighlightClear
         summaryView = summaryScroll.documentView as! NSTextView
         transcriptView = transcriptScroll.documentView as! NSTextView
         super.init(nibName: nil, bundle: nil)
@@ -115,9 +130,11 @@ final class MeetingViewerDetailController: NSViewController {
 
         Self.makeReadOnly(summaryView, label: "Summary")
         summaryScroll.drawsBackground = false
+        summaryScroll.findBarPosition = .aboveContent
         Self.makeReadOnly(transcriptView, label: "Transcript")
         transcriptView.textContainerInset = NSSize(width: 14, height: 10)
         transcriptScroll.drawsBackground = false
+        transcriptScroll.findBarPosition = .aboveContent
         // The card already sits below the toolbar.
         transcriptScroll.automaticallyAdjustsContentInsets = false
 
@@ -228,10 +245,13 @@ final class MeetingViewerDetailController: NSViewController {
     /// Stops showing the meeting, so the notes can go back to their owner.
     func leave() {
         clearHighlights()
+        hideAllFindBars()
         pendingHighlight = nil
+        renderedTranscriptLines = []
         guard let meeting else { return }
         loadTask?.cancel()
         loadTask = nil
+        notesView?.onTimestampClick = nil
         notesView?.removeFromSuperview()
         notesView = nil
         self.meeting = nil
@@ -274,6 +294,98 @@ final class MeetingViewerDetailController: NSViewController {
         notesView?.focus()
     }
 
+    /// Opens the native AppKit find bar on whichever detail pane currently has focus,
+    /// defaulting to Summary when focus is outside the detail panes (for example in the sidebar).
+    func showFind() {
+        guard canShowFind else { return }
+        switch focusedFindTarget() {
+        case .summary:
+            hideFindBar(in: transcriptView, scroll: transcriptScroll)
+            notesView?.hideFindBar()
+            showFindBar(in: summaryView)
+        case .transcript:
+            hideFindBar(in: summaryView, scroll: summaryScroll)
+            notesView?.hideFindBar()
+            showFindBar(in: transcriptView)
+        case .notes:
+            hideFindBar(in: summaryView, scroll: summaryScroll)
+            hideFindBar(in: transcriptView, scroll: transcriptScroll)
+            notesView?.showFind()
+        }
+    }
+
+    /// Switches the right-hand pane to Transcript and scrolls to (with a brief highlight)
+    /// the nearest spoken line at or before `timestamp`.
+    func jumpToTranscript(at timestamp: TimeInterval) {
+        guard case .meeting = content else { return }
+        clearHighlights()
+        notesView?.hideFindBar()
+        if pane != .transcript {
+            panes.selectedSegment = 0
+            updateLayout()
+        }
+        view.layoutSubtreeIfNeeded()
+        view.window?.makeFirstResponder(transcriptView)
+        guard let range = RenderedTranscript.lineRange(atOrBefore: timestamp, in: renderedTranscriptLines) else { return }
+        transcriptView.layoutManager?.addTemporaryAttribute(
+            .backgroundColor,
+            value: NSColor.findHighlightColor,
+            forCharacterRange: range
+        )
+        transcriptView.scrollRangeToVisible(range)
+        transcriptView.showFindIndicator(for: range)
+        highlightedSource = .transcript
+        highlightedRange = range
+        highlightClearCancel = scheduleHighlightClear { [weak self] in
+            self?.clearHighlights()
+        }
+    }
+
+    private enum FindTarget {
+        case summary
+        case transcript
+        case notes
+    }
+
+    private func focusedFindTarget() -> FindTarget {
+        guard let responder = view.window?.firstResponder as? NSView else { return .summary }
+        if !transcriptScroll.isHidden, responder === transcriptView || responder.isDescendant(of: transcriptScroll) {
+            return .transcript
+        }
+        if !notesHolder.isHidden, notesView != nil, responder.isDescendant(of: notesHolder) {
+            return .notes
+        }
+        if responder === summaryView || responder.isDescendant(of: summaryScroll) {
+            return .summary
+        }
+        if responder.isDescendant(of: card) {
+            if pane == .notes, notesView != nil { return .notes }
+            if pane == .transcript { return .transcript }
+        }
+        return .summary
+    }
+
+    private func showFindBar(in textView: NSTextView) {
+        view.window?.makeFirstResponder(textView)
+        let item = NSMenuItem()
+        item.tag = NSTextFinder.Action.showFindInterface.rawValue
+        textView.performFindPanelAction(item)
+    }
+
+    private func hideFindBar(in textView: NSTextView, scroll: NSScrollView) {
+        guard scroll.isFindBarVisible else { return }
+        let item = NSMenuItem()
+        item.tag = NSTextFinder.Action.hideFindInterface.rawValue
+        textView.performFindPanelAction(item)
+        scroll.isFindBarVisible = false
+    }
+
+    private func hideAllFindBars() {
+        hideFindBar(in: summaryView, scroll: summaryScroll)
+        hideFindBar(in: transcriptView, scroll: transcriptScroll)
+        notesView?.hideFindBar()
+    }
+
     private func apply(_ new: MeetingViewerFiles) {
         let old = files
         files = new
@@ -281,7 +393,9 @@ final class MeetingViewerDetailController: NSViewController {
             setText(summaryText(new), in: summaryScroll, keepingPlace: old != nil)
         }
         if old?.transcript != new.transcript || old?.stage != new.stage {
-            setText(transcriptText(new), in: transcriptScroll, keepingPlace: old != nil)
+            let rendered = renderedTranscript(new)
+            renderedTranscriptLines = rendered.lines
+            setText(rendered.text, in: transcriptScroll, keepingPlace: old != nil)
         }
         updateLayout()
         applyPendingHighlightIfReady()
@@ -289,6 +403,8 @@ final class MeetingViewerDetailController: NSViewController {
     }
 
     private func clearHighlights() {
+        highlightClearCancel?()
+        highlightClearCancel = nil
         for textView in [summaryView, transcriptView] {
             let length = (textView.string as NSString).length
             if length > 0 {
@@ -356,15 +472,16 @@ final class MeetingViewerDetailController: NSViewController {
         }
     }
 
-    private func transcriptText(_ files: MeetingViewerFiles) -> NSAttributedString {
+    private func renderedTranscript(_ files: MeetingViewerFiles) -> RenderedTranscript {
         switch files.transcript {
         case .page(let page, _):
-            return MeetingDocumentRenderer.transcript(page)
+            return MeetingDocumentRenderer.renderedTranscript(page)
         case .unreadable(let reason):
-            return MeetingDocumentRenderer.message("Mysli could not read transcript.md. \(reason)")
+            return RenderedTranscript(text: MeetingDocumentRenderer.message("Mysli could not read transcript.md. \(reason)"), lines: [])
         case .missing:
-            return MeetingDocumentRenderer.message(files.stage == .done ? "This meeting has no transcript."
-                                                                       : "The transcript is not ready yet.")
+            let text = MeetingDocumentRenderer.message(files.stage == .done ? "This meeting has no transcript."
+                                                                            : "The transcript is not ready yet.")
+            return RenderedTranscript(text: text, lines: [])
         }
     }
 
@@ -443,6 +560,9 @@ final class MeetingViewerDetailController: NSViewController {
     /// Frames, not constraints, because the meeting panel also lays this view out by frame.
     private func embed(_ view: MeetingTypedNotesView) {
         notesView = view
+        view.onTimestampClick = { [weak self] position in
+            self?.jumpToTranscript(at: position)
+        }
         self.view.layoutSubtreeIfNeeded()
         view.translatesAutoresizingMaskIntoConstraints = true
         view.autoresizingMask = [.width, .height]
@@ -457,7 +577,12 @@ final class MeetingViewerDetailController: NSViewController {
 
     @objc private func paneChanged() {
         updateLayout()
-        if pane == .notes { focusNotes() }
+        if pane == .notes {
+            hideFindBar(in: transcriptView, scroll: transcriptScroll)
+            focusNotes()
+        } else {
+            notesView?.hideFindBar()
+        }
     }
 
     private static func makeReadOnly(_ text: NSTextView, label: String) {
@@ -466,7 +591,15 @@ final class MeetingViewerDetailController: NSViewController {
         text.isRichText = true
         text.drawsBackground = false
         text.isAutomaticLinkDetectionEnabled = false
+        text.usesFindBar = true
+        text.isIncrementalSearchingEnabled = true
         text.setAccessibilityLabel(label)
+    }
+
+    nonisolated private static func afterHighlightDelay(_ action: @escaping @MainActor () -> Void) -> () -> Void {
+        let timer = Timer(timeInterval: 1.5, repeats: false) { _ in MainActor.assumeIsolated { action() } }
+        RunLoop.main.add(timer, forMode: .common)
+        return { timer.invalidate() }
     }
 }
 

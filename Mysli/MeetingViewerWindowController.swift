@@ -67,7 +67,7 @@ struct MeetingViewerServices {
 /// One window with the list of meetings and one meeting beside it. Showing another meeting
 /// changes what it shows.
 @MainActor
-final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
+final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, WindowFinding, NSMenuItemValidation {
     private static let retryID = NSToolbarItem.Identifier("retry")
     private static let copySummaryID = NSToolbarItem.Identifier("copySummary")
     private static let checkWordsID = NSToolbarItem.Identifier("checkWords")
@@ -280,6 +280,17 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
 
     @objc private func updateNotesClicked() {
         if let meeting = detail.meeting { services.updateNotes(meeting) }
+    }
+
+    @objc func showFind(_ sender: Any?) {
+        detail.showFind()
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(WindowFinding.showFind(_:)) {
+            return detail.canShowFind
+        }
+        return true
     }
 
     // MARK: Subtitle
