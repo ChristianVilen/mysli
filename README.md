@@ -59,8 +59,9 @@ Mysli saves each screenshot as a PNG in `~/Screenshots/`, for example `Screensho
 
 A thumbnail then appears in the bottom-right corner for 5 seconds. **Show thumbnail for** in Settings changes the time to 3, 5, or 15 seconds, or Forever. Click the thumbnail to open the editor:
 
-- Draw on the screenshot in red. **Undo** removes the last stroke.
-- Click **Crop** and drag a box. Drag its handles to resize it, or drag inside it to move it.
+- Pick **Draw**, **Arrow**, **Rectangle**, or **Pixelate** in the toolbar. Draw, Arrow, and Rectangle use the selected color (red, yellow, blue, or black).
+- **Undo** or `Command+Z` removes the last stroke, arrow, rectangle, or pixelated region.
+- Pick **Crop** and drag a box. Drag its handles to resize it, or drag inside it to move it.
 - **Done** saves the result over the file and updates the clipboard.
 - The trash button, on the thumbnail or in the editor, deletes the file and its clipboard entry.
 

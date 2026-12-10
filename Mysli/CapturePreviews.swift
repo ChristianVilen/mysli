@@ -6,6 +6,9 @@ import SwiftUI
     let editor = EditorWindow(image: CapturePreview.sampleImage(), fileURL: PreviewImageStore.fileURL,
                               store: PreviewImageStore(), screens: PreviewScreens())
     editor.addPreviewStroke(NSBezierPath(ovalIn: NSRect(x: 305, y: 79, width: 149, height: 82)))
+    editor.addPreviewAnnotation(.arrow(from: CGPoint(x: 240, y: 200), to: CGPoint(x: 310, y: 155), color: .blue))
+    editor.addPreviewAnnotation(.rectangle(CGRect(x: 154, y: 76, width: 144, height: 88), color: .yellow))
+    editor.addPreviewAnnotation(.blur(CGRect(x: 62, y: 155, width: 74, height: 85)))
     return AppKitPreview.host(contentOf: editor)
 }
 

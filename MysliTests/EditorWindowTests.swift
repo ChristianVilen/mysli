@@ -18,7 +18,8 @@ final class EditorWindowTests: XCTestCase {
         mainIndex: 0
     )
 
-    override func setUp() async throws {
+    override func setUp() {
+        super.setUp()
         store = FakeImageStore()
         fileURL = URL(fileURLWithPath: "/tmp/mysli-test/shot.png")
         closeCount = 0
@@ -96,6 +97,51 @@ final class EditorWindowTests: XCTestCase {
         XCTAssertEqual(saved?.height, 50)
     }
 
+    func testUndoMenuActionRemovesAnnotationsAndUpdatesValidation() {
+        let undoItem = NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        XCTAssertFalse(editor.validateMenuItem(undoItem))
+
+        editor.activeTool = .arrow
+        editor.selectedColor = .blue
+        editor.drawingView.beginDrag(at: CGPoint(x: 2, y: 2))
+        editor.drawingView.drag(to: CGPoint(x: 18, y: 18))
+        editor.drawingView.endDrag()
+
+        XCTAssertTrue(editor.validateMenuItem(undoItem))
+        XCTAssertEqual(editor.drawingView.annotations.count, 1)
+
+        editor.undo(nil)
+
+        XCTAssertFalse(editor.validateMenuItem(undoItem))
+        XCTAssertTrue(editor.drawingView.annotations.isEmpty)
+    }
+
+    func testDoneBakesSelectedToolColorIntoSavedImage() throws {
+        let context = CGContext(data: nil, width: 100, height: 80, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 100, height: 80))
+        let image = NSImage(cgImage: context.makeImage()!, size: NSSize(width: 100, height: 80))
+
+        let annotating = EditorWindow(image: image, fileURL: fileURL, store: store, screens: screens)
+        defer { annotating.close() }
+
+        annotating.activeTool = .rectangle
+        annotating.selectedColor = .blue
+        annotating.drawingView.beginDrag(at: CGPoint(x: 10, y: 10))
+        annotating.drawingView.drag(to: CGPoint(x: 50, y: 50))
+        annotating.drawingView.endDrag()
+        annotating.doneTapped()
+
+        let saved = try XCTUnwrap(store.annotatedCalls[0].image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let rep = NSBitmapImageRep(cgImage: saved)
+        // Top edge of rectangle: view (30, 50) -> top-down pixel (30, 30)
+        let pixel = try XCTUnwrap(rep.colorAt(x: 30, y: 30)?.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(pixel.blueComponent, 0.8)
+        XCTAssertLessThan(pixel.redComponent, 0.25)
+    }
+
     #if DEBUG
     /// Writes one PNG per editor state, in light and dark, when MYSLI_EDITOR_SNAPSHOTS names a folder:
     ///
@@ -107,16 +153,17 @@ final class EditorWindowTests: XCTestCase {
         func snap(_ window: NSWindow, _ name: String) throws {
             try writePictures(of: try XCTUnwrap(window.contentView), named: name, in: folder)
         }
-        func descendants(_ view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants($0) } }
 
         let sample = CapturePreview.sampleImage()
         let annotated = EditorWindow(image: sample, fileURL: fileURL, store: store, screens: screens)
         defer { annotated.close() }
         annotated.addPreviewStroke(NSBezierPath(ovalIn: NSRect(x: 305, y: 79, width: 149, height: 82)))
+        annotated.addPreviewAnnotation(.arrow(from: CGPoint(x: 240, y: 200), to: CGPoint(x: 310, y: 155), color: .blue))
+        annotated.addPreviewAnnotation(.rectangle(CGRect(x: 154, y: 76, width: 144, height: 88), color: .yellow))
+        annotated.addPreviewAnnotation(.blur(CGRect(x: 62, y: 155, width: 74, height: 85)))
         try snap(annotated, "01-annotated")
-        let crop = try XCTUnwrap(descendants(try XCTUnwrap(annotated.contentView)).compactMap { $0 as? NSButton }
-            .first { $0.title == "Crop" })
-        crop.performClick(nil)
+
+        annotated.activeTool = .crop
         annotated.cropRect = CGRect(x: 88, y: 56, width: 340, height: 184)
         try snap(annotated, "02-crop")
         annotated.cropRect = CGRect(x: 88, y: 0, width: 340, height: 184)
