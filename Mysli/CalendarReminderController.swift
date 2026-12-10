@@ -170,6 +170,8 @@ final class CalendarReminderController {
                 guard valid(stamp), revision == refreshRevision, await accessIsReady(stamp),
                       revision == refreshRevision else { return }
             }
+            // An end reminder retries for the linked event, which can be outside `events`.
+            unshownEvents.formIntersection(events.map(\.id) + [associatedEvent?.id].compactMap { $0 })
             reconcileRecorder()
             if case .validating(let event, _) = recordingLink, associatedEvent != event {
                 recordingLink = nil
