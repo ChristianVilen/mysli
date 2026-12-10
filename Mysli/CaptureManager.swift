@@ -26,9 +26,7 @@ class SystemScreenCapture: ScreenCapturing {
             width: rect.width,
             height: rect.height
         )
-        let excludedWindows = excludingWindowIDs.isEmpty
-            ? []
-            : content.windows.filter { excludingWindowIDs.contains($0.windowID) }
+        let excludedWindows = content.windows.filter { excludingWindowIDs.contains($0.windowID) }
         return await capture(filter: SCContentFilter(display: display, excludingWindows: excludedWindows),
                              sourceRect: sourceRect,
                              pointSize: sourceRect.size,

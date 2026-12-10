@@ -66,12 +66,11 @@ final class CaptureFlow {
             switch await selection.run(on: layout, mouseLocation: mouseLocation) {
             case .rect(let rect, let screen):
                 await settleAndShow(screen: screen) {
-                    let excluded = self.thumbnails.activeWindowIDs
-                    return try await self.capture.capture(
+                    try await self.capture.capture(
                         rect: rect,
                         screenFrame: screen.frame,
                         primaryHeight: primaryHeight,
-                        excludingWindowIDs: excluded
+                        excludingWindowIDs: self.thumbnails.activeWindowIDs
                     )
                 }
             case .window(let windowID, let screen):
@@ -84,12 +83,11 @@ final class CaptureFlow {
 
         case .fullScreen:
             guard let screen = ScreenGeometry.under(mouseLocation, in: layout) ?? layout.first else { return }
-            let excluded = thumbnails.activeWindowIDs
             guard let result = await savedCapture({
                 try await self.capture.captureFullScreen(
                     screenFrame: screen.frame,
                     primaryHeight: primaryHeight,
-                    excludingWindowIDs: excluded
+                    excludingWindowIDs: self.thumbnails.activeWindowIDs
                 )
             }) else { return }
             flash(screen)
