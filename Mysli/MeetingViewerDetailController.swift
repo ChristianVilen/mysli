@@ -74,6 +74,11 @@ final class MeetingViewerDetailController: NSViewController {
     private(set) var loadTask: Task<Void, Never>?
     /// What the detail says while it shows no meeting.
     private var emptyMessage: String?
+    /// A search match waiting to be scrolled to and highlighted once the document is rendered.
+    private var pendingHighlight: MeetingSearchSnippet?
+    /// The last search highlight applied in the detail view.
+    private(set) var highlightedSource: MeetingSearchSource?
+    private(set) var highlightedRange: NSRange?
 
     var pane: MeetingViewerPane { panes.selectedSegment == 1 ? .notes : .transcript }
 
@@ -206,20 +211,26 @@ final class MeetingViewerDetailController: NSViewController {
 
     /// Shows `meeting` and reads its files. The task ends when the files are on screen.
     @discardableResult
-    func show(_ meeting: MeetingFolder, pane: MeetingViewerPane) -> Task<Void, Never>? {
+    func show(_ meeting: MeetingFolder, pane: MeetingViewerPane, highlight: MeetingSearchSnippet? = nil) -> Task<Void, Never>? {
         loadViewIfNeeded()
+        clearHighlights()
         if meeting != self.meeting {
             leave()
             self.meeting = meeting
             summaryView.string = ""
             transcriptView.string = ""
         }
+        pendingHighlight = highlight
         panes.selectedSegment = pane == .notes ? 1 : 0
-        return reload()
+        let task = reload()
+        applyPendingHighlightIfReady()
+        return task
     }
 
     /// Stops showing the meeting, so the notes can go back to their owner.
     func leave() {
+        clearHighlights()
+        pendingHighlight = nil
         guard let meeting else { return }
         loadTask?.cancel()
         loadTask = nil
@@ -275,7 +286,54 @@ final class MeetingViewerDetailController: NSViewController {
             setText(transcriptText(new), in: transcriptScroll, keepingPlace: old != nil)
         }
         updateLayout()
+        applyPendingHighlightIfReady()
         onChange?()
+    }
+
+    private func clearHighlights() {
+        for textView in [summaryView, transcriptView] {
+            let length = (textView.string as NSString).length
+            if length > 0 {
+                textView.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: length))
+            }
+        }
+        notesView?.clearSearchHighlight()
+        highlightedSource = nil
+        highlightedRange = nil
+    }
+
+    private func applyPendingHighlightIfReady() {
+        guard let highlight = pendingHighlight else { return }
+        switch highlight.source {
+        case .summary:
+            guard files != nil else { return }
+            pendingHighlight = nil
+            applyTextHighlight(highlight.matchTerm, source: .summary, in: summaryView)
+        case .transcript:
+            guard files != nil, pane == .transcript else { return }
+            pendingHighlight = nil
+            applyTextHighlight(highlight.matchTerm, source: .transcript, in: transcriptView)
+        case .notes:
+            guard pane == .notes, let notesView else { return }
+            pendingHighlight = nil
+            if let range = notesView.highlightFirstMatch(for: highlight.matchTerm) {
+                highlightedSource = .notes
+                highlightedRange = range
+            }
+        }
+    }
+
+    private func applyTextHighlight(_ term: String, source: MeetingSearchSource, in textView: NSTextView) {
+        guard let range = MeetingSearch.firstMatchRange(for: term, in: textView.string) else { return }
+        textView.layoutManager?.addTemporaryAttribute(
+            .backgroundColor,
+            value: NSColor.findHighlightColor,
+            forCharacterRange: range
+        )
+        textView.scrollRangeToVisible(range)
+        textView.showFindIndicator(for: range)
+        highlightedSource = source
+        highlightedRange = range
     }
 
     private func summaryText(_ files: MeetingViewerFiles) -> NSAttributedString {

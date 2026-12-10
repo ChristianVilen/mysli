@@ -154,6 +154,39 @@ final class MeetingTypedNotesView: NSView {
         if let editor { window?.makeFirstResponder(editor) }
     }
 
+    func clearSearchHighlight() {
+        for row in rows.values {
+            let length = (row.editor.string as NSString).length
+            guard length > 0 else { continue }
+            row.editor.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: length))
+        }
+    }
+
+    @discardableResult
+    func highlightFirstMatch(for term: String, locale: Locale = .current) -> NSRange? {
+        clearSearchHighlight()
+        for entry in session.entries {
+            guard let row = rows[entry.id],
+                  let range = MeetingSearch.firstMatchRange(for: term, in: row.editor.string, locale: locale) else {
+                continue
+            }
+            layoutSubtreeIfNeeded()
+            row.editor.layoutManager?.addTemporaryAttribute(
+                .backgroundColor,
+                value: NSColor.findHighlightColor,
+                forCharacterRange: range
+            )
+            if let document = scroll.documentView {
+                let rect = row.convert(row.bounds, to: document)
+                scroll.contentView.scrollToVisible(rect)
+            }
+            row.editor.scrollRangeToVisible(range)
+            row.editor.showFindIndicator(for: range)
+            return range
+        }
+        return nil
+    }
+
     /// A click in the empty area below the rows continues the last note.
     private func focusEndOfNotes() {
         guard let editor = session.entries.last.flatMap({ rows[$0.id]?.editor }) else { return }

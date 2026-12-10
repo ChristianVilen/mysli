@@ -8,14 +8,18 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
     let filterField = NSSearchField()
     /// Every meeting of the last list, newest first.
     private(set) var rows: [MeetingLibraryRow] = []
+    /// The search results that the filter leaves, title/date matches before body matches.
+    private(set) var visibleResults: [MeetingLibraryResult] = []
     /// The rows that the filter leaves.
-    private(set) var visibleRows: [MeetingLibraryRow] = []
-    /// Fires when the user selects the row of another meeting.
-    var onSelect: ((MeetingFolder) -> Void)?
+    var visibleRows: [MeetingLibraryRow] { visibleResults.map(\.row) }
+    /// Fires when the user selects the row of another meeting, or clicks a body-matched row.
+    var onSelect: ((MeetingLibraryResult) -> Void)?
 
     private let now: () -> Date
     private let scroll = NSScrollView()
     private let noMatches = NSTextField(labelWithString: "No Matches")
+    /// In-memory body text cache for the current meetings folder.
+    private var searchCache: MeetingSearchCache?
     /// The day that the date lines were made for, so "Today" changes after midnight.
     private var shownDay: Date?
     /// The meeting of the last `show(rows:selected:)` or of the user's last click, so that a filter
@@ -33,8 +37,8 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
     override func loadView() {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 700))
         view = root
-        filterField.placeholderString = "Filter"
-        filterField.setAccessibilityLabel("Filter meetings")
+        filterField.placeholderString = "Search"
+        filterField.setAccessibilityLabel("Search meetings")
         filterField.sendsSearchStringImmediately = true
         filterField.sendsWholeSearchString = false
         filterField.maximumRecents = 0
@@ -53,6 +57,8 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
         tableView.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("meeting")))
         tableView.dataSource = self
         tableView.delegate = self
+        tableView.target = self
+        tableView.action = #selector(rowClicked)
         scroll.documentView = tableView
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -100,12 +106,30 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
         update()
     }
 
+    /// Installs or clears the in-memory body-search cache and refreshes visible search results.
+    func updateSearchCache(_ cache: MeetingSearchCache?) {
+        guard searchCache != cache else { return }
+        searchCache = cache
+        if isViewLoaded {
+            update()
+        }
+    }
+
     @objc private func filterChanged() {
         update()
     }
 
-    private func matching(_ rows: [MeetingLibraryRow]) -> [MeetingLibraryRow] {
-        MeetingLibrary.filter(rows, by: filterField.stringValue, now: now(), calendar: .current, locale: .current)
+    @objc private func rowClicked() {
+        let row = tableView.clickedRow
+        guard visibleResults.indices.contains(row) else { return }
+        let result = visibleResults[row]
+        guard result.bodyMatch != nil, result.row.meeting == selectedMeeting else { return }
+        onSelect?(result)
+    }
+
+    private func matching(_ rows: [MeetingLibraryRow]) -> [MeetingLibraryResult] {
+        MeetingSearch.search(rows, by: filterField.stringValue, cache: searchCache,
+                             now: now(), calendar: .current, locale: .current)
     }
 
     private func update() {
@@ -113,34 +137,39 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
         let day = Calendar.current.startOfDay(for: now())
         changingSelection = true
         defer { changingSelection = false }
-        if visible != visibleRows || day != shownDay {
+        if visible != visibleResults || day != shownDay {
             let origin = scroll.contentView.bounds.origin
-            visibleRows = visible
+            visibleResults = visible
             shownDay = day
             tableView.reloadData()
             scroll.contentView.scroll(to: origin)
             scroll.reflectScrolledClipView(scroll.contentView)
         }
-        if let selectedMeeting, let row = visibleRows.firstIndex(where: { $0.meeting == selectedMeeting }) {
+        if let selectedMeeting, let row = visibleResults.firstIndex(where: { $0.row.meeting == selectedMeeting }) {
             if tableView.selectedRow != row {
                 tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             }
         } else if tableView.selectedRow != -1 {
             tableView.deselectAll(nil)
         }
-        noMatches.isHidden = !(visibleRows.isEmpty && !rows.isEmpty)
+        noMatches.isHidden = !(visibleResults.isEmpty && !rows.isEmpty)
     }
 
     // MARK: Table
 
-    func numberOfRows(in tableView: NSTableView) -> Int { visibleRows.count }
+    func numberOfRows(in tableView: NSTableView) -> Int { visibleResults.count }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        guard visibleResults.indices.contains(row), visibleResults[row].bodyMatch != nil else { return 40 }
+        return 72
+    }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let identifier = NSUserInterfaceItemIdentifier("meetingCell")
         let cell = tableView.makeView(withIdentifier: identifier, owner: self) as? MeetingLibraryCell
             ?? MeetingLibraryCell(identifier: identifier)
-        let shown = visibleRows[row]
-        cell.show(shown, dateText: MeetingLibrary.dateText(shown.start, now: now(), calendar: .current, locale: .current))
+        let shown = visibleResults[row]
+        cell.show(shown, dateText: MeetingLibrary.dateText(shown.row.start, now: now(), calendar: .current, locale: .current))
         return cell
     }
 
@@ -152,19 +181,21 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        guard !changingSelection, visibleRows.indices.contains(tableView.selectedRow) else { return }
-        let meeting = visibleRows[tableView.selectedRow].meeting
-        guard meeting != selectedMeeting else { return }
-        selectedMeeting = meeting
-        onSelect?(meeting)
+        guard !changingSelection, visibleResults.indices.contains(tableView.selectedRow) else { return }
+        let result = visibleResults[tableView.selectedRow]
+        guard result.row.meeting != selectedMeeting else { return }
+        selectedMeeting = result.row.meeting
+        onSelect?(result)
     }
 }
 
-/// The title, the date line, and the state mark of one meeting.
+/// The title, the date line, an optional body-match snippet, and the state mark of one meeting.
 private final class MeetingLibraryCell: NSTableCellView {
     private let title = NSTextField(labelWithString: "")
     private let date = NSTextField(labelWithString: "")
+    private let snippet = NSTextField(wrappingLabelWithString: "")
     private let mark = MeetingLibraryMark()
+    private var currentMatch: MeetingSearchSnippet?
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -176,11 +207,19 @@ private final class MeetingLibraryCell: NSTableCellView {
         date.textColor = .secondaryLabelColor
         date.lineBreakMode = .byTruncatingTail
         date.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        snippet.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        snippet.textColor = .secondaryLabelColor
+        snippet.maximumNumberOfLines = 2
+        snippet.lineBreakMode = .byTruncatingTail
+        snippet.cell?.truncatesLastVisibleLine = true
+        snippet.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        snippet.isHidden = true
         textField = title
-        let lines = NSStackView(views: [title, date])
+        let lines = NSStackView(views: [title, date, snippet])
         lines.orientation = .vertical
         lines.alignment = .leading
         lines.spacing = 1
+        lines.setCustomSpacing(2, after: date)
         for child in [lines, mark] {
             child.translatesAutoresizingMaskIntoConstraints = false
             addSubview(child)
@@ -191,6 +230,7 @@ private final class MeetingLibraryCell: NSTableCellView {
             lines.centerYAnchor.constraint(equalTo: centerYAnchor),
             title.trailingAnchor.constraint(lessThanOrEqualTo: lines.trailingAnchor),
             date.trailingAnchor.constraint(lessThanOrEqualTo: lines.trailingAnchor),
+            snippet.trailingAnchor.constraint(equalTo: lines.trailingAnchor),
             mark.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             mark.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
@@ -199,15 +239,49 @@ private final class MeetingLibraryCell: NSTableCellView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override var backgroundStyle: NSView.BackgroundStyle {
-        didSet { mark.isEmphasized = backgroundStyle == .emphasized }
+        didSet {
+            mark.isEmphasized = backgroundStyle == .emphasized
+            renderSnippet()
+        }
     }
 
-    func show(_ row: MeetingLibraryRow, dateText: String) {
-        title.stringValue = row.title
+    func show(_ result: MeetingLibraryResult, dateText: String) {
+        title.stringValue = result.row.title
         date.stringValue = dateText
         date.isHidden = dateText.isEmpty
-        mark.state = row.state
-        title.toolTip = row.title
+        mark.state = result.row.state
+        title.toolTip = result.row.title
+        currentMatch = result.bodyMatch
+        renderSnippet()
+    }
+
+    private func renderSnippet() {
+        guard let match = currentMatch else {
+            snippet.stringValue = ""
+            snippet.isHidden = true
+            return
+        }
+        let isEmphasized = backgroundStyle == .emphasized
+        let size = NSFont.smallSystemFontSize
+        let baseColor: NSColor = isEmphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor
+        let emphasisColor: NSColor = isEmphasized ? .alternateSelectedControlTextColor : .labelColor
+        let attributed = NSMutableAttributedString(
+            string: match.source.label + " · ",
+            attributes: [.font: NSFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: emphasisColor]
+        )
+        let body = NSMutableAttributedString(
+            string: match.text,
+            attributes: [.font: NSFont.systemFont(ofSize: size), .foregroundColor: baseColor]
+        )
+        if let range = MeetingSearch.firstMatchRange(for: match.matchTerm, in: match.text) {
+            body.addAttributes([
+                .font: NSFont.systemFont(ofSize: size, weight: .semibold),
+                .foregroundColor: emphasisColor,
+            ], range: range)
+        }
+        attributed.append(body)
+        snippet.attributedStringValue = attributed
+        snippet.isHidden = false
     }
 }
 

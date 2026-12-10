@@ -167,7 +167,7 @@ A mark at the right of a meeting in the sidebar shows its state. A meeting with 
 - An hourglass: the transcript or the summary is not ready yet.
 - An orange triangle: a step failed.
 
-Type in **Filter** to find a meeting by its title or its date, for example `release`, `dec`, `today`, or `2026-12`. The filter does not search the text of the meetings. The meeting that you read stays open when the filter hides it in the list. To hide the sidebar, click the sidebar button in the toolbar.
+Type in **Search** to find a meeting by its title, date, or content (`summary.md`, `notes.md`, and `transcript.md`), for example `release`, `dec`, `today`, or `2026-12`. Title and date matches appear above body matches, and body matches show a short snippet and source (**Summary**, **Notes**, or **Transcript**). Clicking a body match opens the meeting, switches the right pane when needed, and scrolls to and highlights the first match. Search builds an in-memory cache while the window is open and writes no index to disk. The meeting that you read stays open when the search hides it in the list. To hide the sidebar, click the sidebar button in the toolbar.
 
 The toolbar has these actions:
 
