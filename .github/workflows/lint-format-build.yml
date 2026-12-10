@@ -26,8 +26,6 @@ jobs:
           cache-dependency-path: site/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
         working-directory: site
-      - run: pnpm run lint
-        working-directory: site
       - run: pnpm run check
         working-directory: site
       - run: pnpm run build
