@@ -2,7 +2,7 @@ import Carbon.HIToolbox
 
 enum HotkeyShortcut: CaseIterable {
     case captureFullScreen, captureArea, clipboardHistory
-    case tileLeft, tileRight, maximize, center
+    case tileLeft, tileRight, tileTop, tileBottom, maximize, center
     case dictation, dictationEscape
 
     var keyCode: UInt32 {
@@ -14,6 +14,8 @@ enum HotkeyShortcut: CaseIterable {
         case .clipboardHistory, .center: return UInt32(kVK_ANSI_C)
         case .tileLeft: return UInt32(kVK_LeftArrow)
         case .tileRight: return UInt32(kVK_RightArrow)
+        case .tileTop: return UInt32(kVK_UpArrow)
+        case .tileBottom: return UInt32(kVK_DownArrow)
         case .maximize: return UInt32(kVK_Return)
         }
     }
@@ -27,6 +29,8 @@ enum HotkeyShortcut: CaseIterable {
         case .clipboardHistory, .center: return Keycap(symbol: "C", name: "C")
         case .tileLeft: return Keycap(symbol: "←", name: "Left Arrow")
         case .tileRight: return Keycap(symbol: "→", name: "Right Arrow")
+        case .tileTop: return Keycap(symbol: "↑", name: "Up Arrow")
+        case .tileBottom: return Keycap(symbol: "↓", name: "Down Arrow")
         case .maximize: return Keycap(symbol: "↵", name: "Return")
         }
     }
@@ -41,7 +45,7 @@ enum HotkeyShortcut: CaseIterable {
 
     var isTiling: Bool {
         switch self {
-        case .tileLeft, .tileRight, .maximize, .center: return true
+        case .tileLeft, .tileRight, .tileTop, .tileBottom, .maximize, .center: return true
         default: return false
         }
     }
@@ -62,6 +66,8 @@ enum HotkeyShortcut: CaseIterable {
         case .clipboardHistory: return "⇧⌘C (clipboard history)"
         case .tileLeft: return "⌃⌥← (tile left)"
         case .tileRight: return "⌃⌥→ (tile right)"
+        case .tileTop: return "⌃⌥↑ (tile top)"
+        case .tileBottom: return "⌃⌥↓ (tile bottom)"
         case .maximize: return "⌃⌥Return (maximize)"
         case .center: return "⌃⌥C (center)"
         }
@@ -76,6 +82,8 @@ enum HotkeyShortcut: CaseIterable {
         case .clipboardHistory: return .action(.showClipboardHistory)
         case .tileLeft: return .action(.tile(.leftHalf))
         case .tileRight: return .action(.tile(.rightHalf))
+        case .tileTop: return .action(.tile(.topHalf))
+        case .tileBottom: return .action(.tile(.bottomHalf))
         case .maximize: return .action(.tile(.maximize))
         case .center: return .action(.tile(.center))
         }

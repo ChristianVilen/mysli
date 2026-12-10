@@ -3,21 +3,27 @@ import CoreGraphics
 enum TilingAction {
     case leftHalf
     case rightHalf
+    case topHalf
+    case bottomHalf
     case maximize
     case center
 
-    var horizontalDirection: HorizontalDirection? {
+    var direction: TilingDirection? {
         switch self {
         case .leftHalf: return .left
         case .rightHalf: return .right
+        case .topHalf: return .up
+        case .bottomHalf: return .down
         case .maximize, .center: return nil
         }
     }
 }
 
-enum HorizontalDirection {
+enum TilingDirection {
     case left
     case right
+    case up
+    case down
 }
 
 /// All rectangles the engine takes and returns are in the same coordinate
@@ -103,6 +109,10 @@ struct TilingLayoutEngine {
             return resolveHalf(.left, currentFrame: currentFrame, context: context)
         case .rightHalf:
             return resolveHalf(.right, currentFrame: currentFrame, context: context)
+        case .topHalf:
+            return resolveHalf(.up, currentFrame: currentFrame, context: context)
+        case .bottomHalf:
+            return resolveHalf(.down, currentFrame: currentFrame, context: context)
         case .maximize:
             if let restoreState, Self.isWithinTolerance(currentFrame, restoreState.achievedFrame) {
                 return .restore(to: restoreState.previousFrame)
@@ -122,7 +132,7 @@ struct TilingLayoutEngine {
         }
     }
 
-    private func resolveHalf(_ direction: HorizontalDirection, currentFrame: CGRect, context: TilingContext) -> TilingResolution {
+    private func resolveHalf(_ direction: TilingDirection, currentFrame: CGRect, context: TilingContext) -> TilingResolution {
         let target = Self.halfFrame(direction, of: context.visibleFrame)
         if let adjacent = context.adjacentVisibleFrame, Self.isWithinTolerance(currentFrame, target) {
             return .move(to: Self.halfFrame(direction, of: adjacent), savePrevious: false)
@@ -130,13 +140,37 @@ struct TilingLayoutEngine {
         return .move(to: target, savePrevious: false)
     }
 
-    static func halfFrame(_ direction: HorizontalDirection, of visibleFrame: CGRect) -> CGRect {
-        CGRect(
-            x: direction == .left ? visibleFrame.minX : visibleFrame.midX,
-            y: visibleFrame.minY,
-            width: visibleFrame.width / 2,
-            height: visibleFrame.height
-        )
+    static func halfFrame(_ direction: TilingDirection, of visibleFrame: CGRect) -> CGRect {
+        switch direction {
+        case .left:
+            return CGRect(
+                x: visibleFrame.minX,
+                y: visibleFrame.minY,
+                width: visibleFrame.width / 2,
+                height: visibleFrame.height
+            )
+        case .right:
+            return CGRect(
+                x: visibleFrame.midX,
+                y: visibleFrame.minY,
+                width: visibleFrame.width / 2,
+                height: visibleFrame.height
+            )
+        case .up:
+            return CGRect(
+                x: visibleFrame.minX,
+                y: visibleFrame.midY,
+                width: visibleFrame.width,
+                height: visibleFrame.height / 2
+            )
+        case .down:
+            return CGRect(
+                x: visibleFrame.minX,
+                y: visibleFrame.minY,
+                width: visibleFrame.width,
+                height: visibleFrame.height / 2
+            )
+        }
     }
 
     static func isWithinTolerance(_ lhs: CGRect, _ rhs: CGRect) -> Bool {

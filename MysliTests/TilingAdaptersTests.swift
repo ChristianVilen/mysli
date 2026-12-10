@@ -77,4 +77,46 @@ final class TilingAdaptersTests: XCTestCase {
         XCTAssertNil(TilingScreenRules.adjacentScreenIndex(of: 5, direction: .left, screenFrames: [screenA, screenB]))
     }
 
+    func testAdjacentScreenIndexWithTwoVerticallyStackedScreensEitherDirectionGivesTheOtherScreen() {
+        let lower = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let upper = CGRect(x: -560, y: 900, width: 2560, height: 1440)
+        let screens = [lower, upper]
+
+        XCTAssertEqual(TilingScreenRules.adjacentScreenIndex(of: 0, direction: .up, screenFrames: screens), 1)
+        XCTAssertEqual(TilingScreenRules.adjacentScreenIndex(of: 0, direction: .down, screenFrames: screens), 1)
+        XCTAssertEqual(TilingScreenRules.adjacentScreenIndex(of: 1, direction: .up, screenFrames: screens), 0)
+        XCTAssertEqual(TilingScreenRules.adjacentScreenIndex(of: 1, direction: .down, screenFrames: screens), 0)
+    }
+
+    func testAdjacentScreenIndexWithThreeVerticallyStackedScreensStepsByVerticalPositionWithWrap() {
+        let bottom = CGRect(x: 0, y: -900, width: 1440, height: 900)
+        let middle = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let top = CGRect(x: 0, y: 1080, width: 1920, height: 1080)
+        let screens = [bottom, middle, top]
+
+        XCTAssertEqual(TilingScreenRules.adjacentScreenIndex(of: 0, direction: .up, screenFrames: screens), 1)
+        XCTAssertEqual(TilingScreenRules.adjacentScreenIndex(of: 1, direction: .up, screenFrames: screens), 2)
+        XCTAssertEqual(TilingScreenRules.adjacentScreenIndex(of: 2, direction: .up, screenFrames: screens), 0)
+
+        XCTAssertEqual(TilingScreenRules.adjacentScreenIndex(of: 2, direction: .down, screenFrames: screens), 1)
+        XCTAssertEqual(TilingScreenRules.adjacentScreenIndex(of: 1, direction: .down, screenFrames: screens), 0)
+        XCTAssertEqual(TilingScreenRules.adjacentScreenIndex(of: 0, direction: .down, screenFrames: screens), 2)
+    }
+
+    func testAdjacentScreenIndexVerticalOrdersByPositionNotArrayOrder() {
+        let screens = [
+            CGRect(x: 0, y: 1800, width: 1000, height: 900), // top (index 0)
+            CGRect(x: 0, y: 0, width: 1000, height: 900),    // bottom (index 1)
+            CGRect(x: 0, y: 900, width: 1000, height: 900)   // middle (index 2)
+        ]
+
+        XCTAssertEqual(TilingScreenRules.adjacentScreenIndex(of: 2, direction: .up, screenFrames: screens), 0)
+        XCTAssertEqual(TilingScreenRules.adjacentScreenIndex(of: 2, direction: .down, screenFrames: screens), 1)
+    }
+
+    func testAdjacentScreenIndexVerticalReturnsNilWithSingleScreen() {
+        XCTAssertNil(TilingScreenRules.adjacentScreenIndex(of: 0, direction: .up, screenFrames: [screenA]))
+        XCTAssertNil(TilingScreenRules.adjacentScreenIndex(of: 0, direction: .down, screenFrames: [screenA]))
+    }
+
 }

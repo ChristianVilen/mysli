@@ -85,12 +85,14 @@ Turning **Clipboard history** off in Settings clears the history and releases th
 
 ## Window tiling
 
-| Shortcut                     | Action                                                                       |
-| ---------------------------- | ---------------------------------------------------------------------------- |
-| `Control+Option+Left Arrow`  | Fill the left half of the display. Press again to move to the next display.  |
-| `Control+Option+Right Arrow` | Fill the right half of the display. Press again to move to the next display. |
-| `Control+Option+Return`      | Maximize the window. Press again to restore its previous frame.              |
-| `Control+Option+C`           | Center the window without changing its size.                                 |
+| Shortcut                     | Action                                                                        |
+| ---------------------------- | ----------------------------------------------------------------------------- |
+| `Control+Option+Left Arrow`  | Fill the left half of the display. Press again to move to the next display.   |
+| `Control+Option+Right Arrow` | Fill the right half of the display. Press again to move to the next display.  |
+| `Control+Option+Up Arrow`    | Fill the top half of the display. Press again to move to the next display.    |
+| `Control+Option+Down Arrow`  | Fill the bottom half of the display. Press again to move to the next display. |
+| `Control+Option+Return`      | Maximize the window. Press again to restore its previous frame.               |
+| `Control+Option+C`           | Center the window without changing its size.                                  |
 
 With more than one display, Mysli tiles the window on the screen that it overlaps the most. Screenshots follow the pointer instead.
 

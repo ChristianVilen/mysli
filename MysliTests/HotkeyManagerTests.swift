@@ -270,7 +270,7 @@ final class HotkeyManagerTests: XCTestCase {
 
         manager.clipboardHistoryEnabled = false
         manager.tilingEnabled = true
-        XCTAssertEqual(Set(system.callbacks.keys), [.captureFullScreen, .captureArea, .tileLeft, .tileRight, .maximize, .center])
+        XCTAssertEqual(Set(system.callbacks.keys), [.captureFullScreen, .captureArea, .tileLeft, .tileRight, .tileTop, .tileBottom, .maximize, .center])
     }
 
     func testScreenshotSwitchGivesBothCaptureKeysBackToMacOS() {

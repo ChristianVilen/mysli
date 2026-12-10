@@ -95,7 +95,7 @@ final class WindowTilingController {
     /// Visible frame of the screen a second half-press should hop to, or nil
     /// for actions without a direction and when there's no other screen.
     private func adjacentVisibleFrame(for action: TilingAction, screenIndex: Int, screens: [ScreenGeometry]) -> CGRect? {
-        guard let direction = action.horizontalDirection else { return nil }
+        guard let direction = action.direction else { return nil }
         guard let index = TilingScreenRules.adjacentScreenIndex(
             of: screenIndex,
             direction: direction,

@@ -26,18 +26,30 @@ enum TilingScreenRules {
     }
 
     /// Index of the screen next to `currentIndex` in `direction`, ordered by
-    /// horizontal center with wrap-around — so with two screens, either
-    /// direction gives the other one. Returns nil when there is no other
-    /// screen to hop to, or `currentIndex` is out of range.
-    static func adjacentScreenIndex(of currentIndex: Int, direction: HorizontalDirection, screenFrames: [CGRect]) -> Int? {
+    /// center along that axis with wrap-around — so with two screens, any
+    /// direction gives the other one. In NS coordinates (bottom-left origin),
+    /// `.up` steps toward higher `midY` and `.down` toward lower `midY`.
+    /// Returns nil when there is no other screen to hop to, or `currentIndex`
+    /// is out of range.
+    static func adjacentScreenIndex(of currentIndex: Int, direction: TilingDirection, screenFrames: [CGRect]) -> Int? {
         guard screenFrames.count >= 2, screenFrames.indices.contains(currentIndex) else { return nil }
-        // Explicit index tie-break: Swift's sort is not guaranteed stable,
-        // and the wrap-around math needs one total order.
-        let ordered = screenFrames.indices.sorted {
-            (screenFrames[$0].midX, $0) < (screenFrames[$1].midX, $1)
+        // Explicit secondary-axis and index tie-breaks: Swift's sort is not
+        // guaranteed stable, and the wrap-around math needs one total order.
+        let ordered: [Int]
+        let step: Int
+        switch direction {
+        case .left, .right:
+            ordered = screenFrames.indices.sorted {
+                (screenFrames[$0].midX, screenFrames[$0].midY, $0) < (screenFrames[$1].midX, screenFrames[$1].midY, $1)
+            }
+            step = direction == .left ? -1 : 1
+        case .up, .down:
+            ordered = screenFrames.indices.sorted {
+                (screenFrames[$0].midY, screenFrames[$0].midX, $0) < (screenFrames[$1].midY, screenFrames[$1].midX, $1)
+            }
+            step = direction == .down ? -1 : 1
         }
         guard let position = ordered.firstIndex(of: currentIndex) else { return nil }
-        let step = direction == .left ? -1 : 1
         return ordered[(position + step + ordered.count) % ordered.count]
     }
 }

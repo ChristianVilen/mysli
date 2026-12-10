@@ -57,7 +57,7 @@ enum SettingsPage: CaseIterable {
         switch self {
         case .screenshots: [("Capture an area", [.captureArea]), ("Capture the screen under the pointer", [.captureFullScreen])]
         case .clipboard: [("Open clipboard history", [.clipboardHistory])]
-        case .windows: [("Tile left or right", [.tileLeft, .tileRight]), ("Maximize or restore", [.maximize]), ("Center window", [.center])]
+        case .windows: [("Tile left or right", [.tileLeft, .tileRight]), ("Tile top or bottom", [.tileTop, .tileBottom]), ("Maximize or restore", [.maximize]), ("Center window", [.center])]
         case .dictation: [("Alternative dictation key", [.dictation]), ("Cancel dictation", [.dictationEscape])]
         default: []
         }
@@ -70,7 +70,7 @@ enum SettingsPage: CaseIterable {
             ("Combining screenshots", "Take two or more screenshots while their thumbnails are visible. Click Combine between two adjacent thumbnails to join those screenshots. Up to five thumbnails stay in the stack. A single thumbnail follows the duration above.")
         ]
         case .windows: [
-            ("Window tiling", "Use Control + Option + Left or Right Arrow to fill half a display. Repeat the same shortcut to move to the next display, with wrapping. Control + Option + Return maximizes the window; press it again to restore its previous frame. Control + Option + C centers the window without changing its size. A maximized window stays in place. Turn Window tiling off above to release these shortcuts.")
+            ("Window tiling", "Use Control + Option + an Arrow key to fill the left, right, top, or bottom half of a display. Repeat the same shortcut to move to the next display in that direction, with wrapping. Control + Option + Return maximizes the window; press it again to restore its previous frame. Control + Option + C centers the window without changing its size. A maximized window stays in place. Turn Window tiling off above to release these shortcuts.")
         ]
         case .clipboard: [
             ("Clipboard history", "Press Shift + Command + C. Type to filter recent copies, use the arrow keys to select an item, and press Return to paste. For rich text, choose whether to keep formatting; paste without formatting is selected first. Escape goes back or closes the panel. History stays in memory until you quit. Turning Clipboard history off above clears it and releases its shortcut. Password-manager items marked as concealed or transient are not recorded.")
