@@ -523,7 +523,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
                           body: "\(meeting.title). \(failures.shortReason), so the summary did not change. The transcript has your answers.\(next)",
                           onClick: .viewMeeting(meeting))
         case .failed(let message):
-            Log.meeting.error("Could not update the notes of \(meeting.name):\(message)")
+            Log.meeting.error("Could not update the notes of \(meeting.name): \(message)")
             notifier.post(title: "Notes Not Updated",
                           body: "\(meeting.title). Mysli could not update the notes, so the summary did not change.",
                           onClick: .viewMeeting(meeting))

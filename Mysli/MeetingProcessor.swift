@@ -374,7 +374,7 @@ struct MeetingProcessor {
             }
         case .failed(let failures):
             for failure in failures {
-                Log.meeting.error("Could not summarize \(meeting.name):\(failure.logMessage)")
+                Log.meeting.error("Could not summarize \(meeting.name): \(failure.logMessage)")
             }
         }
         return result
