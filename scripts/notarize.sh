@@ -10,6 +10,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 APP=build/release/Build/Products/Release/Mysli.app
+BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Contents/Info.plist")
+if [ "$BUNDLE_ID" != io.github.christianvilen.mysli ]; then
+  echo "error: build/release holds a test build ($BUNDLE_ID), not Mysli. Run scripts/build-release.sh first." >&2
+  exit 1
+fi
 ZIP=Mysli.zip
 DMG=Mysli.dmg
 
