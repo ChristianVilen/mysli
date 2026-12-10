@@ -5,7 +5,8 @@ DerivedData/
 *.xcodeproj/project.xcworkspace/xcuserdata/
 
 .claude
-.agents/
+.agents/*
+!.agents/skills/
 
 # macOS
 .DS_Store
