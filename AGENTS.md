@@ -15,7 +15,13 @@ Keep this file short. Add a rule only when an agent would break it without being
 - Only `scripts/build-release.sh` with a version sets the update feed. Never put the feed URL in the project file or in `Info.plist`, so that a branch build never replaces itself with a release (decided by the user, 2026-12-03).
 - Run a build that tests capture from a folder outside `/private/tmp`. macOS does not add an app in `/private/tmp` to the Screen Recording list.
 - Website changes in `site/` use `pnpm` (`pnpm run check` and `pnpm run build`, or `just site-check`).
-- Create worktrees with `workmux add <branch>`, and remove them with `workmux remove` or `workmux merge`. Do not create worktrees in `.claude/worktrees/`, and do not use the worktree option of an agent tool.
+
+## Workmux
+
+- Create worktrees with `workmux add <branch>` (with `-b -P <prompt-file> --parent-session <session>` for parallel dispatch). Do not create worktrees in `.claude/worktrees/`, and do not use the worktree option of an agent tool.
+- List and inspect worktrees with `workmux list`, `workmux status`, and `workmux capture <handle>`.
+- Remove worktrees with `workmux rm` or `workmux merge`, so both the worktree and its tmux window close together. Never pass `--delete-branch` to `gh pr merge` for a workmux worktree, because `gh` deletes the git worktree first and leaves an orphaned tmux tab that `workmux rm` can no longer find.
+- When multiple worktree agents run in parallel, wrap `xcodebuild` / `just test` with `lockf /tmp/mysli-xcodebuild.lock <cmd>` so only one test suite runs at a time and the 0.15 s per-test limit does not flake under CPU contention.
 
 ## Tests
 
