@@ -24,7 +24,7 @@ private enum ClipboardPreview {
         if showFormattingChooser { controller.enterPressed() }
 
         let panel = ClipboardPanel(controller: controller, screens: PreviewScreens())
-        controller.onListChanged = { [weak panel] in panel?.reload() }
+        panel.bindController()
         panel.reload()
         return AppKitPreview.host(contentOf: panel)
     }
