@@ -148,7 +148,6 @@ class ThumbnailStackManager {
         combineButtons.removeAll()
 
         let rightEdge = visible.maxX - ThumbnailPanel.padding
-        let columnCenterX = rightEdge - ThumbnailPanel.thumbWidth / 2
         var y = visible.minY + ThumbnailPanel.padding
 
         // Stack from bottom: oldest (last) at bottom, newest (first) at top
@@ -172,8 +171,12 @@ class ThumbnailStackManager {
             // Add combine button between this panel and the next one above
             let aboveIndex = i - 1
             if aboveIndex >= 0 {
+                // Two narrow panels are narrower than the button, so the
+                // centred button can reach past the edge of the screen.
+                let pairWidth = max(size.width, entries[aboveIndex].panel.frame.width)
+                let centredX = rightEdge - pairWidth / 2 - CombineButton.buttonWidth / 2
                 let btnFrame = NSRect(
-                    x: columnCenterX - CombineButton.buttonWidth / 2,
+                    x: min(max(centredX, visible.minX), visible.maxX - CombineButton.buttonWidth),
                     y: y + (ThumbnailPanel.gap - CombineButton.buttonHeight) / 2,
                     width: CombineButton.buttonWidth,
                     height: CombineButton.buttonHeight
