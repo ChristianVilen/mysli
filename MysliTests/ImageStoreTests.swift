@@ -1,54 +1,5 @@
 import XCTest
-import os
 @testable import Mysli
-
-/// Thread-safe. The first write waits until the test releases it or the
-/// timeout passes, so a second store can run while the first has chosen its
-/// name but not written yet.
-private final class GatedFileManager: FileManaging {
-    private struct State {
-        var files: Set<URL> = []
-        var writeCount = 0
-    }
-
-    let homeDirectoryForCurrentUser = URL(fileURLWithPath: "/tmp/mysli-test")
-    let firstWriteStarted = DispatchSemaphore(value: 0)
-    private let firstWriteReleased = DispatchSemaphore(value: 0)
-    private let firstWriteTimeout: TimeInterval
-    private let state = OSAllocatedUnfairLock(initialState: State())
-
-    init(firstWriteTimeout: TimeInterval) {
-        self.firstWriteTimeout = firstWriteTimeout
-    }
-
-    var files: Set<URL> { state.withLock { $0.files } }
-
-    func releaseFirstWrite() {
-        firstWriteReleased.signal()
-    }
-
-    func createDirectory(at url: URL, withIntermediateDirectories createIntermediates: Bool, attributes: [FileAttributeKey: Any]?) throws {}
-
-    func writeImageData(_ data: Data, to url: URL) throws {
-        let isFirst = state.withLock { state in
-            state.writeCount += 1
-            return state.writeCount == 1
-        }
-        if isFirst {
-            firstWriteStarted.signal()
-            _ = firstWriteReleased.wait(timeout: .now() + firstWriteTimeout)
-        }
-        state.withLock { _ = $0.files.insert(url) }
-    }
-
-    func removeItem(at url: URL) throws {
-        state.withLock { _ = $0.files.remove(url) }
-    }
-
-    func fileExists(at url: URL) -> Bool {
-        state.withLock { $0.files.contains(url) }
-    }
-}
 
 final class ImageStoreTests: XCTestCase {
     var mockFileManager: MockFileManager!
@@ -118,30 +69,18 @@ final class ImageStoreTests: XCTestCase {
         XCTAssertEqual(third.fileURL.lastPathComponent, "\(firstBase)-3.png")
     }
 
-    func testConcurrentStoresInTheSameSecondWriteTwoFiles() throws {
-        // Captures store from pool threads. The first write waits until the
-        // second store returns: a store that picks its name while another
-        // store has not written yet takes the same name. When stores run one
-        // at a time, the first write times out instead.
-        let fileManager = GatedFileManager(firstWriteTimeout: 0.05)
+    func testStoreWritesTheNextNameWhenTheWriteFindsTheNameTaken() throws {
+        // Captures store from pool threads, so another capture in the same
+        // second can write the name first.
         let frozen = Date(timeIntervalSince1970: 1_700_000_000)
-        let sut = ImageStore(fileManager: fileManager, clipboard: mockClipboard, now: { frozen })
-        let firstURL = OSAllocatedUnfairLock<URL?>(initialState: nil)
-        let firstDone = DispatchSemaphore(value: 0)
+        let sut = ImageStore(fileManager: mockFileManager, clipboard: mockClipboard, now: { frozen })
+        mockFileManager.newFileWritesThatFindAFile = 1
 
-        DispatchQueue.global().async {
-            let url = try? sut.store(cgImage: MockScreenCapture.make1x1Image()).fileURL
-            firstURL.withLock { $0 = url }
-            firstDone.signal()
-        }
-        XCTAssertEqual(fileManager.firstWriteStarted.wait(timeout: .now() + 1), .success)
-        let second = try sut.store(cgImage: MockScreenCapture.make1x1Image())
-        fileManager.releaseFirstWrite()
-        XCTAssertEqual(firstDone.wait(timeout: .now() + 1), .success)
+        let result = try sut.store(cgImage: MockScreenCapture.make1x1Image())
 
-        let first = try XCTUnwrap(firstURL.withLock { $0 })
-        XCTAssertNotEqual(first, second.fileURL)
-        XCTAssertEqual(fileManager.files, [first, second.fileURL])
+        let base = (sut.generateFileName(for: frozen) as NSString).deletingPathExtension
+        XCTAssertEqual(result.fileURL.lastPathComponent, "\(base)-2.png")
+        XCTAssertEqual(mockFileManager.writtenFiles.map(\.url), [result.fileURL])
     }
 
     func testFileNameFormat() {

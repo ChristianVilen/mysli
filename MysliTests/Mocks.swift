@@ -8,6 +8,9 @@ class MockFileManager: FileManaging {
     var writtenFiles: [(data: Data, url: URL)] = []
     var removedItems: [URL] = []
     var writeError: Error?
+    /// The next new-file writes find their name taken, as when another
+    /// capture in the same second wrote that name first.
+    var newFileWritesThatFindAFile = 0
 
     func createDirectory(at url: URL, withIntermediateDirectories createIntermediates: Bool, attributes: [FileAttributeKey: Any]?) throws {
         createdDirectories.append(url)
@@ -18,11 +21,19 @@ class MockFileManager: FileManaging {
         writtenFiles.append((data, url))
     }
 
+    func createImageFile(_ data: Data, at url: URL) throws {
+        if newFileWritesThatFindAFile > 0 || fileExists(at: url) {
+            newFileWritesThatFindAFile = max(newFileWritesThatFindAFile - 1, 0)
+            throw CocoaError(.fileWriteFileExists)
+        }
+        try writeImageData(data, to: url)
+    }
+
     func removeItem(at url: URL) throws {
         removedItems.append(url)
     }
 
-    func fileExists(at url: URL) -> Bool {
+    private func fileExists(at url: URL) -> Bool {
         writtenFiles.contains { $0.url == url } && !removedItems.contains(url)
     }
 }
