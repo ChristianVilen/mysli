@@ -1,5 +1,31 @@
 import AppKit
 
+/// A rendered transcript together with the character range of each timestamped spoken line.
+struct RenderedTranscript {
+    struct LineRange: Equatable {
+        let seconds: TimeInterval
+        let range: NSRange
+    }
+
+    let text: NSAttributedString
+    let lines: [LineRange]
+
+    /// The character range of the nearest spoken line at or before `target`.
+    /// When all spoken lines start after `target`, falls back to the first spoken line.
+    static func lineRange(atOrBefore target: TimeInterval, in lines: [LineRange]) -> NSRange? {
+        guard !lines.isEmpty else { return nil }
+        var best: LineRange?
+        for line in lines where line.seconds <= target {
+            if let current = best {
+                if line.seconds > current.seconds { best = line }
+            } else {
+                best = line
+            }
+        }
+        return (best ?? lines.first)?.range
+    }
+}
+
 /// Turns a parsed summary, transcript, or failure reason into text for a read-only `NSTextView`. It uses system
 /// fonts and dynamic colours, so light and dark mode and Increase Contrast work.
 @MainActor
@@ -127,7 +153,13 @@ enum MeetingDocumentRenderer {
 
     /// The title is not repeated: the window shows it.
     static func transcript(_ page: TranscriptPage) -> NSAttributedString {
+        renderedTranscript(page).text
+    }
+
+    /// Renders `page` and records the character range of each spoken line for timestamp navigation.
+    static func renderedTranscript(_ page: TranscriptPage) -> RenderedTranscript {
         let text = NSMutableAttributedString()
+        var lines: [RenderedTranscript.LineRange] = []
         let header = [page.duration.map { "Duration: \($0)" }].compactMap { $0 } + page.notes
         for line in header {
             text.append(plain(line, font: .systemFont(ofSize: transcriptSmall), color: .secondaryLabelColor,
@@ -139,7 +171,14 @@ enum MeetingDocumentRenderer {
         }
         for entry in page.entries {
             switch entry {
-            case .speech(let line): text.append(speech(line))
+            case .speech(let line):
+                let start = text.length
+                let rendered = speech(line)
+                text.append(rendered)
+                if let seconds = line.seconds {
+                    let length = max(0, rendered.length - 1)
+                    lines.append(RenderedTranscript.LineRange(seconds: seconds, range: NSRange(location: start, length: length)))
+                }
             case .text(let body):
                 text.append(plain(body, font: .systemFont(ofSize: MeetingControlsPanel.Layout.textSize),
                                   color: .secondaryLabelColor, style: style(lineSpacing: 3, before: 12, after: 0)))
@@ -149,7 +188,7 @@ enum MeetingDocumentRenderer {
             text.append(plain(note, font: .systemFont(ofSize: 11), color: .secondaryLabelColor,
                               style: style(lineSpacing: 2, before: 16, after: 0)))
         }
-        return text
+        return RenderedTranscript(text: text, lines: lines)
     }
 
     private static func speech(_ line: TranscriptPage.Line) -> NSAttributedString {

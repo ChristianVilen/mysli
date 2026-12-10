@@ -4,11 +4,19 @@ import Carbon.HIToolbox
 @MainActor
 final class MeetingTypedNotesView: NSView {
     let session: MeetingTypedNotesSession
+    /// Set by the meeting viewer so clicking a recording timestamp jumps to that spot in the transcript.
+    /// Nil in the floating panel, where timestamps stay plain labels.
+    var onTimestampClick: ((TimeInterval) -> Void)? {
+        didSet { render() }
+    }
+    var isFindBarVisible: Bool { scroll.isFindBarVisible }
+    let findClient = NotesTextFinderClient()
     private let requestUpdate: () -> Void
     private let confirmReload: @MainActor (NSWindow) -> Bool
     private let announce: @MainActor (String, NSAccessibilityPriorityLevel) -> Void
     private let stack = NSStackView()
     private let scroll = NSScrollView()
+    private let textFinder = NSTextFinder()
     private let saveLabel = NSTextField.makeWrappingLabel(size: 11, color: .secondaryLabelColor)
     private let summaryLabel = NSTextField.makeWrappingLabel(size: 11, color: .secondaryLabelColor)
     private lazy var retry = NSButton(title: "Retry save", target: self, action: #selector(retrySave))
@@ -58,8 +66,13 @@ final class MeetingTypedNotesView: NSView {
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         scroll.contentView.drawsBackground = false
+        scroll.findBarPosition = .aboveContent
         scroll.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
+        findClient.owner = self
+        textFinder.client = findClient
+        textFinder.findBarContainer = scroll
+        textFinder.isIncrementalSearchingEnabled = true
         let title = NSTextField.makeLabel(size: 13, weight: .semibold)
         title.stringValue = session.meeting.title
         title.toolTip = session.meeting.title
@@ -154,6 +167,56 @@ final class MeetingTypedNotesView: NSView {
         if let editor { window?.makeFirstResponder(editor) }
     }
 
+    func showFind() {
+        findClient.resetSelectionFromFocusedEditor()
+        textFinder.performAction(.showFindInterface)
+    }
+
+    func hideFindBar() {
+        findClient.clearSelection()
+        guard scroll.isFindBarVisible else { return }
+        textFinder.performAction(.hideFindInterface)
+        scroll.isFindBarVisible = false
+    }
+
+    var findIndex: MeetingNotesFindIndex {
+        MeetingNotesFindIndex(entries: session.entries)
+    }
+
+    func editor(for entryID: UUID) -> NoteRowTextView? {
+        rows[entryID]?.editor
+    }
+
+    func focusedEditor() -> NoteRowTextView? {
+        if let editor = window?.firstResponder as? NoteRowTextView, rows[editor.entryID]?.editor === editor {
+            return editor
+        }
+        return focusedEntry.flatMap { rows[$0]?.editor }
+    }
+
+    func scrollToMatch(entryID: UUID, localRange: NSRange) {
+        guard let row = rows[entryID] else { return }
+        layoutSubtreeIfNeeded()
+        if let document = scroll.documentView {
+            let rect = row.convert(row.bounds, to: document)
+            scroll.contentView.scrollToVisible(rect)
+        }
+        row.editor.scrollRangeToVisible(localRange)
+    }
+
+    func visibleEntryIDs() -> Set<UUID> {
+        guard let document = scroll.documentView else { return [] }
+        let visible = scroll.documentVisibleRect
+        var ids: Set<UUID> = []
+        for entry in session.entries {
+            guard let row = rows[entry.id] else { continue }
+            if row.convert(row.bounds, to: document).intersects(visible) {
+                ids.insert(entry.id)
+            }
+        }
+        return ids
+    }
+
     func clearSearchHighlight() {
         for row in rows.values {
             let length = (row.editor.string as NSString).length
@@ -170,17 +233,12 @@ final class MeetingTypedNotesView: NSView {
                   let range = MeetingSearch.firstMatchRange(for: term, in: row.editor.string, locale: locale) else {
                 continue
             }
-            layoutSubtreeIfNeeded()
             row.editor.layoutManager?.addTemporaryAttribute(
                 .backgroundColor,
                 value: NSColor.findHighlightColor,
                 forCharacterRange: range
             )
-            if let document = scroll.documentView {
-                let rect = row.convert(row.bounds, to: document)
-                scroll.contentView.scrollToVisible(rect)
-            }
-            row.editor.scrollRangeToVisible(range)
+            scrollToMatch(entryID: entry.id, localRange: range)
             row.editor.showFindIndicator(for: range)
             return range
         }
@@ -192,6 +250,10 @@ final class MeetingTypedNotesView: NSView {
         guard let editor = session.entries.last.flatMap({ rows[$0.id]?.editor }) else { return }
         window?.makeFirstResponder(editor)
         editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+    }
+
+    private func noteFindStringWillChange() {
+        if scroll.isFindBarVisible { textFinder.noteClientStringWillChange() }
     }
 
     private func render() {
@@ -208,6 +270,7 @@ final class MeetingTypedNotesView: NSView {
                 row = MeetingNoteRowView(editor: makeEditor(entry), thumbnails: thumbnails)
                 rows[entry.id] = row
             }
+            row.onTimestampClick = onTimestampClick
             if index >= stack.arrangedSubviews.count || stack.arrangedSubviews[index] !== row {
                 stack.insertArrangedSubview(row, at: index)
                 row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -226,6 +289,7 @@ final class MeetingTypedNotesView: NSView {
         editor.string = entry.text
         editor.onEdit = { [weak self, weak editor] in
             guard let self, let editor else { return }
+            self.noteFindStringWillChange()
             editor.invalidateIntrinsicContentSize()
             self.session.updateEntry(id: editor.entryID, text: editor.string)
         }
@@ -237,6 +301,7 @@ final class MeetingTypedNotesView: NSView {
         editor.textContainer?.widthTracksTextView = true
         editor.onNewRow = { [weak self, weak editor] in
             guard let self, let editor else { return }
+            self.noteFindStringWillChange()
             editor.breakUndoCoalescing()
             guard let next = self.session.splitEntry(id: entry.id, selection: editor.selectedRange()) else { return }
             self.window?.makeFirstResponder(self.rows[next]?.editor)
@@ -256,6 +321,7 @@ final class MeetingTypedNotesView: NSView {
     @objc private func retrySave() { session.save() }
     @objc private func reloadSaved() {
         guard let window, confirmReload(window) else { return }
+        noteFindStringWillChange()
         session.reloadSavedNotes()
         if session.saveError == nil {
             let ids = Set(session.entries.map(\.id))
@@ -275,7 +341,16 @@ final class MeetingTypedNotesView: NSView {
 
 private final class MeetingNoteRowView: NSStackView {
     let editor: NoteRowTextView
-    private let time = NSTextField.makeLabel(size: 11, color: .secondaryLabelColor)
+    var onTimestampClick: ((TimeInterval) -> Void)?
+    private let timeLabel = NSTextField.makeLabel(size: 11, color: .secondaryLabelColor)
+    private lazy var timeButton: NSButton = {
+        let button = NSButton(title: "", target: self, action: #selector(timestampClicked))
+        button.isBordered = false
+        button.setButtonType(.momentaryChange)
+        button.toolTip = "Jump to transcript"
+        return button
+    }()
+    private var recordingTime: TimeInterval?
     private let images = NSStackView()
     private let imageProblem = NSTextField.makeWrappingLabel(size: 11, color: .systemRed)
     private let thumbnails: MeetingScreenshotThumbnails
@@ -288,12 +363,13 @@ private final class MeetingNoteRowView: NSStackView {
         orientation = .vertical
         alignment = .leading
         spacing = 8
+        timeButton.isHidden = true
         images.orientation = .vertical
         images.alignment = .leading
         images.spacing = 6
         images.isHidden = true
         imageProblem.isHidden = true
-        for view in [time, editor, images, imageProblem] as [NSView] { addArrangedSubview(view) }
+        for view in [timeLabel, timeButton, editor, images, imageProblem] as [NSView] { addArrangedSubview(view) }
         NSLayoutConstraint.activate([
             editor.widthAnchor.constraint(equalTo: widthAnchor),
             editor.heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
@@ -305,7 +381,27 @@ private final class MeetingNoteRowView: NSStackView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func show(_ entry: MeetingNoteEntry, imageProblem problem: String?) {
-        time.stringValue = entry.time.label
+        if case .recording(let position) = entry.time, onTimestampClick != nil {
+            if recordingTime != position || timeButton.isHidden {
+                recordingTime = position
+                timeLabel.isHidden = true
+                timeButton.isHidden = false
+                let label = entry.time.label
+                timeButton.attributedTitle = NSAttributedString(
+                    string: label,
+                    attributes: [
+                        .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
+                        .foregroundColor: NSColor.linkColor,
+                    ]
+                )
+                timeButton.setAccessibilityLabel("Jump to \(label) in transcript")
+            }
+        } else {
+            recordingTime = nil
+            timeLabel.stringValue = entry.time.label
+            timeLabel.isHidden = false
+            timeButton.isHidden = true
+        }
         imageProblem.show(problem)
         if editor.string != entry.text { editor.replaceFromSession(entry.text) }
         guard attachmentNames != entry.attachments else { return }
@@ -321,6 +417,10 @@ private final class MeetingNoteRowView: NSStackView {
             image.heightAnchor.constraint(equalToConstant: 140).isActive = true
         }
         images.isHidden = images.arrangedSubviews.isEmpty
+    }
+
+    @objc private func timestampClicked() {
+        if let recordingTime { onTimestampClick?(recordingTime) }
     }
 }
 

@@ -177,6 +177,8 @@ A mark at the right of a meeting in the sidebar shows its state. A meeting with 
 
 Type in **Search** to find a meeting by its title, date, or content (`summary.md`, `notes.md`, and `transcript.md`), for example `release`, `dec`, `today`, or `2026-12`. Title and date matches appear above body matches, and body matches show a short snippet and source (**Summary**, **Notes**, or **Transcript**). Clicking a body match opens the meeting, switches the right pane when needed, and scrolls to and highlights the first match. Search builds an in-memory cache while the window is open and writes no index to disk. The meeting that you read stays open when the search hides it in the list. To hide the sidebar, click the sidebar button in the toolbar.
 
+Inside an open meeting, press **Command-F** (or choose **Edit → Find…**) to open the find bar in the focused pane (**Summary**, **Transcript**, or **Notes**). In **Notes**, click a recording timestamp to switch to **Transcript** and jump to the nearest line at or before that time.
+
 The toolbar has these actions:
 
 - **Retry** shows when a step of the meeting failed. The window shows the reason in place of the summary, and **Retry** tries that meeting again. It also shows for a waiting meeting that Mysli does not process, for example a meeting folder that you renamed.

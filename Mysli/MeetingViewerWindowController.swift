@@ -67,7 +67,7 @@ struct MeetingViewerServices {
 /// One window with the list of meetings and one meeting beside it. Showing another meeting
 /// changes what it shows.
 @MainActor
-final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
+final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, WindowFinding, NSMenuItemValidation {
     private static let retryID = NSToolbarItem.Identifier("retry")
     private static let copySummaryID = NSToolbarItem.Identifier("copySummary")
     private static let checkWordsID = NSToolbarItem.Identifier("checkWords")
@@ -282,6 +282,17 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
         if let meeting = detail.meeting { services.updateNotes(meeting) }
     }
 
+    @objc func showFind(_ sender: Any?) {
+        detail.showFind()
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(WindowFinding.showFind(_:)) {
+            return detail.canShowFind
+        }
+        return true
+    }
+
     // MARK: Subtitle
 
     /// "Tue 8 Dec 2026, 10:30 · 42 min": the start from the folder name and the transcript's duration.
@@ -290,18 +301,11 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
         if let start = meeting.start(calendar: .current) {
             parts.append(start.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year().hour().minute()))
         }
-        if let seconds = duration.flatMap(Self.seconds) {
+        if let seconds = duration.flatMap(TranscriptPage.seconds(from:)) {
             let units: Set<Duration.UnitsFormatStyle.Unit> = seconds < 60 ? [.seconds] : [.hours, .minutes]
             parts.append(Duration.seconds(seconds).formatted(.units(allowed: units, width: .abbreviated)))
         }
         return parts.joined(separator: " · ")
-    }
-
-    /// "01:03:20" or "42:18" as seconds.
-    private static func seconds(_ clock: String) -> Int? {
-        let parts = clock.split(separator: ":").map { Int($0) }
-        guard (2...3).contains(parts.count), !parts.contains(nil) else { return nil }
-        return parts.compactMap { $0 }.reduce(0) { $0 * 60 + $1 }
     }
 }
 

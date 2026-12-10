@@ -151,6 +151,18 @@ struct TranscriptPage: Equatable {
 
         /// True for "Me" and "Room N": the microphone side.
         var isMicrophone: Bool { speaker.wholeMatch(of: /Me|Room \d+/) != nil }
+
+        /// The timestamp in seconds, for example "00:12:41" -> 761.
+        var seconds: TimeInterval? { TranscriptPage.seconds(from: time) }
+    }
+
+    /// Parses "HH:MM:SS" or "MM:SS" into seconds.
+    static func seconds(from clock: String) -> TimeInterval? {
+        let parts = clock.split(separator: ":").map { Int($0) }
+        guard (2...3).contains(parts.count), !parts.contains(nil) else { return nil }
+        let values = parts.compactMap { $0 }
+        guard values.allSatisfy({ $0 >= 0 }) else { return nil }
+        return TimeInterval(values.reduce(0) { $0 * 60 + $1 })
     }
 
     enum Entry: Equatable {
