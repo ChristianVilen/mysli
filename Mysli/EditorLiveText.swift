@@ -32,23 +32,27 @@ final class VisionKitLiveText: NSObject, EditorLiveText, ImageAnalysisOverlayVie
         analysisOverlay.isHidden = true
     }
 
+    deinit {
+        analysisTask?.cancel()
+    }
+
     func attach(to contentView: NSView, image: NSImage) {
         targetContentView = contentView
         analysisOverlay.setContentsRectNeedsUpdate()
         guard isSupported else { return }
 
         analysisTask?.cancel()
-        let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
         let analyzer = self.analyzer
+        let configuration = ImageAnalyzer.Configuration([.text])
+        let runAnalysis: @MainActor () async throws -> ImageAnalysis
+        if let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            runAnalysis = { try await analyzer.analyze(cgImage, orientation: .up, configuration: configuration) }
+        } else {
+            runAnalysis = { try await analyzer.analyze(image, orientation: .up, configuration: configuration) }
+        }
         analysisTask = Task { [weak self] in
-            let configuration = ImageAnalyzer.Configuration([.text])
             do {
-                let analysis: ImageAnalysis
-                if let cgImage {
-                    analysis = try await analyzer.analyze(cgImage, orientation: .up, configuration: configuration)
-                } else {
-                    analysis = try await analyzer.analyze(image, orientation: .up, configuration: configuration)
-                }
+                let analysis = try await runAnalysis()
                 guard !Task.isCancelled, let self else { return }
                 self.analysisOverlay.analysis = analysis
                 self.analysisOverlay.setContentsRectNeedsUpdate()
@@ -78,12 +82,8 @@ final class VisionKitLiveText: NSObject, EditorLiveText, ImageAnalysisOverlayVie
     func stop() {
         analysisTask?.cancel()
         analysisTask = nil
-        isEnabled = false
-        analysisOverlay.resetSelection()
-        analysisOverlay.selectableItemsHighlighted = false
-        analysisOverlay.preferredInteractionTypes = []
+        setEnabled(false)
         analysisOverlay.analysis = nil
-        analysisOverlay.isHidden = true
     }
 
     // MARK: - ImageAnalysisOverlayViewDelegate
@@ -104,19 +104,3 @@ final class VisionKitLiveText: NSObject, EditorLiveText, ImageAnalysisOverlayVie
         isEnabled
     }
 }
-
-#if DEBUG
-@MainActor
-final class InertEditorLiveText: EditorLiveText {
-    let isSupported = true
-    let overlayView: NSView = {
-        let view = NSView()
-        view.isHidden = true
-        return view
-    }()
-
-    func attach(to contentView: NSView, image: NSImage) {}
-    func setEnabled(_ enabled: Bool) { overlayView.isHidden = !enabled }
-    func stop() { overlayView.isHidden = true }
-}
-#endif

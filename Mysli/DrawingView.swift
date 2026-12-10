@@ -139,7 +139,7 @@ class DrawingView: NSView {
     }
 
     override func resetCursorRects() {
-        guard tool != .crop, tool != .text else { return }
+        guard tool.drawsOnCanvas else { return }
         addCursorRect(bounds, cursor: .crosshair)
     }
 

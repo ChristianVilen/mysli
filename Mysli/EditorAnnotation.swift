@@ -37,6 +37,13 @@ enum EditorTool: Int, CaseIterable, Equatable {
         case .blur, .crop, .text: return false
         }
     }
+
+    var drawsOnCanvas: Bool {
+        switch self {
+        case .draw, .arrow, .rectangle, .blur: return true
+        case .crop, .text: return false
+        }
+    }
 }
 
 /// Compact color palette for Draw, Arrow, and Rectangle annotations.

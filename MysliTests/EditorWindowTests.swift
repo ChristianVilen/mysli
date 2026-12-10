@@ -183,6 +183,7 @@ final class EditorWindowTests: XCTestCase {
 
         window.activeTool = .text
 
+        XCTAssertEqual(window.activeTool, .draw)
         XCTAssertFalse(unsupported.isEnabled)
         XCTAssertFalse(window.firstResponder === unsupported.overlayView)
     }

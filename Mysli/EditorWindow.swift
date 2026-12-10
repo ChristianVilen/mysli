@@ -19,10 +19,14 @@ class EditorWindow: NSPanel, NSWindowDelegate {
 
     var activeTool: EditorTool = .draw {
         didSet {
+            if activeTool == .text && !liveText.isSupported {
+                activeTool = oldValue
+                return
+            }
             toolControl.selectedSegment = activeTool.rawValue
             drawingView.tool = activeTool
             cropOverlay.isEditing = activeTool == .crop
-            let liveTextActive = activeTool == .text && liveText.isSupported
+            let liveTextActive = activeTool == .text
             liveText.setEnabled(liveTextActive)
             if liveTextActive {
                 makeFirstResponder(liveText.overlayView)
@@ -143,7 +147,6 @@ class EditorWindow: NSPanel, NSWindowDelegate {
 
         contentView = container
         liveText.attach(to: drawingView, image: image)
-        liveText.setEnabled(false)
         center()
     }
 
