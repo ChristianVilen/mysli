@@ -356,6 +356,31 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
         XCTAssertEqual(visibleTitles, ["Meeting Notes", "Start Recording Meeting", "Meetings…", "Recent Meeting Notes", "Open Meetings Folder", ""])
     }
 
+    /// Recovery leaves a folder with another name, so only Retry can process it.
+    func testRetryRunsAWaitingMeetingThatNothingHandlesOnce() async throws {
+        let imported = MeetingFolder(url: root.appendingPathComponent("Imported", isDirectory: true))
+        try FileManager.default.createDirectory(at: imported.url, withIntermediateDirectories: true)
+        try imported.write("**[00:00:01] Them:** Hello", to: .transcript)
+        XCTAssertEqual(imported.stage(), .pending(.summarize))
+        XCTAssertTrue(sut.canRetry(imported))
+
+        sut.retry(imported)
+        XCTAssertFalse(sut.canRetry(imported))
+        sut.retry(imported)
+        await sut.waitUntilIdle()
+
+        XCTAssertEqual(runner.calls.count, 1)
+        XCTAssertEqual(imported.stage(), .done)
+    }
+
+    func testRetryIsNotOfferedForTheMeetingThatIsRecording() async throws {
+        await recorder.toggleRecording()
+        let active = try XCTUnwrap(recorder.activeMeeting)
+        XCTAssertEqual(active.stage(), .pending(.transcribe))
+
+        XCTAssertFalse(sut.canRetry(active))
+    }
+
     func testTheRetryItemCountsTheFailedMeetings() throws {
         try leftoverMeeting(at: localDate(2026, 10, 22, 9, 0), failure: "Speech model missing")
         try leftoverMeeting(at: localDate(2026, 10, 22, 10, 0), failure: "agy exited with status 1", transcript: true)

@@ -171,7 +171,7 @@ Type in **Filter** to find a meeting by its title or its date, for example `rele
 
 The toolbar has these actions:
 
-- **Retry** shows when a step of the meeting failed. The window shows the reason in place of the summary, and **Retry** tries that meeting again.
+- **Retry** shows when a step of the meeting failed. The window shows the reason in place of the summary, and **Retry** tries that meeting again. It also shows for a waiting meeting that Mysli does not process, for example a meeting folder that you renamed.
 - **Copy Summary** puts the text of `summary.md` on the clipboard.
 - **Check Words** shows when the meeting has words to check, with their number. It opens the review window.
 - The **More** menu has **Show in Finder**, **Open in Default App**, **Update Summary**, and **Update Notes**. **Open in Default App** gives `summary.md` to the app that macOS uses for Markdown files.

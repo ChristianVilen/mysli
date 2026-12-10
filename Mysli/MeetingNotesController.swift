@@ -211,9 +211,17 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         reloadFromDisk()
     }
 
-    /// Retries one failed meeting that has no job.
+    /// Also a waiting meeting that nothing here handles: recovery takes only folders that Mysli named,
+    /// so a waiting folder with another name reaches the queue only through Retry.
+    func canRetry(_ meeting: MeetingFolder) -> Bool {
+        switch meeting.stage() {
+        case .failed?, .pending?: !isHandledHere(meeting)
+        case .done?, nil: false
+        }
+    }
+
     func retry(_ meeting: MeetingFolder) {
-        if case .failed = meeting.stage() { enqueueRetry(meeting) }
+        if canRetry(meeting) { enqueueRetry(meeting) }
         reloadFromDisk()
     }
 

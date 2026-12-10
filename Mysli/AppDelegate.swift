@@ -544,6 +544,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             canUpdateSummary: { [weak self] in self?.meetingNotes.canUpdateSummary($0) ?? false },
             updateSummary: { [weak self] in self?.meetingNotes.updateSummary($0) },
             updateNotes: { [weak self] in self?.meetingNotes.updateNotes($0) },
+            canRetry: { [weak self] in self?.meetingNotes.canRetry($0) ?? false },
             retry: { [weak self] in self?.meetingNotes.retry($0) },
             notesView: { [weak self] in try self?.notesHosting.notesView(for: $0) },
             leftNotes: { [weak self] in self?.notesHosting.viewerLeft($0) }))
