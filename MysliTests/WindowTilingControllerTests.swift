@@ -199,7 +199,7 @@ final class WindowTilingControllerTests: XCTestCase {
             frame: CGRect(x: screen.frame.minX + 10, y: screen.frame.minY + 10, width: 300, height: 300)
         )
         mock.achievedFrameToReturn = leftHalfTarget
-        controller.tile(.leftHalf)
+        controller.tile(.half(.left))
 
         XCTAssertEqual(mock.setFrameCalls.count, 1)
         XCTAssertEqual(mock.setFrameCalls[0].frame, leftHalfTarget)
@@ -234,10 +234,72 @@ final class WindowTilingControllerTests: XCTestCase {
         let leftHalfOfA = TilingLayoutEngine.halfFrame(.left, of: screenA.visibleFrame)
         mock.focusedWindowToReturn = focusedWindow(frame: leftHalfOfA)
         mock.achievedFrameToReturn = leftHalfOfA
-        controller.tile(.leftHalf)
+        controller.tile(.half(.left))
 
         XCTAssertEqual(mock.setFrameCalls.count, 1)
         XCTAssertEqual(mock.setFrameCalls[0].frame, TilingLayoutEngine.halfFrame(.left, of: screenB.visibleFrame))
+    }
+
+    func testVerticallyStackedDisplaysHopBetweenUpperAndLowerScreensOnRepeatPress() {
+        let lowerScreen = ScreenGeometry(
+            frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            visibleFrame: CGRect(x: 0, y: 25, width: 1440, height: 850)
+        )
+        let upperScreen = ScreenGeometry(
+            frame: CGRect(x: -560, y: 900, width: 2560, height: 1440),
+            visibleFrame: CGRect(x: -560, y: 900, width: 2560, height: 1415)
+        )
+        let mock = MockWindowControlling()
+        let controller = makeController(mock, screens: [lowerScreen, upperScreen])
+
+        // First topHalf press snaps to the upper half of the lower display.
+        let initialFrame = CGRect(x: 100, y: 100, width: 600, height: 400)
+        let topHalfOfLower = TilingLayoutEngine.halfFrame(.up, of: lowerScreen.visibleFrame)
+        mock.focusedWindowToReturn = focusedWindow(frame: initialFrame)
+        mock.achievedFrameToReturn = topHalfOfLower
+        controller.tile(.half(.up))
+
+        XCTAssertEqual(mock.setFrameCalls.count, 1)
+        XCTAssertEqual(mock.setFrameCalls[0].frame, topHalfOfLower)
+
+        // Second topHalf press hops to the top half of the upper display.
+        let topHalfOfUpper = TilingLayoutEngine.halfFrame(.up, of: upperScreen.visibleFrame)
+        mock.focusedWindowToReturn = focusedWindow(frame: topHalfOfLower)
+        mock.achievedFrameToReturn = topHalfOfUpper
+        controller.tile(.half(.up))
+
+        XCTAssertEqual(mock.setFrameCalls.count, 2)
+        XCTAssertEqual(mock.setFrameCalls[1].frame, topHalfOfUpper)
+
+        // Third topHalf press wraps back to the top half of the lower display.
+        mock.focusedWindowToReturn = focusedWindow(frame: topHalfOfUpper)
+        mock.achievedFrameToReturn = topHalfOfLower
+        controller.tile(.half(.up))
+
+        XCTAssertEqual(mock.setFrameCalls.count, 3)
+        XCTAssertEqual(mock.setFrameCalls[2].frame, topHalfOfLower)
+    }
+
+    func testBottomHalfHopsDownToNegativeYLowerDisplayOnRepeatPress() {
+        let upperPrimary = ScreenGeometry(
+            frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1920, height: 1055)
+        )
+        let lowerSecondary = ScreenGeometry(
+            frame: CGRect(x: 240, y: -900, width: 1440, height: 900),
+            visibleFrame: CGRect(x: 240, y: -875, width: 1440, height: 875)
+        )
+        let mock = MockWindowControlling()
+        let controller = makeController(mock, screens: [upperPrimary, lowerSecondary])
+
+        let bottomHalfOfUpper = TilingLayoutEngine.halfFrame(.down, of: upperPrimary.visibleFrame)
+        let bottomHalfOfLower = TilingLayoutEngine.halfFrame(.down, of: lowerSecondary.visibleFrame)
+        mock.focusedWindowToReturn = focusedWindow(frame: bottomHalfOfUpper)
+        mock.achievedFrameToReturn = bottomHalfOfLower
+        controller.tile(.half(.down))
+
+        XCTAssertEqual(mock.setFrameCalls.count, 1)
+        XCTAssertEqual(mock.setFrameCalls[0].frame, bottomHalfOfLower)
     }
 
     func testNoScreensDoesNothing() {

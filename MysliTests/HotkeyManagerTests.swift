@@ -140,7 +140,7 @@ final class HotkeyManagerTests: XCTestCase {
         XCTAssertTrue(manager.issues.isEmpty)
         oldPress()
         system.press(.tileLeft)
-        XCTAssertEqual(actions, [.tile(.leftHalf)])
+        XCTAssertEqual(actions, [.tile(.half(.left))])
         XCTAssertEqual(system.attempts[.tileLeft], 2)
     }
 
@@ -185,7 +185,7 @@ final class HotkeyManagerTests: XCTestCase {
         notifications.post(name: NSWorkspace.didWakeNotification, object: nil)
         oldPress()
         system.press(.tileLeft)
-        XCTAssertEqual(actions, [.tile(.leftHalf)])
+        XCTAssertEqual(actions, [.tile(.half(.left))])
         XCTAssertEqual(system.attempts[.tileRight], 2)
         manager.stop()
         notifications.post(name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
@@ -228,11 +228,11 @@ final class HotkeyManagerTests: XCTestCase {
         manager.start()
         XCTAssertEqual(manager.issues, [.init(shortcut: .captureArea, failure: .registrationFailed(-9878))])
         system.press(.tileRight)
-        XCTAssertEqual(actions, [.tile(.rightHalf)])
+        XCTAssertEqual(actions, [.tile(.half(.right))])
         system.failures = [:]
         manager.refresh()
         system.press(.captureArea)
-        XCTAssertEqual(actions, [.tile(.rightHalf), .captureArea])
+        XCTAssertEqual(actions, [.tile(.half(.right)), .captureArea])
         XCTAssertTrue(manager.issues.isEmpty)
         XCTAssertEqual(system.attempts[.captureArea], 2)
         XCTAssertEqual(system.attempts[.tileRight], 1)
@@ -256,7 +256,7 @@ final class HotkeyManagerTests: XCTestCase {
         manager.stop()
         beforeStop()
         XCTAssertTrue(system.callbacks.isEmpty)
-        XCTAssertEqual(actions, [.tile(.leftHalf)])
+        XCTAssertEqual(actions, [.tile(.half(.left))])
     }
 
     func testFeatureTogglesReleaseTheirKeysAndKeepCaptureWorking() {
@@ -270,7 +270,7 @@ final class HotkeyManagerTests: XCTestCase {
 
         manager.clipboardHistoryEnabled = false
         manager.tilingEnabled = true
-        XCTAssertEqual(Set(system.callbacks.keys), [.captureFullScreen, .captureArea, .tileLeft, .tileRight, .maximize, .center])
+        XCTAssertEqual(Set(system.callbacks.keys), [.captureFullScreen, .captureArea, .tileLeft, .tileRight, .tileTop, .tileBottom, .maximize, .center])
     }
 
     func testScreenshotSwitchGivesBothCaptureKeysBackToMacOS() {

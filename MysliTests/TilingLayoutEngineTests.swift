@@ -39,6 +39,16 @@ final class TilingLayoutEngineTests: XCTestCase {
         XCTAssertEqual(right, CGRect(x: 755.5, y: 0, width: 755.5, height: 982))
     }
 
+    func testVerticalHalvesOnOddHeightScreenLandOnHalfPoints() {
+        let oddScreen = CGRect(x: 100, y: 25, width: 1511, height: 981)
+
+        let top = TilingLayoutEngine.halfFrame(.up, of: oddScreen)
+        let bottom = TilingLayoutEngine.halfFrame(.down, of: oddScreen)
+
+        XCTAssertEqual(bottom, CGRect(x: 100, y: 25, width: 1511, height: 490.5))
+        XCTAssertEqual(top, CGRect(x: 100, y: 515.5, width: 1511, height: 490.5))
+    }
+
     // MARK: - Maximize math
 
     func testMaximizeStageLayoutExactMathWhenStageManagerOnWithMultipleWindows() {
@@ -74,7 +84,7 @@ final class TilingLayoutEngineTests: XCTestCase {
         let context = makeContext(windows: 2, stageManager: false)
         let current = CGRect(x: 0, y: 0, width: 100, height: 100)
 
-        let result = engine.resolve(action: .leftHalf, currentFrame: current, restoreState: nil, context: context)
+        let result = engine.resolve(action: .half(.left), currentFrame: current, restoreState: nil, context: context)
 
         XCTAssertEqual(result, .move(to: CGRect(x: 1920, y: 25, width: 800, height: 975), savePrevious: false))
     }
@@ -84,7 +94,7 @@ final class TilingLayoutEngineTests: XCTestCase {
         let current = CGRect(x: 0, y: 0, width: 100, height: 100)
 
         let result = engine.resolve(
-            action: .rightHalf,
+            action: .half(.right),
             currentFrame: current,
             restoreState: TilingRestoreState(
                 previousFrame: CGRect(x: 1, y: 1, width: 1, height: 1),
@@ -94,6 +104,24 @@ final class TilingLayoutEngineTests: XCTestCase {
         )
 
         XCTAssertEqual(result, .move(to: CGRect(x: 2720, y: 25, width: 800, height: 975), savePrevious: false))
+    }
+
+    func testResolveTopHalfMovesWithoutSavingAndIgnoresStageManager() {
+        let context = makeContext(windows: 3, stageManager: true)
+        let current = CGRect(x: 0, y: 0, width: 100, height: 100)
+
+        let result = engine.resolve(action: .half(.up), currentFrame: current, restoreState: nil, context: context)
+
+        XCTAssertEqual(result, .move(to: CGRect(x: 1920, y: 512.5, width: 1600, height: 487.5), savePrevious: false))
+    }
+
+    func testResolveBottomHalfMovesWithoutSavingAndIgnoresStageManager() {
+        let context = makeContext(windows: 3, stageManager: true)
+        let current = CGRect(x: 0, y: 0, width: 100, height: 100)
+
+        let result = engine.resolve(action: .half(.down), currentFrame: current, restoreState: nil, context: context)
+
+        XCTAssertEqual(result, .move(to: CGRect(x: 1920, y: 25, width: 1600, height: 487.5), savePrevious: false))
     }
 
     func testResolveMaximizeWithinToleranceAndSavedFrameRestores() {
@@ -150,7 +178,7 @@ final class TilingLayoutEngineTests: XCTestCase {
         let context = makeContext(windows: 2, stageManager: false, adjacentVisibleFrame: otherScreen)
         let current = CGRect(x: 2720, y: 25, width: 800, height: 975)
 
-        let result = engine.resolve(action: .rightHalf, currentFrame: current, restoreState: nil, context: context)
+        let result = engine.resolve(action: .half(.right), currentFrame: current, restoreState: nil, context: context)
 
         XCTAssertEqual(result, .move(to: CGRect(x: 960, y: 0, width: 960, height: 955), savePrevious: false))
     }
@@ -162,7 +190,7 @@ final class TilingLayoutEngineTests: XCTestCase {
         // exactly where asked.
         let current = CGRect(x: 1921, y: 24, width: 802, height: 973)
 
-        let result = engine.resolve(action: .leftHalf, currentFrame: current, restoreState: nil, context: context)
+        let result = engine.resolve(action: .half(.left), currentFrame: current, restoreState: nil, context: context)
 
         XCTAssertEqual(result, .move(to: CGRect(x: 0, y: 0, width: 960, height: 955), savePrevious: false))
     }
@@ -171,7 +199,7 @@ final class TilingLayoutEngineTests: XCTestCase {
         let context = makeContext(windows: 2, stageManager: false, adjacentVisibleFrame: otherScreen)
         let current = CGRect(x: 1920 + 2.1, y: 25, width: 800, height: 975)
 
-        let result = engine.resolve(action: .leftHalf, currentFrame: current, restoreState: nil, context: context)
+        let result = engine.resolve(action: .half(.left), currentFrame: current, restoreState: nil, context: context)
 
         XCTAssertEqual(result, .move(to: CGRect(x: 1920, y: 25, width: 800, height: 975), savePrevious: false))
     }
@@ -182,9 +210,29 @@ final class TilingLayoutEngineTests: XCTestCase {
         let context = makeContext(windows: 2, stageManager: false)
         let current = CGRect(x: 1920, y: 25, width: 800, height: 975)
 
-        let result = engine.resolve(action: .leftHalf, currentFrame: current, restoreState: nil, context: context)
+        let result = engine.resolve(action: .half(.left), currentFrame: current, restoreState: nil, context: context)
 
         XCTAssertEqual(result, .move(to: current, savePrevious: false))
+    }
+
+    func testResolveTopHalfWhenAlreadyAtTopHalfMovesToTopHalfOfAdjacentScreen() {
+        let upperScreen = CGRect(x: 1920, y: 1000, width: 1600, height: 1000)
+        let context = makeContext(windows: 2, stageManager: false, adjacentVisibleFrame: upperScreen)
+        let current = CGRect(x: 1920, y: 512.5, width: 1600, height: 487.5)
+
+        let result = engine.resolve(action: .half(.up), currentFrame: current, restoreState: nil, context: context)
+
+        XCTAssertEqual(result, .move(to: CGRect(x: 1920, y: 1500, width: 1600, height: 500), savePrevious: false))
+    }
+
+    func testResolveBottomHalfWhenAlreadyAtBottomHalfMovesToBottomHalfOfAdjacentScreen() {
+        let lowerScreen = CGRect(x: 1920, y: -900, width: 1600, height: 875)
+        let context = makeContext(windows: 2, stageManager: false, adjacentVisibleFrame: lowerScreen)
+        let current = CGRect(x: 1920, y: 25, width: 1600, height: 487.5)
+
+        let result = engine.resolve(action: .half(.down), currentFrame: current, restoreState: nil, context: context)
+
+        XCTAssertEqual(result, .move(to: CGRect(x: 1920, y: -900, width: 1600, height: 437.5), savePrevious: false))
     }
 
     // MARK: - resolve() center

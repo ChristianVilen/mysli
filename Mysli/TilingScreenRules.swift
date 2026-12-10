@@ -26,18 +26,24 @@ enum TilingScreenRules {
     }
 
     /// Index of the screen next to `currentIndex` in `direction`, ordered by
-    /// horizontal center with wrap-around — so with two screens, either
-    /// direction gives the other one. Returns nil when there is no other
-    /// screen to hop to, or `currentIndex` is out of range.
-    static func adjacentScreenIndex(of currentIndex: Int, direction: HorizontalDirection, screenFrames: [CGRect]) -> Int? {
+    /// center along that axis with wrap-around — so with two screens, any
+    /// direction gives the other one. In NS coordinates (bottom-left origin),
+    /// `.up` steps toward higher `midY` and `.down` toward lower `midY`.
+    /// Returns nil when there is no other screen to hop to, or `currentIndex`
+    /// is out of range.
+    static func adjacentScreenIndex(of currentIndex: Int, direction: TilingDirection, screenFrames: [CGRect]) -> Int? {
         guard screenFrames.count >= 2, screenFrames.indices.contains(currentIndex) else { return nil }
-        // Explicit index tie-break: Swift's sort is not guaranteed stable,
-        // and the wrap-around math needs one total order.
+        // Explicit secondary-axis and index tie-breaks: Swift's sort is not
+        // guaranteed stable, and the wrap-around math needs one total order.
+        let isHorizontal = direction == .left || direction == .right
         let ordered = screenFrames.indices.sorted {
-            (screenFrames[$0].midX, $0) < (screenFrames[$1].midX, $1)
+            let a = screenFrames[$0], b = screenFrames[$1]
+            return isHorizontal
+                ? (a.midX, a.midY, $0) < (b.midX, b.midY, $1)
+                : (a.midY, a.midX, $0) < (b.midY, b.midX, $1)
         }
+        let step = (direction == .left || direction == .down) ? -1 : 1
         guard let position = ordered.firstIndex(of: currentIndex) else { return nil }
-        let step = direction == .left ? -1 : 1
         return ordered[(position + step + ordered.count) % ordered.count]
     }
 }
