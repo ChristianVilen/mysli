@@ -122,7 +122,7 @@ final class WordReviewController {
             return
         }
         afterScan(list) { [weak self] list, reviews in
-            self?.open(reviews.first { !$0.isFinished }?.meeting, list, reviews: reviews)
+            self?.open(reviews.unfinished.first?.meeting, list, reviews: reviews)
         }
     }
 
@@ -205,7 +205,7 @@ final class WordReviewController {
     func showNextMeeting() {
         afterScan(knownWords.read()) { [weak self] list, reviews in
             guard let self else { return }
-            guard let next = reviews.first(where: { !$0.isFinished })?.meeting else {
+            guard let next = reviews.unfinished.first?.meeting else {
                 error = nil
                 render(list, reviews: reviews)
                 return
@@ -271,7 +271,7 @@ final class WordReviewController {
         if review.hasLearnedWords { update(meeting) }
         afterScan(list) { [weak self] list, reviews in
             guard let self else { return }
-            if let next = reviews.first(where: { !$0.isFinished })?.meeting {
+            if let next = reviews.unfinished.first?.meeting {
                 open(next, list, reviews: reviews)
             } else if !changedMeetings(among: reviews).isEmpty {
                 isUpdating = review.hasLearnedWords
@@ -297,7 +297,7 @@ final class WordReviewController {
                 page: .finished(.init(meetingTitle: meeting.title,
                                       canUpdateNotes: review.hasLearnedWords && !updatedMeetings.contains(meeting),
                                       isUpdating: isUpdating,
-                                      otherMeetings: reviews.count { !$0.isFinished },
+                                      otherMeetings: reviews.unfinished.count,
                                       changedMeetings: changedMeetings(among: reviews).map(\.title))),
                 error: error)
             return

@@ -25,7 +25,7 @@ final class MeetingListingTests: XCTestCase {
         XCTAssertEqual(listing.newest, all.suffix(5).reversed().map(\.0))
         XCTAssertEqual(listing.failedCount, all.filter { if case .failed = $0.1 { true } else { false } }.count)
         XCTAssertEqual(listing.openQuestionCount,
-                       WordReview.unfinished(in: root, knownWords: list).reduce(0) { $0 + $1.openQuestions.count })
+                       WordReview.all(in: root, knownWords: list).unfinished.reduce(0) { $0 + $1.openQuestions.count })
         XCTAssertEqual([listing.newest.count, listing.failedCount, listing.openQuestionCount], [5, 2, 3])
     }
 }

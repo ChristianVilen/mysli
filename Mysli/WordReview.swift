@@ -95,11 +95,6 @@ struct WordReview: Equatable, Sendable {
             .compactMap { meeting, stage in stage == .done ? meeting.wordReview(knownWords: knownWords) : nil }
     }
 
-    /// Done meetings whose review has open questions, oldest first.
-    static func unfinished(in root: URL, knownWords: KnownWordsList) -> [WordReview] {
-        all(in: root, knownWords: knownWords).filter { !$0.isFinished }
-    }
-
     /// The number that the notes notification shows. `MeetingListing` adds it up for Check Words.
     static func openQuestionCount(of meeting: MeetingFolder, knownWords: KnownWordsList) -> Int {
         meeting.wordReview(knownWords: knownWords)?.openQuestions.count ?? 0
@@ -112,6 +107,10 @@ struct WordReview: Equatable, Sendable {
                                  _ deliver: @escaping @MainActor ([WordReview]) -> Void) {
         Task { deliver(await offMainActor { all(in: root, knownWords: knownWords) }) }
     }
+}
+
+extension [WordReview] {
+    var unfinished: [WordReview] { filter { !$0.isFinished } }
 }
 
 /// Reads `WordReview.all` and calls `deliver` with it on the main actor, now or later.

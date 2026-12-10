@@ -118,7 +118,7 @@ final class MeetingNotesCheckWordsTests: MeetingNotesTestCase {
         sut = makeController()
         try leftoverMeeting(at: localDate(2026, 10, 22, 9, 0), transcript: true)
         let created = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: ["Convio"])
-        let listed = try XCTUnwrap(WordReview.unfinished(in: root, knownWords: .empty).first?.meeting)
+        let listed = try XCTUnwrap(WordReview.all(in: root, knownWords: .empty).unfinished.first?.meeting)
         XCTAssertEqual(created, listed, "the review window and the notification name one folder")
         sut.resumeUnfinished()
         await waitUntil { gate.waiting == 1 }
