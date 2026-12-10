@@ -7,8 +7,11 @@ final class MeetingViewerSplitController: NSSplitViewController {
 
     let sidebar: MeetingViewerSidebarController
     let detail: MeetingViewerDetailController
+    /// The background read that builds the in-memory search cache for the current meetings folder.
+    private(set) var searchCacheTask: Task<Void, Never>?
     private let services: MeetingViewerServices
     private var listTask: Task<Void, Never>?
+    private var searchCacheRoot: URL?
 
     init(services: MeetingViewerServices, now: @escaping () -> Date = Date.init) {
         self.services = services
@@ -55,10 +58,14 @@ final class MeetingViewerSplitController: NSSplitViewController {
     }
 
     /// The window closed. A list that is still being read is dropped, so nothing shows a meeting
-    /// in a closed window.
+    /// in a closed window, and the in-memory search cache is released.
     func leave() {
         listTask?.cancel()
         listTask = nil
+        searchCacheTask?.cancel()
+        searchCacheTask = nil
+        searchCacheRoot = nil
+        sidebar.updateSearchCache(nil)
         detail.leave()
         sidebar.filter(by: "")
         selectShownMeeting()
@@ -69,14 +76,32 @@ final class MeetingViewerSplitController: NSSplitViewController {
         listTask?.cancel()
         let root = services.meetingsFolder()
         let recording = services.recordingMeeting()
+        if searchCacheRoot != root {
+            searchCacheTask?.cancel()
+            searchCacheTask = nil
+            searchCacheRoot = nil
+            sidebar.updateSearchCache(nil)
+        }
         let task = Task { [weak self] in
             let rows = await MeetingLibrary.read(from: root, recording: recording, calendar: .current)
             // The cancel and this check both run on the main actor, so only the latest list gets here.
             guard let self, !Task.isCancelled else { return }
             apply(rows)
+            rebuildSearchCache(root: root, meetings: rows.filter { $0.state != .recording }.map(\.meeting))
         }
         listTask = task
         return task
+    }
+
+    private func rebuildSearchCache(root: URL, meetings: [MeetingFolder]) {
+        searchCacheTask?.cancel()
+        searchCacheRoot = root
+        let task = Task { [weak self] in
+            let cache = await MeetingSearchCache.read(root: root, meetings: meetings)
+            guard let self, !Task.isCancelled, let cache, self.searchCacheRoot == root else { return }
+            self.sidebar.updateSearchCache(cache)
+        }
+        searchCacheTask = task
     }
 
     private func apply(_ rows: [MeetingLibraryRow]) {
@@ -97,8 +122,18 @@ final class MeetingViewerSplitController: NSSplitViewController {
         sidebar.show(rows: sidebar.rows, selected: detail.meeting)
     }
 
-    /// A click or an arrow key keeps the pane that the detail shows.
-    private func showSelected(_ meeting: MeetingFolder) {
-        detail.show(meeting, pane: detail.pane)
+    /// A title/date or summary click keeps the current pane; a Notes or Transcript body match switches
+    /// the right-hand pane and scrolls to / highlights the first match.
+    private func showSelected(_ result: MeetingLibraryResult) {
+        let targetPane: MeetingViewerPane
+        switch result.bodyMatch?.source {
+        case .notes:
+            targetPane = .notes
+        case .transcript:
+            targetPane = .transcript
+        case .summary, nil:
+            targetPane = detail.pane
+        }
+        detail.show(result.row.meeting, pane: targetPane, highlight: result.bodyMatch)
     }
 }

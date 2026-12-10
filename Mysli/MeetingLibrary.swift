@@ -57,14 +57,7 @@ enum MeetingLibrary {
     /// The rows that the filter text leaves, in their order.
     static func filter(_ rows: [MeetingLibraryRow], by text: String, now: Date, calendar: Calendar,
                        locale: Locale) -> [MeetingLibraryRow] {
-        let words = text.split(whereSeparator: \.isWhitespace)
-        guard !words.isEmpty else { return rows }
-        return rows.filter { row in
-            let fields = [row.title, dateText(row.start, now: now, calendar: calendar, locale: locale), row.meeting.name]
-            return words.allSatisfy { word in
-                fields.contains { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive], locale: locale) != nil }
-            }
-        }
+        MeetingSearch.search(rows, by: text, cache: nil, now: now, calendar: calendar, locale: locale).map(\.row)
     }
 
     /// The date line that a row shows and that the filter matches.
