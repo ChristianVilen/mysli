@@ -71,14 +71,21 @@ final class ClipboardPanelTests: XCTestCase {
         }
 
         let image = ClipboardItem.testImage(width: 6)
+        let olderImage = ClipboardItem.testImage(width: 8)
         let rich = ClipboardItem.text(plain: "Line one\nLine two", html: Data("<b>Line one</b>".utf8), copiedAt: t0)
+        copy(olderImage)
         copy(image)
         copy(rich)
-        // Newest first: [rich, image]. Row 0 (rich) is selected.
+        // Newest first: [rich, image, olderImage]. Row 0 (rich) is selected.
         XCTAssertEqual(preview.displayedText, "Line one\nLine two")
         XCTAssertNil(preview.displayedImage)
         XCTAssertTrue(preview.metadataText?.contains("Formatted") == true)
         XCTAssertTrue(preview.metadataText?.contains("2m ago") == true)
+
+        // A stale preview decode finishing while another item is selected does not overwrite the preview.
+        previewDecodes.finish(0)
+        XCTAssertEqual(preview.displayedText, "Line one\nLine two")
+        XCTAssertNil(preview.displayedImage)
 
         // Chooser mode keeps showing the item being decided on.
         controller.enterPressed()
@@ -89,8 +96,8 @@ final class ClipboardPanelTests: XCTestCase {
         controller.moveSelectionDown()
         XCTAssertNil(preview.displayedText)
         XCTAssertNil(preview.displayedImage)
-        XCTAssertEqual(previewDecodes.startedCount, 1)
-        previewDecodes.finish(0)
+        XCTAssertEqual(previewDecodes.startedCount, 2)
+        previewDecodes.finish(1)
         XCTAssertNotNil(preview.displayedImage)
         XCTAssertTrue(preview.metadataText?.hasPrefix("6×4 · ") == true)
 

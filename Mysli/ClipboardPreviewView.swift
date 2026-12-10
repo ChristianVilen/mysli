@@ -18,37 +18,43 @@ struct ClipboardPreviewContent: Equatable {
     let metadata: String
 
     init(item: ClipboardItem, now: Date, locale: Locale = .current, maxCharacters: Int = Self.maxPreviewCharacters) {
-        let timeText = Self.relativeTime(from: item.copiedAt, to: now)
+        self.body = Self.body(for: item, maxCharacters: maxCharacters)
+        self.metadata = Self.metadata(for: item, now: now, locale: locale)
+    }
+
+    static func body(for item: ClipboardItem, maxCharacters: Int = Self.maxPreviewCharacters) -> Body {
         switch item.kind {
         case .text(let plain, _, _):
-            let charCount = plain.count
-            if charCount > maxCharacters {
-                body = .text(String(plain.prefix(maxCharacters)) + "\n…")
-            } else {
-                body = .text(plain)
+            if item.characterCount > maxCharacters {
+                return .text(String(plain.prefix(maxCharacters)) + "\n…")
             }
+            return .text(plain)
+        case .image:
+            return .image
+        }
+    }
 
-            var lineCount = 0
-            plain.enumerateLines { _, _ in lineCount += 1 }
-
+    static func metadata(for item: ClipboardItem, now: Date, locale: Locale = .current) -> String {
+        let timeText = Self.relativeTime(from: item.copiedAt, to: now)
+        switch item.kind {
+        case .text:
             var parts: [String] = []
             if item.hasRichFlavors {
                 parts.append("Formatted")
             }
-            let formattedCount = charCount.formatted(.number.locale(locale))
-            parts.append(charCount == 1 ? "1 character" : "\(formattedCount) characters")
-            if lineCount > 1 {
-                let formattedLines = lineCount.formatted(.number.locale(locale))
+            let formattedCount = item.characterCount.formatted(.number.locale(locale))
+            parts.append(item.characterCount == 1 ? "1 character" : "\(formattedCount) characters")
+            if item.lineCount > 1 {
+                let formattedLines = item.lineCount.formatted(.number.locale(locale))
                 parts.append("\(formattedLines) lines")
             }
             parts.append(timeText)
-            metadata = parts.joined(separator: " · ")
+            return parts.joined(separator: " · ")
 
         case .image(let png, let pixelSize):
-            body = .image
             let dimensions = "\(Int(pixelSize.width))×\(Int(pixelSize.height))"
             let sizeText = ByteCountFormatter.string(fromByteCount: Int64(png.count), countStyle: .file)
-            metadata = "\(dimensions) · \(sizeText) · \(timeText)"
+            return "\(dimensions) · \(sizeText) · \(timeText)"
         }
     }
 
@@ -69,8 +75,8 @@ struct ClipboardPreviewContent: Equatable {
 /// compact metadata footer. Never accepts first responder so typing, arrows,
 /// Return, and Escape stay with the panel's search field.
 final class ClipboardPreviewView: NSView {
-    private let textScrollView = NSScrollView()
-    private let textView = NSTextView()
+    private let textScrollView = NSTextView.scrollableTextView()
+    private let textView: NSTextView
     private let imageView = NSImageView()
     private let metadataSeparator = NSBox()
     private let metadataLabel = NSTextField(labelWithString: "")
@@ -78,6 +84,7 @@ final class ClipboardPreviewView: NSView {
     private var displayedHash: String?
 
     override init(frame frameRect: NSRect) {
+        textView = textScrollView.documentView as! NSTextView
         super.init(frame: frameRect)
         buildSubviews()
         clear()
@@ -91,8 +98,9 @@ final class ClipboardPreviewView: NSView {
     var metadataText: String? { metadataLabel.isHidden ? nil : metadataLabel.stringValue }
     var isShowingContent: Bool { !metadataLabel.isHidden }
 
-    /// Displays `item` (or clears the pane when nil). Skips resetting the
-    /// text scroll position when the same item is already shown.
+    /// Displays `item` (or clears the pane when nil). When the same item is
+    /// already shown, refreshes only metadata (and any newly ready image)
+    /// without reallocating the text body or resetting scroll position.
     func show(item: ClipboardItem?, image: NSImage?, now: Date) {
         guard let item else {
             clear()
@@ -102,21 +110,25 @@ final class ClipboardPreviewView: NSView {
         let isSameItem = displayedHash == item.contentHash
         displayedHash = item.contentHash
 
-        let content = ClipboardPreviewContent(item: item, now: now)
-        metadataLabel.stringValue = content.metadata
+        metadataLabel.stringValue = ClipboardPreviewContent.metadata(for: item, now: now)
         metadataLabel.isHidden = false
         metadataSeparator.isHidden = false
 
-        switch content.body {
+        if isSameItem {
+            if !imageView.isHidden, let image {
+                imageView.image = image
+            }
+            return
+        }
+
+        switch ClipboardPreviewContent.body(for: item) {
         case .text(let text):
             imageView.image = nil
             imageView.isHidden = true
             textScrollView.isHidden = false
-            if !isSameItem || textView.string != text {
-                textView.string = text
-                textScrollView.contentView.scroll(to: .zero)
-                textScrollView.reflectScrolledClipView(textScrollView.contentView)
-            }
+            textView.string = text
+            textScrollView.contentView.scroll(to: .zero)
+            textScrollView.reflectScrolledClipView(textScrollView.contentView)
         case .image:
             textView.string = ""
             textScrollView.isHidden = true
@@ -147,19 +159,15 @@ final class ClipboardPreviewView: NSView {
     private func buildSubviews() {
         textView.isEditable = false
         textView.isSelectable = false
+        textView.isRichText = false
         textView.drawsBackground = false
         textView.font = .systemFont(ofSize: Metrics.previewFontSize)
         textView.textColor = .labelColor
-        textView.isVerticallyResizable = true
-        textView.isHorizontallyResizable = false
-        textView.autoresizingMask = [.width]
         textView.textContainerInset = NSSize(width: 0, height: 2)
         textView.textContainer?.lineFragmentPadding = 0
-        textView.textContainer?.widthTracksTextView = true
-        textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
         textView.setAccessibilityLabel("Selected clipboard item preview")
 
-        textScrollView.documentView = textView
+        textScrollView.borderType = .noBorder
         textScrollView.hasVerticalScroller = true
         textScrollView.hasHorizontalScroller = false
         textScrollView.autohidesScrollers = true

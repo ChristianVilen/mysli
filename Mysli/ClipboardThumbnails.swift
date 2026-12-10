@@ -51,6 +51,13 @@ final class ClipboardThumbnailCache {
         return nil
     }
 
+    /// Returns a cached thumbnail without starting a new decode. Used by
+    /// `onThumbnailReady` listeners so an eviction under memory pressure
+    /// can never re-trigger a decode loop.
+    func cachedThumbnail(forHash hash: String) -> NSImage? {
+        cache.object(forKey: hash as NSString)
+    }
+
     /// Thumbnails are per-session: a screenshot deleted between two openings
     /// of the panel must not come back from here.
     func removeAll() {

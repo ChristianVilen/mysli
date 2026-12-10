@@ -52,16 +52,15 @@ final class ClipboardPanel: FloatingPanel {
         self.controller = controller
         self.screens = screens
         self.now = now
-        thumbnails = ClipboardThumbnailCache(runDecode: runThumbnailDecode, isListed: { [controller] hash in
+        let isListed: (String) -> Bool = { [controller] hash in
             controller.visibleItems.contains { $0.contentHash == hash }
-        })
+        }
+        thumbnails = ClipboardThumbnailCache(runDecode: runThumbnailDecode, isListed: isListed)
         previewImages = ClipboardThumbnailCache(
             box: Metrics.previewImageBox,
             countLimit: Self.previewImageCacheLimit,
             runDecode: runPreviewDecode,
-            isListed: { [controller] hash in
-                controller.visibleItems.contains { $0.contentHash == hash }
-            }
+            isListed: isListed
         )
         super.init(contentRect: NSRect(origin: .zero, size: Metrics.size))
 
@@ -191,7 +190,7 @@ final class ClipboardPanel: FloatingPanel {
     private func reloadPreviewImage(ofItemHash hash: String) {
         guard let selected = controller.selectedItem,
               selected.contentHash == hash,
-              let image = previewImages.thumbnail(for: selected) else { return }
+              let image = previewImages.cachedThumbnail(forHash: hash) else { return }
         previewView.setImage(image, forItemHash: hash)
     }
 
