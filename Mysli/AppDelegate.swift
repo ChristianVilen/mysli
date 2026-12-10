@@ -97,9 +97,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                     knownWords: { [knownWords] in knownWords.read() },
                                     isOrdinary: OrdinaryWords.dictionaryCheck(language: { [settings] in settings.meetingLocale }),
                                     locale: { [settings] in settings.meetingLocale }),
-        wordsToCheck: { [knownWords, settings] in
-            WordReview.openQuestionCount(of: $0, in: settings.meetingsFolder, knownWords: knownWords.read())
-        },
+        wordsToCheck: { [knownWords] in WordReview.openQuestionCount(of: $0, knownWords: knownWords.read()) },
+        listMeetings: MeetingListing.offMainActor(knownWords: { [knownWords] in knownWords.read() }),
         summaryEngines: { [settings] in settings.summaryTool.engines(model: settings.summaryModel(for:)) }
     )
     private lazy var meetingControlsPanel = MeetingControlsPanel(recorder: meetingRecorder, settings: settings)
@@ -535,10 +534,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             meetingsFolder: { [settings] in settings.meetingsFolder },
             recordingMeeting: { [weak self] in self?.meetingRecorder.activeMeeting },
             hasJob: { [weak self] in self?.meetingNotes.hasJob(for: $0) ?? false },
-            wordsToCheck: { [weak self] meeting in
-                guard let self else { return 0 }
-                return WordReview.openQuestionCount(of: meeting, in: settings.meetingsFolder, knownWords: knownWords.read())
-            },
+            wordsToCheck: { [knownWords] in WordReview.openQuestionCount(of: $0, knownWords: knownWords.read()) },
             knownWords: { [knownWords] in knownWords.read() },
             checkWords: { [weak self] in self?.wordReviewWindow.show($0) },
             canUpdateSummary: { [weak self] in self?.meetingNotes.canUpdateSummary($0) ?? false },

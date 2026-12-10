@@ -30,8 +30,8 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     private let processor: MeetingProcessor
     /// Read when a job starts, so a change in Settings applies from the next job.
     private let summaryEngines: () -> [SummaryEngine]
-    /// The number of open questions of a meeting, or with nil, of every done meeting.
-    private let wordsToCheck: (MeetingFolder?) -> Int
+    private let wordsToCheck: (MeetingFolder) -> Int
+    private let listMeetings: MeetingListingRunner
     private let notifier: Notifying
     private let openURL: (URL) -> Void
     private let meterInterval: TimeInterval
@@ -44,8 +44,9 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     private var notesSessions: [MeetingFolder: MeetingTypedNotesSession] = [:]
     private var summaryResults: [MeetingFolder: TypedNotesSummaryResult] = [:]
     private var awaitingNotes: [RecordedMeeting] = []
-    /// The newest meetings of the meetings folder at the last read, newest first.
-    private var newestOnDisk: [MeetingFolder] = []
+    /// The last listing that arrived. The menu shows it at once when it opens.
+    private var listing = MeetingListing()
+    private var listingRequest = 0
 
     private let statusLineItem: NSMenuItem
     private let meterItem: NSMenuItem
@@ -62,6 +63,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     private let writeNotesItem: NSMenuItem
     private let showMeetingsItem: NSMenuItem
     private let recentNotesItem = NSMenuItem(title: "Recent Meeting Notes", action: nil, keyEquivalent: "")
+    private let recentNotesMenu = NSMenu()
 
     /// Fires on every change of the recorder's `phase`, Starting and quit included.
     var onStateChange: (() -> Void)?
@@ -76,7 +78,8 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     init(recorder: MeetingRecorder,
          root: @escaping () -> URL,
          processor: MeetingProcessor,
-         wordsToCheck: @escaping (MeetingFolder?) -> Int,
+         wordsToCheck: @escaping (MeetingFolder) -> Int,
+         listMeetings: @escaping MeetingListingRunner,
          summaryEngines: @escaping () -> [SummaryEngine],
          notifier: Notifying = SystemNotifier.shared,
          openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
@@ -86,6 +89,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         self.processor = processor
         self.summaryEngines = summaryEngines
         self.wordsToCheck = wordsToCheck
+        self.listMeetings = listMeetings
         self.notifier = notifier
         self.openURL = openURL
         self.meterInterval = meterInterval
@@ -105,6 +109,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         showMeetingsItem = NSMenuItem(title: "Meetings…", action: #selector(showMeetingsClicked), keyEquivalent: "")
         super.init()
         meterItem.view = meterView
+        recentNotesItem.submenu = recentNotesMenu
         for item in [recordItem, pauseItem, showControlsItem, restorePositionItem, checkWordsItem, retryItem, openFolderItem, writeNotesItem,
                      showMeetingsItem] {
             item.target = self
@@ -134,7 +139,8 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         }
         menu.addItem(.separator())
         updateMenu()
-        reloadRecentNotes()
+        rebuildRecentNotesMenu()
+        reloadFromDisk()
     }
 
     func menuWillOpen() {
@@ -330,30 +336,29 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     }
 
     /// The recording meeting stays even when its folder is not in the meetings folder now, because
-    /// a change of the meetings folder moves no recording. The rest comes only from the last read,
-    /// so a deleted meeting or a meeting of the previous folder leaves at the next read.
+    /// a change of the meetings folder moves no recording. The rest comes only from the last listing,
+    /// so a deleted meeting or a meeting of the previous folder leaves at the next listing.
     var recentNotesMeetings: [MeetingFolder] {
         var seen = Set<MeetingFolder>()
-        let meetings = [recorder.activeMeeting].compactMap { $0 } + newestOnDisk
-        return Array(meetings.filter { seen.insert($0).inserted }.prefix(5))
+        let meetings = [recorder.activeMeeting].compactMap { $0 } + listing.newest
+        return Array(meetings.filter { seen.insert($0).inserted }.prefix(MeetingListing.newestLimit))
     }
 
-    private func reloadRecentNotes() {
-        newestOnDisk = MeetingFolder.all(in: root()).suffix(5).reversed().map(\.0)
-        rebuildRecentNotesMenu()
-    }
-
+    /// Changes the items of the one submenu, and only when they differ, because a listing can
+    /// arrive while the menu is open.
     private func rebuildRecentNotesMenu() {
-        let submenu = NSMenu()
         let unsaved = unsavedNotesMeetings.filter { !recentNotesMeetings.contains($0) }.sorted { $0.name > $1.name }
-        for meeting in recentNotesMeetings + unsaved {
-            let item = NSMenuItem(title: meeting.title, action: #selector(recentNotesClicked(_:)), keyEquivalent: "")
+        let entries = (recentNotesMeetings + unsaved).map { (meeting: $0, title: $0.title) }
+        recentNotesItem.isHidden = entries.isEmpty
+        let shown = recentNotesMenu.items.map { (meeting: $0.representedObject as? MeetingFolder, title: $0.title) }
+        guard !entries.elementsEqual(shown, by: { $0.meeting == $1.meeting && $0.title == $1.title }) else { return }
+        recentNotesMenu.removeAllItems()
+        for entry in entries {
+            let item = NSMenuItem(title: entry.title, action: #selector(recentNotesClicked(_:)), keyEquivalent: "")
             item.target = self
-            item.representedObject = meeting
-            submenu.addItem(item)
+            item.representedObject = entry.meeting
+            recentNotesMenu.addItem(item)
         }
-        recentNotesItem.submenu = submenu
-        recentNotesItem.isHidden = submenu.items.isEmpty
     }
 
     private func pruneSummaryResults() {
@@ -593,18 +598,24 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         meterView.show(levels)
     }
 
-    /// Other processes can change failures and word reviews on disk.
+    /// Other processes can change failures and word reviews on disk. Only the newest request shows,
+    /// so a listing that ends late, for example of the previous meetings folder, changes nothing.
     private func reloadFromDisk() {
-        reloadRecentNotes()
-        let failed = MeetingFolder.all(in: root()).filter {
-            if case .failed = $0.1 { return true }
-            return false
+        listingRequest += 1
+        let request = listingRequest
+        listMeetings(root()) { [weak self] listing in
+            guard let self, request == listingRequest else { return }
+            show(listing)
         }
-        retryItem.isHidden = failed.isEmpty
-        retryItem.title = failed.count == 1 ? "Retry Failed Meeting" : "Retry \(failed.count) Failed Meetings"
-        let open = wordsToCheck(nil)
-        checkWordsItem.isHidden = open == 0
-        checkWordsItem.title = "Check Words (\(open))…"
+    }
+
+    private func show(_ listing: MeetingListing) {
+        self.listing = listing
+        rebuildRecentNotesMenu()
+        retryItem.isHidden = listing.failedCount == 0
+        retryItem.title = listing.failedCount == 1 ? "Retry Failed Meeting" : "Retry \(listing.failedCount) Failed Meetings"
+        checkWordsItem.isHidden = listing.openQuestionCount == 0
+        checkWordsItem.title = "Check Words (\(listing.openQuestionCount))…"
     }
 
     private static func wordCount(_ count: Int) -> String {

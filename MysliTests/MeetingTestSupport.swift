@@ -49,6 +49,13 @@ extension [SummaryEngine] {
     static var automatic: [SummaryEngine] { SummaryTool.automatic.defaultEngines }
 }
 
+extension MeetingListing {
+    /// Lists on the main actor and delivers before the request returns, so a test reads the menu at once.
+    static func atOnce(knownWords: @escaping () -> KnownWordsList = { .empty }) -> MeetingListingRunner {
+        { root, deliver in deliver(MeetingListing(in: root, knownWords: knownWords())) }
+    }
+}
+
 /// The processor of the meeting tests: fake engines, a fake CLI runner that finds every CLI unless
 /// `isExecutable` says otherwise, no API key, a trash that deletes, and a fixed clock. By default it
 /// has no ordinary-words check.
@@ -173,6 +180,8 @@ class MeetingNotesTestCase: XCTestCase {
     var summaryToolInstalled = true
     /// Read by the next `makeController()`. When set, Teams names are on and come from this source.
     var speakerSource: RecordingSpeakerSource?
+    /// Read by the next `makeController()`. When nil, the menu gets each listing before the request returns.
+    var listMeetings: MeetingListingRunner?
     var clock = localDate(2026, 10, 23, 14, 2)
     var hostTime = HostTime(seconds: 1_000)
     var meterInterval: TimeInterval = 0.1
@@ -252,7 +261,8 @@ class MeetingNotesTestCase: XCTestCase {
                 runner: gate ?? runner,
                 isExecutable: { [summaryToolInstalled] _ in summaryToolInstalled },
                 knownWords: { [unowned self] in knownWords }),
-            wordsToCheck: { [unowned self] in WordReview.openQuestionCount(of: $0, in: root, knownWords: knownWords) },
+            wordsToCheck: { [unowned self] in WordReview.openQuestionCount(of: $0, knownWords: knownWords) },
+            listMeetings: listMeetings ?? MeetingListing.atOnce(knownWords: { [unowned self] in knownWords }),
             summaryEngines: { .automatic },
             notifier: notifier,
             openURL: { [unowned self] in opened.append($0) },

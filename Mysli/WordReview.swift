@@ -100,13 +100,9 @@ struct WordReview: Equatable {
         all(in: root, knownWords: knownWords).filter { !$0.isFinished }
     }
 
-    /// The open questions of `meeting`, or with nil, of every done meeting in `root`: the number
-    /// that the menu's Check Words and the notes notification show.
-    static func openQuestionCount(of meeting: MeetingFolder?, in root: URL, knownWords: KnownWordsList) -> Int {
-        guard let meeting else {
-            return unfinished(in: root, knownWords: knownWords).reduce(0) { $0 + $1.openQuestions.count }
-        }
-        return meeting.wordReview(knownWords: knownWords)?.openQuestions.count ?? 0
+    /// The number that the notes notification shows. `MeetingListing` adds it up for Check Words.
+    static func openQuestionCount(of meeting: MeetingFolder, knownWords: KnownWordsList) -> Int {
+        meeting.wordReview(knownWords: knownWords)?.openQuestions.count ?? 0
     }
 }
 

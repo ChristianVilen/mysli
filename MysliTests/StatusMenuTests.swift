@@ -29,7 +29,8 @@ final class StatusMenuTests: XCTestCase {
             recorder: recorder,
             root: { [unowned self] in meetingsRoot },
             processor: makeMeetingProcessor(),
-            wordsToCheck: { [unowned self] in WordReview.openQuestionCount(of: $0, in: meetingsRoot, knownWords: .empty) },
+            wordsToCheck: { WordReview.openQuestionCount(of: $0, knownWords: .empty) },
+            listMeetings: MeetingListing.atOnce(),
             summaryEngines: { .automatic },
             notifier: FakeNotifier())
         let keepAwake = KeepAwakeController(wakeManager: WakeManager(preventer: FakeSleepPreventer()),

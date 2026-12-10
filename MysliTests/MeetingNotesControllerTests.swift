@@ -94,6 +94,20 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
         XCTAssertEqual(sut.recentNotesMeetings, [kept])
     }
 
+    func testAListingThatEndsAfterANewerOneChangesNothing() throws {
+        var deliveries: [@MainActor (MeetingListing) -> Void] = []
+        listMeetings = { _, deliver in deliveries.append(deliver) }
+        sut = makeController()
+        sut.menuWillOpen()
+        sut.menuWillOpen()
+        XCTAssertEqual(deliveries.count, 3, "one when the menu is made, then one at each opening")
+
+        deliveries[2](MeetingListing(newest: [], failedCount: 2, openQuestionCount: 0))
+        deliveries[1](MeetingListing(newest: [], failedCount: 1, openQuestionCount: 4))
+
+        XCTAssertEqual(visibleTitles.filter { $0.hasPrefix("Retry") || $0.hasPrefix("Check Words") }, ["Retry 2 Failed Meetings"])
+    }
+
     private func meetingNames() -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).sorted()
     }
