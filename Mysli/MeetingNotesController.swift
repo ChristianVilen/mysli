@@ -284,7 +284,6 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     func closeTypedNotes(for meeting: MeetingFolder) -> Bool {
         guard let session = notesSessions[meeting], session.close() else { return false }
         notesSessions.removeValue(forKey: meeting)
-        pruneSummaryResults()
         return true
     }
 
@@ -361,6 +360,8 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         }
     }
 
+    /// Only a listing that just arrived may decide. The last listing can be older than the folder
+    /// of a meeting whose result was set since, and would drop that result.
     private func pruneSummaryResults() {
         let retained = Set(recentNotesMeetings + Array(notesSessions.keys) + queue.map(\.meeting)
             + awaitingNotes.map(\.folder) + [current?.job.meeting].compactMap { $0 })
@@ -446,7 +447,6 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
             onMeetingsChanged?()
         }
         processingTask = nil
-        pruneSummaryResults()
         updateMenu()
         reloadFromDisk()
     }
@@ -611,6 +611,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
 
     private func show(_ listing: MeetingListing) {
         self.listing = listing
+        pruneSummaryResults()
         rebuildRecentNotesMenu()
         retryItem.isHidden = listing.failedCount == 0
         retryItem.title = listing.failedCount == 1 ? "Retry Failed Meeting" : "Retry \(listing.failedCount) Failed Meetings"
