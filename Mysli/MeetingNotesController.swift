@@ -529,8 +529,8 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
                           onClick: .viewMeeting(meeting))
         case .busy:
             notifier.post(title: "Notes Not Updated",
-                          body: "\(meeting.title). The meeting folder was in use, for example by another Mysli, so the notes did not change. Click to open Check Words and choose Update Notes again.",
-                          onClick: .checkWords(meeting))
+                          body: "\(meeting.title). The meeting folder was in use, for example by another Mysli, so the notes did not change. Click to open the meeting, then choose Update Notes in the More menu.",
+                          onClick: .viewMeeting(meeting))
         case .notReady:
             notifier.post(title: "Notes Not Updated",
                           body: "\(meeting.title). The meeting is not finished, or its folder was moved or deleted, so the notes did not change.",

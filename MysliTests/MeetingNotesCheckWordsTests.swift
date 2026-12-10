@@ -172,10 +172,10 @@ final class MeetingNotesCheckWordsTests: MeetingNotesTestCase {
         otherMysli.release()
 
         XCTAssertEqual(notifications, [
-            "Notes Not Updated: Meeting on 2026-10-23 at 09:00. The meeting folder was in use, for example by another Mysli, so the notes did not change. Click to open Check Words and choose Update Notes again.",
+            "Notes Not Updated: Meeting on 2026-10-23 at 09:00. The meeting folder was in use, for example by another Mysli, so the notes did not change. Click to open the meeting, then choose Update Notes in the More menu.",
             "Notes Not Updated: Meeting on 2026-10-24 at 09:00. The meeting is not finished, or its folder was moved or deleted, so the notes did not change.",
         ])
-        XCTAssertEqual(notifier.posted.map(\.click), [.checkWords(busy), nil])
+        XCTAssertEqual(notifier.posted.map(\.click), [.viewMeeting(busy), nil])
     }
 
     func testQuittingCancelsTheUpdateThatRunsAndTheOneThatWaitsAndPostsNothing() async throws {
