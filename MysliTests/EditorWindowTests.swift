@@ -24,7 +24,9 @@ final class EditorWindowTests: XCTestCase {
         closeCount = 0
         shownSaveFailures = []
         editor = EditorWindow(image: NSImage(size: NSSize(width: 20, height: 20)), fileURL: fileURL, store: store, screens: screens,
-                              showSaveFailure: { [unowned self] _, reason in self.shownSaveFailures.append(reason) })
+                              showSaveFailure: { [unowned self] _, error in
+                                  self.shownSaveFailures.append(error.localizedDescription)
+                              })
         editor.onClose = { [unowned self] in self.closeCount += 1 }
     }
 

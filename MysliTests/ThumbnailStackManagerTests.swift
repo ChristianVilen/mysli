@@ -1,6 +1,7 @@
 import XCTest
 @testable import Mysli
 
+@MainActor
 final class ThumbnailStackManagerTests: XCTestCase {
     var fakeStore: FakeImageStore!
     var sut: ThumbnailStackManager!

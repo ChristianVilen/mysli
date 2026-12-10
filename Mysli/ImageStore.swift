@@ -72,9 +72,16 @@ enum MemoryReclaim {
 /// Test seam for modules that persist or remove stored screenshots.
 protocol ImageStoring {
     func store(cgImage: CGImage) throws -> CaptureResult
-    func storeCombined(top: NSImage, bottom: NSImage) -> CaptureResult?
+    func storeCombined(top: NSImage, bottom: NSImage) throws -> CaptureResult?
     func saveAnnotated(image: NSImage, to url: URL) throws
     func delete(at url: URL)
+}
+
+/// Thrown by a save that has no PNG to write, so nothing reached the
+/// clipboard either. After any other save error, the image is on the
+/// clipboard but not on disk.
+struct NoImageData: LocalizedError {
+    var errorDescription: String? { "Mysli could not make a PNG of the image." }
 }
 
 /// Owns everything that happens to a produced image: disk writes, clipboard,
@@ -141,9 +148,9 @@ final class ImageStore: ImageStoring {
     /// sources' pixel dimensions. Composing via NSImage.lockFocus would
     /// re-render at the screen's backing scale, doubling the pixel size on
     /// every combine (exponentially for repeated combines). Returns nil
-    /// when the combined image could not be saved, so the two source
-    /// thumbnails stay.
-    func storeCombined(top: NSImage, bottom: NSImage) -> CaptureResult? {
+    /// when the images cannot be composed. Throws when the combined image
+    /// could not be saved.
+    func storeCombined(top: NSImage, bottom: NSImage) throws -> CaptureResult? {
         guard let topCG = top.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let bottomCG = bottom.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
 
@@ -164,18 +171,13 @@ final class ImageStore: ImageStoring {
         context.draw(topCG, in: CGRect(x: 0, y: bottomCG.height, width: topCG.width, height: topCG.height))
 
         guard let combined = context.makeImage() else { return nil }
-        do {
-            return try store(cgImage: combined, fileName: generateCombinedFileName(for: now()))
-        } catch {
-            Log.capture.error("Combined screenshot not saved (code \((error as NSError).code)): \(error.localizedDescription)")
-            return nil
-        }
+        return try store(cgImage: combined, fileName: generateCombinedFileName(for: now()))
     }
 
     func saveAnnotated(image: NSImage, to url: URL) throws {
         defer { MemoryReclaim.schedule() }
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: url])
+            throw NoImageData()
         }
         _ = try writeAndCopy(cgImage: cgImage) { url }
     }
@@ -232,9 +234,10 @@ final class ImageStore: ImageStoring {
     }
 
     /// Encodes a CGImage to PNG exactly once, writes those bytes to the URL
-    /// that `destination` returns, and only after a successful write copies
-    /// them (plus an optional TIFF rep) to the clipboard and adds their
-    /// content hash to the set recorded against that URL. Two independent
+    /// that `destination` returns, and copies them (plus an optional TIFF
+    /// rep) to the clipboard. A failed write still copies, so the image is
+    /// not lost, and then throws. Only a written file gets the content hash
+    /// recorded against its URL and becomes `lastCopy`. Two independent
     /// NSBitmapImageRep PNG encodings of the same CGImage are not guaranteed
     /// byte-identical, and the hash that matters is the one for the bytes
     /// the clipboard received — the poller reads those back into clipboard
@@ -245,14 +248,20 @@ final class ImageStore: ImageStoring {
         try autoreleasepool {
             let bitmap = NSBitmapImageRep(cgImage: cgImage)
             guard let png = bitmap.representation(using: .png, properties: [:]) else {
-                throw CocoaError(.fileWriteUnknown)
+                throw NoImageData()
             }
             let hash = ContentHash.of(png)
             let tiff = PasteboardImage.tiffFlavor(for: bitmap, maxPixels: clipboardTIFFMaxPixels)
 
             return try lock.withLock {
-                let url = try destination()
-                try fileManager.writeImageData(png, to: url)
+                let url: URL
+                do {
+                    url = try destination()
+                    try fileManager.writeImageData(png, to: url)
+                } catch {
+                    _ = clipboard.copyImage(tiffData: tiff, pngData: png)
+                    throw error
+                }
                 contentHashes[url, default: []].insert(hash)
                 lastCopy = (url, clipboard.copyImage(tiffData: tiff, pngData: png))
                 return url

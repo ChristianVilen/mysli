@@ -75,7 +75,7 @@ final class CaptureFlowTests: XCTestCase {
             thumbnails: thumbnails,
             thumbnailDuration: { 5.0 },
             flash: { self.flashedScreens.append($0) },
-            alertSaveFailure: { self.saveFailureAlerts.append($0) },
+            alertSaveFailure: { self.saveFailureAlerts.append($0.localizedDescription) },
             settleDelay: 0
         )
     }

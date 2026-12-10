@@ -11,7 +11,7 @@ class EditorWindow: NSPanel, NSWindowDelegate {
     private let cropOverlay: CropOverlayView
     private let fileURL: URL
     private let store: ImageStoring
-    private let showSaveFailure: @MainActor (_ window: NSWindow, _ reason: String) -> Void
+    private let showSaveFailure: @MainActor (NSWindow, Error) -> Void
 
     /// The crop box in image-view coordinates; nil when there is none.
     var cropRect: CGRect? {
@@ -20,7 +20,7 @@ class EditorWindow: NSPanel, NSWindowDelegate {
     }
 
     init(image: NSImage, fileURL: URL, store: ImageStoring, screens: Screens = SystemScreens(),
-         showSaveFailure: @escaping @MainActor (NSWindow, String) -> Void = EditorWindow.showSaveFailureSheet) {
+         showSaveFailure: @escaping @MainActor (NSWindow, Error) -> Void = EditorWindow.showSaveFailureSheet) {
         drawingView = DrawingView(image: image)
         self.fileURL = fileURL
         self.store = store
@@ -106,16 +106,17 @@ class EditorWindow: NSPanel, NSWindowDelegate {
             try store.saveAnnotated(image: drawingView.compositeImage(croppedTo: cropRect), to: fileURL)
         } catch {
             Log.capture.error("Edited screenshot not saved (code \((error as NSError).code)): \(error.localizedDescription)")
-            showSaveFailure(self, error.localizedDescription)
+            showSaveFailure(self, error)
             return
         }
         close()
     }
 
-    static func showSaveFailureSheet(on window: NSWindow, reason: String) {
+    static func showSaveFailureSheet(on window: NSWindow, error: Error) {
         let alert = NSAlert()
         alert.messageText = "Edits Not Saved"
-        alert.informativeText = reason
+        alert.informativeText = error is NoImageData ? error.localizedDescription
+            : "\(error.localizedDescription) The edited screenshot is on the clipboard."
         alert.addButton(withTitle: "OK")
         alert.beginSheetModal(for: window)
     }

@@ -38,7 +38,7 @@ final class CaptureFlow {
     private let thumbnails: ThumbnailPresenting
     private let thumbnailDuration: () -> TimeInterval
     private let flash: (ScreenGeometry) -> Void
-    private let alertSaveFailure: @MainActor (_ reason: String) -> Void
+    private let alertSaveFailure: @MainActor (Error) -> Void
     private let settleDelay: TimeInterval
 
     init(selection: SelectionRunning,
@@ -46,7 +46,7 @@ final class CaptureFlow {
          thumbnails: ThumbnailPresenting,
          thumbnailDuration: @escaping () -> TimeInterval,
          flash: @escaping (ScreenGeometry) -> Void = { FlashView.flash(on: $0) },
-         alertSaveFailure: @escaping @MainActor (String) -> Void = CaptureFlow.showSaveFailureAlert,
+         alertSaveFailure: @escaping @MainActor (Error) -> Void = CaptureFlow.showSaveFailureAlert,
          settleDelay: TimeInterval = 0.05) {
         self.selection = selection
         self.capture = capture
@@ -95,13 +95,14 @@ final class CaptureFlow {
     }
 
     /// Nil when the capture failed or the screenshot could not be saved.
-    /// Only a failed save gets an alert.
+    /// Only a failed save gets an alert. A screenshot that is not saved has
+    /// no file, so it gets no thumbnail.
     private func savedCapture(_ produce: () async throws -> CaptureResult?) async -> CaptureResult? {
         do {
             return try await produce()
         } catch {
             Log.capture.error("Screenshot not saved (code \((error as NSError).code)): \(error.localizedDescription)")
-            alertSaveFailure(error.localizedDescription)
+            alertSaveFailure(error)
             return nil
         }
     }
@@ -110,12 +111,21 @@ final class CaptureFlow {
         thumbnails.add(image: result.image, result: result, screen: screen, duration: thumbnailDuration())
     }
 
-    static func showSaveFailureAlert(reason: String) {
+    /// True while the alert below is open. It is app-modal, and a selection
+    /// overlay at screen-saver level would cover it while the modal session
+    /// keeps every event from the overlay, so a capture must not start then.
+    private(set) static var isShowingSaveFailureAlert = false
+
+    /// `ThumbnailStackManager` shows it for a failed combine too.
+    static func showSaveFailureAlert(for error: Error) {
         let alert = NSAlert()
         alert.messageText = "Screenshot Not Saved"
-        alert.informativeText = reason
+        alert.informativeText = error is NoImageData ? error.localizedDescription
+            : "\(error.localizedDescription) The screenshot is on the clipboard."
         alert.addButton(withTitle: "OK")
         NSApp.activate()
+        isShowingSaveFailureAlert = true
+        defer { isShowingSaveFailureAlert = false }
         alert.runModal()
     }
 }

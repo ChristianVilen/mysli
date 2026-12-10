@@ -465,6 +465,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func startCapture(_ mode: CaptureFlow.Mode) {
+        guard !CaptureFlow.isShowingSaveFailureAlert else { return }
         // Screen Recording can be revoked at any time, so re-check at press
         // time so a missing grant opens Permissions instead of capturing a black frame.
         permissions.refresh()

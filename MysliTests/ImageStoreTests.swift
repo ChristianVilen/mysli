@@ -94,11 +94,11 @@ final class ImageStoreTests: XCTestCase {
         XCTAssertEqual(Int(result.image.size.width), 8)
     }
 
-    func testFailedWriteThrowsAndCopiesNothing() {
+    func testFailedWriteThrowsAndStillCopiesTheImage() {
         mockFileManager.writeError = CocoaError(.fileWriteOutOfSpace)
 
         XCTAssertThrowsError(try sut.store(cgImage: MockScreenCapture.make1x1Image()))
-        XCTAssertEqual(mockClipboard.copiedCount, 0)
+        XCTAssertEqual(mockClipboard.copiedCount, 1)
     }
 
     // MARK: - File naming
@@ -175,21 +175,21 @@ final class ImageStoreTests: XCTestCase {
         XCTAssertEqual(mockClipboard.copiedCount, 1)
     }
 
-    func testFailedAnnotatedSaveThrowsAndCopiesNothing() {
+    func testFailedAnnotatedSaveThrowsAndStillCopiesTheImage() {
         mockFileManager.writeError = CocoaError(.fileWriteNoPermission)
         let url = URL(fileURLWithPath: "/tmp/mysli-test/Screenshots/annotated.png")
 
         XCTAssertThrowsError(try sut.saveAnnotated(image: makeCaptureImage(width: 4, height: 4), to: url))
-        XCTAssertEqual(mockClipboard.copiedCount, 0)
+        XCTAssertEqual(mockClipboard.copiedCount, 1)
     }
 
     // MARK: - storeCombined()
 
-    func testStoreCombinedDimensionsAddLinearly() {
+    func testStoreCombinedDimensionsAddLinearly() throws {
         let top = makeCaptureImage(width: 100, height: 80)
         let bottom = makeCaptureImage(width: 60, height: 50)
 
-        let result = sut.storeCombined(top: top, bottom: bottom)
+        let result = try sut.storeCombined(top: top, bottom: bottom)
 
         let combined = result?.image.cgImage(forProposedRect: nil, context: nil, hints: nil)
         XCTAssertEqual(combined?.width, 100)
@@ -200,25 +200,25 @@ final class ImageStoreTests: XCTestCase {
         XCTAssertEqual(written?.pixelsHigh, 130)
     }
 
-    func testRepeatedCombineStaysLinear() {
+    func testRepeatedCombineStaysLinear() throws {
         // Regression: composing via NSImage.lockFocus re-rendered at the
         // screen's backing scale, doubling pixel dimensions on every combine.
-        let firstCombine = sut.storeCombined(top: makeCaptureImage(width: 100, height: 80),
-                                             bottom: makeCaptureImage(width: 100, height: 80))!
+        let firstCombine = try sut.storeCombined(top: makeCaptureImage(width: 100, height: 80),
+                                                 bottom: makeCaptureImage(width: 100, height: 80))!
 
-        let secondCombine = sut.storeCombined(top: firstCombine.image,
-                                              bottom: makeCaptureImage(width: 100, height: 40))
+        let secondCombine = try sut.storeCombined(top: firstCombine.image,
+                                                  bottom: makeCaptureImage(width: 100, height: 40))
 
         let combined = secondCombine?.image.cgImage(forProposedRect: nil, context: nil, hints: nil)
         XCTAssertEqual(combined?.width, 100)
         XCTAssertEqual(combined?.height, 200)
     }
 
-    func testStoreCombinedStacksTopImageAboveBottomImage() {
+    func testStoreCombinedStacksTopImageAboveBottomImage() throws {
         let top = makeCaptureImage(width: 10, height: 10, red: 1, green: 0, blue: 0)
         let bottom = makeCaptureImage(width: 10, height: 10, red: 0, green: 0, blue: 1)
 
-        let result = sut.storeCombined(top: top, bottom: bottom)
+        let result = try sut.storeCombined(top: top, bottom: bottom)
         guard let combined = result?.image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return XCTFail("storeCombined returned no image")
         }
@@ -227,9 +227,9 @@ final class ImageStoreTests: XCTestCase {
         XCTAssertEqual(pixelRGB(in: combined, x: 5, y: 17), [0, 0, 255])
     }
 
-    func testStoreCombinedUsesCombinedFileNameAndCopiesClipboard() {
-        let result = sut.storeCombined(top: makeCaptureImage(width: 4, height: 4),
-                                       bottom: makeCaptureImage(width: 4, height: 4))
+    func testStoreCombinedUsesCombinedFileNameAndCopiesClipboard() throws {
+        let result = try sut.storeCombined(top: makeCaptureImage(width: 4, height: 4),
+                                           bottom: makeCaptureImage(width: 4, height: 4))
 
         XCTAssertTrue(result!.fileURL.lastPathComponent.hasSuffix("_combined.png"))
         XCTAssertEqual(mockFileManager.writtenFiles[0].url, result!.fileURL)

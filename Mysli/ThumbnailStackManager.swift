@@ -1,18 +1,22 @@
 import Cocoa
 
+@MainActor
 class ThumbnailStackManager {
     private(set) var entries: [(panel: ThumbnailPanel, result: CaptureResult)] = []
     var onEdit: ((CaptureResult) -> Void)?
     private let store: ImageStoring
     private let screens: Screens
+    private let alertSaveFailure: @MainActor (Error) -> Void
     private var combineButtons: [CombineButton] = []
     private var currentDuration: TimeInterval = 5.0
     private var currentVisibleFrame: CGRect?
     private static let maxCount = 5
 
-    init(store: ImageStoring, screens: Screens = SystemScreens()) {
+    init(store: ImageStoring, screens: Screens = SystemScreens(),
+         alertSaveFailure: @escaping @MainActor (Error) -> Void = CaptureFlow.showSaveFailureAlert) {
         self.store = store
         self.screens = screens
+        self.alertSaveFailure = alertSaveFailure
     }
 
     func add(image: NSImage, result: CaptureResult, screen: ScreenGeometry, duration: TimeInterval) {
@@ -68,7 +72,17 @@ class ThumbnailStackManager {
         let olderEntry = entries[max(upperIndex, lowerIndex)]
         let newerEntry = entries[min(upperIndex, lowerIndex)]
 
-        guard let combinedResult = store.storeCombined(top: olderEntry.result.image, bottom: newerEntry.result.image) else { return }
+        // A combined image that is not saved has no file, so it gets no
+        // thumbnail, and the two source thumbnails stay.
+        let stored: CaptureResult?
+        do {
+            stored = try store.storeCombined(top: olderEntry.result.image, bottom: newerEntry.result.image)
+        } catch {
+            Log.capture.error("Combined screenshot not saved (code \((error as NSError).code)): \(error.localizedDescription)")
+            alertSaveFailure(error)
+            return
+        }
+        guard let combinedResult = stored else { return }
 
         // Remove both source panels
         for p in [olderEntry.panel, newerEntry.panel] {
