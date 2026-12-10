@@ -8,7 +8,7 @@ Treat the names as best effort. The rules come from public source code and tests
 
 Teams can change its interface, hide its speaking indicator, or keep the last speaker highlighted. Names can be missing or wrong.
 
-See the [live measurement](superpowers/research/2026-11-09-teams-ax-tree.md#our-measurement-in-a-real-call-on-2026-11-16) and the [probe instructions](superpowers/research/2026-10-29-teams-ax-feasibility.md).
+To inspect a live Teams call manually (only when the user confirms a call is active), compile and run `scripts/teams-ax-probe.swift` with `--confirm`.
 
 ## Turn the feature on or off
 

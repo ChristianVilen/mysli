@@ -1,6 +1,6 @@
 # Mysli
 
-Mysli is a macOS menu bar app. It takes screenshots, keeps the Mac awake, tiles windows, keeps a clipboard history, and records meetings into local transcripts and AI summaries. `README.md` describes how to use it, `CONTEXT.md` defines the terms, and `docs/superpowers/specs/` holds the feature designs. For behavior, read the code, its comments, and its tests.
+Mysli is a macOS menu bar app. It takes screenshots, keeps the Mac awake, tiles windows, keeps a clipboard history, and records meetings into local transcripts and AI summaries. `README.md` describes how to use it, `CONTEXT.md` defines the terms, and `docs/` holds deep-dive notes. For behavior, read the code, its comments, and its tests.
 
 Keep this file short. Add a rule only when an agent would break it without being told. Do not describe code. A trap that belongs to one place in the code goes in a comment at that place.
 
@@ -107,8 +107,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 
 ## Docs
 
-- `README.md` describes use, `CONTEXT.md` defines terms, and GitHub issues track open work. Check the code and the tests for actual behavior.
+- `README.md` describes use, `CONTEXT.md` defines terms, `docs/` holds feature notes, and GitHub issues track open work. Check the code and the tests for actual behavior.
 - When a merged change makes a rule here wrong, change that rule. Do not add a section that describes a feature.
-- Treat `.claude/meeting-notes/`, `.claude/meeting-notes.todo.md`, dated research, and plans as history, unless a document says that it is current. A proposal is not a shipped requirement.
-- After a merge, update its issues, and mark its plan as shipped with the PR link. Keep manual checks that nobody did apart from finished work.
+- Keep manual checks that nobody did apart from finished work.
 - Keep Brain entries short, and link to the repository docs.

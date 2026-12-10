@@ -491,7 +491,7 @@ The tests use fakes and temporary folders. They never capture the screen, touch 
 
 To test a branch without a release, `just install-local` builds the current checkout as a separate app, Mysli RC, and installs it as `/Applications/Mysli RC.app`, next to Mysli. It needs the Developer ID certificate in your keychain. Mysli RC has its own preferences, so a `defaults write` for it uses `io.github.christianvilen.mysli.rc`, and macOS asks again for its permissions. Its log files are in `~/Library/Logs/Mysli RC/`. It shares the downloaded models, the saved API keys, and by default the meetings folder with Mysli. Both apps use the same shortcuts and the Fn key, so run only one of them at a time. A build without a release version, from `just install-local` or from Xcode, shows the newest tag plus `-local`, for example `1.2.0-local`, and never looks for updates.
 
-`AGENTS.md` holds the rules for contributors, `CONTEXT.md` defines the terms, and `docs/superpowers/specs/` holds the feature designs.
+`AGENTS.md` holds the rules for contributors, `CONTEXT.md` defines the terms, and `docs/` holds deep-dive feature notes.
 
 ## Acknowledgements
 

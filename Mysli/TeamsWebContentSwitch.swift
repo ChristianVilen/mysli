@@ -28,7 +28,6 @@ protocol TeamsAppFlagPort {
 /// Teams draws its call in an embedded Edge WebView, which shows its web content to Accessibility only
 /// after a client sets `AXEnhancedUserInterface` on the Teams app. Teams does not support Electron's
 /// `AXManualAccessibility`. The content stays visible until Teams quits, even after the flag goes off.
-/// docs/superpowers/research/2026-11-09-teams-ax-tree.md has the evidence.
 final class TeamsWebContentSwitch {
     private let port: any TeamsAppFlagPort
     private let log: (LogMessage) -> Void

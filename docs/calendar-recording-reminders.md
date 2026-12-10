@@ -32,9 +32,7 @@ The controller holds one optional offer whose kind carries the event and, for an
 
 `CalendarReminderDriver` owns EventKit-change, wake, clock-change, and time-zone-change observers. It owns a 60-second safety timer and one replaceable next-boundary timer. `schedule(at: nil)` cancels only the boundary. `stop()` removes all resources. Tests replace the observers and timers through `Calls`.
 
-Production `AppDelegate` constructs the integration. `AppLaunchMode` selects separate passive and preview hosts for tests. The existing `meetingNotes.onStateChange` updates the status icon and forwards `recorderDidChange()`. It does not replace recorder callbacks. Quit cancels startup and shuts down calendar watchers before meeting processing. The notification adapter removes stale pending and delivered requests with the `calendar-recording.` prefix at launch, while preserving other requests and categories.
-
-The Settings work in #43 reconciled `AppDelegate.swift` and `Settings.swift` with this integration. `MeetingNotesController.swift` adds a title to its existing disabled recording line. The visible suffix is limited to 48 characters. The tooltip and accessibility label retain the full title. Manual recording keeps its existing status. `Info.plist` adds `NSCalendarsFullAccessUsageDescription`. Source folders remain synchronized with Xcode, with no project-file entries.
+Production `AppDelegate` constructs the integration. `AppLaunchMode` selects separate passive and preview hosts for tests. The existing `meetingNotes.onStateChange` updates the status icon and forwards `recorderDidChange()`. It does not replace recorder callbacks. Quit cancels startup and shuts down calendar watchers before meeting processing. The notification adapter removes stale pending and delivered requests with the `calendar-recording.` prefix at launch, while preserving other requests and categories. `MeetingNotesController` shows the event title in its disabled recording line (capped at 48 characters, with the full title in the tooltip and accessibility label).
 
 ## Eligibility and limits
 
@@ -54,7 +52,7 @@ Accepted Start fixes the normalized title for that recording and its documents. 
 
 ## Verification
 
-Tests use synthetic calendar fields, fake timer signals, injected notification-center calls, isolated defaults, and temporary generated notes. No test constructs a real EventKit store or posts a real notification. See the [synthetic evidence record](superpowers/evidence/2026-10-29-calendar-reminders.md).
+Tests use synthetic calendar fields, fake timer signals, injected notification-center calls, isolated defaults, and temporary generated notes. No test constructs a real EventKit store or posts a real notification.
 
 Onboarding tests cover saved progress, tool choices, prompt order, and the shared window. A fake Calendar request stays pending during a refresh to check that Notifications is still requested after Calendar access is allowed. Native pictures check layout without using real permission prompts.
 
