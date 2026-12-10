@@ -9,7 +9,8 @@ final class MeetingRecorderTests: XCTestCase {
         let recorder = MeetingRecorder(
             permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
                                             microphoneAccess: { .granted }),
-            root: { self.root }, capture: delayed, liveTranscriber: FakeLiveTranscriber(), notifier: FakeNotifier())
+            root: { self.root }, capture: delayed, liveTranscriber: FakeLiveTranscriber(),
+            notifier: FakeNotifier(), sleepPreventer: FakeSleepPreventer())
         let first = Task { await recorder.startRecording(title: "First") }
         await waitUntil { delayed.release != nil }
         let firstID = recorder.activeSessionID
@@ -74,6 +75,7 @@ final class MeetingRecorderTests: XCTestCase {
     private var capture: FakeMeetingAudioCapture!
     private var meetingLocale = Locale(identifier: "en-US")
     private var liveTranscriber: FakeLiveTranscriber!
+    private var sleepPreventer: FakeSleepPreventer!
     private var hostTime = HostTime(seconds: 1_000)
     private var alerts: [String] = []
     private var permissionWindows = 0
@@ -87,6 +89,7 @@ final class MeetingRecorderTests: XCTestCase {
         root = try makeTemporaryDirectory().appendingPathComponent("Meetings", isDirectory: true)
         capture = FakeMeetingAudioCapture()
         liveTranscriber = FakeLiveTranscriber()
+        sleepPreventer = FakeSleepPreventer()
         sut = makeRecorder()
     }
 
@@ -106,6 +109,7 @@ final class MeetingRecorderTests: XCTestCase {
             capture: capture,
             liveTranscriber: liveTranscriber,
             notifier: FakeNotifier(),
+            sleepPreventer: sleepPreventer,
             alertStartFailure: { [unowned self] reason, offersPermissions in
                 alerts.append(reason)
                 return offersPermissions
@@ -500,6 +504,97 @@ final class MeetingRecorderTests: XCTestCase {
         XCTAssertEqual(sut.phase, .idle)
         XCTAssertEqual(capture.recordings.count, 0)
         XCTAssertEqual(alerts, ["Mysli needs Microphone permission to record your side of the call."])
+    }
+
+    func testRecordingHoldsSystemSleepAssertionUntilPauseOrStop() async {
+        XCTAssertFalse(sleepPreventer.isPreventing)
+        microphone = .notDetermined
+        var prompt: CheckedContinuation<Bool, Never>?
+        answerMicrophonePrompt = { await withCheckedContinuation { prompt = $0 } }
+        let start = Task { await sut.toggleRecording() }
+        await waitUntil { prompt != nil }
+
+        XCTAssertFalse(sleepPreventer.isPreventing, "no sleep assertion while starting")
+        XCTAssertEqual(sleepPreventer.beginCount, 0)
+
+        microphone = .granted
+        prompt?.resume(returning: true)
+        await start.value
+
+        XCTAssertTrue(sleepPreventer.isPreventing)
+        XCTAssertEqual(sleepPreventer.beginCount, 1)
+        XCTAssertEqual(sleepPreventer.lastKeepDisplayAwake, false)
+        XCTAssertEqual(sleepPreventer.lastReason, "Mysli Meeting Recording")
+
+        sut.dismissControls()
+        XCTAssertTrue(sleepPreventer.isPreventing)
+        XCTAssertEqual(sleepPreventer.beginCount, 1)
+        XCTAssertEqual(sleepPreventer.endCount, 0)
+
+        hostTime = hostTime + 10
+        sut.pause()
+        XCTAssertFalse(sleepPreventer.isPreventing)
+        XCTAssertEqual(sleepPreventer.endCount, 1)
+
+        hostTime = hostTime + 20
+        sut.resume()
+        XCTAssertTrue(sleepPreventer.isPreventing)
+        XCTAssertEqual(sleepPreventer.beginCount, 2)
+        XCTAssertEqual(sleepPreventer.lastKeepDisplayAwake, false)
+
+        sut.stopRecording()
+        XCTAssertFalse(sleepPreventer.isPreventing)
+        XCTAssertEqual(sleepPreventer.endCount, 2)
+    }
+
+    func testInterruptionShutdownAndDeinitReleaseSleepAssertion() async {
+        await sut.toggleRecording()
+        XCTAssertTrue(sleepPreventer.isPreventing)
+
+        capture.interrupt(reason: "The display was disconnected.")
+        XCTAssertFalse(sleepPreventer.isPreventing)
+
+        await sut.toggleRecording()
+        XCTAssertTrue(sleepPreventer.isPreventing)
+
+        sut.shutDown()
+        XCTAssertFalse(sleepPreventer.isPreventing)
+
+        let deinitPreventer = FakeSleepPreventer()
+        var ephemeral: MeetingRecorder? = MeetingRecorder(
+            permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+                                            microphoneAccess: { .granted }),
+            root: { [unowned self] in root },
+            capture: FakeMeetingAudioCapture(),
+            liveTranscriber: FakeLiveTranscriber(),
+            notifier: FakeNotifier(),
+            sleepPreventer: deinitPreventer,
+            closeSavedNoticeLater: { _ in })
+        _ = await ephemeral?.startRecording()
+        XCTAssertTrue(deinitPreventer.isPreventing)
+
+        ephemeral = nil
+        XCTAssertFalse(deinitPreventer.isPreventing)
+    }
+
+    func testFailedSleepAssertionOrFailedStartDoesNotLeakOrBlockRecording() async {
+        microphone = .denied
+        await sut.toggleRecording()
+        XCTAssertFalse(sleepPreventer.isPreventing)
+        XCTAssertEqual(sleepPreventer.beginCount, 0)
+
+        microphone = .granted
+        sleepPreventer.failNextBegin = true
+        await sut.toggleRecording()
+        XCTAssertEqual(sut.phase, .recording)
+        XCTAssertFalse(sleepPreventer.isPreventing)
+        XCTAssertEqual(sleepPreventer.beginCount, 0)
+
+        // Same-phase updates (such as live transcript rows) do not retry begin.
+        liveTranscriber.send(.started)
+        await waitUntil { sut.livePreview?.status == .live }
+        XCTAssertFalse(sleepPreventer.isPreventing)
+        XCTAssertEqual(sleepPreventer.beginCount, 0)
     }
 }
 

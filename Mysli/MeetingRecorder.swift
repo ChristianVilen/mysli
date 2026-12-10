@@ -112,6 +112,7 @@ final class MeetingRecorder {
     private let teamsSpeakerNamesEnabled: () -> Bool
     private let teamsSpeakerObserver: any TeamsSpeakerObserving
     private let notifier: Notifying
+    private let sleepPreventer: SleepPreventing
     /// Returns true when the user chose Open Permissions.
     private let alertStartFailure: @MainActor (_ reason: String, _ offersPermissions: Bool) -> Bool
     private let now: () -> Date
@@ -121,14 +122,19 @@ final class MeetingRecorder {
     /// Nil: the recording gets no early transcript.
     private let earlyTranscript: (@MainActor (MeetingFolder, Locale) -> EarlyTranscriptWorker)?
 
+    private static let sleepAssertionReason = "Mysli Meeting Recording"
+
     private var state: State = .idle(notice: nil) {
         didSet {
             // Within Starting only the folder changes, and no callback needs to hear of that.
             if case .starting = oldValue, case .starting = state { return }
             reconcileDisplayTimer()
-            // Before `onControlsChange`: `onChange` reaches `MeetingNotesHosting`, which must move
-            // the last meeting's notes out of the panel before the panel draws the new recording.
-            if oldValue.phase != state.phase { onChange?() }
+            if oldValue.phase != state.phase {
+                reconcileSleepAssertion()
+                // Before `onControlsChange`: `onChange` reaches `MeetingNotesHosting`, which must move
+                // the last meeting's notes out of the panel before the panel draws the new recording.
+                onChange?()
+            }
             onControlsChange?()
         }
     }
@@ -226,6 +232,7 @@ final class MeetingRecorder {
          teamsSpeakerNamesEnabled: @escaping () -> Bool = { false },
          teamsSpeakerObserver: any TeamsSpeakerObserving = TeamsSpeakerObserver(),
          notifier: Notifying = SystemNotifier.shared,
+         sleepPreventer: SleepPreventing = IOKitSleepPreventer(log: .meeting),
          alertStartFailure: @escaping @MainActor (String, Bool) -> Bool = MeetingRecorder.showStartFailureAlert,
          now: @escaping () -> Date = { Date() },
          hostNow: @escaping () -> HostTime = HostTime.now,
@@ -240,6 +247,7 @@ final class MeetingRecorder {
         self.teamsSpeakerNamesEnabled = teamsSpeakerNamesEnabled
         self.teamsSpeakerObserver = teamsSpeakerObserver
         self.notifier = notifier
+        self.sleepPreventer = sleepPreventer
         self.alertStartFailure = alertStartFailure
         self.now = now
         self.hostNow = hostNow
@@ -250,6 +258,7 @@ final class MeetingRecorder {
 
     isolated deinit {
         displayTimer?.invalidate()
+        sleepPreventer.end()
         if case .active(let meeting) = state {
             meeting.speakers?.pause()
             meeting.endBackgroundWork()
@@ -456,6 +465,14 @@ final class MeetingRecorder {
         state = .idle(notice: .interrupted(reason: reason))
         notifier.post(title: "Recording Stopped", body: MeetingPanelCopy.interruptedNote(reason), onClick: nil)
         onEnded?(RecordedMeeting(folder: meeting, speakers: speakers))
+    }
+
+    private func reconcileSleepAssertion() {
+        if state.phase == .recording {
+            _ = sleepPreventer.begin(reason: Self.sleepAssertionReason, keepDisplayAwake: false)
+        } else {
+            sleepPreventer.end()
+        }
     }
 
     private func reconcileDisplayTimer() {

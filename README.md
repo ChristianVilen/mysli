@@ -125,7 +125,7 @@ Mysli records a call, transcribes it on your Mac, and asks an AI tool for a summ
 
 ### Record a meeting
 
-Choose **Start Recording Meeting** in the menu. Mysli records your microphone and the sound that your Mac plays, so any call app works. If the recording cannot start, an alert gives the reason.
+Choose **Start Recording Meeting** in the menu. Mysli records your microphone and the sound that your Mac plays, so any call app works. While a meeting is recording, Mysli keeps your Mac from idle sleep without changing your display sleep schedule or Keep Awake, and releases it when you pause or stop. If the recording cannot start, an alert gives the reason.
 
 A small panel floats near the top-right corner of the screen. It has the recorded time and buttons for Pause, Stop, notes, and the live transcript. Pause and Stop leave the keyboard with your call app.
 
