@@ -64,8 +64,9 @@ final class MeetingScreenshotTests: XCTestCase {
         let thumbnails = MeetingScreenshotThumbnails(store: store, box: NSSize(width: 100, height: 100))
         let thumbnail = try XCTUnwrap(thumbnails.thumbnail(named: name))
         XCTAssertEqual(thumbnail.size, NSSize(width: 100, height: 50))
-        let representation = try XCTUnwrap(thumbnail.representations.first)
-        XCTAssertEqual(representation.pixelsWide, 200)
+        // Not `representations.first?.pixelsWide`: AppKit reports that from the screen's scale.
+        let pixels = try XCTUnwrap(thumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        XCTAssertEqual(pixels.width, 200)
         try FileManager.default.removeItem(at: meeting.url.appendingPathComponent("attachments").appendingPathComponent(name))
         XCTAssertTrue(thumbnails.thumbnail(named: name) === thumbnail)
         XCTAssertNil(thumbnails.thumbnail(named: "invalid.png"))
