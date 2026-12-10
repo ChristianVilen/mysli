@@ -98,7 +98,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                     isOrdinary: OrdinaryWords.dictionaryCheck(language: { [settings] in settings.meetingLocale }),
                                     locale: { [settings] in settings.meetingLocale }),
         wordsToCheck: { [knownWords] in WordReview.openQuestionCount(of: $0, knownWords: knownWords.read()) },
-        listMeetings: MeetingListing.offMainActor(knownWords: { [knownWords] in knownWords.read() }),
+        listMeetings: MeetingListing.backgroundRunner(knownWords: { [knownWords] in knownWords.read() }),
         summaryEngines: { [settings] in settings.summaryTool.engines(model: settings.summaryModel(for:)) }
     )
     private lazy var meetingControlsPanel = MeetingControlsPanel(recorder: meetingRecorder, settings: settings)
@@ -112,7 +112,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var wordReview = WordReviewController(
         root: { [settings] in settings.meetingsFolder },
         knownWords: knownWords,
-        scanReviews: WordReview.offMainActor,
+        scanReviews: WordReview.backgroundRunner,
         isOrdinary: OrdinaryWords.dictionaryCheck(language: { [settings] in settings.meetingLocale }),
         requestUpdate: { [weak self] in self?.meetingNotes.updateNotes($0) },
         viewMeeting: { [weak self] in self?.viewMeeting($0) }

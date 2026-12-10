@@ -26,6 +26,8 @@ enum NotesUpdateOutcome: Equatable {
     case notReady
 }
 
+/// The transcript work of each step runs through `offMainActor`. Measured in Release for a 2-hour
+/// meeting, each part takes 10 to 350 ms, which on the main actor would stop the menu and the notes editor.
 @MainActor
 struct MeetingProcessor {
     private let transcribers: [Transcribing]
@@ -403,11 +405,4 @@ struct MeetingProcessor {
 struct MeetingStepError: LocalizedError {
     let errorDescription: String?
     init(_ message: String) { errorDescription = message }
-}
-
-/// Runs the transcript work of a step off the main actor. Measured in Release for a 2-hour meeting,
-/// each part takes 10 to 350 ms, which on the main actor would stop the menu and the notes editor.
-@concurrent
-private func offMainActor<Value: Sendable>(_ work: @Sendable () -> Value) async -> Value {
-    work()
 }

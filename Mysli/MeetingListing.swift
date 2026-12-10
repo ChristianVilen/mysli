@@ -28,16 +28,11 @@ extension MeetingListing {
 
     /// The app's runner. It reads the known-words list on the main actor at each listing, as every
     /// other reader of the list does, and reads the meetings folder off the main actor.
-    static func offMainActor(knownWords: @escaping @MainActor () -> KnownWordsList) -> MeetingListingRunner {
+    static func backgroundRunner(knownWords: @escaping @MainActor () -> KnownWordsList) -> MeetingListingRunner {
         { root, deliver in
             let list = knownWords()
-            Task { deliver(await listed(in: root, knownWords: list)) }
+            Task { deliver(await offMainActor { MeetingListing(in: root, knownWords: list) }) }
         }
-    }
-
-    @concurrent
-    private static func listed(in root: URL, knownWords: KnownWordsList) async -> MeetingListing {
-        MeetingListing(in: root, knownWords: knownWords)
     }
 }
 

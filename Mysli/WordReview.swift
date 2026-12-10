@@ -108,14 +108,9 @@ struct WordReview: Equatable, Sendable {
     /// The app's runner. Measured in Release with 500 meetings, 220 of them with questions: one
     /// scan takes about 40 ms, so it runs off the main actor.
     @MainActor
-    static func offMainActor(_ root: URL, _ knownWords: KnownWordsList,
-                             _ deliver: @escaping @MainActor ([WordReview]) -> Void) {
-        Task { deliver(await scanned(in: root, knownWords: knownWords)) }
-    }
-
-    @concurrent
-    private static func scanned(in root: URL, knownWords: KnownWordsList) async -> [WordReview] {
-        all(in: root, knownWords: knownWords)
+    static func backgroundRunner(_ root: URL, _ knownWords: KnownWordsList,
+                                 _ deliver: @escaping @MainActor ([WordReview]) -> Void) {
+        Task { deliver(await offMainActor { all(in: root, knownWords: knownWords) }) }
     }
 }
 
