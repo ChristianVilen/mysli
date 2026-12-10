@@ -1,25 +1,17 @@
 import CoreGraphics
 
-enum TilingAction {
-    case leftHalf
-    case rightHalf
-    case topHalf
-    case bottomHalf
+enum TilingAction: Equatable {
+    case half(TilingDirection)
     case maximize
     case center
 
     var direction: TilingDirection? {
-        switch self {
-        case .leftHalf: return .left
-        case .rightHalf: return .right
-        case .topHalf: return .up
-        case .bottomHalf: return .down
-        case .maximize, .center: return nil
-        }
+        if case .half(let direction) = self { return direction }
+        return nil
     }
 }
 
-enum TilingDirection {
+enum TilingDirection: Equatable {
     case left
     case right
     case up
@@ -105,14 +97,8 @@ struct TilingLayoutEngine {
         context: TilingContext
     ) -> TilingResolution? {
         switch action {
-        case .leftHalf:
-            return resolveHalf(.left, currentFrame: currentFrame, context: context)
-        case .rightHalf:
-            return resolveHalf(.right, currentFrame: currentFrame, context: context)
-        case .topHalf:
-            return resolveHalf(.up, currentFrame: currentFrame, context: context)
-        case .bottomHalf:
-            return resolveHalf(.down, currentFrame: currentFrame, context: context)
+        case .half(let direction):
+            return resolveHalf(direction, currentFrame: currentFrame, context: context)
         case .maximize:
             if let restoreState, Self.isWithinTolerance(currentFrame, restoreState.achievedFrame) {
                 return .restore(to: restoreState.previousFrame)

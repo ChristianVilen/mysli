@@ -199,7 +199,7 @@ final class WindowTilingControllerTests: XCTestCase {
             frame: CGRect(x: screen.frame.minX + 10, y: screen.frame.minY + 10, width: 300, height: 300)
         )
         mock.achievedFrameToReturn = leftHalfTarget
-        controller.tile(.leftHalf)
+        controller.tile(.half(.left))
 
         XCTAssertEqual(mock.setFrameCalls.count, 1)
         XCTAssertEqual(mock.setFrameCalls[0].frame, leftHalfTarget)
@@ -234,7 +234,7 @@ final class WindowTilingControllerTests: XCTestCase {
         let leftHalfOfA = TilingLayoutEngine.halfFrame(.left, of: screenA.visibleFrame)
         mock.focusedWindowToReturn = focusedWindow(frame: leftHalfOfA)
         mock.achievedFrameToReturn = leftHalfOfA
-        controller.tile(.leftHalf)
+        controller.tile(.half(.left))
 
         XCTAssertEqual(mock.setFrameCalls.count, 1)
         XCTAssertEqual(mock.setFrameCalls[0].frame, TilingLayoutEngine.halfFrame(.left, of: screenB.visibleFrame))
@@ -257,7 +257,7 @@ final class WindowTilingControllerTests: XCTestCase {
         let topHalfOfLower = TilingLayoutEngine.halfFrame(.up, of: lowerScreen.visibleFrame)
         mock.focusedWindowToReturn = focusedWindow(frame: initialFrame)
         mock.achievedFrameToReturn = topHalfOfLower
-        controller.tile(.topHalf)
+        controller.tile(.half(.up))
 
         XCTAssertEqual(mock.setFrameCalls.count, 1)
         XCTAssertEqual(mock.setFrameCalls[0].frame, topHalfOfLower)
@@ -266,7 +266,7 @@ final class WindowTilingControllerTests: XCTestCase {
         let topHalfOfUpper = TilingLayoutEngine.halfFrame(.up, of: upperScreen.visibleFrame)
         mock.focusedWindowToReturn = focusedWindow(frame: topHalfOfLower)
         mock.achievedFrameToReturn = topHalfOfUpper
-        controller.tile(.topHalf)
+        controller.tile(.half(.up))
 
         XCTAssertEqual(mock.setFrameCalls.count, 2)
         XCTAssertEqual(mock.setFrameCalls[1].frame, topHalfOfUpper)
@@ -274,7 +274,7 @@ final class WindowTilingControllerTests: XCTestCase {
         // Third topHalf press wraps back to the top half of the lower display.
         mock.focusedWindowToReturn = focusedWindow(frame: topHalfOfUpper)
         mock.achievedFrameToReturn = topHalfOfLower
-        controller.tile(.topHalf)
+        controller.tile(.half(.up))
 
         XCTAssertEqual(mock.setFrameCalls.count, 3)
         XCTAssertEqual(mock.setFrameCalls[2].frame, topHalfOfLower)
@@ -296,7 +296,7 @@ final class WindowTilingControllerTests: XCTestCase {
         let bottomHalfOfLower = TilingLayoutEngine.halfFrame(.down, of: lowerSecondary.visibleFrame)
         mock.focusedWindowToReturn = focusedWindow(frame: bottomHalfOfUpper)
         mock.achievedFrameToReturn = bottomHalfOfLower
-        controller.tile(.bottomHalf)
+        controller.tile(.half(.down))
 
         XCTAssertEqual(mock.setFrameCalls.count, 1)
         XCTAssertEqual(mock.setFrameCalls[0].frame, bottomHalfOfLower)

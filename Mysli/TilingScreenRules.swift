@@ -35,20 +35,14 @@ enum TilingScreenRules {
         guard screenFrames.count >= 2, screenFrames.indices.contains(currentIndex) else { return nil }
         // Explicit secondary-axis and index tie-breaks: Swift's sort is not
         // guaranteed stable, and the wrap-around math needs one total order.
-        let ordered: [Int]
-        let step: Int
-        switch direction {
-        case .left, .right:
-            ordered = screenFrames.indices.sorted {
-                (screenFrames[$0].midX, screenFrames[$0].midY, $0) < (screenFrames[$1].midX, screenFrames[$1].midY, $1)
-            }
-            step = direction == .left ? -1 : 1
-        case .up, .down:
-            ordered = screenFrames.indices.sorted {
-                (screenFrames[$0].midY, screenFrames[$0].midX, $0) < (screenFrames[$1].midY, screenFrames[$1].midX, $1)
-            }
-            step = direction == .down ? -1 : 1
+        let isHorizontal = direction == .left || direction == .right
+        let ordered = screenFrames.indices.sorted {
+            let a = screenFrames[$0], b = screenFrames[$1]
+            return isHorizontal
+                ? (a.midX, a.midY, $0) < (b.midX, b.midY, $1)
+                : (a.midY, a.midX, $0) < (b.midY, b.midX, $1)
         }
+        let step = (direction == .left || direction == .down) ? -1 : 1
         guard let position = ordered.firstIndex(of: currentIndex) else { return nil }
         return ordered[(position + step + ordered.count) % ordered.count]
     }
