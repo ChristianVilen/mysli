@@ -22,7 +22,7 @@ final class CaptureManagerTests: XCTestCase {
 
     // MARK: - Coordinate Conversion
 
-    func testCaptureFullScreenFlipsAgainstPrimaryHeight() async {
+    func testCaptureFullScreenFlipsAgainstPrimaryHeight() async throws {
         // A 1000x800 secondary at NS (2000, 0) beside a 2000pt-tall primary:
         // CG y = 2000 - 0 - 800 = 1200, x unchanged.
         var capturedRect: CGRect?
@@ -30,8 +30,8 @@ final class CaptureManagerTests: XCTestCase {
         spy.onCapture = { capturedRect = $0 }
         let manager = CaptureManager(screenCapture: spy, store: fakeStore)
 
-        let result = await manager.captureFullScreen(screenFrame: CGRect(x: 2000, y: 0, width: 1000, height: 800),
-                                                     primaryHeight: 2000)
+        let result = try await manager.captureFullScreen(screenFrame: CGRect(x: 2000, y: 0, width: 1000, height: 800),
+                                                         primaryHeight: 2000)
 
         XCTAssertNotNil(result)
         XCTAssertEqual(fakeStore.storedImages.count, 1)
@@ -40,7 +40,7 @@ final class CaptureManagerTests: XCTestCase {
         XCTAssertEqual(capturedRect!.origin.y, 1200, accuracy: 0.01)
     }
 
-    func testCoordinateConversion() async {
+    func testCoordinateConversion() async throws {
         // The capture method converts from NSView (bottom-left origin) to CG (top-left origin)
         // For a screen of height 1000, a rect at y=200 with height=100 should become y=700 in CG coords
         // y_cg = screenHeight - rect.y - rect.height = 1000 - 200 - 100 = 700
@@ -53,7 +53,7 @@ final class CaptureManagerTests: XCTestCase {
         spy.onCapture = { capturedRect = $0 }
         let manager = CaptureManager(screenCapture: spy, store: fakeStore)
 
-        let result = await manager.capture(rect: rect, screenFrame: frame, primaryHeight: 1000)
+        let result = try await manager.capture(rect: rect, screenFrame: frame, primaryHeight: 1000)
 
         XCTAssertNotNil(result)
         XCTAssertNotNil(capturedRect)

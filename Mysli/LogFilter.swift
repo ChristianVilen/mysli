@@ -11,6 +11,9 @@ struct LogRow: Sendable {
     let day: Date
     let line: LogLine?
 
+    /// The row's own timestamp, or the day of its file when the row does not parse.
+    var date: Date { line?.date ?? day }
+
     init(text: String, day: Date, id: ID = .memory(UUID())) {
         self.id = id
         self.text = text
@@ -51,7 +54,7 @@ struct LogFilter: Sendable {
         let matching = rows.filter { row in
             if let category, row.line?.category != category { return false }
             if errorsOnly && row.line?.level != .error { return false }
-            let date = row.line?.date ?? row.day
+            let date = row.date
             switch range {
             case .thisLaunch:
                 guard let line = row.line else { return false }

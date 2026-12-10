@@ -136,16 +136,33 @@ final class LogWindowControllerTests: XCTestCase {
         XCTAssertFalse(sut.textView.string.contains("closed result"))
     }
 
-    func testCommandFOpensTheNativeFindBar() async throws {
+    func testTheCommandFMenuItemOpensTheNativeFindBar() async throws {
         sut = makeWindow(WindowLogReader([row("find me")]))
         sut.show()
         await sut.refresh()?.value
-        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
-                                                  timestamp: 0, windowNumber: sut.window!.windowNumber,
-                                                  context: nil, characters: "f", charactersIgnoringModifiers: "f",
-                                                  isARepeat: false, keyCode: 3))
-        XCTAssertTrue(sut.window!.performKeyEquivalent(with: event))
+        sut.window!.makeFirstResponder(sut.range)
+        let find = try XCTUnwrap(StatusMenu(sections: []).applicationMenu().items
+            .compactMap(\.submenu).flatMap(\.items).first { $0.keyEquivalent == "f" })
+        XCTAssertNil(find.target)
+        XCTAssertTrue(sut.window!.tryToPerform(try XCTUnwrap(find.action), with: find))
         XCTAssertTrue(sut.scrollView.isFindBarVisible)
+    }
+
+    func testTodayFollowsTheTimeZoneOfEachRefresh() async throws {
+        var zone = TimeZone.gmt
+        sut = makeWindow(WindowLogReader([row("early", date: "2026-10-30T05:00:00Z")]), calendar: {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            return calendar
+        })
+        sut.range.selectItem(withTitle: "Today")
+        sut.show()
+        await sut.refresh()?.value
+        XCTAssertTrue(sut.textView.string.contains("early"))
+        // At 11:00 UTC it is already the 31st in UTC+14, so a line from 05:00 UTC is yesterday there.
+        zone = TimeZone(secondsFromGMT: 14 * 3600)!
+        await sut.refresh()?.value
+        XCTAssertFalse(sut.textView.string.contains("early"))
     }
 
     func testClosingStopsPeriodicReads() async throws {
@@ -348,9 +365,10 @@ final class LogWindowControllerTests: XCTestCase {
                             activation: OrdinaryWindowActivation? = nil,
                             repeatRefresh: @escaping (@escaping @MainActor () -> Void) -> () -> Void = { _ in {} },
                             rowLimit: Int = LogFilter.defaultRowLimit,
-                            launchDate: Date = logDate("2026-10-30T10:00:00Z")) -> LogWindowController {
+                            launchDate: Date = logDate("2026-10-30T10:00:00Z"),
+                            calendar: @escaping () -> Calendar = { Calendar(identifier: .gregorian) }) -> LogWindowController {
         LogWindowController(reader: reader, launchDate: launchDate, processID: 42,
-                            now: { logDate("2026-10-30T11:00:00Z") }, calendar: Calendar(identifier: .gregorian),
+                            now: { logDate("2026-10-30T11:00:00Z") }, calendar: calendar,
                             activation: activation ?? .fake(), present: { _ in }, copy: copy, save: save,
                             confirmDelete: confirm, deleteLogs: delete, repeatRefresh: repeatRefresh,
                             rowLimit: rowLimit)

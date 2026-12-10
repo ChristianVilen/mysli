@@ -96,7 +96,7 @@ class CaptureManager {
         self.store = store
     }
 
-    func captureFullScreen(screenFrame: CGRect, primaryHeight: CGFloat) async -> CaptureResult? {
+    func captureFullScreen(screenFrame: CGRect, primaryHeight: CGFloat) async throws -> CaptureResult? {
         let cgRect = ScreenCoordinates.flipVertical(screenFrame, primaryScreenHeight: primaryHeight)
 
         guard let cgImage = await screenCapture.captureScreen(rect: cgRect) else {
@@ -104,18 +104,18 @@ class CaptureManager {
             return nil
         }
 
-        return store.store(cgImage: cgImage)
+        return try store.store(cgImage: cgImage)
     }
 
-    func captureWindow(windowID: CGWindowID) async -> CaptureResult? {
+    func captureWindow(windowID: CGWindowID) async throws -> CaptureResult? {
         guard let cgImage = await screenCapture.captureWindow(windowID: windowID) else {
             Log.capture.error("Window capture returned nil")
             return nil
         }
-        return store.store(cgImage: cgImage)
+        return try store.store(cgImage: cgImage)
     }
 
-    func capture(rect: CGRect, screenFrame: CGRect, primaryHeight: CGFloat) async -> CaptureResult? {
+    func capture(rect: CGRect, screenFrame: CGRect, primaryHeight: CGFloat) async throws -> CaptureResult? {
         let cgRect = ScreenCoordinates.cgRect(forSelection: rect, inScreenFrame: screenFrame, primaryHeight: primaryHeight)
 
         guard let cgImage = await screenCapture.captureScreen(rect: cgRect) else {
@@ -123,6 +123,6 @@ class CaptureManager {
             return nil
         }
 
-        return store.store(cgImage: cgImage)
+        return try store.store(cgImage: cgImage)
     }
 }

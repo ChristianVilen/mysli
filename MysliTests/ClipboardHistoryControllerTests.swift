@@ -71,6 +71,65 @@ final class ClipboardHistoryControllerTests: XCTestCase {
         XCTAssertTrue(controller.visibleItems.isEmpty)
     }
 
+    func testMarkedCopyThatLandsDuringTheReadIsNeverRecorded() {
+        controller.enable()
+        copyToPasteboard(text("before"))
+        let secret = text("hunter2")
+        let pasteboard = self.pasteboard!
+        pasteboard.duringRead = {
+            pasteboard.duringRead = nil
+            pasteboard.currentItem = secret
+            pasteboard.hasOptOutMarker = true
+            pasteboard.changeCount += 1
+        }
+
+        controller.pollNow()
+        controller.pollNow()
+
+        XCTAssertEqual(pasteboard.readCount, 2, "the next poll must look at the content that changed during the read")
+        XCTAssertFalse(controller.visibleItems.contains { $0.contentHash == secret.contentHash })
+    }
+
+    func testReadIsDroppedWhenAMarkerArrivesDuringItWithoutANewChangeCount() {
+        controller.enable()
+        copyToPasteboard(text("hunter2"))
+        let pasteboard = self.pasteboard!
+        pasteboard.duringRead = { pasteboard.hasOptOutMarker = true }
+
+        controller.pollNow()
+
+        XCTAssertTrue(controller.visibleItems.isEmpty)
+    }
+
+    func testMarkerThatArrivesAfterThePollRemovesOnlyThatCopy() {
+        controller.enable()
+        let older = text("older")
+        copyToPasteboard(older)
+        controller.pollNow()
+        copyToPasteboard(text("hunter2"))
+        controller.pollNow()
+
+        pasteboard.hasOptOutMarker = true // same change count: the writer added its marker in a later call
+        controller.pollNow()
+
+        XCTAssertEqual(controller.visibleItems.map(\.contentHash), [older.contentHash])
+    }
+
+    func testMarkedLaterCopyLeavesTheRecordedItem() {
+        controller.enable()
+        let item = text("hello")
+        copyToPasteboard(item)
+        controller.pollNow()
+
+        pasteboard.currentItem = nil
+        pasteboard.hasOptOutMarker = true
+        pasteboard.changeCount += 1
+        controller.pollNow()
+        controller.pollNow()
+
+        XCTAssertEqual(controller.visibleItems.map(\.contentHash), [item.contentHash])
+    }
+
     func testPasteMovesItemToTopPreservingRichFlavors() {
         controller.enable()
         let rich = text("rich", rtf: Data([0x01]))
@@ -323,18 +382,21 @@ final class ClipboardHistoryControllerTests: XCTestCase {
         XCTAssertTrue(fired)
     }
 
-    func testOnListChangedFiresAfterMoveSelectionDown() {
+    func testMoveSelectionDownFiresOnlySelectionChanged() {
         controller.enable()
         copyToPasteboard(text("a"))
         controller.pollNow()
         copyToPasteboard(text("b"))
         controller.pollNow()
-        var fired = false
-        controller.onListChanged = { fired = true }
+        var selectionFired = false
+        var listFired = false
+        controller.onSelectionChanged = { selectionFired = true }
+        controller.onListChanged = { listFired = true }
 
         controller.moveSelectionDown()
 
-        XCTAssertTrue(fired)
+        XCTAssertTrue(selectionFired)
+        XCTAssertFalse(listFired, "a selection move must not reload the whole list")
     }
 
     func testOnListChangedFiresOnChooserEnterAndExit() {
@@ -385,7 +447,7 @@ final class ClipboardHistoryControllerTests: XCTestCase {
         controller.pollNow()
         // Newest first: [rich, a].
         var fireCount = 0
-        controller.onListChanged = { fireCount += 1 }
+        controller.onSelectionChanged = { fireCount += 1 }
 
         controller.selectRow(1)
         XCTAssertEqual(controller.selectionIndex, 1)
@@ -408,11 +470,11 @@ final class ClipboardHistoryControllerTests: XCTestCase {
 
         controller.selectRow(1)
         XCTAssertEqual(controller.selectionIndex, 1)
-        XCTAssertEqual(fireCount, 5, "one for entering the chooser, one for the jump")
+        XCTAssertEqual(fireCount, 4)
 
         controller.selectRow(5)
         XCTAssertEqual(controller.selectionIndex, 1, "clamped to the chooser's last row")
-        XCTAssertEqual(fireCount, 6)
+        XCTAssertEqual(fireCount, 5)
     }
 
     func testSetSearchQueryIsIgnoredInChooserMode() {
@@ -482,6 +544,19 @@ final class ClipboardHistoryControllerTests: XCTestCase {
         XCTAssertEqual(controller.visibleItems.map(\.previewLabel), ["banana", "apple rich", "apple"])
     }
 
+    func testOpeningBeforeTheNextPollPastesTheNewestCopy() {
+        controller.enable()
+        copyToPasteboard(text("older"))
+        controller.pollNow()
+        let newest = text("newest")
+        copyToPasteboard(newest)
+
+        controller.prepareForPresentation()
+        controller.enterPressed()
+
+        XCTAssertEqual(pasteboard.writes.map(\.item.contentHash), [newest.contentHash])
+    }
+
     #if DEBUG
     /// Writes one PNG per panel state, in light and dark, when MYSLI_CLIPBOARD_SNAPSHOTS names a folder:
     ///
@@ -490,7 +565,8 @@ final class ClipboardHistoryControllerTests: XCTestCase {
     func testWritesAPictureOfEachPanelState() throws {
         let folder = try pictureFolder("MYSLI_CLIPBOARD_SNAPSHOTS",
                                        skipMessage: "Set MYSLI_CLIPBOARD_SNAPSHOTS to a folder to write pictures of the clipboard panel.")
-        let panel = ClipboardPanel(controller: controller, screens: FakeScreens())
+        let decodes = HeldThumbnailDecodes()
+        let panel = ClipboardPanel(controller: controller, screens: FakeScreens(), runThumbnailDecode: decodes.run)
         defer { panel.close() }
         panel.bindController()
         let content = try XCTUnwrap(panel.contentView)
@@ -515,6 +591,8 @@ final class ClipboardHistoryControllerTests: XCTestCase {
             text("Mira Lindqvist\nRelease manager"),
             text("https://example.com/agenda"),
         ])
+        content.layoutSubtreeIfNeeded()
+        for index in 0..<decodes.startedCount { decodes.finish(index) }
         try snap("02-history")
         search("invoice")
         try snap("03-search-no-result")

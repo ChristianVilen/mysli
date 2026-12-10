@@ -142,6 +142,8 @@ final class ClipboardHistoryCellView: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    var thumbnail: NSImage? { thumbnailView.image }
+
     /// Colours follow the row's background: on the accent highlight the
     /// icon and label switch to the matching foreground colour.
     override var backgroundStyle: NSView.BackgroundStyle {

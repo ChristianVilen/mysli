@@ -177,6 +177,28 @@ final class DictationTestPaste: DictationPasting {
 }
 
 @MainActor
+final class DictationTestTargeting: DictationTargeting {
+    static func textField(_ id: Int) -> DictationField {
+        DictationField(element: id, window: id, role: "AXTextArea", frame: CGRect(x: 0, y: 0, width: 300, height: 20))
+    }
+
+    var app: DictationFrontApp? = .init(pid: 1, name: "Editor")
+    /// Nil stands for Accessibility off or a field that cannot be read.
+    var field: DictationField? = textField(1)
+    private(set) var targetReads: [Int32?] = []
+    private(set) var fieldReads: [Int32] = []
+    func frontApp() -> DictationFrontApp? { app }
+    func target(in app: DictationFrontApp?) async -> DictationTarget {
+        targetReads.append(app?.pid)
+        return DictationTarget(app: app, field: field, precedingText: nil)
+    }
+    func focusedField(pid: Int32) async -> DictationField? {
+        fieldReads.append(pid)
+        return field
+    }
+}
+
+@MainActor
 final class DictationFixture {
     let clock = DictationTestClock()
     let keys = DictationTestKeys()
@@ -184,6 +206,7 @@ final class DictationFixture {
     let speech = DictationTestSpeech()
     let polisher = DictationTestPolisher()
     let paste = DictationTestPaste()
+    let targeting = DictationTestTargeting()
     var pasteOverride: (any DictationPasting)?
     var preparedHeard: [String] = []
     var textGate: DictationTestGate<Void>?
@@ -191,14 +214,14 @@ final class DictationFixture {
     var finalText: PasteText?
     lazy var controller = DictationController(
         keys: keys, recorder: recorder, speech: speech, polisher: polisher, paster: pasteOverride ?? paste,
-        now: { self.clock.now }, schedule: clock.schedule,
-        prepareText: { heard in
+        targeting: targeting, now: { self.clock.now }, schedule: clock.schedule,
+        prepareText: { heard, target in
             self.preparedHeard.append(heard)
             if let textGate = self.textGate { await textGate.value() }
             if self.noContent { return nil }
             if let finalText = self.finalText { return .final(finalText) }
-            return .polish(DictationPolishRequest(localText: PasteText("local")!,
-                                                correctSpellings: ["Mysli"], appName: "Editor", precedingText: nil))
+            return .polish(DictationPolishRequest(localText: PasteText("local")!, correctSpellings: ["Mysli"],
+                                                appName: target.app?.name ?? "", precedingText: nil))
         }
     )
 
@@ -217,10 +240,19 @@ final class DictationFixture {
     }
 
     func waitFor(_ expected: DictationPresentation) async {
-        if controller.presentation == expected { return }
+        await waitUntil { $0 == expected }
+    }
+
+    /// Waits until the dictation ends, with or without a paste.
+    func waitUntilDone() async {
+        await waitUntil { ![.transcribing, .polishing].contains($0) }
+    }
+
+    private func waitUntil(_ matches: @escaping (DictationPresentation) -> Bool) async {
+        if matches(controller.presentation) { return }
         await withCheckedContinuation { continuation in
             controller.onChange = {
-                if self.controller.presentation == expected {
+                if matches(self.controller.presentation) {
                     self.controller.onChange = nil
                     continuation.resume()
                 }

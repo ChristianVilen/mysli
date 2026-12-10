@@ -20,7 +20,9 @@ enum OverlayEvent {
 /// The production adapter drives real OverlayWindows; tests drive a fake.
 @MainActor
 protocol OverlayPresenting {
-    func present(on layout: [ScreenGeometry], keyScreen: ScreenGeometry?, handler: @escaping (OverlayEvent) -> Void)
+    /// Returns false when no overlay could be made, for example because every
+    /// screen in `layout` is gone. The caller must then end the session itself.
+    func present(on layout: [ScreenGeometry], keyScreen: ScreenGeometry?, handler: @escaping (OverlayEvent) -> Void) -> Bool
     func dismissAll()
 }
 
@@ -46,8 +48,12 @@ final class SelectionSession {
 
         return await withCheckedContinuation { continuation in
             self.continuation = continuation
-            presenter.present(on: layout, keyScreen: keyScreen) { [weak self] event in
+            let made = presenter.present(on: layout, keyScreen: keyScreen) { [weak self] event in
                 self?.handle(event, layout: layout)
+            }
+            if !made {
+                // Same result as Esc; handle() also pops the cursor that present pushed.
+                handle(.cancelled, layout: layout)
             }
         }
     }
@@ -89,7 +95,7 @@ final class OverlayPresenter: OverlayPresenting {
         self.windowListProvider = windowListProvider
     }
 
-    func present(on layout: [ScreenGeometry], keyScreen: ScreenGeometry?, handler: @escaping (OverlayEvent) -> Void) {
+    func present(on layout: [ScreenGeometry], keyScreen: ScreenGeometry?, handler: @escaping (OverlayEvent) -> Void) -> Bool {
         // Pushed once per session; dismissAll pops the matching once. The
         // cursor is app-global, so per-overlay pushes would leak stack
         // entries on multi-display layouts.
@@ -117,6 +123,8 @@ final class OverlayPresenter: OverlayPresenting {
             }
         }
 
+        guard !overlayWindows.isEmpty else { return false }
+
         NSApp.activate(ignoringOtherApps: true)
 
         for overlay in overlayWindows {
@@ -127,6 +135,7 @@ final class OverlayPresenter: OverlayPresenting {
                 overlay.orderFront(nil)
             }
         }
+        return true
     }
 
     func dismissAll() {

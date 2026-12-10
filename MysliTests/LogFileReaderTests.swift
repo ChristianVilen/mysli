@@ -25,7 +25,7 @@ final class LogFileReaderTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("Mysli-2026-10-28.log"),
                                                   withDestinationURL: root.appendingPathComponent("notes.txt"))
         try FileManager.default.createDirectory(at: root.appendingPathComponent("Mysli-2026-10-27.log"), withIntermediateDirectories: false)
-        let reader = LogFileReader(folder: root, timeZone: .gmt)
+        let reader = LogFileReader(folder: root, timeZone: { .gmt })
         let rows = try await reader.rows(in: nil)
         XCTAssertEqual(rows.map(\.text), ["older raw", "2026-10-30 11:00:00.000 +0000 [42] error app: failed", "raw ä"])
         XCTAssertEqual(rows.map(\.day), [logDate("2026-10-29T00:00:00Z"), logDate("2026-10-30T00:00:00Z"), logDate("2026-10-30T00:00:00Z")])
@@ -33,10 +33,21 @@ final class LogFileReaderTests: XCTestCase {
         XCTAssertNil(rows[0].line)
     }
 
+    func testFileDaysFollowTheTimeZoneOfEachRead() async throws {
+        try put("Mysli-2026-10-30.log", "raw\n")
+        let zone = OSAllocatedUnfairLock(initialState: TimeZone.gmt)
+        let reader = LogFileReader(folder: root, timeZone: { zone.withLock { $0 } })
+        let before = try await reader.rows(in: nil)
+        zone.withLock { $0 = TimeZone(secondsFromGMT: 14 * 3600)! }
+        let after = try await reader.rows(in: nil)
+        XCTAssertEqual(before.map(\.day), [logDate("2026-10-30T00:00:00Z")])
+        XCTAssertEqual(after.map(\.day), [logDate("2026-10-29T10:00:00Z")])
+    }
+
     func testSkipsUnchangedFilesAndReloadsChangedAndReplacedFiles() async throws {
         let url = try put("Mysli-2026-10-30.log", "first\n")
         let calls = OSAllocatedUnfairLock(initialState: 0)
-        let reader = LogFileReader(folder: root, timeZone: .gmt, load: { url in
+        let reader = LogFileReader(folder: root, timeZone: { .gmt }, load: { url in
             calls.withLock { $0 += 1 }
             return try Data(contentsOf: url)
         })
@@ -63,7 +74,7 @@ final class LogFileReaderTests: XCTestCase {
 
     func testRowIdentitySurvivesAppendButNotFileReplacement() async throws {
         let url = try put("Mysli-2026-10-30.log", "repeat\nrepeat\n")
-        let reader = LogFileReader(folder: root, timeZone: .gmt)
+        let reader = LogFileReader(folder: root, timeZone: { .gmt })
         let first = try await reader.rows(in: nil)
         XCTAssertNotEqual(first[0].id, first[1].id)
         let handle = try FileHandle(forWritingTo: url)
@@ -77,19 +88,54 @@ final class LogFileReaderTests: XCTestCase {
         XCTAssertNotEqual(replaced[0].id, first[0].id)
     }
 
-    func testRangeDoesNotLoadOtherDaysAndAnEmptyFileHasNoRows() async throws {
+    func testRangeLoadsOnlyItsDaysAndTwoDaysOnEachSideAndAnEmptyFileHasNoRows() async throws {
+        try put("Mysli-2026-10-27.log", "oldest\n")
+        try put("Mysli-2026-10-28.log", "older\n")
         try put("Mysli-2026-10-29.log", "old\n")
         try put("Mysli-2026-10-30.log", "")
         try put("Mysli-2026-10-31.log", "future\n")
+        try put("Mysli-2026-11-01.log", "later\n")
+        try put("Mysli-2026-11-02.log", "latest\n")
         let loaded = OSAllocatedUnfairLock(initialState: [String]())
-        let reader = LogFileReader(folder: root, timeZone: .gmt, load: { url in
+        let reader = LogFileReader(folder: root, timeZone: { .gmt }, load: { url in
             loaded.withLock { $0.append(url.lastPathComponent) }
             return try Data(contentsOf: url)
         })
         let interval = DateInterval(start: logDate("2026-10-30T00:00:00Z"), end: logDate("2026-10-31T00:00:00Z"))
         let rows = try await reader.rows(in: interval)
-        XCTAssertTrue(rows.isEmpty)
-        XCTAssertEqual(loaded.withLock { $0 }, ["Mysli-2026-10-30.log"])
+        XCTAssertEqual(rows.map(\.text), ["older", "old", "future", "later"])
+        XCTAssertEqual(loaded.withLock { $0 }, ["Mysli-2026-10-28.log", "Mysli-2026-10-29.log", "Mysli-2026-10-30.log",
+                                                "Mysli-2026-10-31.log", "Mysli-2026-11-01.log"])
+    }
+
+    func testRangeKeepsRowsFromFilesTwoDaysAwayThatWereWrittenInTheFarthestTimeZone() async throws {
+        // At 11:00 UTC it is 23:00 on the 29th in UTC-12 and 01:00 on the 31st in UTC+14.
+        try put("Mysli-2026-10-29.log", """
+            2026-10-29 21:00:00.000 -1200 [42] info app: x early
+            2026-10-29 23:00:00.000 -1200 [42] info app: x late
+
+            """)
+        try put("Mysli-2026-10-31.log", """
+            2026-10-31 01:00:00.000 +1400 [42] info app: y early
+            2026-10-31 03:00:00.000 +1400 [42] info app: y late
+
+            """)
+        let westZone = TimeZone(secondsFromGMT: -12 * 3600)!
+        var westCalendar = Calendar(identifier: .gregorian)
+        westCalendar.timeZone = westZone
+        let west = LogFileReader(folder: root, timeZone: { westZone })
+        let westRows = try await west.filteredRows(using: LogFilter(range: .today), now: logDate("2026-10-29T15:00:00Z"),
+                                                   launchDate: logDate("2026-10-29T15:00:00Z"), processID: 42,
+                                                   calendar: westCalendar)
+        XCTAssertEqual(westRows.map(\.line?.message), ["x early", "x late", "y early"])
+        let eastZone = TimeZone(secondsFromGMT: 14 * 3600)!
+        var eastCalendar = Calendar(identifier: .gregorian)
+        eastCalendar.timeZone = eastZone
+        let east = LogFileReader(folder: root, timeZone: { eastZone })
+        let eastRows = try await east.filteredRows(using: LogFilter(range: .today), now: logDate("2026-10-30T15:00:00Z"),
+                                                   launchDate: logDate("2026-10-30T15:00:00Z"), processID: 42,
+                                                   calendar: eastCalendar)
+        XCTAssertEqual(eastRows.map(\.line?.message), ["x late", "y early", "y late"])
     }
 
     func testMissingFolderIsEmptyButReadFailuresAreReported() async throws {

@@ -7,6 +7,7 @@ class SelectionView: NSView {
     var onWindowSelection: ((WindowInfo) -> Void)?
     var onCancel: (() -> Void)?
     var windowListProvider: WindowListProvider = CGWindowListProvider()
+    var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
 
     private(set) var mode: Mode = .selection
     private var origin: NSPoint = .zero
@@ -38,6 +39,7 @@ class SelectionView: NSView {
             isDragging = false
             selectionRect = .zero
             windows = windowListProvider.windowsOnScreen()
+            highlightWindowUnderPointer()
             setupTrackingArea()
             NSCursor.pop()
             Self.cameraCursor.push()
@@ -89,6 +91,9 @@ class SelectionView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         if mode == .windowCapture {
+            // The pointer may not have moved since the mode switch, or since
+            // the last mouseMoved, so look again.
+            highlightWindowUnderPointer()
             if let win = highlightedWindow {
                 onWindowSelection?(win)
             } else {
@@ -110,7 +115,11 @@ class SelectionView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         guard mode == .windowCapture else { return }
-        let screenPoint = NSEvent.mouseLocation
+        highlightWindowUnderPointer()
+    }
+
+    private func highlightWindowUnderPointer() {
+        let screenPoint = pointerLocation()
         highlightedWindow = windows.first { $0.frame.contains(screenPoint) }
         needsDisplay = true
     }

@@ -53,9 +53,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         recorder: DictationMicrophone(microphones: microphones,
                                       selectedMicrophone: { [settings] in settings.dictationMicrophone }),
         speech: DictationSpeech(transcriber: whisperTranscriber),
-        polisher: dictationPolisher, paster: dictationPasteboard,
+        polisher: dictationPolisher, paster: dictationPasteboard, targeting: dictationContext,
         now: { ProcessInfo.processInfo.systemUptime }, schedule: { DictationTimer.schedule($0, $1) },
-        prepareText: { [dictationContext] in await dictationContext.prepareText($0) })
+        prepareText: { [dictationContext] in await dictationContext.prepareText($0, for: $1) })
     private lazy var dictationPanel = DictationPanel()
     private lazy var dictationSetup = DictationSetup(settings: settings, permissions: permissions, controller: dictation,
         configureKey: { [dictationKeys] in dictationKeys.configure(mode: $0) },
@@ -475,6 +475,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func startCapture(_ mode: CaptureFlow.Mode) {
+        guard !CaptureFlow.isShowingSaveFailureAlert else { return }
         // Screen Recording can be revoked at any time, so re-check at press
         // time so a missing grant opens Permissions instead of capturing a black frame.
         permissions.refresh()
@@ -600,15 +601,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusMenu.updateHotkeyHealth(health)
         settingsWindow.showScreenshotConflicts(
             hotkeyManager.issues.filter { $0.shortcut.isScreenshot && $0.failure == .systemConflict }.map(\.shortcut))
-        let warning: StatusWarning?
-        if health != .healthy {
-            warning = .shortcutsUnavailable
-        } else if permissionHandlingEnabled && settings.requiredPermissions.permissions.contains(.screenRecording)
-                    && !permissions.screenRecording {
-            warning = .screenRecordingMissing
-        } else {
-            warning = nil
-        }
+        let warning = StatusWarning(
+            health: health,
+            screenRecordingMissing: permissionHandlingEnabled
+                && settings.requiredPermissions.permissions.contains(.screenRecording) && !permissions.screenRecording)
         let phase = meetingRecorder.phase
         statusItem.button?.image = statusMenu.icon(
             keepAwakeActive: keepAwake.isActive,
@@ -616,9 +612,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             warning: warning,
             dictationListening: dictation.isListening
         )
-        let status = [phase.statusDescription, dictation.isListening ? "dictation listening" : nil].compactMap { $0 }
-        statusItem.button?.setAccessibilityLabel((["Mysli"] + status).joined(separator: ", "))
-        statusItem.button?.toolTip = phase.statusDescription.map { "Mysli: \($0)" }
+        let description = StatusItemDescription(phase: phase, dictationListening: dictation.isListening, warning: warning)
+        statusItem.button?.setAccessibilityLabel(description.accessibilityLabel)
+        statusItem.button?.toolTip = description.toolTip
         scheduleScreenshotSetup()
     }
 }

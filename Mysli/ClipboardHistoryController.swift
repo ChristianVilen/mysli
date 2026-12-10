@@ -54,8 +54,14 @@ final class ClipboardHistoryController {
     private var timer: Timer?
     /// The `changeCount` as of the last processed poll (or the baseline
     /// captured at `init`/`enable()`/our own paste). A poll only touches
-    /// the reader when the current count differs from this.
+    /// the reader when the current count differs from this, with one
+    /// exception: the poll right after a recording checks the marker once
+    /// more, in `removeLastRecordedIfMarked`.
     private var lastSeenChangeCount: Int
+    /// The item the last poll recorded, and the change count it recorded
+    /// it for. Kept for the next poll only, so a marker that the writer
+    /// adds right after the content can still remove it.
+    private var lastRecorded: (hash: String, changeCount: Int)?
     private var panelState: PanelState = .list
 
     private(set) var isEnabled = false
@@ -77,9 +83,12 @@ final class ClipboardHistoryController {
         }
     }
 
-    /// Fired whenever anything the panel renders changes: the item list,
-    /// the selection, or the mode.
+    /// Fired when the item list or the mode changes, which needs a full
+    /// reload of the panel's rows.
     var onListChanged: (@MainActor () -> Void)?
+    /// Fired when only `selectionIndex` changed, so the panel can update
+    /// two rows instead of reloading all of them.
+    var onSelectionChanged: (@MainActor () -> Void)?
     /// Fired when the panel should close: after Esc in list mode, or right
     /// before a paste hands focus back to the previously active app.
     var onPanelShouldClose: (@MainActor () -> Void)?
@@ -137,15 +146,36 @@ final class ClipboardHistoryController {
     func pollNow() {
         guard isEnabled else { return }
         let currentCount = reader.changeCount
-        guard currentCount != lastSeenChangeCount else { return }
+        guard currentCount != lastSeenChangeCount else {
+            removeLastRecordedIfMarked(changeCount: currentCount)
+            return
+        }
         lastSeenChangeCount = currentCount
+        lastRecorded = nil
 
         // nil covers marked (password manager), oversized, and unsupported
         // content — the reader has already decided; the controller just
         // moves on.
         guard let item = reader.readCurrentItem(now: Date()) else { return }
+        // The reader checks the markers before it reads the data, and
+        // another app can write marked content in between. A changed count
+        // leaves the new content to the next poll. A writer that adds its
+        // marker in a later call, after this check, is caught by
+        // `removeLastRecordedIfMarked` at the next poll only. A writer adds
+        // all its types in one run-loop turn, well before that poll.
+        guard reader.changeCount == currentCount, !reader.hasOptOutMarker else { return }
         history.add(item)
+        lastRecorded = (item.contentHash, currentCount)
         refilter()
+    }
+
+    private func removeLastRecordedIfMarked(changeCount: Int) {
+        guard let recorded = lastRecorded else { return }
+        lastRecorded = nil
+        guard recorded.changeCount == changeCount,
+              history.items.contains(where: { $0.contentHash == recorded.hash }),
+              reader.hasOptOutMarker else { return }
+        removeItem(hash: recorded.hash)
     }
 
     func adoptOwnWrite(_ changeCount: Int) {
@@ -159,7 +189,11 @@ final class ClipboardHistoryController {
     /// state dropped. Call this right before presenting the panel so it
     /// always opens on "everything, newest first, top row highlighted"
     /// regardless of how it was left last time.
+    ///
+    /// Polls first: a copy made since the last timer tick would otherwise
+    /// miss the top row, and a paste of that row overwrites the copy.
     func prepareForPresentation() {
+        pollNow()
         resetToListMode()
         searchQuery = ""
         refilter()
@@ -223,19 +257,19 @@ final class ClipboardHistoryController {
     func moveSelectionUp() {
         guard selectionIndex > 0 else { return }
         selectionIndex -= 1
-        onListChanged?()
+        onSelectionChanged?()
     }
 
     func moveSelectionDown() {
         guard selectionIndex < maxSelectionIndex else { return }
         selectionIndex += 1
-        onListChanged?()
+        onSelectionChanged?()
     }
 
     /// Jumps the selection straight to `index`, clamped into whatever the
     /// panel is showing — what a click on a row needs, and one
-    /// `onListChanged` instead of the one per row that walking there with
-    /// `moveSelectionUp()` / `moveSelectionDown()` would fire.
+    /// `onSelectionChanged` instead of the one per row that walking there
+    /// with `moveSelectionUp()` / `moveSelectionDown()` would fire.
     ///
     /// Works in both modes, and needs no mode check of its own:
     /// `maxSelectionIndex` already knows whether the rows on screen are
@@ -243,7 +277,7 @@ final class ClipboardHistoryController {
     /// correctly either way.
     func selectRow(_ index: Int) {
         selectionIndex = min(max(index, 0), maxSelectionIndex)
-        onListChanged?()
+        onSelectionChanged?()
     }
 
     /// Drops one item from the history by content hash — e.g. when the

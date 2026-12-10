@@ -30,8 +30,9 @@ import SwiftUI
 
 #Preview("Screenshot thumbnail", traits: .fixedLayout(width: 200, height: 124)) {
     let image = CapturePreview.sampleImage()
-    let frame = NSRect(origin: .zero, size: ThumbnailPanel.thumbSize(for: image))
-    return AppKitPreview.host(contentOf: ThumbnailPanel(image: image, frame: frame))
+    let layout = ThumbnailPanel.layout(for: image.size, in: CapturePreview.frame)
+    let frame = NSRect(origin: .zero, size: layout.panel)
+    return AppKitPreview.host(contentOf: ThumbnailPanel(image: image, frame: frame, imageSize: layout.image))
 }
 
 #Preview("Combine screenshots", traits: .fixedLayout(width: 120, height: 40)) {

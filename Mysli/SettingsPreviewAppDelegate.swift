@@ -35,7 +35,7 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = statusMenu.icon(keepAwakeActive: false, recording: nil, warning: nil)
+        item.button?.image = statusMenu.icon(keepAwakeActive: false, recording: nil, warning: [])
         item.menu = statusMenu.menu
         statusItem = item
         NSApp.mainMenu = statusMenu.applicationMenu()

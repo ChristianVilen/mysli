@@ -13,7 +13,8 @@ final class UpdateRelaunchGate {
             guard recorder == .idle, !pasteRestoreOwed, !meetingNotesBusy else { return false }
             switch dictation {
             case .listening, .transcribing, .polishing: return false
-            case .disabled, .loading, .downloadingModel, .preparingModel, .idle, .noSpeech, .unpolished, .error, .keyRejected:
+            case .disabled, .loading, .downloadingModel, .preparingModel, .idle, .noSpeech, .unpolished, .error, .keyRejected,
+                 .focusChanged:
                 return true
             }
         }

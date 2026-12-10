@@ -336,6 +336,54 @@ final class DictationControllerTests: XCTestCase {
         }
     }
 
+    func testAFocusChangeDuringTranscriptionOrPolishPastesNothingAndKeepsTheWordsForReplay() async {
+        for atPolish in [false, true] {
+            let f = DictationFixture()
+            let speechGate = DictationTestGate<DictationSpeechResult>()
+            let polishGate = DictationTestGate<DictationPolishResult>()
+            if atPolish { f.polisher.gate = polishGate } else { f.speech.session.gate = speechGate }
+            await f.enable()
+            f.hold()
+            if atPolish { await polishGate.waitUntilEntered() } else { await speechGate.waitUntilEntered() }
+            f.targeting.app = .init(pid: 2, name: "Chat")
+            if atPolish { polishGate.resume(.polished(PasteText("polished")!)) } else { speechGate.resume(.text("as heard")) }
+            await f.waitUntilDone()
+            XCTAssertEqual(f.controller.presentation, .focusChanged)
+            XCTAssertTrue(f.paste.texts.isEmpty)
+            XCTAssertEqual(f.polisher.requests.map(\.appName), ["Editor"])
+            XCTAssertEqual(f.targeting.targetReads, [1])
+            XCTAssertEqual(f.targeting.fieldReads, [])
+            XCTAssertEqual(f.controller.lastDictation, LastDictation(heardText: "as heard", selectedText: PasteText("polished")!))
+            f.controller.pasteLastAgain()
+            await f.waitUntilDone()
+            XCTAssertEqual(f.paste.texts.map(\.value), ["polished"])
+            f.controller.shutdown()
+        }
+    }
+
+    func testAnotherFieldInTheSameAppStopsThePasteAndAFieldThatCannotBeReadLeavesTheAppCheck() async {
+        let one = DictationTestTargeting.textField(1), two = DictationTestTargeting.textField(2)
+        // The field at release, the field before the paste, and whether the paste goes ahead.
+        let cases: [(DictationField?, DictationField?, Bool)] = [(one, one, true), (one, two, false),
+                                                                (nil, two, true), (one, nil, true)]
+        for (released, current, pastes) in cases {
+            let f = DictationFixture()
+            let polishGate = DictationTestGate<DictationPolishResult>()
+            f.polisher.gate = polishGate
+            f.targeting.field = released
+            await f.enable()
+            f.hold()
+            await polishGate.waitUntilEntered()
+            f.targeting.field = current
+            polishGate.resume(.polished(PasteText("polished")!))
+            await f.waitUntilDone()
+            XCTAssertEqual(f.controller.presentation, pastes ? .idle : .focusChanged)
+            XCTAssertEqual(f.paste.texts.count, pastes ? 1 : 0)
+            XCTAssertEqual(f.targeting.fieldReads, released == nil ? [] : [1])
+            f.controller.shutdown()
+        }
+    }
+
     func testCancelAndDisableDuringContextPreparationKeepPreviousWords() async {
         for disable in [false, true] {
             let f = DictationFixture()

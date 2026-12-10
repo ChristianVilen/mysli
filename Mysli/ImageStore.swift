@@ -6,35 +6,59 @@ protocol FileManaging {
     var homeDirectoryForCurrentUser: URL { get }
     func createDirectory(at url: URL, withIntermediateDirectories createIntermediates: Bool, attributes: [FileAttributeKey: Any]?) throws
     func writeImageData(_ data: Data, to url: URL) throws
+    /// Throws `CocoaError.fileWriteFileExists` when a file exists at `url`.
+    func createImageFile(_ data: Data, at url: URL) throws
     func removeItem(at url: URL) throws
-    func fileExists(at url: URL) -> Bool
 }
 
 protocol ClipboardManaging {
-    func copyImage(tiffData: Data?, pngData: Data)
+    /// Grows with every write to the pasteboard, by any app.
+    var changeCount: Int { get }
+    /// The PNG on the pasteboard now, from any app.
+    var pngData: Data? { get }
+    /// Returns the change count of this write.
+    func copyImage(tiffData: Data?, pngData: Data) -> Int
     func clearClipboard()
 }
 
 // MARK: - Real Implementations
 
 extension FileManager: FileManaging {
+    /// Atomic, so a failed write of an edit leaves the original file whole.
     func writeImageData(_ data: Data, to url: URL) throws {
-        try data.write(to: url)
+        try data.write(to: url, options: .atomic)
     }
 
-    func fileExists(at url: URL) -> Bool {
-        fileExists(atPath: url.path)
+    /// The empty file takes the name in the same step that checks it, so two
+    /// captures cannot take one name. The atomic write then replaces it, so
+    /// a failed write leaves no empty or partial file. Foundation traps when
+    /// `.withoutOverwriting` and `.atomic` are used together.
+    func createImageFile(_ data: Data, at url: URL) throws {
+        try Data().write(to: url, options: .withoutOverwriting)
+        do {
+            try writeImageData(data, to: url)
+        } catch {
+            try? removeItem(at: url)
+            throw error
+        }
     }
 }
 
 class SystemClipboard: ClipboardManaging {
-    func copyImage(tiffData: Data?, pngData: Data) {
+    var changeCount: Int { NSPasteboard.general.changeCount }
+
+    var pngData: Data? { NSPasteboard.general.data(forType: .png) }
+
+    /// `clearContents()` returns the change count of this write; the
+    /// `setData` calls after it do not raise the count.
+    func copyImage(tiffData: Data?, pngData: Data) -> Int {
         let pb = NSPasteboard.general
-        pb.clearContents()
+        let changeCount = pb.clearContents()
         if let tiffData {
             pb.setData(tiffData, forType: .tiff)
         }
         pb.setData(pngData, forType: .png)
+        return changeCount
     }
 
     func clearClipboard() {
@@ -62,10 +86,17 @@ enum MemoryReclaim {
 
 /// Test seam for modules that persist or remove stored screenshots.
 protocol ImageStoring {
-    func store(cgImage: CGImage) -> CaptureResult
-    func storeCombined(top: NSImage, bottom: NSImage) -> CaptureResult?
-    func saveAnnotated(image: NSImage, to url: URL)
+    func store(cgImage: CGImage) throws -> CaptureResult
+    func storeCombined(top: NSImage, bottom: NSImage) throws -> CaptureResult?
+    func saveAnnotated(image: NSImage, to url: URL) throws
     func delete(at url: URL)
+}
+
+/// Thrown by a save that has no PNG to write, so nothing reached the
+/// clipboard either. After any other save error, the image is on the
+/// clipboard but not on disk.
+struct NoImageData: LocalizedError {
+    var errorDescription: String? { "Mysli could not make a PNG of the image." }
 }
 
 /// Owns everything that happens to a produced image: disk writes, clipboard,
@@ -77,9 +108,16 @@ final class ImageStore: ImageStoring {
     let clipboard: ClipboardManaging
     let clipboardTIFFMaxPixels: Int
     private let now: () -> Date
-    /// The stored file whose image was last copied to the clipboard. Deleting
-    /// any other file leaves the clipboard alone.
-    private var lastCopiedURL: URL?
+    /// Captures store from pool threads, at the same time as each other and
+    /// as the main thread deletes. The lock makes the clipboard copy and the
+    /// two properties below one step. The file write needs no lock, because
+    /// `createImageFile` fails for a name that another capture took.
+    private let lock = NSLock()
+    /// The stored file whose image was last copied to the clipboard, and the
+    /// pasteboard change count of that copy. While the count is the same,
+    /// deleting the file clears the clipboard without reading it. After the
+    /// count changed, see `clipboardHoldsImage`.
+    private var lastCopy: (url: URL, changeCount: Int)?
     /// Content hashes (via the shared `ContentHash`) of every PNG
     /// this session copied to the clipboard for a given file URL — a set,
     /// not a single value, because `saveAnnotated` re-saving to an existing
@@ -117,15 +155,17 @@ final class ImageStore: ImageStoring {
     /// copy to clipboard. Clipboard data is generated from the CGImage in an
     /// autorelease pool so the long-lived NSImage never caches an
     /// uncompressed TIFF rep.
-    func store(cgImage: CGImage) -> CaptureResult {
-        store(cgImage: cgImage, fileName: generateFileName(for: now()))
+    func store(cgImage: CGImage) throws -> CaptureResult {
+        try store(cgImage: cgImage, fileName: generateFileName(for: now()))
     }
 
     /// Stack two captures vertically, composited in a CGBitmapContext at the
     /// sources' pixel dimensions. Composing via NSImage.lockFocus would
     /// re-render at the screen's backing scale, doubling the pixel size on
-    /// every combine (exponentially for repeated combines).
-    func storeCombined(top: NSImage, bottom: NSImage) -> CaptureResult? {
+    /// every combine (exponentially for repeated combines). Returns nil
+    /// when the images cannot be composed. Throws when the combined image
+    /// could not be saved.
+    func storeCombined(top: NSImage, bottom: NSImage) throws -> CaptureResult? {
         guard let topCG = top.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let bottomCG = bottom.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
 
@@ -146,29 +186,50 @@ final class ImageStore: ImageStoring {
         context.draw(topCG, in: CGRect(x: 0, y: bottomCG.height, width: topCG.width, height: topCG.height))
 
         guard let combined = context.makeImage() else { return nil }
-        return store(cgImage: combined, fileName: generateCombinedFileName(for: now()))
+        return try store(cgImage: combined, fileName: generateCombinedFileName(for: now()))
     }
 
-    func saveAnnotated(image: NSImage, to url: URL) {
-        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
-        writeAndCopy(cgImage: cgImage, to: url)
-        lastCopiedURL = url
-        MemoryReclaim.schedule()
+    func saveAnnotated(image: NSImage, to url: URL) throws {
+        defer { MemoryReclaim.schedule() }
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            throw NoImageData()
+        }
+        _ = try writeAndCopy(cgImage: cgImage) { png in
+            try fileManager.writeImageData(png, to: url)
+            return url
+        }
     }
 
     func delete(at url: URL) {
-        try? fileManager.removeItem(at: url)
-        if url == lastCopiedURL {
-            clipboard.clearClipboard()
-            lastCopiedURL = nil
+        // The removal is under the lock too: a store that takes the freed
+        // name records its own state only after the old state is cleared.
+        let hashes = lock.withLock {
+            try? fileManager.removeItem(at: url)
+            let hashes = contentHashes.removeValue(forKey: url)
+            if clipboardHoldsImage(of: url, hashes: hashes) {
+                clipboard.clearClipboard()
+            }
+            if lastCopy?.url == url { lastCopy = nil }
+            return hashes
         }
-        if let hashes = contentHashes.removeValue(forKey: url), let onDeletedHash {
+        if let hashes, let onDeletedHash {
             // See `onDeletedHash`: delete(at:) runs on the main thread, but
             // ImageStore isn't @MainActor, so the compiler can't see it.
             MainActor.assumeIsolated {
                 hashes.forEach(onDeletedHash)
             }
         }
+    }
+
+    /// A newer copy from any app stays on the clipboard. Mysli itself also
+    /// writes a stored image again with a new change count: a paste from
+    /// clipboard history and the restore after a dictation paste. Both write
+    /// the PNG bytes unchanged, so the content hash finds them. Keep it so in
+    /// `SystemPasteboard.writeImage` and `DictationPasteboard`.
+    private func clipboardHoldsImage(of url: URL, hashes: Set<String>?) -> Bool {
+        if let lastCopy, lastCopy.url == url, clipboard.changeCount == lastCopy.changeCount { return true }
+        guard let hashes, let png = clipboard.pngData else { return false }
+        return hashes.contains(ContentHash.of(png))
     }
 
     func screenshotsDirectory() -> URL {
@@ -185,62 +246,68 @@ final class ImageStore: ImageStoring {
 
     // MARK: - Private
 
-    private func store(cgImage: CGImage, fileName: String) -> CaptureResult {
+    private func store(cgImage: CGImage, fileName: String) throws -> CaptureResult {
+        defer { MemoryReclaim.schedule() }
         let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
-        let fileURL = destinationURL(for: fileName)
-
-        writeAndCopy(cgImage: cgImage, to: fileURL)
-        lastCopiedURL = fileURL
-        MemoryReclaim.schedule()
+        let fileURL = try writeAndCopy(cgImage: cgImage) { try writeNewFile($0, named: fileName) }
         return CaptureResult(image: image, fileURL: fileURL)
     }
 
-    /// Ensures the Screenshots directory exists and picks a free file name
-    /// in it.
-    private func destinationURL(for fileName: String) -> URL {
+    /// Writes to the Screenshots directory, which it creates when needed.
+    /// File names have one-second resolution, so rapid captures can collide;
+    /// a write that finds the name taken tries -2, -3, … instead of
+    /// overwriting.
+    private func writeNewFile(_ png: Data, named fileName: String) throws -> URL {
         let dir = screenshotsDirectory()
-        try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
-        return uniqueURL(for: fileName, in: dir)
-    }
-
-    /// Encodes a CGImage to PNG exactly once, writes those bytes to disk,
-    /// copies them (plus an optional TIFF rep) to the clipboard, and adds
-    /// their content hash to the set recorded against `url`. Two independent NSBitmapImageRep
-    /// PNG encodings of the same CGImage are not guaranteed byte-identical,
-    /// and the hash that matters is the one for the bytes the clipboard
-    /// received — the poller reads those back into clipboard history — so
-    /// disk and clipboard must share one encoding rather than each making
-    /// their own.
-    private func writeAndCopy(cgImage: CGImage, to url: URL) {
-        autoreleasepool {
-            let bitmap = NSBitmapImageRep(cgImage: cgImage)
-            // Exits the closure, not writeAndCopy itself — harmless today
-            // since nothing follows this autoreleasepool call, but keep it
-            // that way if you add code after it.
-            guard let png = bitmap.representation(using: .png, properties: [:]) else { return }
-
-            try? fileManager.writeImageData(png, to: url)
-            contentHashes[url, default: []].insert(ContentHash.of(png))
-
-            let tiff = PasteboardImage.tiffFlavor(for: bitmap, maxPixels: clipboardTIFFMaxPixels)
-            clipboard.copyImage(tiffData: tiff, pngData: png)
+        try fileManager.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
+        let base = (fileName as NSString).deletingPathExtension
+        let ext = (fileName as NSString).pathExtension
+        var url = dir.appendingPathComponent(fileName)
+        var counter = 2
+        while true {
+            do {
+                try fileManager.createImageFile(png, at: url)
+                return url
+            } catch CocoaError.fileWriteFileExists {
+                url = dir.appendingPathComponent("\(base)-\(counter).\(ext)")
+                counter += 1
+            }
         }
     }
 
-    /// File names have one-second resolution, so rapid captures can collide;
-    /// append -2, -3, … until the name is free instead of overwriting.
-    private func uniqueURL(for fileName: String, in dir: URL) -> URL {
-        var url = dir.appendingPathComponent(fileName)
-        guard fileManager.fileExists(at: url) else { return url }
+    /// Encodes a CGImage to PNG exactly once, writes those bytes with
+    /// `write`, which returns the file's URL, and copies them (plus an
+    /// optional TIFF rep) to the clipboard. A failed write still copies, so
+    /// the image is not lost, and then throws. Only a written file gets the
+    /// content hash recorded against its URL and becomes `lastCopy`. Two
+    /// independent NSBitmapImageRep PNG encodings of the same CGImage are
+    /// not guaranteed byte-identical, and the hash that matters is the one
+    /// for the bytes the clipboard received — the poller reads those back
+    /// into clipboard history — so disk and clipboard must share one
+    /// encoding rather than each making their own. Only the clipboard copy
+    /// and the state updates run inside `lock`.
+    private func writeAndCopy(cgImage: CGImage, write: (Data) throws -> URL) throws -> URL {
+        try autoreleasepool {
+            let bitmap = NSBitmapImageRep(cgImage: cgImage)
+            guard let png = bitmap.representation(using: .png, properties: [:]) else {
+                throw NoImageData()
+            }
+            let hash = ContentHash.of(png)
+            let tiff = PasteboardImage.tiffFlavor(for: bitmap, maxPixels: clipboardTIFFMaxPixels)
 
-        let base = (fileName as NSString).deletingPathExtension
-        let ext = (fileName as NSString).pathExtension
-        var counter = 2
-        repeat {
-            url = dir.appendingPathComponent("\(base)-\(counter).\(ext)")
-            counter += 1
-        } while fileManager.fileExists(at: url)
-        return url
+            let url: URL
+            do {
+                url = try write(png)
+            } catch {
+                lock.withLock { _ = clipboard.copyImage(tiffData: tiff, pngData: png) }
+                throw error
+            }
+            lock.withLock {
+                contentHashes[url, default: []].insert(hash)
+                lastCopy = (url, clipboard.copyImage(tiffData: tiff, pngData: png))
+            }
+            return url
+        }
     }
 
     private func dateString(for date: Date) -> String {

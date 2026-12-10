@@ -1,6 +1,7 @@
 import XCTest
 @testable import Mysli
 
+@MainActor
 final class ThumbnailStackManagerTests: XCTestCase {
     var fakeStore: FakeImageStore!
     var sut: ThumbnailStackManager!
@@ -48,6 +49,23 @@ final class ThumbnailStackManagerTests: XCTestCase {
         XCTAssertEqual(sut.entries.count, 5)
         XCTAssertFalse(sut.entries.contains { $0.result.fileURL == results[0].fileURL })
         XCTAssertEqual(sut.entries.first?.result.fileURL, results[5].fileURL)
+    }
+
+    func testTallCaptureStaysInsideVisibleFrameAndRightAligned() {
+        let cg = MockScreenCapture.makeImage(width: 4, height: 1000)
+        let tall = CaptureResult(image: NSImage(cgImage: cg, size: NSSize(width: 4, height: 1000)),
+                                 fileURL: URL(fileURLWithPath: "/tmp/mysli-test/tall.png"))
+        let visible = CGRect(x: 0, y: 25, width: 1440, height: 875)
+
+        add(makeResult(name: "wide.png"))
+        add(tall)
+
+        let padding = ThumbnailPanel.padding
+        for entry in sut.entries {
+            let frame = entry.panel.frame
+            XCTAssertTrue(visible.insetBy(dx: padding, dy: padding).contains(frame), "\(frame)")
+            XCTAssertEqual(frame.maxX, visible.maxX - padding)
+        }
     }
 
     // MARK: - remove()

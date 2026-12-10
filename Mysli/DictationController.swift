@@ -76,9 +76,10 @@ final class DictationController {
     private let speech: any DictationSpeechPreparing
     private let polisher: any DictationPolishing
     private let paster: any DictationPasting
+    private let targeting: any DictationTargeting
     private let now: () -> Double
     private let schedule: DictationSchedule
-    private let prepareText: (String) async throws -> DictationPreparation?
+    private let prepareText: (String, DictationTarget) async throws -> DictationPreparation?
     private var state = State.disabled
     private var hasAccess = true
     private var terminating = false
@@ -102,14 +103,15 @@ final class DictationController {
 
     init(keys: any DictationKeyInput, recorder: any DictationCapturing,
          speech: any DictationSpeechPreparing, polisher: any DictationPolishing,
-         paster: any DictationPasting, now: @escaping () -> Double,
+         paster: any DictationPasting, targeting: any DictationTargeting, now: @escaping () -> Double,
          schedule: @escaping DictationSchedule,
-         prepareText: @escaping (String) async throws -> DictationPreparation?) {
+         prepareText: @escaping (String, DictationTarget) async throws -> DictationPreparation?) {
         self.keys = keys
         self.recorder = recorder
         self.speech = speech
         self.polisher = polisher
         self.paster = paster
+        self.targeting = targeting
         self.now = now
         self.schedule = schedule
         self.prepareText = prepareText
@@ -312,12 +314,19 @@ final class DictationController {
             return
         }
         work.capture?.seal()
+        let target = readTarget()
         state = .ready(ready, .transcribing(work))
-        work.task = Task { [weak self] in await self?.process(work, ready: ready) }
+        work.task = Task { [weak self] in await self?.process(work, ready: ready, target: target) }
         publish()
     }
 
-    private func process(_ work: Work, ready: Ready) async {
+    /// Records the front app before the user can switch away, and reads its field beside the transcription.
+    private func readTarget() -> Task<DictationTarget, Never> {
+        let app = targeting.frontApp()
+        return Task { [targeting] in await targeting.target(in: app) }
+    }
+
+    private func process(_ work: Work, ready: Ready, target targetRead: Task<DictationTarget, Never>) async {
         guard owns(work) else { return }
         do {
             guard let capture = work.capture else { return }
@@ -329,7 +338,9 @@ final class DictationController {
             case .noSpeech:
                 showNotice(.noSpeech(microphone: capture.microphoneName), ready: ready)
             case .text(let heard):
-                let preparation = try await prepareText(heard)
+                let target = await targetRead.value
+                guard owns(work) else { return }
+                let preparation = try await prepareText(heard, target)
                 guard owns(work) else { return }
                 guard let preparation else {
                     Log.dictation.notice("Nothing to paste: the heard text was empty after local cleaning")
@@ -359,6 +370,12 @@ final class DictationController {
                     }
                 }
                 lastDictation = LastDictation(heardText: heard, selectedText: selected)
+                if let change = await focusChange(since: target) {
+                    guard owns(work) else { return }
+                    Log.dictation.notice("Not pasted: \(change)")
+                    showNotice(.focusChanged, ready: ready)
+                    return
+                }
                 await deliver(selected, work: work, ready: ready, notice: notice)
             }
         } catch {
@@ -366,6 +383,21 @@ final class DictationController {
             Log.dictation.error("Failed before the paste (\(String(describing: type(of: error)), privacy: .public)): \(String(describing: error))")
             showNotice(.error, ready: ready)
         }
+    }
+
+    private enum FocusChange: String, PublicLogValue {
+        case app = "the front app changed"
+        case field = "the focused field changed"
+        var description: String { rawValue }
+    }
+
+    /// Nil while the app and the field from the key release still have focus. Without a field from then, only the app counts.
+    private func focusChange(since target: DictationTarget) async -> FocusChange? {
+        let app = targeting.frontApp()
+        guard app?.pid == target.app?.pid else { return .app }
+        guard let pid = app?.pid, let field = target.field,
+              let current = await targeting.focusedField(pid: pid) else { return nil }
+        return field.isSame(as: current) ? nil : .field
     }
 
     private func deliver(_ text: PasteText, work: Work, ready: Ready, notice: DictationPresentation?) async {

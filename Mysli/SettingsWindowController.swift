@@ -1,7 +1,7 @@
 import Cocoa
 
 @MainActor
-final class SettingsWindowController: NSWindowController, NSWindowDelegate {
+final class SettingsWindowController: NSWindowController, NSWindowDelegate, WindowFinding {
     private static let thumbnailChoices: [(title: String, duration: Double)] = [
         ("3 seconds", 3), ("5 seconds", 5), ("15 seconds", 15), ("Forever", 0)
     ]
@@ -609,7 +609,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    @objc func focusSettingsSearch(_ sender: Any?) {
+    @objc func showFind(_ sender: Any?) {
         guard let window = sidebar.searchField.window else { return }
         window.makeFirstResponder(sidebar.searchField)
         sidebar.searchField.selectText(nil)
@@ -618,7 +618,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     override func cancelOperation(_ sender: Any?) {
         guard sidebar.isSearching else { return super.cancelOperation(sender) }
         sidebar.clearSearch()
-        focusSettingsSearch(sender)
+        showFind(sender)
     }
 
     private func updateKeyViewLoop() {

@@ -116,14 +116,14 @@ final class StatusMenuTests: XCTestCase {
     }
 
     func testIconDiffersWhenKeepAwakeIsActive() {
-        let plain = sut.icon(keepAwakeActive: false, recording: nil, warning: nil)
-        let badged = sut.icon(keepAwakeActive: true, recording: nil, warning: nil)
+        let plain = sut.icon(keepAwakeActive: false, recording: nil, warning: [])
+        let badged = sut.icon(keepAwakeActive: true, recording: nil, warning: [])
         XCTAssertNotEqual(plain.tiffRepresentation, badged.tiffRepresentation)
     }
 
     func testRecordingAddsItsOwnDotNextToTheOthers() {
-        let plain = sut.icon(keepAwakeActive: false, recording: nil, warning: nil)
-        let recording = sut.icon(keepAwakeActive: false, recording: .recording, warning: nil)
+        let plain = sut.icon(keepAwakeActive: false, recording: nil, warning: [])
+        let recording = sut.icon(keepAwakeActive: false, recording: .recording, warning: [])
         let others = sut.icon(keepAwakeActive: true, recording: nil, warning: .shortcutsUnavailable)
         let all = sut.icon(keepAwakeActive: true, recording: .recording, warning: .shortcutsUnavailable)
 
@@ -132,20 +132,29 @@ final class StatusMenuTests: XCTestCase {
     }
 
     func testThePausedMarkDiffersFromTheRecordingMarkAndFromNoMark() {
-        let plain = sut.icon(keepAwakeActive: false, recording: nil, warning: nil)
-        let recording = sut.icon(keepAwakeActive: false, recording: .recording, warning: nil)
-        let paused = sut.icon(keepAwakeActive: false, recording: .paused, warning: nil)
+        let plain = sut.icon(keepAwakeActive: false, recording: nil, warning: [])
+        let recording = sut.icon(keepAwakeActive: false, recording: .recording, warning: [])
+        let paused = sut.icon(keepAwakeActive: false, recording: .paused, warning: [])
 
         XCTAssertNotEqual(paused.tiffRepresentation, recording.tiffRepresentation)
         XCTAssertNotEqual(paused.tiffRepresentation, plain.tiffRepresentation)
     }
 
+    func testAShortcutProblemShowsTheNoEntryMarkAndOnlyAMissingPermissionShowsTheTriangle() {
+        func image(_ warning: StatusWarning) -> Data? {
+            sut.icon(keepAwakeActive: false, recording: nil, warning: warning).tiffRepresentation
+        }
+        XCTAssertEqual(image([.shortcutsUnavailable, .accessibilityMissing]), image(.shortcutsUnavailable))
+        XCTAssertEqual(image(.accessibilityMissing), image(.screenRecordingMissing))
+        XCTAssertNotEqual(image(.accessibilityMissing), image(.shortcutsUnavailable))
+    }
+
     func testIconWithoutMarksIsATemplateSoMacOSColorsIt() {
-        XCTAssertTrue(sut.icon(keepAwakeActive: false, recording: nil, warning: nil).isTemplate)
+        XCTAssertTrue(sut.icon(keepAwakeActive: false, recording: nil, warning: []).isTemplate)
     }
 
     func testMarkedIconPaintsTheBowlInTheMenuBarTextColor() throws {
-        let icon = sut.icon(keepAwakeActive: true, recording: nil, warning: nil)
+        let icon = sut.icon(keepAwakeActive: true, recording: nil, warning: [])
         // (5, 12) in the 18-point icon is inside the bowl and outside every mark.
         let onDark = try XCTUnwrap(pixel(of: icon, atX: 5, y: 12, in: .darkAqua))
         let onLight = try XCTUnwrap(pixel(of: icon, atX: 5, y: 12, in: .aqua))

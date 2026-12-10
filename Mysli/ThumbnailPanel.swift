@@ -10,9 +10,27 @@ class ThumbnailPanel: FloatingPanel {
     static let padding: CGFloat = 16
     static let gap: CGFloat = 36
 
-    static func thumbSize(for image: NSImage) -> NSSize {
-        let aspect = image.size.height / image.size.width
-        return NSSize(width: thumbWidth, height: thumbWidth * aspect)
+    static let maxImageHeight: CGFloat = 300
+    /// Room for the close and delete buttons.
+    static let minPanelSize = NSSize(width: 64, height: 48)
+
+    struct Layout: Equatable {
+        let image: NSSize
+        let panel: NSSize
+    }
+
+    /// Fits the image into a box without enlarging it. A panel that is
+    /// smaller than the minimum is padded, and the image is centered in it.
+    static func layout(for imageSize: NSSize, in visibleFrame: CGRect) -> Layout {
+        guard imageSize.width > 0, imageSize.height > 0 else {
+            return Layout(image: .zero, panel: minPanelSize)
+        }
+        let maxHeight = max(1, min(maxImageHeight, visibleFrame.height - 2 * padding))
+        let scale = min(1, thumbWidth / imageSize.width, maxHeight / imageSize.height)
+        let fitted = NSSize(width: imageSize.width * scale, height: imageSize.height * scale)
+        let panel = NSSize(width: max(fitted.width, minPanelSize.width),
+                           height: max(fitted.height, minPanelSize.height))
+        return Layout(image: fitted, panel: panel)
     }
 
     /// Produce a small bitmap-backed copy of `image` at `size` (rendered at 2×
@@ -43,23 +61,40 @@ class ThumbnailPanel: FloatingPanel {
     }
 
     /// Frame-based init for use by ThumbnailStackManager
-    init(image: NSImage, frame: NSRect) {
+    init(image: NSImage, frame: NSRect, imageSize: NSSize) {
         super.init(contentRect: frame)
-        setupPanel(image: image, size: frame.size)
+        setupPanel(image: image, size: frame.size, imageSize: imageSize)
     }
 
-    private func setupPanel(image: NSImage, size: NSSize) {
+    private func setupPanel(image: NSImage, size: NSSize, imageSize: NSSize) {
         let container = NSView(frame: NSRect(origin: .zero, size: size))
 
-        let imageView = NSImageView(frame: container.bounds)
+        var clickTargets: [NSView] = []
+        if imageSize != size {
+            let backdrop = NSVisualEffectView(frame: container.bounds)
+            backdrop.material = .hudWindow
+            backdrop.blendingMode = .behindWindow
+            backdrop.state = .active
+            backdrop.wantsLayer = true
+            backdrop.layer?.cornerRadius = 8
+            backdrop.layer?.masksToBounds = true
+            container.addSubview(backdrop)
+            clickTargets.append(backdrop)
+        }
+
+        let imageFrame = NSRect(x: (size.width - imageSize.width) / 2,
+                                y: (size.height - imageSize.height) / 2,
+                                width: imageSize.width, height: imageSize.height)
+        let imageView = NSImageView(frame: imageFrame)
         // Render a small bitmap for display so the panel doesn't retain the
         // full-resolution capture (those are kept by the thumbnail stack only).
-        imageView.image = Self.downscaled(image, to: size)
-        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.image = Self.downscaled(image, to: imageSize)
+        imageView.imageScaling = .scaleProportionallyDown
         imageView.wantsLayer = true
         imageView.layer?.cornerRadius = 8
         imageView.layer?.masksToBounds = true
         container.addSubview(imageView)
+        clickTargets.append(imageView)
 
         let closeSize: CGFloat = 20
         // White glyph on a dark translucent circle so the buttons stay visible
@@ -89,8 +124,10 @@ class ThumbnailPanel: FloatingPanel {
 
         contentView = container
 
-        let clickGesture = NSClickGestureRecognizer(target: self, action: #selector(thumbnailClicked))
-        imageView.addGestureRecognizer(clickGesture)
+        // Not on the container: a recognizer there also sees clicks on the close and delete buttons.
+        for view in clickTargets {
+            view.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(thumbnailClicked)))
+        }
     }
 
     func startDismissTimer(duration: TimeInterval) {

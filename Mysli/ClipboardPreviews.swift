@@ -24,7 +24,7 @@ private enum ClipboardPreview {
         if showFormattingChooser { controller.enterPressed() }
 
         let panel = ClipboardPanel(controller: controller, screens: PreviewScreens())
-        controller.onListChanged = { [weak panel] in panel?.reload() }
+        panel.bindController()
         panel.reload()
         return AppKitPreview.host(contentOf: panel)
     }
@@ -50,6 +50,7 @@ private enum ClipboardPreview {
 
 private final class PreviewClipboardIO: PasteboardReading, PasteboardWriting, KeystrokeSending {
     var changeCount: Int { 0 }
+    var hasOptOutMarker: Bool { false }
     func readCurrentItem(now: Date) -> ClipboardItem? { nil }
     func write(_ item: ClipboardItem, withFormatting: Bool) -> Int { changeCount }
     func sendPasteKeystroke() throws {}

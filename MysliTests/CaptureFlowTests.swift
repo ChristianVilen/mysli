@@ -15,20 +15,27 @@ final class FakeSelection: SelectionRunning {
 @MainActor
 final class FakeCapture: CaptureProviding {
     var result: CaptureResult?
+    /// Thrown in place of `result`, as when the screenshot could not be saved.
+    var saveError: Error?
     private(set) var calls: [String] = []
 
-    func capture(rect: CGRect, screenFrame: CGRect, primaryHeight: CGFloat) async -> CaptureResult? {
+    func capture(rect: CGRect, screenFrame: CGRect, primaryHeight: CGFloat) async throws -> CaptureResult? {
         calls.append("rect")
-        return result
+        return try resultOrSaveError()
     }
 
-    func captureWindow(windowID: CGWindowID) async -> CaptureResult? {
+    func captureWindow(windowID: CGWindowID) async throws -> CaptureResult? {
         calls.append("window:\(windowID)")
-        return result
+        return try resultOrSaveError()
     }
 
-    func captureFullScreen(screenFrame: CGRect, primaryHeight: CGFloat) async -> CaptureResult? {
+    func captureFullScreen(screenFrame: CGRect, primaryHeight: CGFloat) async throws -> CaptureResult? {
         calls.append("fullscreen")
+        return try resultOrSaveError()
+    }
+
+    private func resultOrSaveError() throws -> CaptureResult? {
+        if let saveError { throw saveError }
         return result
     }
 }
@@ -50,7 +57,9 @@ final class CaptureFlowTests: XCTestCase {
     private var capture: FakeCapture!
     private var thumbnails: FakeThumbnails!
     private var flashedScreens: [ScreenGeometry] = []
+    private var saveFailureAlerts: [String] = []
     private var flow: CaptureFlow!
+    private let diskFull = NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "The disk is full."])
 
     override func setUp() {
         super.setUp()
@@ -59,12 +68,14 @@ final class CaptureFlowTests: XCTestCase {
         capture.result = CaptureResult(image: NSImage(), fileURL: URL(fileURLWithPath: "/tmp/mysli-test.png"))
         thumbnails = FakeThumbnails()
         flashedScreens = []
+        saveFailureAlerts = []
         flow = CaptureFlow(
             selection: selection,
             capture: capture,
             thumbnails: thumbnails,
             thumbnailDuration: { 5.0 },
             flash: { self.flashedScreens.append($0) },
+            alertSaveFailure: { self.saveFailureAlerts.append($0.localizedDescription) },
             settleDelay: 0
         )
     }
@@ -110,6 +121,14 @@ final class CaptureFlowTests: XCTestCase {
         XCTAssertTrue(thumbnails.added.isEmpty)
     }
 
+    func testFailedSaveAlertsWithTheReasonAndShowsNoThumbnail() async {
+        selection.result = .window(42, on: screen)
+        capture.saveError = diskFull
+        await flow.start(.interactive, layout: [screen], mouseLocation: mouseOnScreen)
+        XCTAssertEqual(saveFailureAlerts, ["The disk is full."])
+        XCTAssertTrue(thumbnails.added.isEmpty)
+    }
+
     // MARK: - Fullscreen
 
     func testFullScreenCapturesScreenUnderMouseAndFlashes() async {
@@ -137,6 +156,14 @@ final class CaptureFlowTests: XCTestCase {
     func testFullScreenFailedCaptureNeitherFlashesNorShowsThumbnail() async {
         capture.result = nil
         await flow.start(.fullScreen, layout: [screen], mouseLocation: mouseOnScreen)
+        XCTAssertTrue(flashedScreens.isEmpty)
+        XCTAssertTrue(thumbnails.added.isEmpty)
+    }
+
+    func testFullScreenFailedSaveAlertsWithoutFlashOrThumbnail() async {
+        capture.saveError = diskFull
+        await flow.start(.fullScreen, layout: [screen], mouseLocation: mouseOnScreen)
+        XCTAssertEqual(saveFailureAlerts, ["The disk is full."])
         XCTAssertTrue(flashedScreens.isEmpty)
         XCTAssertTrue(thumbnails.added.isEmpty)
     }

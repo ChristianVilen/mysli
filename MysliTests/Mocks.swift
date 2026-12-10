@@ -7,38 +7,60 @@ class MockFileManager: FileManaging {
     var createdDirectories: [URL] = []
     var writtenFiles: [(data: Data, url: URL)] = []
     var removedItems: [URL] = []
+    var writeError: Error?
+    /// The next new-file writes find their name taken, as when another
+    /// capture in the same second wrote that name first.
+    var newFileWritesThatFindAFile = 0
 
     func createDirectory(at url: URL, withIntermediateDirectories createIntermediates: Bool, attributes: [FileAttributeKey: Any]?) throws {
         createdDirectories.append(url)
     }
 
     func writeImageData(_ data: Data, to url: URL) throws {
+        if let writeError { throw writeError }
         writtenFiles.append((data, url))
+    }
+
+    func createImageFile(_ data: Data, at url: URL) throws {
+        if newFileWritesThatFindAFile > 0 || fileExists(at: url) {
+            newFileWritesThatFindAFile = max(newFileWritesThatFindAFile - 1, 0)
+            throw CocoaError(.fileWriteFileExists)
+        }
+        try writeImageData(data, to: url)
     }
 
     func removeItem(at url: URL) throws {
         removedItems.append(url)
     }
 
-    func fileExists(at url: URL) -> Bool {
+    private func fileExists(at url: URL) -> Bool {
         writtenFiles.contains { $0.url == url } && !removedItems.contains(url)
     }
 }
 
 class MockClipboard: ClipboardManaging {
+    /// Grows with each write, like the real pasteboard. A test raises it, and
+    /// sets `pngData`, to act as another app that copies something.
+    var changeCount = 0
+    var pngData: Data?
     var copiedCount = 0
     var clearedCount = 0
     var lastTiffData: Data?
     var lastPngData: Data?
 
-    func copyImage(tiffData: Data?, pngData: Data) {
+    func copyImage(tiffData: Data?, pngData: Data) -> Int {
+        changeCount += 1
         copiedCount += 1
         lastTiffData = tiffData
         lastPngData = pngData
+        self.pngData = pngData
+        return changeCount
     }
 
     func clearClipboard() {
+        changeCount += 1
         clearedCount += 1
+        pngData = nil
     }
 }
 
@@ -143,6 +165,7 @@ class FakeImageStore: ImageStoring {
     private(set) var annotatedCalls: [(image: NSImage, url: URL)] = []
     private(set) var deletedURLs: [URL] = []
     var combinedResultToReturn: CaptureResult?
+    var annotatedSaveError: Error?
 
     func store(cgImage: CGImage) -> CaptureResult {
         storedImages.append(cgImage)
@@ -155,8 +178,9 @@ class FakeImageStore: ImageStoring {
         return combinedResultToReturn
     }
 
-    func saveAnnotated(image: NSImage, to url: URL) {
+    func saveAnnotated(image: NSImage, to url: URL) throws {
         annotatedCalls.append((image, url))
+        if let annotatedSaveError { throw annotatedSaveError }
     }
 
     func delete(at url: URL) {
@@ -185,16 +209,22 @@ class FakePasteboard: PasteboardReading, PasteboardWriting {
     var changeCount = 0
     /// Scripted result for the next `readCurrentItem` call.
     var currentItem: ClipboardItem?
+    var hasOptOutMarker = false
     private(set) var readCount = 0
     private(set) var lastNow: Date?
     private(set) var writes: [(item: ClipboardItem, withFormatting: Bool)] = []
     /// Fires synchronously from `write`, before it returns — lets a test
     /// observe exactly when a write happened relative to other calls.
     var onWrite: (() -> Void)?
+    /// Fires inside `readCurrentItem`, after the marker check and before the
+    /// content is read: where another app's write can slip in.
+    var duringRead: (() -> Void)?
 
     func readCurrentItem(now: Date) -> ClipboardItem? {
         readCount += 1
         lastNow = now
+        guard !hasOptOutMarker else { return nil }
+        duringRead?()
         return currentItem
     }
 
@@ -212,6 +242,32 @@ class FakePasteboard: PasteboardReading, PasteboardWriting {
         let newChangeCount = changeCount
         onWrite?()
         return newChangeCount
+    }
+}
+
+/// Holds each thumbnail decode until the test finishes it.
+@MainActor
+final class HeldThumbnailDecodes {
+    private var jobs: [(decode: @Sendable () -> CGImage?, finish: @MainActor (CGImage?) -> Void)] = []
+
+    var startedCount: Int { jobs.count }
+
+    func run(_ decode: @escaping @Sendable () -> CGImage?, _ finish: @escaping @MainActor (CGImage?) -> Void) {
+        jobs.append((decode, finish))
+    }
+
+    func finish(_ index: Int) {
+        jobs[index].finish(jobs[index].decode())
+    }
+}
+
+extension ClipboardItem {
+    /// A small screenshot. Each width gives different bytes, so a different content hash.
+    static func testImage(width: Int) -> ClipboardItem {
+        let context = CGContext(data: nil, width: width, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!
+        let png = NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!
+        return .image(png: png, pixelSize: CGSize(width: width, height: 4), copiedAt: Date(timeIntervalSince1970: 0))
     }
 }
 
