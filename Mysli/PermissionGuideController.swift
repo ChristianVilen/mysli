@@ -44,12 +44,13 @@ final class PermissionGuideController {
     private let actions: PermissionActions
     private let required: @MainActor () -> RequiredPermissions
     private let systemSettings: @MainActor () -> SystemSettingsWindow.State
+    private let isSettingsFocused: @MainActor () -> Bool
     private let screens: any Screens
     private let schedule: Schedule
     private let frameTicks: FrameTicks
     private var guide = PermissionGuide()
     private var session = Session()
-    private lazy var panel: PermissionGuidePanel = {
+    lazy var panel: PermissionGuidePanel = {
         let panel = PermissionGuidePanel(actions: actions, onClose: { [weak self] in self?.close() })
         panel.guideView.onBegan = { [weak self] in self?.session.move.began() }
         panel.guideView.onMoved = { [weak self] in self?.moved(by: $0) }
@@ -57,22 +58,41 @@ final class PermissionGuideController {
         return panel
     }()
 
+    var isOpen: Bool { guide.isOpen }
+    var isPanelVisible: Bool { session.isPanelVisible }
+    var placedBeside: CGRect? { session.placedBeside }
+    var placedFrame: CGRect? { session.placedFrame }
+
     init(permissions: PermissionsManager, actions: PermissionActions,
          required: @escaping @MainActor () -> RequiredPermissions,
-         systemSettings: @escaping @MainActor () -> SystemSettingsWindow.State, screens: any Screens,
+         systemSettings: @escaping @MainActor () -> SystemSettingsWindow.State,
+         isSettingsFocused: @escaping @MainActor () -> Bool = PermissionGuideController.systemSettingsIsFocused,
+         screens: any Screens,
          schedule: @escaping Schedule, frameTicks: @escaping FrameTicks) {
         self.permissions = permissions
         self.actions = actions
         self.required = required
         self.systemSettings = systemSettings
+        self.isSettingsFocused = isSettingsFocused
         self.screens = screens
         self.schedule = schedule
         self.frameTicks = frameTicks
     }
 
+    /// True while System Settings is frontmost, or while Mysli is frontmost without an ordinary key window
+    /// (for example while clicking or dragging inside the floating guide panel).
+    static func systemSettingsIsFocused() -> Bool {
+        guard let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else { return false }
+        if frontmost == SystemSettingsWindow.bundleIdentifier { return true }
+        guard frontmost == Bundle.main.bundleIdentifier else { return false }
+        guard let keyWindow = NSApp.keyWindow else { return true }
+        return keyWindow is FloatingPanel
+    }
+
     /// A Grant click in the panel opens its pane through the same actions, so it comes back here.
     func paneOpened(_ permission: MysliPermission) {
         cancelPendingClose()
+        session.move = PermissionGuideMove()
         if !guide.isOpen {
             let front = NSApp.keyWindow ?? NSApp.mainWindow
             session.startingWindow = front is FloatingPanel ? nil : front
@@ -88,7 +108,7 @@ final class PermissionGuideController {
         if session.stopFollowing == nil {
             session.stopFollowing = frameTicks { [weak self] in self?.followSettings() }
         }
-        if session.isPanelVisible, settings != .hidden {
+        if session.isPanelVisible, settings != .hidden, isSettingsFocused() {
             place(beside: settings.frame ?? session.placedBeside)
             panel.orderFrontRegardless()
             return
@@ -167,6 +187,10 @@ final class PermissionGuideController {
     /// only the move places it.
     private func follow(_ settings: SystemSettingsWindow.State) {
         guard !session.move.isMoving else { return }
+        guard isSettingsFocused() else {
+            hidePanel()
+            return
+        }
         switch settings {
         case .onScreen(let frame):
             if !session.isPanelVisible {
@@ -175,19 +199,23 @@ final class PermissionGuideController {
                 place(beside: frame)
             }
         case .hidden:
-            guard session.isPanelVisible else { return }
-            session.isPanelVisible = false
-            panel.orderOut(nil)
+            hidePanel()
         case .absent:
             break
         }
+    }
+
+    private func hidePanel() {
+        guard session.isPanelVisible else { return }
+        session.isPanelVisible = false
+        panel.orderOut(nil)
     }
 
     /// A hidden System Settings window shows the panel again when it is back on screen, not in the corner.
     private func stopWaitingForSettings() {
         session.cancelWaitLimit = nil
         let settings = systemSettings()
-        guard guide.isOpen, !session.isPanelVisible, settings != .hidden else { return }
+        guard guide.isOpen, !session.isPanelVisible, settings != .hidden, isSettingsFocused() else { return }
         appear(beside: settings.frame)
     }
 

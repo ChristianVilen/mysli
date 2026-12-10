@@ -1,5 +1,5 @@
 struct PermissionGuide {
-    enum Instruction: Equatable { case dragIntoList, switchOn }
+    enum Instruction: Equatable { case dragIntoList, switchOn, notifications }
     enum Step: Equatable { case stay, closeAfterDelay, closeNow }
 
     /// nil means the guide is closed.
@@ -55,11 +55,12 @@ struct PermissionGuide {
     }
 
     /// Mysli opens the microphone, calendar, and notifications panes only after the user refused the
-    /// macOS prompt. Mysli is already in those panes, so they have a switch and no list to drop into.
+    /// macOS prompt. Mysli is already in those panes, so they have no list to drop into.
     private static func instruction(for permission: MysliPermission) -> Instruction {
         switch permission {
         case .accessibility, .screenRecording, .inputMonitoring: .dragIntoList
-        case .microphone, .calendar, .notifications: .switchOn
+        case .microphone, .calendar: .switchOn
+        case .notifications: .notifications
         }
     }
 }

@@ -71,8 +71,10 @@ final class PermissionGuideView: PanelDragView {
     func show(_ guide: PermissionGuide) {
         list.show(guide.shown)
         headline.stringValue = guide.instruction?.headline(appName: appName) ?? ""
-        detail.stringValue = guide.instruction?.detail(appName: appName) ?? ""
-        detail.isHidden = guide.instruction?.detail(appName: appName) == nil
+        let detailText = guide.instruction?.detail(appName: appName)
+        detail.stringValue = detailText ?? ""
+        detail.isHidden = detailText == nil
+        icon.isHidden = !guide.canDrag
         icon.isDragEnabled = guide.canDrag
     }
 
@@ -152,6 +154,7 @@ private extension PermissionGuide.Instruction {
         switch self {
         case .dragIntoList: "Drag this icon into the list in System Settings"
         case .switchOn: "Set the \(appName) switch on in System Settings"
+        case .notifications: "Allow notifications for \(appName) in System Settings"
         }
     }
 
@@ -160,6 +163,8 @@ private extension PermissionGuide.Instruction {
         case .dragIntoList:
             "If \(appName) is already in the list, set its switch on. You can also click + and select \(appName)."
         case .switchOn: nil
+        case .notifications:
+            "Select \(appName) in the Notifications list and turn on Allow notifications."
         }
     }
 }

@@ -67,6 +67,38 @@ final class PermissionsManagerTests: XCTestCase {
         XCTAssertTrue(opened.allSatisfy { $0.absoluteString.hasSuffix("Privacy_Accessibility") })
     }
 
+    func testNotificationsSettingsPaneTriesBundleDeepLinkBeforeBarePane() {
+        XCTAssertEqual(
+            SettingsPane.notifications.urls(bundleIdentifier: "com.example.mysli").map(\.absoluteString),
+            [
+                "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.example.mysli",
+                "x-apple.systempreferences:com.apple.Notifications-Settings.extension",
+            ]
+        )
+        XCTAssertEqual(
+            SettingsPane.notifications.urls(bundleIdentifier: nil).map(\.absoluteString),
+            ["x-apple.systempreferences:com.apple.Notifications-Settings.extension"]
+        )
+        XCTAssertEqual(
+            SettingsPane.notifications.urls(bundleIdentifier: "").map(\.absoluteString),
+            ["x-apple.systempreferences:com.apple.Notifications-Settings.extension"]
+        )
+
+        var opened: [String] = []
+        let sut = PermissionsManager(
+            isAccessibilityTrusted: { false },
+            hasScreenCaptureAccess: { false },
+            openURL: { url in
+                opened.append(url.absoluteString)
+                return opened.count > 1
+            }
+        )
+
+        XCTAssertTrue(sut.openSettings(.notifications))
+        XCTAssertEqual(opened, SettingsPane.notifications.urls.map(\.absoluteString))
+        XCTAssertEqual(opened.last, "x-apple.systempreferences:com.apple.Notifications-Settings.extension")
+    }
+
     func testOpenSettingsStopsAfterModernURLSucceeds() {
         var opened: [URL] = []
         let sut = PermissionsManager(
@@ -243,11 +275,29 @@ final class PermissionsManagerTests: XCTestCase {
         XCTAssertEqual(sut.snapshot.notifications, .denied)
         await sut.requestNotifications()
         XCTAssertEqual(prompts, 1)
-        XCTAssertEqual(opened, ["x-apple.systempreferences:com.apple.Notifications-Settings.extension"])
+        XCTAssertEqual(opened, [SettingsPane.notifications.urls[0].absoluteString])
         access = .granted
         await sut.requestNotifications()
         XCTAssertEqual(prompts, 1)
         XCTAssertEqual(opened.count, 1)
+    }
+
+    func testNotificationRequestOpensSettingsWhenPromptLeavesStatusNotDetermined() async {
+        var prompts = 0
+        var opened: [String] = []
+        var announced: [MysliPermission] = []
+        let sut = PermissionsManager(isAccessibilityTrusted: { false }, hasScreenCaptureAccess: { false },
+                                     microphoneAccess: { .notDetermined }, notificationAccess: { .notDetermined },
+                                     requestNotificationAccess: { prompts += 1; return false },
+                                     openURL: { opened.append($0.absoluteString); return true })
+        sut.onPaneOpened = { announced.append($0) }
+
+        await sut.requestNotifications()
+
+        XCTAssertEqual(prompts, 1)
+        XCTAssertEqual(sut.snapshot.notifications, .notDetermined)
+        XCTAssertEqual(opened, [SettingsPane.notifications.urls[0].absoluteString])
+        XCTAssertEqual(announced, [.notifications])
     }
 
     func testRequestCalendarAsksOnlyWhenNeverAskedAndThenOpensItsSettingsPane() async {

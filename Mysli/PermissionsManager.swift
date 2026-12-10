@@ -14,6 +14,10 @@ enum SettingsPane {
     case inputMonitoring
 
     var urls: [URL] {
+        urls(bundleIdentifier: Bundle.main.bundleIdentifier)
+    }
+
+    func urls(bundleIdentifier: String?) -> [URL] {
         let anchor: String
         switch self {
         case .accessibility: anchor = "Privacy_Accessibility"
@@ -24,7 +28,15 @@ enum SettingsPane {
         case .keyboard:
             return [URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!]
         case .notifications:
-            return [URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!]
+            let base = "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
+            let fallback = URL(string: base)!
+            let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&="))
+            guard let bundleIdentifier, !bundleIdentifier.isEmpty,
+                  let encoded = bundleIdentifier.addingPercentEncoding(withAllowedCharacters: allowed),
+                  let deepLink = URL(string: "\(base)?id=\(encoded)") else {
+                return [fallback]
+            }
+            return [deepLink, fallback]
         case .keyboardShortcuts:
             return [
                 URL(string: "x-apple.systempreferences:com.apple.preference.keyboard?Shortcuts")!,
@@ -175,6 +187,7 @@ final class PermissionsManager {
         case .notDetermined:
             _ = await requestNotificationAccess()
             await refreshAndWait()
+            if notifications == .notDetermined { openPane(for: .notifications) }
         }
     }
 

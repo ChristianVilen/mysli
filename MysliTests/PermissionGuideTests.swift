@@ -1,3 +1,4 @@
+import Cocoa
 import XCTest
 @testable import Mysli
 
@@ -27,6 +28,15 @@ final class PermissionGuideTests: XCTestCase {
         guide.paneOpened(for: .microphone, required: required([.meetings]))
 
         XCTAssertEqual(guide.instruction, .switchOn)
+        XCTAssertFalse(guide.canDrag)
+    }
+
+    func testNotificationsPaneUsesDedicatedInstructionAndAllowsNoDrag() {
+        var guide = PermissionGuide()
+
+        guide.paneOpened(for: .notifications, required: required([.meetings]))
+
+        XCTAssertEqual(guide.instruction, .notifications)
         XCTAssertFalse(guide.canDrag)
     }
 
@@ -155,5 +165,218 @@ final class PermissionGuideTests: XCTestCase {
                            calendar: granted.contains(.calendar) ? .full : .denied,
                            notifications: granted.contains(.notifications) ? .granted : .denied,
                            inputMonitoring: granted.contains(.inputMonitoring))
+    }
+
+    /// Writes light and dark PNGs for each permission guide instruction when
+    /// MYSLI_PERMISSION_GUIDE_SNAPSHOTS names a folder:
+    ///
+    ///     TEST_RUNNER_MYSLI_PERMISSION_GUIDE_SNAPSHOTS="$HOME/permission-guide-snapshots" xcodebuild -project Mysli.xcodeproj \
+    ///         -scheme Mysli test -only-testing:MysliTests/PermissionGuideTests/testWritesAPictureOfEachGuideState
+    @MainActor
+    func testWritesAPictureOfEachGuideState() throws {
+        let folder = try pictureFolder(
+            "MYSLI_PERMISSION_GUIDE_SNAPSHOTS",
+            skipMessage: "Set MYSLI_PERMISSION_GUIDE_SNAPSHOTS to a folder to write pictures of the permission guide."
+        )
+        let panel = PermissionGuidePanel(actions: .inert, onClose: {})
+        defer { panel.close() }
+        let margin: CGFloat = 24
+        let states: [(name: String, permission: MysliPermission, tools: Set<MysliTool>, granted: Set<MysliPermission>)] = [
+            ("permission-guide-drag", .accessibility, [.screenshots], [.screenRecording]),
+            ("permission-guide-switch", .microphone, [.meetings], [.screenRecording]),
+            ("permission-guide-notifications", .notifications, [.meetings], [.screenRecording, .microphone]),
+        ]
+        for state in states {
+            var guide = PermissionGuide()
+            guide.paneOpened(for: state.permission, required: required(state.tools))
+            panel.guideView.show(guide)
+            panel.guideView.render(snapshot(granted: state.granted))
+            let size = panel.guideView.measuredSize()
+            panel.setContentSize(size)
+            try writePictures(
+                of: [(panel.guideView, NSPoint(x: margin, y: margin))],
+                size: NSSize(width: size.width + 2 * margin, height: size.height + 2 * margin),
+                backdrop: pictureDesktop,
+                named: state.name,
+                in: folder
+            )
+        }
+    }
+}
+
+@MainActor
+final class SystemSettingsWindowTests: XCTestCase {
+    private func windowDict(bounds: CGRect, onScreen: Bool = true, layer: Int = 0, alpha: CGFloat = 1) -> [CFString: Any] {
+        [
+            kCGWindowIsOnscreen: onScreen,
+            kCGWindowLayer: layer,
+            kCGWindowAlpha: alpha,
+            kCGWindowBounds: bounds.dictionaryRepresentation as NSDictionary,
+        ]
+    }
+
+    func testSwitchesToAnotherOnScreenWindowWhenTrackedWindowGoesOffScreen() {
+        let firstBounds = CGRect(x: 100, y: 100, width: 700, height: 600)
+        let secondBounds = CGRect(x: 250, y: 120, width: 720, height: 620)
+        var infoByID: [CGWindowID: [CFString: Any]] = [
+            1: windowDict(bounds: firstBounds, onScreen: true),
+            2: windowDict(bounds: secondBounds, onScreen: true),
+        ]
+        var largest: (id: CGWindowID, window: [CFString: Any])? = (1, infoByID[1]!)
+
+        let sut = SystemSettingsWindow(
+            windowInfo: { infoByID[$0] },
+            largestOnScreen: { largest },
+            primaryScreenHeight: { 900 }
+        )
+
+        XCTAssertEqual(sut.state(), .onScreen(CGRect(x: 100, y: 200, width: 700, height: 600)))
+
+        infoByID[1] = windowDict(bounds: firstBounds, onScreen: false)
+        largest = (2, infoByID[2]!)
+
+        XCTAssertEqual(sut.state(), .onScreen(CGRect(x: 250, y: 160, width: 720, height: 620)))
+    }
+
+    func testReturnsHiddenWhenTrackedWindowIsOffScreenAndNoOtherWindowIsOnScreen() {
+        let bounds = CGRect(x: 100, y: 100, width: 700, height: 600)
+        var infoByID: [CGWindowID: [CFString: Any]] = [1: windowDict(bounds: bounds, onScreen: true)]
+        var largest: (id: CGWindowID, window: [CFString: Any])? = (1, infoByID[1]!)
+
+        let sut = SystemSettingsWindow(
+            windowInfo: { infoByID[$0] },
+            largestOnScreen: { largest },
+            primaryScreenHeight: { 900 }
+        )
+
+        XCTAssertEqual(sut.state(), .onScreen(CGRect(x: 100, y: 200, width: 700, height: 600)))
+
+        infoByID[1] = windowDict(bounds: bounds, onScreen: false)
+        largest = nil
+
+        XCTAssertEqual(sut.state(), .hidden)
+    }
+}
+
+@MainActor
+final class PermissionGuideControllerTests: XCTestCase {
+    private let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    private let settingsFrame = CGRect(x: 200, y: 150, width: 700, height: 600)
+
+    private func makeController(
+        settings: @escaping @MainActor () -> SystemSettingsWindow.State,
+        focused: @escaping @MainActor () -> Bool,
+        onScheduled: @escaping (@escaping @MainActor () -> Void) -> Void = { _ in },
+        onFrameTick: @escaping (@escaping @MainActor () -> Void) -> Void = { _ in }
+    ) -> PermissionGuideController {
+        let permissions = PermissionsManager(
+            isAccessibilityTrusted: { false },
+            hasScreenCaptureAccess: { false },
+            startPollTimer: { _ in {} }
+        )
+        return PermissionGuideController(
+            permissions: permissions,
+            actions: .inert,
+            required: { RequiredPermissions(tools: [.screenshots], calendarReminders: false) },
+            systemSettings: settings,
+            isSettingsFocused: focused,
+            screens: FakeScreens(all: [ScreenGeometry(frame: screen, visibleFrame: screen)], mainIndex: 0),
+            schedule: { _, work in
+                var cancelled = false
+                onScheduled { if !cancelled { work() } }
+                return { cancelled = true }
+            },
+            frameTicks: { tick in
+                var stopped = false
+                onFrameTick { if !stopped { tick() } }
+                return { stopped = true }
+            }
+        )
+    }
+
+    func testPanelHidesWhenSystemSettingsLosesFocusAndReappearsWhenItRegainsFocus() {
+        var focused = true
+        var tick: (@MainActor () -> Void)?
+        let sut = makeController(
+            settings: { [settingsFrame] in .onScreen(settingsFrame) },
+            focused: { focused },
+            onFrameTick: { tick = $0 }
+        )
+        defer { sut.close() }
+
+        sut.paneOpened(.accessibility)
+        XCTAssertTrue(sut.isOpen)
+        XCTAssertTrue(sut.isPanelVisible)
+
+        focused = false
+        tick?()
+        XCTAssertTrue(sut.isOpen)
+        XCTAssertFalse(sut.isPanelVisible)
+
+        focused = true
+        tick?()
+        XCTAssertTrue(sut.isOpen)
+        XCTAssertTrue(sut.isPanelVisible)
+        XCTAssertEqual(sut.placedBeside, settingsFrame)
+    }
+
+    func testPaneOpenedResetsManualDragOffset() {
+        let sut = makeController(
+            settings: { [settingsFrame] in .onScreen(settingsFrame) },
+            focused: { true }
+        )
+        defer { sut.close() }
+
+        sut.paneOpened(.accessibility)
+        let initialX = sut.placedFrame?.minX
+
+        sut.panel.guideView.onBegan?()
+        sut.panel.guideView.onMoved?(CGSize(width: -80, height: -40))
+        sut.panel.guideView.onEnded?()
+        XCTAssertNotEqual(sut.placedFrame?.minX, initialX)
+
+        sut.paneOpened(.screenRecording)
+        XCTAssertEqual(sut.placedFrame?.minX, initialX)
+    }
+
+    func testCornerFallbackSnapsBesideSettingsWhenWindowAppearsLater() {
+        var settingsState = SystemSettingsWindow.State.absent
+        var scheduled: (@MainActor () -> Void)?
+        var tick: (@MainActor () -> Void)?
+        let sut = makeController(
+            settings: { settingsState },
+            focused: { true },
+            onScheduled: { scheduled = $0 },
+            onFrameTick: { tick = $0 }
+        )
+        defer { sut.close() }
+
+        sut.paneOpened(.accessibility)
+        XCTAssertFalse(sut.isPanelVisible)
+
+        scheduled?()
+        XCTAssertTrue(sut.isPanelVisible)
+        XCTAssertNil(sut.placedBeside)
+
+        settingsState = .onScreen(settingsFrame)
+        tick?()
+        XCTAssertEqual(sut.placedBeside, settingsFrame)
+        XCTAssertEqual(sut.placedFrame?.minX, settingsFrame.maxX + PermissionGuidePlacement.gap)
+    }
+
+    func testWaitLimitDoesNotShowPanelWhileSystemSettingsIsNotFocused() {
+        var scheduled: (@MainActor () -> Void)?
+        let sut = makeController(
+            settings: { .absent },
+            focused: { false },
+            onScheduled: { scheduled = $0 }
+        )
+        defer { sut.close() }
+
+        sut.paneOpened(.accessibility)
+        XCTAssertFalse(sut.isPanelVisible)
+
+        scheduled?()
+        XCTAssertFalse(sut.isPanelVisible)
     }
 }

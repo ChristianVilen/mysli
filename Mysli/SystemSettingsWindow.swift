@@ -20,7 +20,7 @@ final class SystemSettingsWindow {
         }
     }
 
-    private static let bundleIdentifier = "com.apple.systempreferences"
+    static let bundleIdentifier = "com.apple.systempreferences"
     /// A smaller window of System Settings is not its main window.
     private static let minimumSide: CGFloat = 100
     /// The guide reads the state on each display frame. After a full search finds the window on screen, a read
@@ -28,26 +28,46 @@ final class SystemSettingsWindow {
     /// The whole list also holds off-screen windows that System Settings never shows, so an off-screen
     /// window counts only when it is this one.
     private var found: CGWindowID?
+    private let windowInfo: @MainActor (CGWindowID) -> [CFString: Any]?
+    private let largestOnScreen: @MainActor () -> (id: CGWindowID, window: [CFString: Any])?
+    private let primaryScreenHeight: @MainActor () -> CGFloat?
+
+    init(
+        windowInfo: @escaping @MainActor (CGWindowID) -> [CFString: Any]? = SystemSettingsWindow.info(for:),
+        largestOnScreen: @escaping @MainActor () -> (id: CGWindowID, window: [CFString: Any])? = SystemSettingsWindow.largestOnScreenWindow,
+        primaryScreenHeight: @escaping @MainActor () -> CGFloat? = { NSScreen.screens.first?.frame.height }
+    ) {
+        self.windowInfo = windowInfo
+        self.largestOnScreen = largestOnScreen
+        self.primaryScreenHeight = primaryScreenHeight
+    }
 
     /// Window bounds and owner PIDs need no Screen Recording permission.
     func state() -> State {
-        if let found, let window = Self.info(for: found) {
-            // A window that is minimized or on another Space stays in the list, without kCGWindowIsOnscreen.
-            guard window[kCGWindowIsOnscreen] as? Bool == true, Self.isNormal(window),
-                  let frame = Self.frame(of: window) else { return .hidden }
-            return .onScreen(frame)
+        if let found, let window = windowInfo(found) {
+            if window[kCGWindowIsOnscreen] as? Bool == true, Self.isNormal(window),
+               let frame = frame(of: window) {
+                return .onScreen(frame)
+            }
+            // The tracked window is off-screen or no longer normal; switch to another visible
+            // System Settings window if one exists, otherwise treat the tracked window as hidden.
+            if let largest = largestOnScreen() {
+                self.found = largest.id
+                return frame(of: largest.window).map(State.onScreen) ?? .hidden
+            }
+            return .hidden
         }
         found = nil
-        guard let largest = largestOnScreenWindow() else { return .absent }
+        guard let largest = largestOnScreen() else { return .absent }
         found = largest.id
-        return Self.frame(of: largest.window).map(State.onScreen) ?? .hidden
+        return frame(of: largest.window).map(State.onScreen) ?? .hidden
     }
 
     private static func info(for id: CGWindowID) -> [CFString: Any]? {
         (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[CFString: Any]])?.first
     }
 
-    private func largestOnScreenWindow() -> (id: CGWindowID, window: [CFString: Any])? {
+    private static func largestOnScreenWindow() -> (id: CGWindowID, window: [CFString: Any])? {
         let owners = Set(NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleIdentifier)
             .map(\.processIdentifier))
         guard !owners.isEmpty,
@@ -67,8 +87,8 @@ final class SystemSettingsWindow {
         window[kCGWindowLayer] as? Int == 0 && (window[kCGWindowAlpha] as? CGFloat ?? 0) > 0
     }
 
-    private static func frame(of window: [CFString: Any]) -> CGRect? {
-        guard let primaryHeight = NSScreen.screens.first?.frame.height, let bounds = bounds(of: window) else { return nil }
+    private func frame(of window: [CFString: Any]) -> CGRect? {
+        guard let primaryHeight = primaryScreenHeight(), let bounds = Self.bounds(of: window) else { return nil }
         return ScreenCoordinates.flipVertical(bounds, primaryScreenHeight: primaryHeight)
     }
 
