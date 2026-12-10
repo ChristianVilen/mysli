@@ -6,6 +6,7 @@ final class MeetingTypedNotesView: NSView {
     let session: MeetingTypedNotesSession
     private let requestUpdate: () -> Void
     private let confirmReload: @MainActor (NSWindow) -> Bool
+    private let announce: @MainActor (String, NSAccessibilityPriorityLevel) -> Void
     private let stack = NSStackView()
     private let scroll = NSScrollView()
     private let saveLabel = NSTextField.makeWrappingLabel(size: 11, color: .secondaryLabelColor)
@@ -21,10 +22,12 @@ final class MeetingTypedNotesView: NSView {
     private var focusedEntry: UUID?
 
     init(session: MeetingTypedNotesSession, requestUpdate: @escaping () -> Void,
-         confirmReload: @escaping @MainActor (NSWindow) -> Bool = MeetingTypedNotesView.confirmReload) {
+         confirmReload: @escaping @MainActor (NSWindow) -> Bool = MeetingTypedNotesView.confirmReload,
+         announce: @escaping @MainActor (String, NSAccessibilityPriorityLevel) -> Void = MeetingControlsPanel.postAnnouncement) {
         self.session = session
         self.requestUpdate = requestUpdate
         self.confirmReload = confirmReload
+        self.announce = announce
         thumbnails = MeetingScreenshotThumbnails(store: MeetingScreenshotStore(meeting: session.meeting))
         super.init(frame: NSRect(x: 0, y: 0, width: 460, height: 330))
         registerForDraggedTypes([.png, .tiff, .fileURL])
@@ -212,10 +215,7 @@ final class MeetingTypedNotesView: NSView {
         editor.onImageFailure = { [weak self] error in
             guard let self else { return }
             NSSound.beep()
-            self.session.showImageProblem(error, on: entry.id)
-            if let message = self.session.imageProblem?.message {
-                MeetingControlsPanel.postAnnouncement(message, priority: .high)
-            }
+            self.announce(self.session.showImageProblem(error, on: entry.id), .high)
         }
         return editor
     }

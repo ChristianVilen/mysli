@@ -168,9 +168,12 @@ final class MeetingTypedNotesSession {
         let message: String
     }
 
-    func showImageProblem(_ error: Error, on id: UUID) {
-        imageProblem = ImageProblem(entryID: id, message: Self.imageProblemMessage(error))
+    @discardableResult
+    func showImageProblem(_ error: Error, on id: UUID) -> String {
+        let message = Self.imageProblemMessage(error)
+        imageProblem = ImageProblem(entryID: id, message: message)
         onChange?()
+        return message
     }
 
     private func clearImageProblem(on id: UUID) {
