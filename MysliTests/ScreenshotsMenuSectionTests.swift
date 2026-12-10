@@ -19,7 +19,7 @@ final class ScreenshotsMenuSectionTests: XCTestCase {
 
     func testBuildingAndOpeningNeverWritesDefaultsAndChecksDefaultDuration() throws {
         let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
-        let section = ScreenshotsMenuSection(settings: settings)
+        let section = ScreenshotsMenuSection(settings: settings, onDurationChanged: {})
         let menu = NSMenu()
         section.buildMenuSection(into: menu)
         section.menuWillOpen()
@@ -29,11 +29,6 @@ final class ScreenshotsMenuSectionTests: XCTestCase {
         let submenu = try XCTUnwrap(section.thumbnailDuration.submenu)
         XCTAssertEqual(submenu.items.map(\.title), ["3 seconds", "5 seconds", "15 seconds", "Forever"])
         XCTAssertEqual(submenu.items.filter { $0.state == .on }.map(\.title), ["5 seconds"])
-    }
-
-    private func click(_ item: NSMenuItem) throws {
-        let action = try XCTUnwrap(item.action)
-        XCTAssertTrue(NSApp.sendAction(action, to: item.target, from: item))
     }
 
     func testSelectingDurationSavesNotifiesAndSyncsWithExternalSettingsChanges() throws {
@@ -60,7 +55,7 @@ final class ScreenshotsMenuSectionTests: XCTestCase {
     func testCustomSavedDurationIsShownAndCheckedWithoutOverwritingDefaults() throws {
         defaults.set(7.5, forKey: "thumbnailDuration")
         let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
-        let section = ScreenshotsMenuSection(settings: settings)
+        let section = ScreenshotsMenuSection(settings: settings, onDurationChanged: {})
         section.buildMenuSection(into: NSMenu())
         let saved = defaults.persistentDomain(forName: Self.suite) as NSDictionary?
 
@@ -78,7 +73,7 @@ final class ScreenshotsMenuSectionTests: XCTestCase {
 
     func testScreenshotsSectionShowsOnlyWhileScreenshotsToolIsEnabled() throws {
         let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
-        let screenshots = ScreenshotsMenuSection(settings: settings)
+        let screenshots = ScreenshotsMenuSection(settings: settings, onDurationChanged: {})
         let statusMenu = StatusMenu(sections: [
             EnabledMenuSection(screenshots, isEnabled: { settings.screenshotShortcutsEnabled })
         ])
@@ -99,5 +94,10 @@ final class ScreenshotsMenuSectionTests: XCTestCase {
         let submenu = try XCTUnwrap(item.submenu)
         XCTAssertEqual(submenu.items.filter { $0.state == .on }.map(\.title), ["15 seconds"])
         statusMenu.menuDidClose(statusMenu.menu)
+    }
+
+    private func click(_ item: NSMenuItem) throws {
+        let action = try XCTUnwrap(item.action)
+        XCTAssertTrue(NSApp.sendAction(action, to: item.target, from: item))
     }
 }

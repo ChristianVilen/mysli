@@ -345,11 +345,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         refreshCalendarReminderRules()
         let duration = settings.thumbnailDuration
         thumbnailDuration.removeAllItems()
-        for choice in ThumbnailDurationChoice.presets {
+        for choice in ThumbnailDurationChoice.choices(including: duration) {
             thumbnailDuration.addItem(withTitle: choice.title)
             thumbnailDuration.lastItem?.representedObject = choice.duration
         }
-        Self.select(duration, in: thumbnailDuration, customTitle: ThumbnailDurationChoice.customTitle(for: duration))
+        thumbnailDuration.select(thumbnailDuration.itemArray.first { $0.representedObject as? Double == duration })
         meetingLanguage.refresh()
         ai.made?.refresh()
         speech.made?.render()
