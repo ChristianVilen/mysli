@@ -30,17 +30,18 @@ enum RecordingMark {
     case paused
 }
 
-/// The status item's VoiceOver label and tooltip. They say what the marks on the icon show.
+/// The status item's VoiceOver label and tooltip. They name the app, so that Mysli RC and Mysli
+/// differ, and say what the marks on the icon show.
 struct StatusItemDescription {
     let accessibilityLabel: String
-    let toolTip: String?
+    let toolTip: String
 
-    init(phase: RecorderPhase, dictationListening: Bool, warning: StatusWarning) {
+    init(appName: String, phase: RecorderPhase, dictationListening: Bool, warning: StatusWarning) {
         let spoken = [phase.statusDescription, dictationListening ? "dictation listening" : nil].compactMap { $0 }
             + warning.names
         let shown = [phase.statusDescription].compactMap { $0 } + warning.names
-        accessibilityLabel = (["Mysli"] + spoken).joined(separator: ", ")
-        toolTip = shown.isEmpty ? nil : "Mysli: " + shown.joined(separator: ", ")
+        accessibilityLabel = ([appName] + spoken).joined(separator: ", ")
+        toolTip = shown.isEmpty ? appName : appName + ": " + shown.joined(separator: ", ")
     }
 }
 

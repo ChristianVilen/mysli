@@ -35,33 +35,41 @@ package-local notary_profile="mysli-notary": build-release
 release bump="patch":
     gh workflow run release.yml -f bump={{bump}}
 
-# The old app goes to the Trash.
+# Mysli RC has its own bundle identifier and preferences and no update feed. It never touches /Applications/Mysli.app.
+# The old Mysli RC goes to the Trash.
 # Not notarized: an app that is built on this Mac runs without the ticket.
-# Build the current checkout and install it to /Applications, to test a branch without a release.
-install-local: build-release
+# Build the current checkout as Mysli RC and install it next to Mysli, to test a branch without a release.
+install-local:
     #!/bin/bash
     set -e
+    scripts/build-release.sh --rc
+    app="/Applications/Mysli RC.app"
+    rc_id=io.github.christianvilen.mysli.rc
     # Copy and check the new app before the old one moves, so that a failed copy leaves the working app in place.
-    staging=$(mktemp -d /Applications/.Mysli-install.XXXXXX)
-    trap 'mv "$staging" "$HOME/.Trash/Mysli-install-failed-$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true' EXIT
-    ditto build/release/Build/Products/Release/Mysli.app "$staging/Mysli.app"
-    codesign --verify --deep --strict "$staging/Mysli.app"
-    osascript -e 'tell application "Mysli" to quit' 2>/dev/null || true
-    # Sparkle installs a downloaded update when Mysli quits. Wait, so that it cannot write over this build.
-    # Every Sparkle app names its updater Autoupdate, so match the bundle identifier that Sparkle gives it.
-    still_running() { pgrep -xq Mysli || pgrep -fq '/Autoupdate io\.github\.christianvilen\.mysli( |$)'; }
+    staging=$(mktemp -d /Applications/.Mysli-RC-install.XXXXXX)
+    trap 'mv "$staging" "$HOME/.Trash/Mysli-RC-install-failed-$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true' EXIT
+    ditto build/release/Build/Products/Release/Mysli.app "$staging/Mysli RC.app"
+    codesign --verify --deep --strict "$staging/Mysli RC.app"
+    # Both apps run an executable named Mysli, so find Mysli RC by its bundle identifier, not by process name.
+    is_running() { [ "$(osascript -e "application id \"$1\" is running" 2>/dev/null)" = true ]; }
+    if is_running "$rc_id"; then
+        osascript -e "tell application id \"$rc_id\" to quit" >/dev/null 2>&1 || true
+    fi
     for _ in {1..120}; do
-        still_running || break
+        is_running "$rc_id" || break
         sleep 0.5
     done
-    if still_running; then
-        echo "Mysli or a Sparkle update is still running. Try again when it ends." >&2
+    if is_running "$rc_id"; then
+        echo "Mysli RC is still running. Quit it, and then try again." >&2
         exit 1
     fi
-    if [ -d /Applications/Mysli.app ]; then
-        mv /Applications/Mysli.app "$HOME/.Trash/Mysli-$(date +%Y%m%d-%H%M%S).app"
+    if [ -d "$app" ]; then
+        mv "$app" "$HOME/.Trash/Mysli RC-$(date +%Y%m%d-%H%M%S).app"
     fi
-    mv "$staging/Mysli.app" /Applications/Mysli.app
+    mv "$staging/Mysli RC.app" "$app"
     rmdir "$staging"
-    echo "Installed to /Applications/Mysli.app"
-    open /Applications/Mysli.app
+    echo "Installed to $app"
+    if is_running io.github.christianvilen.mysli; then
+        echo "Mysli is also running. Both apps use the same shortcuts and the Fn key, so quit Mysli to test Mysli RC."
+    fi
+    open "$app"

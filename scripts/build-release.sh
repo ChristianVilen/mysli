@@ -3,9 +3,12 @@
 # keychain, into build/release. The justfile and the release workflow both use
 # it, so a local test build and a public release have the same settings.
 #
-# Usage: scripts/build-release.sh [VERSION]
+# Usage: scripts/build-release.sh [--rc] [VERSION]
 # A VERSION such as 1.2.0 (without the V of the tag) makes a release build with
 # the update feed. A build without a version has no feed, so Sparkle stays off.
+# --rc makes Mysli RC, the local test app of `just install-local`. It has its own
+# name, bundle identifier, and preferences, so it runs next to the released
+# Mysli. It never has a feed, so --rc refuses a VERSION.
 #
 # The signing settings are here and not in the project file, so that a plain
 # xcodebuild still works for a person who is not in the team.
@@ -14,7 +17,25 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="${1:-}"
+RC=false
+VERSION=""
+for arg in "$@"; do
+    case "$arg" in
+        --rc) RC=true ;;
+        *)
+            if [ -n "$VERSION" ]; then
+                echo "Usage: scripts/build-release.sh [--rc] [VERSION]" >&2
+                exit 1
+            fi
+            VERSION="$arg"
+            ;;
+    esac
+done
+if [ "$RC" = true ] && [ -n "$VERSION" ]; then
+    echo "Mysli RC never has an update feed, so --rc takes no version." >&2
+    exit 1
+fi
+
 RELEASE_SETTINGS=()
 if [ -n "$VERSION" ]; then
     if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -34,6 +55,14 @@ xcodebuild -project Mysli.xcodeproj -scheme Mysli -configuration Release \
     ${RELEASE_SETTINGS[@]+"${RELEASE_SETTINGS[@]}"} \
     clean build
 
+APP=build/release/Build/Products/Release/Mysli.app
+if [ "$RC" = true ]; then
+    # Not as xcodebuild settings: those also apply to the Sparkle targets, and PRODUCT_NAME
+    # would rename the module and the executable. The signing below seals the changed file.
+    /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier io.github.christianvilen.mysli.rc" \
+        -c "Set :CFBundleName Mysli RC" -c "Set :CFBundleDisplayName Mysli RC" "$APP/Contents/Info.plist"
+fi
+
 # Xcode signs Sparkle.framework when it copies it, but the helpers inside keep Sparkle's
 # ad-hoc signature, which notarization rejects. Sign them inside out, as "Code Signing" in
 # https://sparkle-project.org/documentation/sandboxing/ shows. Never use --deep: the
@@ -45,7 +74,6 @@ if [ -z "$IDENTITY" ]; then
   echo "error: no valid Developer ID Application identity for team AYBZ665Q8U" >&2
   exit 1
 fi
-APP=build/release/Build/Products/Release/Mysli.app
 SPARKLE=$APP/Contents/Frameworks/Sparkle.framework
 sign() { codesign -f -s "$IDENTITY" -o runtime --timestamp "$@"; }
 sign "$SPARKLE/Versions/B/XPCServices/Installer.xpc"

@@ -3,7 +3,10 @@ import Cocoa
 @MainActor
 final class MoveToApplications {
     private static let dontAskAgainKey = "dontAskToMoveToApplications"
-    private static let destination = URL(fileURLWithPath: "/Applications/Mysli.app", isDirectory: true)
+    /// From the running bundle, so that Mysli RC never replaces the released Mysli.
+    private static let destination = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        .appendingPathComponent("\(Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Mysli").app",
+                                isDirectory: true)
 
     private let defaults: UserDefaults
     private let activation: OrdinaryWindowActivation
@@ -86,7 +89,7 @@ final class MoveToApplications {
         }
     }
 
-    /// Compares the files, not the paths, so a different spelling of /Applications/Mysli.app
+    /// Compares the files, not the paths, so a different spelling of the destination path
     /// never sends the source itself to the Trash.
     private func isSameItem(_ first: URL, _ second: URL) -> Bool {
         let key: Set<URLResourceKey> = [.fileResourceIdentifierKey]

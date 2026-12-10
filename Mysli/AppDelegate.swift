@@ -12,6 +12,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         deleteLogs: { [logFiles] in try await logFiles.deleteAll() }
     )
     private var statusItem: NSStatusItem!
+    private let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Mysli"
     private let hotkeyManager = HotkeyManager()
     private let settings = Settings()
     private let httpTransport = URLSessionTransport()
@@ -611,7 +612,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             warning: warning,
             dictationListening: dictation.isListening
         )
-        let description = StatusItemDescription(phase: phase, dictationListening: dictation.isListening, warning: warning)
+        let description = StatusItemDescription(appName: appName, phase: phase, dictationListening: dictation.isListening,
+                                                warning: warning)
         statusItem.button?.setAccessibilityLabel(description.accessibilityLabel)
         statusItem.button?.toolTip = description.toolTip
         scheduleScreenshotSetup()
