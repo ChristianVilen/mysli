@@ -89,6 +89,31 @@ final class Settings {
         set { defaults.set(newValue, forKey: "dictationNearbyText") }
     }
 
+    /// Saved as `"auto"` or a Whisper language code such as `"en"` or `"fi"`. Nothing saved means Automatic.
+    var dictationLanguage: DictationLanguage {
+        get {
+            guard let raw = defaults.string(forKey: "dictationLanguage"), !raw.isEmpty else {
+                return .automatic
+            }
+            let parsed = DictationLanguage(rawValue: raw)
+            switch parsed {
+            case .automatic: return .automatic
+            case .language(let code):
+                return WhisperKitTranscriber.supportedLanguageCodes.contains(code) ? parsed : .automatic
+            }
+        }
+        set { defaults.set(newValue.rawValue, forKey: "dictationLanguage") }
+    }
+
+    var dictationPolishTool: DictationPolishTool {
+        get { defaults.string(forKey: "dictationPolishTool").flatMap(DictationPolishTool.init(rawValue:)) ?? .claudeCode }
+        set { defaults.set(newValue.rawValue, forKey: "dictationPolishTool") }
+    }
+
+    var hasStoredDictationPolishTool: Bool {
+        defaults.string(forKey: "dictationPolishTool").flatMap(DictationPolishTool.init(rawValue:)) != nil
+    }
+
     /// The dictation microphone that the user chose. Nil means the macOS default input. The name is the one
     /// at the time of the choice, and it is empty for a choice saved before Mysli saved names.
     var dictationMicrophone: DictationInputDevice? {
@@ -163,14 +188,37 @@ final class Settings {
         }
     }
 
-    /// A stored model that is not one of `AnthropicModel.dictationChoices` reads as Haiku.
-    var dictationModel: AnthropicModel {
+    var dictationAnthropicModel: AnthropicModel {
         get {
             guard let model = defaults.string(forKey: "dictationModel").flatMap(AnthropicModel.init(rawValue:)),
                   AnthropicModel.dictationChoices.contains(model) else { return .haiku }
             return model
         }
         set { defaults.set(newValue.rawValue, forKey: "dictationModel") }
+    }
+
+    var dictationGeminiModel: GeminiModel {
+        get {
+            guard let model = defaults.string(forKey: "dictationModelGoogle").flatMap(GeminiModel.init(rawValue:)),
+                  GeminiModel.dictationChoices.contains(model) else { return .flashLite }
+            return model
+        }
+        set { defaults.set(newValue.rawValue, forKey: "dictationModelGoogle") }
+    }
+
+    /// A stored model that is not one of the provider's dictation choices reads as its default.
+    func dictationModel(for provider: LLMProvider) -> LLMModel {
+        switch provider {
+        case .anthropic: .anthropic(dictationAnthropicModel)
+        case .google: .google(dictationGeminiModel)
+        }
+    }
+
+    func setDictationModel(_ model: LLMModel) {
+        switch model {
+        case .anthropic(let chosen): dictationAnthropicModel = chosen
+        case .google(let chosen): dictationGeminiModel = chosen
+        }
     }
 
     /// Defaults to ~/Meetings, not ~/Documents or ~/Desktop: with iCloud

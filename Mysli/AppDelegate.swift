@@ -37,26 +37,31 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let whisperTranscriber = WhisperKitTranscriber()
     private lazy var dictationKeys = SystemDictationKeyInput(manager: hotkeyManager, mode: settings.dictationKeyMode)
     private lazy var dictationContext = DictationContext(knownWords: knownWords,
-        nearbyText: { [settings] in settings.dictationNearbyText })
+        nearbyText: { [settings] in settings.dictationNearbyText },
+        polishTool: { [settings] in settings.dictationPolishTool })
     private lazy var dictationPasteboard = DictationPasteboard(schedule: { DictationTimer.schedule($0, $1) },
         adoptOwnWrite: { [clipboardHistory] in clipboardHistory.adoptOwnWrite($0) })
     private lazy var microphones = CoreAudioMicrophones()
+    private lazy var dictationPolishLauncher = DictationPolishLauncher(
+        keys: apiKeys, transport: httpTransport,
+        tool: { [settings] in settings.dictationPolishTool },
+        anthropicModel: { [settings] in settings.dictationAnthropicModel },
+        geminiModel: { [settings] in settings.dictationGeminiModel },
+        launchProcess: { try await DictationClaudeProcess.launch() })
     private lazy var dictationPolisher: DictationPolisher = {
-        let launcher = DictationClaudeLauncher(keys: apiKeys, transport: httpTransport,
-                                               model: { [settings] in settings.dictationModel },
-                                               launchProcess: { try await DictationClaudeProcess.launch() })
-        let polisher = DictationPolisher(launch: { try await launcher.launch() })
-        launcher.onPathChange = { [weak polisher] in polisher?.replaceIdleChild() }
+        let polisher = DictationPolisher(launch: { [dictationPolishLauncher] in try await dictationPolishLauncher.launch() })
+        dictationPolishLauncher.onPathChange = { [weak polisher] in polisher?.replaceIdleChild() }
         return polisher
     }()
     private lazy var dictation = DictationController(
         keys: dictationKeys,
         recorder: DictationMicrophone(microphones: microphones,
                                       selectedMicrophone: { [settings] in settings.dictationMicrophone }),
-        speech: DictationSpeech(transcriber: whisperTranscriber),
+        speech: DictationSpeech(transcriber: whisperTranscriber,
+                                language: { [settings] in settings.dictationLanguage }),
         polisher: dictationPolisher, paster: dictationPasteboard, targeting: dictationContext,
         now: { ProcessInfo.processInfo.systemUptime }, schedule: { DictationTimer.schedule($0, $1) },
-        prepareText: { [dictationContext] in await dictationContext.prepareText($0, for: $1) })
+        prepareText: { [dictationContext] in await dictationContext.prepareText($0, languageCode: $1, for: $2) })
     private lazy var dictationPanel = DictationPanel()
     private lazy var dictationSetup = DictationSetup(settings: settings, permissions: permissions, controller: dictation,
         configureKey: { [dictationKeys] in dictationKeys.configure(mode: $0) },
@@ -120,7 +125,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         EnabledMenuSection(keepAwake, isEnabled: { [settings] in settings.keepAwakeEnabled }),
         EnabledMenuSection(meetingNotes, isEnabled: { [settings] in settings.meetingsEnabled }),
         EnabledMenuSection(DictationMenuSection(controller: dictation, settings: settings, microphones: microphones,
-                                                claudeKey: { [apiKeys] in apiKeys.claudeKey },
+                                                keyState: { [apiKeys] in apiKeys.keyState(for: $0) },
                                                 onMicrophoneChanged: { [weak self] in self?.settingsWindow.refresh() }),
                            isEnabled: { [settings] in settings.dictationEnabled })
     ])
@@ -364,6 +369,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             dictationPermissionTask?.cancel()
             dictationSetup.refresh()
             if settings.dictationEnabled { requestDictationAccess() }
+        }
+        settingsWindow.onDictationPolishToolChanged = { [weak self] in
+            self?.dictationPolishLauncher.toolChanged()
         }
         settingsWindow.onDictationKeyboardSettings = { [weak self] in self?.permissions.openSettings(.keyboard) }
     }

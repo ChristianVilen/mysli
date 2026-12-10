@@ -89,7 +89,7 @@ enum SettingsPage: CaseIterable {
             ("Permissions and shortcut setup", "Accessibility allows window tiling and paste; Screen Recording allows screenshots and Mac audio. Microphone is needed for meetings and dictation. Fn dictation also needs Input Monitoring. Grant access in System Settings. If macOS already uses the screenshot shortcuts, the Screenshots page shows how to turn those macOS shortcuts off. Registration warnings appear in the Mysli menu. You can use this window without these permissions.")
         ]
         case .dictation: [
-            ("Dictate and paste", "Hold Fn or Control + Option + D for at least 0.3 seconds. Release to transcribe and polish the words with Claude. With a Claude API key on the AI page, the polish uses the Claude API, not Claude Code. Escape cancels. A hold stops after two minutes. A triangle means local text was pasted without Claude polish; a cross means an error. A crossed-out microphone means that Mysli heard no speech; choose a different microphone above or in the menu. A raised hand means that the focus moved to another app or field before the paste, so nothing was pasted. Paste last dictation again in the menu uses the last text in memory. Dictation never sends Return. During a meeting, the meeting microphone also records your dictated words.")
+            ("Dictate and paste", "Hold Fn or Control + Option + D for at least 0.3 seconds. Release to transcribe with Whisper and optionally polish with the tool chosen on the AI page (Claude API, Gemini API, Claude Code, or Local only). Choose Automatic or a specific language in Language above; spoken formatting such as comma and new line applies only to English. Escape cancels. A hold stops after two minutes. A triangle means local text was pasted without polish; a cross means an error. A crossed-out microphone means that Mysli heard no speech; choose a different microphone above or in the menu. A raised hand means that the focus moved to another app or field before the paste, so nothing was pasted. Paste last dictation again in the menu uses the last text in memory. Dictation never sends Return. During a meeting, the meeting microphone also records your dictated words.")
         ]
         case .general, .ai, .help: []
         }
@@ -400,17 +400,24 @@ final class SettingsNote: NSView {
 /// its API key is not saved, or nil. Each call looks at the CLI files again. `hasKey` gives the
 /// answer of the last key read, so that no call reads the Keychain on the main actor.
 enum MissingToolNote {
-    /// `keyRejected` is true while the last Claude API request did not accept the saved key.
-    static func dictation(hasKey: (LLMProvider) -> Bool, keyRejected: Bool) -> String? {
+    /// `keyRejected` is true while the last API request to that provider did not accept the saved key.
+    static func dictation(for tool: DictationPolishTool, hasKey: (LLMProvider) -> Bool,
+                          keyRejected: (LLMProvider) -> Bool) -> String? {
         let page = SettingsPage.ai.settingsPath
-        if keyRejected {
-            return "⚠️ \(LLMProvider.anthropic.title) did not accept the API key, so dictated text is pasted without polish. "
-                + "Check the key in \(page)."
+        if let provider = tool.provider {
+            if keyRejected(provider) {
+                return "⚠️ \(provider.title) did not accept the API key, so dictated text is pasted without polish. "
+                    + "Check the key in \(page)."
+            }
+            guard !hasKey(provider) else { return nil }
+            return "⚠️ No API key is saved for \(provider.title), so dictated text is pasted without polish. "
+                + "Add one in \(page)."
         }
+        guard tool == .claudeCode else { return nil }
         let claude = SummaryCLI.claude
-        guard claude.installedPath() == nil, !hasKey(.anthropic) else { return nil }
-        return "⚠️ \(claude.productName) is not installed and no Claude API key is saved, so dictated text is pasted "
-            + "without polish. \(claude.setUpHint) Or add a key in \(page)."
+        guard claude.installedPath() == nil else { return nil }
+        return "⚠️ \(claude.productName) is not installed, so dictated text is pasted without polish. "
+            + "\(claude.setUpHint) Or choose another polish tool in \(page)."
     }
 
     static func summary(for tool: SummaryTool, hasKey: (LLMProvider) -> Bool) -> String? {

@@ -64,7 +64,7 @@ final class RealEarlyTranscriptTests: XCTestCase {
             try writePart(of: folders.audio.appendingPathComponent(clip.track.fileName), into: url,
                           frames: clip.start * perSecond..<(clip.start + clip.seconds) * perSecond)
             let samples = try floatSamples(of: url)
-            let oneGo = try await model.transcribe(samples: samples, languageCode: language).map {
+            let oneGo = try await model.transcribe(samples: samples, languageCode: language).segments.map {
                 TranscriptSegment(start: TimeInterval($0.start), end: TimeInterval($0.end), text: $0.text)
             }
             let chunked = try await model.transcribe(url, frames: 0..<Int64(samples.count), languageCode: language)

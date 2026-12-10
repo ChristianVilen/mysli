@@ -131,7 +131,7 @@ final class CachedAPIKeyStore: APIKeyStoring {
     }
 }
 
-enum DictationClaudeKey: Equatable {
+enum APIKeyState: Equatable {
     case missing
     case saved
     /// The last API request said that the key is not valid. The key is still used.
@@ -149,7 +149,7 @@ final class APIKeys {
     private(set) var unreadable: Set<LLMProvider> = []
     /// Until the first read ends, nobody knows which keys are saved, so the pages show no key state.
     private(set) var hasLoaded = false
-    private var claudeKeyRejected = false
+    private var rejectedKeys: Set<LLMProvider> = []
     private var loading: Task<Void, Never>?
     private var retrying: Task<Void, Never>?
     private var observers: [@MainActor () -> Void] = []
@@ -160,12 +160,12 @@ final class APIKeys {
         entry = APIKeyEntry(store: cached, check: check)
     }
 
-    var claudeKey: DictationClaudeKey {
-        guard saved.contains(.anthropic) else { return .missing }
-        return claudeKeyRejected ? .rejected : .saved
+    func keyState(for provider: LLMProvider) -> APIKeyState {
+        guard saved.contains(provider) else { return .missing }
+        return rejectedKeys.contains(provider) ? .rejected : .saved
     }
 
-    /// Runs after each change of `saved`, `unreadable`, `hasLoaded`, or `claudeKey`, in the order of the calls.
+    /// Runs after each change of `saved`, `unreadable`, `hasLoaded`, or rejected key state, in the order of the calls.
     func addObserver(_ observer: @escaping @MainActor () -> Void) {
         observers.append(observer)
     }
@@ -224,22 +224,20 @@ final class APIKeys {
         changed(provider, isSaved: false)
     }
 
-    func markClaudeKeyRejected() {
-        guard saved.contains(.anthropic), !claudeKeyRejected else { return }
-        claudeKeyRejected = true
+    func markKeyRejected(for provider: LLMProvider) {
+        guard saved.contains(provider), rejectedKeys.insert(provider).inserted else { return }
         notifyObservers()
     }
 
-    func markClaudeKeyAccepted() {
-        guard claudeKeyRejected else { return }
-        claudeKeyRejected = false
+    func markKeyAccepted(for provider: LLMProvider) {
+        guard rejectedKeys.remove(provider) != nil else { return }
         notifyObservers()
     }
 
     private func changed(_ provider: LLMProvider, isSaved: Bool) {
         if isSaved { saved.insert(provider) } else { saved.remove(provider) }
         unreadable.remove(provider)
-        if provider == .anthropic { claudeKeyRejected = false }
+        rejectedKeys.remove(provider)
         notifyObservers()
     }
 

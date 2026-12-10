@@ -34,7 +34,7 @@ The first launch shows these steps. Mysli shows only the steps for the tools tha
 1. **Welcome.** Click **Get Started**.
 2. **Choose your tools.** No tool starts selected. Select at least one tool to continue. A tool that you clear turns off and releases its shortcuts. When you select Dictation, choose its key here: **Fn / Globe** or **Control + Option + D**.
 3. **Set up Meetings**, when you select Meetings. Choose the meetings folder, the meeting language, and **Calendar reminders**, which starts off. When reminders are on, you can also choose **Remind me**, the time of the reminder. A new folder is for new meetings only. Mysli moves no files.
-4. **Choose your AI tools**, when you select Meetings or Dictation. Pick the AI tool you want to use (Claude API, Gemini API, Claude Code, or Antigravity for Meetings; Claude API or Claude Code for Dictation). Mysli shows only the API key, model, or CLI setup that your choice needs. You can also continue and set this up later on the **AI** page in Settings.
+4. **Choose your AI tools**, when you select Meetings or Dictation. Pick the AI tool you want to use (Claude API, Gemini API, Claude Code, or Antigravity for Meetings; Claude API, Gemini API, Claude Code, or Local only for Dictation). Mysli shows only the API key, model, or CLI setup that your choice needs. You can also continue and set this up later on the **AI** page in Settings.
 5. **Screenshot shortcuts**, when you select Screenshots and macOS uses `Shift+Command+3` or `Shift+Command+4`. It shows how to turn off those macOS shortcuts, and each row changes to **Ready** when you turn its shortcut off. You can continue and do this later on the **Screenshots** page in Settings.
 6. **Allow access.** Grant the permissions for your tools. **Finish** works even when some permissions are missing.
 
@@ -320,31 +320,34 @@ Turning **Meetings** off hides its menu section and turns reminders off. An acti
 
 ## Dictation
 
-Hold a key, speak in English, and release the key. Mysli transcribes your words with Whisper, sends the text to Claude for polish, and pastes the result.
+Hold a key, speak, and release the key. Mysli transcribes your words on your Mac with Whisper, optionally polishes the text with your chosen polish tool, and pastes the result.
 
 ### Turn dictation on
 
 1. Turn on **Dictation** on its Settings page.
 2. Allow Microphone and Accessibility access.
 3. Choose the key in **Hold to dictate**. Fn is the default and also needs Input Monitoring access. Control + Option + D does not.
-4. For Fn, open **Keyboard Settings** and set **Press 🌐 key to** to **Do Nothing**. Mysli never changes macOS settings.
+4. Choose **Language** on the Dictation page: **Automatic** (default, detects the spoken language) or any language supported by Whisper.
+5. For Fn, open **Keyboard Settings** and set **Press 🌐 key to** to **Do Nothing**. Mysli never changes macOS settings.
 
 Dictation needs the Whisper model (about 1.5 GB). When you turn on Dictation, Mysli downloads it in the background if it is missing, and then loads it. The pill stays hidden in that time. If you hold the key before the model is ready, the pill says "Downloading the speech model…" or "Preparing dictation…", Mysli records nothing, and the pill goes away when you release the key.
 
-Polish needs one of these:
+Choose **Polish tool** on the **AI** page of Settings:
 
-- A [saved Claude API key](#use-an-api-key). Mysli then sends each dictation to the Claude API. **Polish model** on the AI page selects Haiku 5.5, the default, or Sonnet 5.5.
-- Claude Code (`claude`) in `/opt/homebrew/bin`, `/usr/local/bin`, or `~/.local/bin`, or in any folder on the PATH of your login shell, logged in once in Terminal. Mysli uses Claude Code with Haiku only while no Claude API key is saved.
+- **Claude API** with a [saved Claude API key](#use-an-api-key). **Polish model** selects Haiku 5.5 (default) or Sonnet 5.5.
+- **Gemini API** with a [saved Gemini API key](#use-an-api-key). **Polish model** selects Gemini 3.5 Flash-Lite (default) or Gemini 4 Hydrogen.
+- **Claude Code (`claude`)** in `/opt/homebrew/bin`, `/usr/local/bin`, or `~/.local/bin`, or in any folder on the PATH of your login shell, logged in once in Terminal. Mysli runs Claude Code with Haiku.
+- **Local only** cleans text on your Mac and sends nothing to any AI provider.
 
-Without a key and without Claude Code, Mysli pastes the text that it cleaned on your Mac, and the menu and Settings show a warning. A Gemini API key has no effect on dictation.
+Saving or removing an API key does not switch the selected polish tool. If the selected tool is missing its key or CLI, Mysli pastes the text that it cleaned on your Mac, and the menu and Settings show a warning.
 
-If the Claude API does not accept your key, Mysli pastes the text that it cleaned on your Mac, and the pill says "Claude API did not accept the key". The menu and Settings show a warning until a polish works or you save the key again.
+If the selected API provider does not accept your key, Mysli pastes the text that it cleaned on your Mac, and the pill says "Claude API did not accept the key" or "Gemini API did not accept the key". The menu and Settings show a warning until a polish works or you save the key again.
 
 ### Dictate
 
 - A hold under 0.3 seconds does nothing. Escape cancels. A hold stops after two minutes.
 - A pill near the bottom of the screen shows the microphone level and the name of the microphone. It shows a triangle during the last ten seconds.
-- After the paste, a triangle means that the text has no Claude polish. A cross means an error.
+- After the paste, a triangle means that the text was pasted without polish. A cross means an error.
 - **Didn't hear anything** means that Mysli found no speech, so it pastes nothing. The notice names the microphone that it used.
 - Mysli pastes only into the app and the field that had focus when you released the key. **Not pasted: the focus changed** means that you moved to another app or field before the paste. The text stays in memory.
 - **Paste last dictation again** in the menu pastes the last text again without a new request, into the field that has focus now.
@@ -360,7 +363,7 @@ Dictation uses the default input of macOS. To use a different microphone, choose
 
 ### Spoken formatting
 
-These spoken words become formatting, with or without Claude:
+When dictating in English (either with **Language** set to English or auto-detected as English in **Automatic**), these spoken words become formatting, with or without AI polish. They are skipped for non-English speech so non-English words are not mangled:
 
 | Say                                       | Result         |
 | ----------------------------------------- | -------------- |
@@ -379,20 +382,20 @@ Meetings and dictation share one Whisper model, which stays loaded while dictati
 
 ### What dictation sends
 
-Claude gets:
+When **Polish tool** is **Local only**, nothing leaves your Mac. Otherwise, the selected polish tool (**Claude API** to Anthropic, **Gemini API** to Google, or **Claude Code** to Anthropic) gets:
 
-- the text that Mysli cleaned on your Mac, with spoken formatting already converted
+- the text that Mysli cleaned on your Mac, with English spoken formatting already converted when dictating in English
 - every correct spelling from the known-words list, without its notes, dates, or ✓ marks
 - the name of the front app when you released the key
 - up to 500 characters before the cursor when you released the key, while **Send text near the cursor** is on, as it is by default
 
 Mysli never reads text from secure fields. Audio never leaves your Mac.
 
-Audio, text, and Claude input and output stay in memory. Each request is a new Claude conversation with no tools and no saved session. If polish fails, changes the line breaks, or takes more than 2.5 seconds, Mysli pastes the text that it cleaned on your Mac. A failed Claude API request does not go to Claude Code.
+Audio, text, and polish input and output stay in memory. Each request is a fresh conversation with no tools and no saved session. If polish fails, changes the line breaks, or takes more than 2.5 seconds, Mysli pastes the text that it cleaned on your Mac. A failed API request never falls back to a CLI.
 
 ## Settings
 
-**Settings…** in the menu, or Command-comma, opens the Mysli window. Its sidebar has General, then **Tools** with one page for each tool, then **App** with AI, Permissions, and Help. General holds **Launch at login**, **Show Setup Again**, and the updates. Each tool page holds the switch of the tool, its settings, its shortcuts, and a guide. The AI page holds every AI choice: the summary tool and its model, the polish model, the API keys, and whether Claude Code and Antigravity are installed. It also shows the speech models. Changes save immediately. A tool that is off has no menu section.
+**Settings…** in the menu, or Command-comma, opens the Mysli window. Its sidebar has General, then **Tools** with one page for each tool, then **App** with AI, Permissions, and Help. General holds **Launch at login**, **Show Setup Again**, and the updates. Each tool page holds the switch of the tool, its settings, its shortcuts, and a guide. The AI page holds every AI choice: the summary tool and its model, the polish tool and its model, the API keys, and whether Claude Code and Antigravity are installed. It also shows the speech models. Changes save immediately. A tool that is off has no menu section.
 
 **Search Settings**, or Command-F, finds a setting, a shortcut, a permission, or a guide. Search accepts partial words, common names such as "startup", and one typing mistake in a longer word.
 
@@ -406,7 +409,7 @@ The **AI** page holds one key for the Claude API and one key for the Gemini API.
    - If the key works, Mysli saves it.
    - If the provider does not accept the key, Mysli does not save it.
    - If Mysli cannot reach the provider, it saves the key and tells you that the key has no check.
-4. For meeting summaries, select **Claude API** or **Gemini API** under **Summary tool** on the same page. Dictation uses a saved Claude key without a setting.
+4. Select **Claude API** or **Gemini API** under **Summary tool** (for meeting summaries) or **Polish tool** (for dictation) on the same page. Saving a key never switches the selected tool by itself.
 
 Mysli keeps each key in the macOS Keychain, sends it only to its provider, and never shows it again. Mysli reads each key one time and keeps it in memory until it quits. **Remove** deletes the key. After an update of Mysli, macOS can ask you to allow access to the key. If macOS does not let Mysli read a key, the page shows **Key not readable**. Open the Mysli window again to try again.
 

@@ -69,7 +69,7 @@ final class APIKeysTests: XCTestCase {
 
         XCTAssertTrue(keys.hasLoaded)
         XCTAssertEqual(keys.saved, [.anthropic])
-        XCTAssertEqual(keys.claudeKey, .saved)
+        XCTAssertEqual(keys.keyState(for: .anthropic), .saved)
         XCTAssertEqual(store.reads, [.anthropic: 1, .google: 1])
         XCTAssertEqual(changes, 1)
     }
@@ -100,7 +100,7 @@ final class APIKeysTests: XCTestCase {
         try await keys.remove(for: .anthropic)
 
         XCTAssertEqual(keys.saved, [])
-        XCTAssertEqual(keys.claudeKey, .missing)
+        XCTAssertEqual(keys.keyState(for: .anthropic), .missing)
         XCTAssertEqual(changes, 2)
         XCTAssertNil(try keys.store.key(for: .anthropic))
         XCTAssertEqual(store.reads, [.anthropic: 1, .google: 1])
@@ -108,18 +108,23 @@ final class APIKeysTests: XCTestCase {
 
     func testTheRejectedMarkLastsUntilTheAPIAcceptsTheKeyOrItIsSavedAgain() async {
         await keys.load()
-        keys.markClaudeKeyRejected()
-        keys.markClaudeKeyRejected()
-        XCTAssertEqual(keys.claudeKey, .rejected)
+        keys.markKeyRejected(for: .anthropic)
+        keys.markKeyRejected(for: .anthropic)
+        XCTAssertEqual(keys.keyState(for: .anthropic), .rejected)
         XCTAssertEqual(changes, 2)
 
-        keys.markClaudeKeyAccepted()
-        XCTAssertEqual(keys.claudeKey, .saved)
-        keys.markClaudeKeyRejected()
+        keys.markKeyAccepted(for: .anthropic)
+        XCTAssertEqual(keys.keyState(for: .anthropic), .saved)
+        keys.markKeyRejected(for: .anthropic)
         _ = await keys.save("AIza-key", for: .google)
-        XCTAssertEqual(keys.claudeKey, .rejected, "a Google key does not change the Claude key")
+        XCTAssertEqual(keys.keyState(for: .anthropic), .rejected, "a Google key does not change the Claude key")
+        keys.markKeyRejected(for: .google)
+        XCTAssertEqual(keys.keyState(for: .google), .rejected)
         _ = await keys.save("sk-new", for: .anthropic)
-        XCTAssertEqual(keys.claudeKey, .saved)
+        XCTAssertEqual(keys.keyState(for: .anthropic), .saved)
+        XCTAssertEqual(keys.keyState(for: .google), .rejected, "an Anthropic save does not change the Google key")
+        keys.markKeyAccepted(for: .google)
+        XCTAssertEqual(keys.keyState(for: .google), .saved)
     }
 
     func testAnUnreadableKeyIsReadAgainOnlyByARetry() async {
@@ -139,12 +144,14 @@ final class APIKeysTests: XCTestCase {
         XCTAssertEqual(changes, 2)
     }
 
-    func testTheRejectedMarkNeedsASavedClaudeKey() async {
+    func testTheRejectedMarkNeedsASavedKey() async {
         makeKeys(CountingKeyStore())
         await keys.load()
-        keys.markClaudeKeyRejected()
+        keys.markKeyRejected(for: .anthropic)
+        keys.markKeyRejected(for: .google)
 
-        XCTAssertEqual(keys.claudeKey, .missing)
+        XCTAssertEqual(keys.keyState(for: .anthropic), .missing)
+        XCTAssertEqual(keys.keyState(for: .google), .missing)
         XCTAssertEqual(changes, 1)
     }
 }

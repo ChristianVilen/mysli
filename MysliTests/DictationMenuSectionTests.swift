@@ -22,7 +22,7 @@ final class DictationMenuSectionTests: XCTestCase {
         let microphones = DictationTestMicrophones()
         var changes = 0
         let section = DictationMenuSection(controller: DictationFixture().controller, settings: settings,
-                                           microphones: microphones, claudeKey: { .missing },
+                                           microphones: microphones, keyState: { _ in .missing },
                                            onMicrophoneChanged: { changes += 1 })
         section.buildMenuSection(into: NSMenu())
         XCTAssertEqual(microphones.reads, 0, "the list is read when the menu opens")
@@ -57,23 +57,32 @@ final class DictationMenuSectionTests: XCTestCase {
         XCTAssertEqual(changes, 2)
     }
 
-    func testARejectedKeyShowsTheWarningLinesWhenTheMenuOpensAndAWorkingKeyHidesThem() {
-        var key = DictationClaudeKey.rejected
+    func testWarningsReflectSelectedPolishToolAndProviderKeyState() {
+        let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
+        settings.dictationPolishTool = .geminiAPI
+        var states: [LLMProvider: APIKeyState] = [.google: .rejected, .anthropic: .saved]
         let section = DictationMenuSection(controller: DictationFixture().controller,
-                                           settings: Settings(defaults: defaults, loginItem: FakeLoginItem()),
-                                           microphones: DictationTestMicrophones(), claudeKey: { key },
+                                           settings: settings,
+                                           microphones: DictationTestMicrophones(),
+                                           keyState: { states[$0] ?? .missing },
                                            onMicrophoneChanged: {})
         let menu = NSMenu()
         section.buildMenuSection(into: menu)
         let warnings = menu.items.filter { !$0.isSectionHeader && !$0.isSeparatorItem && $0.action == nil && $0.submenu == nil }
         XCTAssertEqual(warnings.count, 2)
         XCTAssertTrue(warnings.allSatisfy { !$0.isHidden && !$0.isEnabled })
+        XCTAssertTrue(warnings[0].title.contains("Gemini API"))
 
-        key = .saved
+        states[.google] = .saved
         section.menuWillOpen()
         XCTAssertTrue(warnings.allSatisfy(\.isHidden))
-        key = .rejected
+
+        states[.google] = .missing
         section.menuWillOpen()
         XCTAssertTrue(warnings.allSatisfy { !$0.isHidden })
+
+        settings.dictationPolishTool = .localOnly
+        section.menuWillOpen()
+        XCTAssertTrue(warnings.allSatisfy(\.isHidden))
     }
 }

@@ -163,35 +163,40 @@ final class OnboardingWindowTests: XCTestCase {
         XCTAssertFalse(aiStep.summaryCLIGroup.isHidden)
     }
 
-    func testAIStepWithMeetingsAndDictationShowsSeparateDictationOnlyForNonClaudeChoices() throws {
+    func testAIStepWithMeetingsAndDictationShowsSeparateDictationOnlyForAntigravity() throws {
         let (_, aiStep) = try openAIStep(tools: [.meetings, .dictation])
 
         try XCTUnwrap(aiStep.summaryOptionButtons[.claudeAPI]).performClick(nil)
         XCTAssertTrue(aiStep.dictationSection.isHidden)
         XCTAssertTrue(aiStep.controls.contains { $0 === aiStep.summaryDictationModel })
+        XCTAssertEqual(settings.dictationPolishTool, .claudeAPI)
+
+        try XCTUnwrap(aiStep.summaryOptionButtons[.geminiAPI]).performClick(nil)
+        XCTAssertTrue(aiStep.dictationSection.isHidden)
+        XCTAssertEqual(aiStep.summaryAPIKeys.visibleProviders, [.google])
+        XCTAssertTrue(aiStep.controls.contains { $0 === aiStep.summaryDictationModel })
+        XCTAssertEqual(settings.dictationPolishTool, .geminiAPI)
 
         try XCTUnwrap(aiStep.summaryOptionButtons[.claude]).performClick(nil)
         XCTAssertTrue(aiStep.dictationSection.isHidden)
-
-        try XCTUnwrap(aiStep.summaryOptionButtons[.geminiAPI]).performClick(nil)
-        XCTAssertFalse(aiStep.dictationSection.isHidden)
-        XCTAssertEqual(aiStep.summaryAPIKeys.visibleProviders, [.google])
-        XCTAssertTrue(aiStep.dictationAPIKeys.isHidden)
-
-        try XCTUnwrap(aiStep.dictationOptionButtons[.claudeAPI]).performClick(nil)
-        XCTAssertFalse(aiStep.dictationAPIKeys.isHidden)
-        XCTAssertEqual(aiStep.dictationAPIKeys.visibleProviders, [.anthropic])
-        XCTAssertFalse(aiStep.dictationModelGroup.isHidden)
-        XCTAssertTrue(aiStep.dictationCLIGroup.isHidden)
-        XCTAssertEqual(settings.summaryTool, .geminiAPI)
-
-        try XCTUnwrap(aiStep.dictationOptionButtons[.claudeCode]).performClick(nil)
-        XCTAssertTrue(aiStep.dictationAPIKeys.isHidden)
-        XCTAssertTrue(aiStep.dictationModelGroup.isHidden)
-        XCTAssertFalse(aiStep.dictationCLIGroup.isHidden)
+        XCTAssertEqual(settings.dictationPolishTool, .claudeCode)
 
         try XCTUnwrap(aiStep.summaryOptionButtons[.antigravity]).performClick(nil)
         XCTAssertFalse(aiStep.dictationSection.isHidden)
+        XCTAssertEqual(settings.summaryTool, .antigravity)
+
+        try XCTUnwrap(aiStep.dictationOptionButtons[.geminiAPI]).performClick(nil)
+        XCTAssertFalse(aiStep.dictationAPIKeys.isHidden)
+        XCTAssertEqual(aiStep.dictationAPIKeys.visibleProviders, [.google])
+        XCTAssertFalse(aiStep.dictationModelGroup.isHidden)
+        XCTAssertTrue(aiStep.dictationCLIGroup.isHidden)
+        XCTAssertEqual(settings.dictationPolishTool, .geminiAPI)
+
+        try XCTUnwrap(aiStep.dictationOptionButtons[.localOnly]).performClick(nil)
+        XCTAssertTrue(aiStep.dictationAPIKeys.isHidden)
+        XCTAssertTrue(aiStep.dictationModelGroup.isHidden)
+        XCTAssertTrue(aiStep.dictationCLIGroup.isHidden)
+        XCTAssertEqual(settings.dictationPolishTool, .localOnly)
     }
 
     func testAIStepInDictationOnlyModeAndSwitchingToolsOnBack() throws {
@@ -199,10 +204,12 @@ final class OnboardingWindowTests: XCTestCase {
         XCTAssertTrue(aiStep.summarySection.isHidden)
         XCTAssertFalse(aiStep.dictationSection.isHidden)
         XCTAssertFalse(aiStep.dictationChooseHint.isHidden)
+        XCTAssertNil(defaults.object(forKey: "dictationPolishTool"))
 
         try XCTUnwrap(aiStep.dictationOptionButtons[.claudeAPI]).performClick(nil)
         XCTAssertEqual(settings.summaryTool, .automatic)
         XCTAssertNil(defaults.object(forKey: "summaryTool"))
+        XCTAssertEqual(settings.dictationPolishTool, .claudeAPI)
         XCTAssertFalse(aiStep.dictationAPIKeys.isHidden)
         XCTAssertEqual(aiStep.dictationAPIKeys.visibleProviders, [.anthropic])
         XCTAssertFalse(aiStep.dictationModelGroup.isHidden)
@@ -211,6 +218,7 @@ final class OnboardingWindowTests: XCTestCase {
         try XCTUnwrap(aiStep.dictationOptionButtons[.claudeCode]).performClick(nil)
         XCTAssertEqual(settings.summaryTool, .automatic)
         XCTAssertNil(defaults.object(forKey: "summaryTool"))
+        XCTAssertEqual(settings.dictationPolishTool, .claudeCode)
         XCTAssertTrue(aiStep.dictationAPIKeys.isHidden)
         XCTAssertTrue(aiStep.dictationModelGroup.isHidden)
         XCTAssertFalse(aiStep.dictationCLIGroup.isHidden)

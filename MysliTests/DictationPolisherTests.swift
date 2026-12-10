@@ -380,7 +380,8 @@ final class DictationPolisherTests: XCTestCase {
     }
 
     func testAnAPIErrorAsAnyErrorKeepsItsFailure() {
-        XCTAssertEqual(DictationPolishFailure(LLMError.invalidKey as any Error), .keyRejected)
+        XCTAssertEqual(DictationPolishFailure(LLMError.invalidKey as any Error), .keyRejected(.anthropic))
+        XCTAssertEqual(DictationPolishFailure(LLMError.invalidKey, provider: .google), .keyRejected(.google))
         XCTAssertEqual(DictationPolishFailure(LLMError.timedOut as any Error), .timedOut)
     }
 

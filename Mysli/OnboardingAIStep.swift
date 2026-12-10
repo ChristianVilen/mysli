@@ -5,21 +5,17 @@ import Cocoa
 /// the user clicks an option or changes a model.
 @MainActor
 final class OnboardingAIStep: NSStackView {
-    enum DictationChoice: Equatable, CaseIterable {
-        case claudeAPI
-        case claudeCode
-    }
-
     static let summaryOptions: [SummaryTool] = [.claudeAPI, .geminiAPI, .claude, .antigravity]
+    static let dictationOptions: [DictationPolishTool] = [.claudeAPI, .geminiAPI, .claudeCode, .localOnly]
 
     let speechModels: SpeechModelRow
     let summaryAPIKeys: SettingsAPIKeysView
     let dictationAPIKeys: SettingsAPIKeysView
     let summaryModel = NSPopUpButton()
-    let summaryDictationModel = OnboardingAIStep.makeDictationModelPopUp()
-    let dictationModel = OnboardingAIStep.makeDictationModelPopUp()
+    let summaryDictationModel = NSPopUpButton()
+    let dictationModel = NSPopUpButton()
     private(set) var summaryOptionButtons: [SummaryTool: NSButton] = [:]
-    private(set) var dictationOptionButtons: [DictationChoice: NSButton] = [:]
+    private(set) var dictationOptionButtons: [DictationPolishTool: NSButton] = [:]
     let summarySection = SettingsLayout.stack(spacing: 12)
     let summaryChooseHint = SettingsNote("Choose an option above to see what it needs. You can also continue and set this up later in Settings.")
     let summaryModelGroup: SettingsGlass
@@ -30,14 +26,16 @@ final class OnboardingAIStep: NSStackView {
     var dictationCLIGroup: SettingsGlass { dictationCLICard.view }
     /// Runs after a user choice or after a change of API keys or CLI paths.
     var onChange: (() -> Void)?
+    /// Runs after the user changes the dictation polish tool.
+    var onPolishToolChanged: (() -> Void)?
 
     private let settings: Settings
     private let apiKeys: APIKeys
     private let shellPaths: ShellToolPaths
     private var selectedTools: Set<MysliTool>
-    private var chosenDictation: DictationChoice?
     private let subtitleLabel = SettingsLayout.label("", secondary: true)
     private let summaryClaudeAPIDetail = SettingsLayout.label("", size: 12, secondary: true)
+    private let summaryGeminiAPIDetail = SettingsLayout.label("", size: 12, secondary: true)
     private let summaryClaudeCodeDetail = SettingsLayout.label("", size: 12, secondary: true)
     private let summaryCLIBadges: [SummaryCLI: NSTextField]
     private let dictationClaudeBadge = SettingsLayout.label("", size: 12, secondary: true)
@@ -53,15 +51,14 @@ final class OnboardingAIStep: NSStackView {
         Self.summaryOptions.contains(settings.summaryTool) ? settings.summaryTool : nil
     }
 
-    private var effectiveDictationChoice: DictationChoice? {
-        if let chosenDictation { return chosenDictation }
-        return apiKeys.saved.contains(.anthropic) ? .claudeAPI : nil
+    private var effectiveDictationChoice: DictationPolishTool? {
+        settings.hasStoredDictationPolishTool ? settings.dictationPolishTool : nil
     }
 
     private var showsSeparateDictation: Bool {
         guard hasDictation else { return false }
         if !hasMeetings { return true }
-        return selectedSummaryTool == .geminiAPI || selectedSummaryTool == .antigravity
+        return selectedSummaryTool == .antigravity
     }
 
     var controls: [NSView] {
@@ -71,14 +68,14 @@ final class OnboardingAIStep: NSStackView {
             if selectedSummaryTool?.provider != nil {
                 result += summaryAPIKeys.controls
                 result.append(summaryModel)
-                if selectedSummaryTool == .claudeAPI, hasDictation {
+                if hasDictation {
                     result.append(summaryDictationModel)
                 }
             }
         }
         if showsSeparateDictation {
-            result += DictationChoice.allCases.compactMap { dictationOptionButtons[$0] }
-            if effectiveDictationChoice == .claudeAPI {
+            result += Self.dictationOptions.compactMap { dictationOptionButtons[$0] }
+            if effectiveDictationChoice?.provider != nil {
                 result += dictationAPIKeys.controls
                 result.append(dictationModel)
             }
@@ -94,16 +91,18 @@ final class OnboardingAIStep: NSStackView {
         self.selectedTools = selectedTools
         self.speechModels = SpeechModelRow(models: speechModels, place: .setup)
         summaryAPIKeys = SettingsAPIKeysView(keys: apiKeys, openURL: openURL)
-        dictationAPIKeys = SettingsAPIKeysView(keys: apiKeys, providers: [.anthropic], openURL: openURL)
+        dictationAPIKeys = SettingsAPIKeysView(keys: apiKeys, openURL: openURL)
         summaryCLIBadges = [
             .claude: SettingsLayout.label("", size: 12, secondary: true),
             .antigravity: SettingsLayout.label("", size: 12, secondary: true)
         ]
 
         summaryModel.setAccessibilityLabel("Summary model")
+        summaryDictationModel.setAccessibilityLabel("Polish model")
+        dictationModel.setAccessibilityLabel("Polish model")
 
         let summaryModelRow = SettingsLayout.row("Summary model", control: summaryModel)
-        summaryDictationModelRow = SettingsLayout.row("Polish model", detail: "Used with your Claude API key.",
+        summaryDictationModelRow = SettingsLayout.row("Polish model", detail: "Used for dictation polish.",
                                                       control: summaryDictationModel)
         let summaryModelsStack = SettingsLayout.stack(spacing: 6)
         SettingsLayout.add(summaryModelRow, to: summaryModelsStack)
@@ -111,7 +110,7 @@ final class OnboardingAIStep: NSStackView {
         summaryModelGroup = SettingsLayout.group([summaryModelsStack])
 
         dictationModelGroup = SettingsLayout.group([
-            SettingsLayout.row("Polish model", detail: "Used with your Claude API key.", control: dictationModel)
+            SettingsLayout.row("Polish model", detail: "Used for dictation polish.", control: dictationModel)
         ])
 
         super.init(frame: .zero)
@@ -167,7 +166,6 @@ final class OnboardingAIStep: NSStackView {
         updateCLIBadges()
         refreshSummarySection()
         refreshDictationSection()
-        syncDictationModelPopUps()
     }
 
     /// Asks the login shell for the tools again. Call it when the step comes on screen.
@@ -183,7 +181,7 @@ final class OnboardingAIStep: NSStackView {
             summaryOptionButtons[tool] = button
             let detail: NSTextField = switch tool {
             case .claudeAPI: summaryClaudeAPIDetail
-            case .geminiAPI: SettingsLayout.label("Use your own Google AI Studio API key.", size: 12, secondary: true)
+            case .geminiAPI: summaryGeminiAPIDetail
             case .claude: summaryClaudeCodeDetail
             case .antigravity: SettingsLayout.label("Use the agy CLI on this Mac.", size: 12, secondary: true)
             case .automatic: SettingsLayout.label("", size: 12, secondary: true)
@@ -207,14 +205,18 @@ final class OnboardingAIStep: NSStackView {
     }
 
     private func buildDictationSection() {
-        let rows: [NSView] = DictationChoice.allCases.enumerated().map { index, choice in
+        let rows: [NSView] = Self.dictationOptions.enumerated().map { index, choice in
             let title = switch choice {
             case .claudeAPI: LLMProvider.anthropic.title
+            case .geminiAPI: LLMProvider.google.title
             case .claudeCode: SummaryCLI.claude.productName
+            case .localOnly: "Local only"
             }
             let detailText = switch choice {
             case .claudeAPI: "Use your own Anthropic API key."
+            case .geminiAPI: "Use your own Google AI Studio API key."
             case .claudeCode: "Use the claude CLI with Haiku on this Mac."
+            case .localOnly: "Clean text on this Mac without sending it anywhere."
             }
             let button = NSButton(radioButtonWithTitle: "", target: self, action: #selector(dictationOptionClicked(_:)))
             button.tag = index
@@ -242,11 +244,14 @@ final class OnboardingAIStep: NSStackView {
         } else if hasMeetings {
             subtitleLabel.stringValue = "Meetings get a summary from the tool you choose here. You can change this later in Settings."
         } else {
-            subtitleLabel.stringValue = "Dictated words get polish from Claude. You can change this later in Settings."
+            subtitleLabel.stringValue = "Choose how dictated words are polished. You can change this later in Settings."
         }
         summaryClaudeAPIDetail.stringValue = hasDictation
             ? "Use your own Anthropic API key. Also polishes dictation."
             : "Use your own Anthropic API key."
+        summaryGeminiAPIDetail.stringValue = hasDictation
+            ? "Use your own Google AI Studio API key. Also polishes dictation."
+            : "Use your own Google AI Studio API key."
         summaryClaudeCodeDetail.stringValue = hasDictation
             ? "Use the claude CLI on this Mac. Also polishes dictation with Haiku."
             : "Use the claude CLI on this Mac."
@@ -275,7 +280,10 @@ final class OnboardingAIStep: NSStackView {
             let choices = LLMModel.summaryChoices(for: provider)
             summaryModel.addItems(withTitles: choices.map(\.title))
             summaryModel.selectItem(at: choices.firstIndex(of: settings.summaryModel(for: provider)) ?? -1)
-            summaryDictationModelRow.isHidden = !(chosen == .claudeAPI && hasDictation)
+            summaryDictationModelRow.isHidden = !hasDictation
+            if hasDictation {
+                populateDictationModel(summaryDictationModel, for: provider)
+            }
             summaryModelGroup.isHidden = false
         } else {
             summaryAPIKeys.setVisibleProviders([])
@@ -297,30 +305,34 @@ final class OnboardingAIStep: NSStackView {
         dictationSection.isHidden = !showSection
         dictationSectionTitle.isHidden = !hasMeetings
         let choice = effectiveDictationChoice
-        for option in DictationChoice.allCases {
+        for option in Self.dictationOptions {
             dictationOptionButtons[option]?.state = option == choice ? .on : .off
         }
         dictationChooseHint.isHidden = hasMeetings || choice != nil
 
-        let showClaudeAPI = showSection && choice == .claudeAPI
-        dictationAPIKeys.setVisibleProviders(showClaudeAPI ? [.anthropic] : [])
-        dictationAPIKeys.isHidden = !showClaudeAPI
-        dictationModelGroup.isHidden = !showClaudeAPI
+        if showSection, let provider = choice?.provider {
+            dictationAPIKeys.setVisibleProviders([provider])
+            dictationAPIKeys.isHidden = false
+            populateDictationModel(dictationModel, for: provider)
+            dictationModelGroup.isHidden = false
+        } else {
+            dictationAPIKeys.setVisibleProviders([])
+            dictationAPIKeys.isHidden = true
+            dictationModelGroup.isHidden = true
+        }
 
         let showClaudeCode = showSection && choice == .claudeCode
         if showClaudeCode {
-            let note = apiKeys.saved.contains(.anthropic)
-                ? "A Claude API key is currently saved, so dictation uses the Claude API until you remove that key in \(SettingsPage.ai.settingsPath)."
-                : "Polishes dictation with Haiku."
-            dictationCLICard.render(cli: .claude, path: installedPath(of: .claude), installedNote: note)
+            dictationCLICard.render(cli: .claude, path: installedPath(of: .claude), installedNote: "Polishes dictation with Haiku.")
         }
         dictationCLIGroup.isHidden = !showClaudeCode
     }
 
-    private func syncDictationModelPopUps() {
-        for popUp in [summaryDictationModel, dictationModel] {
-            popUp.select(popUp.itemArray.first { $0.representedObject as? AnthropicModel == settings.dictationModel })
-        }
+    private func populateDictationModel(_ popUp: NSPopUpButton, for provider: LLMProvider) {
+        popUp.removeAllItems()
+        let choices = LLMModel.dictationChoices(for: provider)
+        popUp.addItems(withTitles: choices.map(\.title))
+        popUp.selectItem(at: choices.firstIndex(of: settings.dictationModel(for: provider)) ?? -1)
     }
 
     private func installedPath(of cli: SummaryCLI) -> String? {
@@ -329,14 +341,28 @@ final class OnboardingAIStep: NSStackView {
 
     @objc private func summaryOptionClicked(_ sender: NSButton) {
         guard Self.summaryOptions.indices.contains(sender.tag) else { return }
-        settings.summaryTool = Self.summaryOptions[sender.tag]
+        let tool = Self.summaryOptions[sender.tag]
+        settings.summaryTool = tool
+        if hasDictation {
+            let matching: DictationPolishTool? = switch tool {
+            case .claudeAPI: .claudeAPI
+            case .geminiAPI: .geminiAPI
+            case .claude: .claudeCode
+            case .antigravity, .automatic: nil
+            }
+            if let matching {
+                settings.dictationPolishTool = matching
+                onPolishToolChanged?()
+            }
+        }
         refresh()
         onChange?()
     }
 
     @objc private func dictationOptionClicked(_ sender: NSButton) {
-        guard DictationChoice.allCases.indices.contains(sender.tag) else { return }
-        chosenDictation = DictationChoice.allCases[sender.tag]
+        guard Self.dictationOptions.indices.contains(sender.tag) else { return }
+        settings.dictationPolishTool = Self.dictationOptions[sender.tag]
+        onPolishToolChanged?()
         refresh()
         onChange?()
     }
@@ -350,9 +376,14 @@ final class OnboardingAIStep: NSStackView {
     }
 
     @objc private func dictationModelChanged(_ sender: NSPopUpButton) {
-        guard let model = sender.selectedItem?.representedObject as? AnthropicModel else { return }
-        settings.dictationModel = model
-        syncDictationModelPopUps()
+        let provider: LLMProvider? = sender === summaryDictationModel
+            ? selectedSummaryTool?.provider
+            : effectiveDictationChoice?.provider
+        guard let provider else { return }
+        let choices = LLMModel.dictationChoices(for: provider)
+        guard choices.indices.contains(sender.indexOfSelectedItem) else { return }
+        settings.setDictationModel(choices[sender.indexOfSelectedItem])
+        refresh()
         onChange?()
     }
 
@@ -364,16 +395,6 @@ final class OnboardingAIStep: NSStackView {
         case .antigravity: SummaryCLI.antigravity.productName
         case .automatic: tool.title
         }
-    }
-
-    private static func makeDictationModelPopUp() -> NSPopUpButton {
-        let popUp = NSPopUpButton()
-        popUp.setAccessibilityLabel("Polish model")
-        for model in AnthropicModel.dictationChoices {
-            popUp.addItem(withTitle: model.title)
-            popUp.lastItem?.representedObject = model
-        }
-        return popUp
     }
 
     private static func radioRow(title: String, detail: NSTextField, badge: NSTextField?, button: NSButton) -> NSStackView {

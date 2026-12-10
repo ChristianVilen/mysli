@@ -5,30 +5,30 @@ final class DictationMenuSection: NSObject, MenuSection, NSMenuItemValidation {
     private let controller: DictationController
     private let settings: Settings
     private let microphones: any DictationMicrophoneListing
-    private let claudeKey: @MainActor () -> DictationClaudeKey
+    private let keyState: @MainActor (LLMProvider) -> APIKeyState
     private let onMicrophoneChanged: () -> Void
     let replay = NSMenuItem(title: "Paste last dictation again", action: nil, keyEquivalent: "")
     let microphone = NSMenuItem(title: "Microphone", action: nil, keyEquivalent: "")
-    private let claudeWarning = [NSMenuItem(title: "", action: nil, keyEquivalent: ""),
+    private let polishWarning = [NSMenuItem(title: "", action: nil, keyEquivalent: ""),
                                  NSMenuItem(title: "", action: nil, keyEquivalent: "")]
 
-    /// `claudeKey` must not read the Keychain, because the menu opens on the main thread.
+    /// `keyState` must not read the Keychain, because the menu opens on the main thread.
     init(controller: DictationController, settings: Settings, microphones: any DictationMicrophoneListing,
-         claudeKey: @escaping @MainActor () -> DictationClaudeKey, onMicrophoneChanged: @escaping () -> Void) {
+         keyState: @escaping @MainActor (LLMProvider) -> APIKeyState, onMicrophoneChanged: @escaping () -> Void) {
         self.controller = controller
         self.settings = settings
         self.microphones = microphones
-        self.claudeKey = claudeKey
+        self.keyState = keyState
         self.onMicrophoneChanged = onMicrophoneChanged
     }
 
     func buildMenuSection(into menu: NSMenu) {
         menu.addItem(.sectionHeader(title: "Dictation"))
-        for item in claudeWarning {
+        for item in polishWarning {
             item.isEnabled = false
             menu.addItem(item)
         }
-        claudeWarning[1].indentationLevel = 1
+        polishWarning[1].indentationLevel = 1
         replay.target = self
         replay.action = #selector(pasteAgain)
         menu.addItem(replay)
@@ -38,12 +38,12 @@ final class DictationMenuSection: NSObject, MenuSection, NSMenuItemValidation {
         microphone.submenu = choices
         menu.addItem(microphone)
         menu.addItem(.separator())
-        showClaudeNote()
+        showPolishNote()
         menuTick()
     }
 
     func menuWillOpen() {
-        showClaudeNote()
+        showPolishNote()
         showMicrophones()
         menuTick()
     }
@@ -52,17 +52,24 @@ final class DictationMenuSection: NSObject, MenuSection, NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { controller.canPasteLast }
     @objc private func pasteAgain() { controller.pasteLastAgain() }
 
-    private func showClaudeNote() {
-        let lines: [String] = switch claudeKey() {
-        case .saved: []
-        case .rejected: ["⚠️ \(LLMProvider.anthropic.title) did not accept the API key",
-                         "Check it in \(SettingsPage.ai.settingsPath)"]
-        case .missing:
-            SummaryCLI.claude.installedPath() != nil ? []
-                : ["⚠️ No Claude Code and no Claude API key", "Text is pasted without polish"]
+    private func showPolishNote() {
+        let tool = settings.dictationPolishTool
+        let lines: [String]
+        if let provider = tool.provider {
+            lines = switch keyState(provider) {
+            case .saved: []
+            case .rejected: ["⚠️ \(provider.title) did not accept the API key",
+                             "Check it in \(SettingsPage.ai.settingsPath)"]
+            case .missing: ["⚠️ No \(provider.title) key saved",
+                            "Text is pasted without polish"]
+            }
+        } else if tool == .claudeCode, SummaryCLI.claude.installedPath() == nil {
+            lines = ["⚠️ \(SummaryCLI.claude.productName) is not installed", "Text is pasted without polish"]
+        } else {
+            lines = []
         }
-        for (item, line) in zip(claudeWarning, lines) { item.title = line }
-        for item in claudeWarning { item.isHidden = lines.isEmpty }
+        for (item, line) in zip(polishWarning, lines) { item.title = line }
+        for item in polishWarning { item.isHidden = lines.isEmpty }
     }
 
     private func showMicrophones() {

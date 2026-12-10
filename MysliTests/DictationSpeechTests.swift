@@ -20,7 +20,7 @@ final class DictationSpeechTests: XCTestCase {
             let result = try await session.transcribe(DictationAudio(samples: [0.2], evidence: .init(voicedSeconds: seconds, peak: peak)))
             switch result {
             case .noSpeech: XCTAssertFalse(expected, text)
-            case .text(let value): XCTAssertTrue(expected, text); XCTAssertEqual(value, text)
+            case .text(let value, _): XCTAssertTrue(expected, text); XCTAssertEqual(value, text)
             }
         }
         XCTAssertEqual(model.inputs, [[0.2], [0.2], [0.2]])
@@ -28,6 +28,30 @@ final class DictationSpeechTests: XCTestCase {
         if case .text = empty { XCTFail("Empty audio produced speech") }
         session.release()
         session.release()
+    }
+
+    func testLanguageSelectionPassesExplicitOrNilCodeAndReturnsResolvedLanguage() async throws {
+        let model = SampleSpeechFake()
+        model.text = "Hei"
+        model.detectedLanguage = "fi"
+        var selected = DictationLanguage.automatic
+        let session = try await DictationSpeech(language: { selected }, load: { model }).prepare(downloading: { _ in })
+
+        let autoResult = try await session.transcribe(DictationAudio(samples: [0.2], evidence: .init(voicedSeconds: 1, peak: 1)))
+        if case .text(let text, let lang) = autoResult {
+            XCTAssertEqual(text, "Hei")
+            XCTAssertEqual(lang, "fi")
+        } else { XCTFail("Expected text") }
+
+        selected = .language("de")
+        model.text = "Hallo"
+        model.detectedLanguage = nil
+        let pinnedResult = try await session.transcribe(DictationAudio(samples: [0.2], evidence: .init(voicedSeconds: 1, peak: 1)))
+        if case .text(let text, let lang) = pinnedResult {
+            XCTAssertEqual(text, "Hallo")
+            XCTAssertEqual(lang, "de")
+        } else { XCTFail("Expected text") }
+        XCTAssertEqual(model.requestedLanguages, [nil, "de"])
     }
 
     func testReleaseDoesNotInvalidateAnInFlightTranscription() async throws {
@@ -39,7 +63,7 @@ final class DictationSpeechTests: XCTestCase {
         await gate.waitUntilEntered()
         session.release()
         gate.resume("Keep these words")
-        if case .text(let text) = try await task.value { XCTAssertEqual(text, "Keep these words") }
+        if case .text(let text, _) = try await task.value { XCTAssertEqual(text, "Keep these words") }
         else { XCTFail("Speech was lost") }
     }
 }
@@ -47,11 +71,14 @@ final class DictationSpeechTests: XCTestCase {
 @MainActor
 private final class SampleSpeechFake: SampleTranscriptionSession {
     var text = "Thank you."
+    var detectedLanguage: String? = "en"
     var inputs: [[Float]] = []
+    var requestedLanguages: [String?] = []
     var gate: DictationTestGate<String>?
-    func transcribe(samples: [Float]) async throws -> String {
+    func transcribe(samples: [Float], languageCode: String?) async throws -> SampleTranscription {
         inputs.append(samples)
-        if let gate { return await gate.value() }
-        return text
+        requestedLanguages.append(languageCode)
+        let spoken = if let gate { await gate.value() } else { text }
+        return SampleTranscription(text: spoken, languageCode: languageCode ?? detectedLanguage)
     }
 }

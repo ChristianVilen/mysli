@@ -3,8 +3,10 @@ import Foundation
 @MainActor
 final class DictationSpeech: DictationSpeechPreparing {
     private let load: (_ downloading: @escaping @MainActor (Bool) -> Void) async throws -> any SampleTranscriptionSession
+    private let language: @MainActor () -> DictationLanguage
 
-    init(transcriber: WhisperKitTranscriber) {
+    init(transcriber: WhisperKitTranscriber, language: @escaping @MainActor () -> DictationLanguage) {
+        self.language = language
         load = { downloading in
             let locale = Locale(identifier: "en-US")
             if try await transcriber.needsDownload(for: locale) {
@@ -15,17 +17,25 @@ final class DictationSpeech: DictationSpeechPreparing {
         }
     }
 
-    init(load: @escaping () async throws -> any SampleTranscriptionSession) { self.load = { _ in try await load() } }
+    init(language: @escaping @MainActor () -> DictationLanguage = { .automatic },
+         load: @escaping () async throws -> any SampleTranscriptionSession) {
+        self.language = language
+        self.load = { _ in try await load() }
+    }
 
     func prepare(downloading: @escaping @MainActor (Bool) -> Void) async throws -> any DictationSpeechSession {
         let session = try await load(downloading)
         try Task.checkCancellation()
-        return Session(session)
+        return Session(session, language: language)
     }
 
     private final class Session: DictationSpeechSession {
         private var retained: (any SampleTranscriptionSession)?
-        init(_ session: any SampleTranscriptionSession) { retained = session }
+        private let language: @MainActor () -> DictationLanguage
+        init(_ session: any SampleTranscriptionSession, language: @escaping @MainActor () -> DictationLanguage) {
+            retained = session
+            self.language = language
+        }
 
         func transcribe(_ audio: DictationAudio) async throws -> DictationSpeechResult {
             guard let session = retained else { throw CancellationError() }
@@ -34,13 +44,14 @@ final class DictationSpeech: DictationSpeechPreparing {
                 Log.dictation.notice("No speech: \(audio.seconds) s of audio, voiced \(audio.evidence.voicedSeconds) s, peak \(audio.evidence.peak)")
                 return .noSpeech
             }
-            let text = try await session.transcribe(samples: audio.samples)
+            let selected = language()
+            let transcription = try await session.transcribe(samples: audio.samples, languageCode: selected.whisperCode)
             try Task.checkCancellation()
-            guard text.rangeOfCharacter(from: .alphanumerics) != nil else {
+            guard transcription.text.rangeOfCharacter(from: .alphanumerics) != nil else {
                 Log.dictation.notice("No speech: Whisper found no words in \(audio.seconds) s of audio")
                 return .noSpeech
             }
-            return .text(text)
+            return .text(transcription.text, languageCode: selected.whisperCode ?? transcription.languageCode)
         }
 
         func release() { retained = nil }

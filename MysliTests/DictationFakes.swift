@@ -215,7 +215,7 @@ final class DictationFixture {
     lazy var controller = DictationController(
         keys: keys, recorder: recorder, speech: speech, polisher: polisher, paster: pasteOverride ?? paste,
         targeting: targeting, now: { self.clock.now }, schedule: clock.schedule,
-        prepareText: { heard, target in
+        prepareText: { heard, _, target in
             self.preparedHeard.append(heard)
             if let textGate = self.textGate { await textGate.value() }
             if self.noContent { return nil }

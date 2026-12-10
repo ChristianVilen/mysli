@@ -60,8 +60,8 @@ final class WhisperKitTranscriberTests: XCTestCase {
         client.segments = [TranscriptionSegment(start: 0, end: 0.5, text: " Thank you.")]
         var sampleSession: (any SampleTranscriptionSession)? = try await sut.loadSamples(for: english)
         var fileSession: (any TranscriptionSession)? = try await sut.load(for: english)
-        let text = try await sampleSession!.transcribe(samples: [0.1, 0.2])
-        XCTAssertEqual(text, " Thank you.")
+        let result = try await sampleSession!.transcribe(samples: [0.1, 0.2], languageCode: "en")
+        XCTAssertEqual(result, SampleTranscription(text: " Thank you.", languageCode: "en"))
         XCTAssertEqual(client.loads.count, 1)
         sampleSession = nil
         let audio = try makeAudioFile(named: "me.caf", seconds: 1)
@@ -106,8 +106,8 @@ final class WhisperKitTranscriberTests: XCTestCase {
         catch { XCTAssertEqual(error.localizedDescription, "Load failed.") }
         await loading.setFailure(false)
         let session = try await transcriber.loadSamples(for: english)
-        let text = try await session.transcribe(samples: [0.2])
-        XCTAssertEqual(text, "Shared speech")
+        let result = try await session.transcribe(samples: [0.2], languageCode: nil)
+        XCTAssertEqual(result.text, "Shared speech")
         let loads = await loading.loads
         XCTAssertEqual(loads, 2)
     }
@@ -134,10 +134,15 @@ final class WhisperKitTranscriberTests: XCTestCase {
         let options = WhisperKitLibrary.decodingOptions(languageCode: "fi")
 
         XCTAssertEqual(options.language, "fi")
+        XCTAssertEqual(options.detectLanguage, false)
         XCTAssertNil(options.promptTokens)
         XCTAssertNil(options.firstTokenLogProbThreshold)
         XCTAssertEqual(options.chunkingStrategy, .vad)
         XCTAssertTrue(options.skipSpecialTokens)
+
+        let auto = WhisperKitLibrary.decodingOptions(languageCode: nil)
+        XCTAssertNil(auto.language)
+        XCTAssertEqual(auto.detectLanguage, true)
     }
 
     func testADownloadGivesTheClientThePartialFolderAndReportsItsStartOnce() async throws {
@@ -344,8 +349,9 @@ private actor ControlledWhisperClient: WhisperKitClient {
         func transcribe(_ audio: URL, frames: Range<Int64>, languageCode: String) async throws -> [WhisperChunk] {
             [WhisperChunk(end: frames.upperBound, segments: [TranscriptionSegment(start: 0, end: 0.5, text: "Shared speech")])]
         }
-        func transcribe(samples: [Float], languageCode: String) async throws -> [TranscriptionSegment] {
-            [TranscriptionSegment(start: 0, end: 0.5, text: "Shared speech")]
+        func transcribe(samples: [Float], languageCode: String?) async throws -> WhisperSampleResult {
+            WhisperSampleResult(segments: [TranscriptionSegment(start: 0, end: 0.5, text: "Shared speech")],
+                                languageCode: languageCode ?? "en")
         }
     }
 }
@@ -403,9 +409,9 @@ private final class FakeWhisperKitClient: WhisperKitClient {
     private struct Model: WhisperModel {
         let client: FakeWhisperKitClient
 
-        func transcribe(samples: [Float], languageCode: String) async throws -> [TranscriptionSegment] {
+        func transcribe(samples: [Float], languageCode: String?) async throws -> WhisperSampleResult {
             client.sampleInputs.append(samples)
-            return client.segments
+            return WhisperSampleResult(segments: client.segments, languageCode: languageCode ?? "en")
         }
 
         var windowSamples: Int { 480_000 }

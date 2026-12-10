@@ -8,6 +8,7 @@ struct OnboardingActions {
     let setDictationKey: (DictationKeyMode) -> Void
     /// The language pop-up saves the language itself. This tells what depends on it.
     let meetingLanguageChanged: () -> Void
+    let dictationPolishToolChanged: () -> Void
 }
 
 @MainActor
@@ -233,6 +234,7 @@ final class OnboardingView: NSView {
             let step = OnboardingAIStep(settings: settings, apiKeys: apiKeys, shellPaths: shellPaths,
                                         speechModels: speechModels, selectedTools: model.selectedTools, openURL: openURL)
             step.onChange = { [weak self] in self?.updateKeyViewLoop() }
+            step.onPolishToolChanged = { [weak self] in self?.actions.dictationPolishToolChanged() }
             step.speechModels.onChange = { [weak self] in self?.updateKeyViewLoop() }
             SettingsLayout.add(step, to: ai)
             aiStep = step
