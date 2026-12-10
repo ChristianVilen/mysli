@@ -759,6 +759,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         case .calendarAccessRequired: "Allow Calendar access for Mysli in System Settings > Privacy & Security > Calendars."
         case .notificationsRequired: "Allow notifications for Mysli in System Settings > Notifications."
         case .readFailed: "Mysli could not read your calendars. It tries again every minute."
+        case .notificationFailed: "Mysli could not show a calendar reminder. It tries again every minute."
         }
         calendarStatus.stringValue = text
         calendarStatus.isHidden = text.isEmpty

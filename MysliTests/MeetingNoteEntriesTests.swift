@@ -96,6 +96,55 @@ final class MeetingNoteEntriesTests: XCTestCase {
         XCTAssertEqual(session.entries.first?.time, .afterRecording)
     }
 
+    func testAFailedImageShowsWhyBelowItsRowUntilThatRowChangesOrAnImageIsAdded() throws {
+        let meeting = try MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: localDate(2026, 11, 3, 10, 0))
+        let session = try MeetingTypedNotesSession(meeting: meeting)
+        let first = session.entries[0].id
+        session.updateEntry(id: first, text: "First")
+        let second = try XCTUnwrap(session.splitEntry(id: first, selection: NSRange(location: 5, length: 0)))
+        let tooLarge = MeetingStepError("Choose a smaller image.")
+        var changes = 0
+        session.onChange = { changes += 1 }
+
+        session.showImageProblem(tooLarge, on: first)
+        XCTAssertEqual(session.imageProblem, .init(entryID: first, message: "Choose a smaller image."))
+        XCTAssertEqual(changes, 1)
+        session.updateEntry(id: second, text: "Other row")
+        XCTAssertEqual(session.imageProblem?.entryID, first)
+        session.updateEntry(id: first, text: "First, edited")
+        XCTAssertNil(session.imageProblem)
+
+        session.showImageProblem(tooLarge, on: first)
+        _ = session.splitEntry(id: first, selection: NSRange(location: 0, length: 0))
+        XCTAssertNil(session.imageProblem)
+
+        session.showImageProblem(tooLarge, on: first)
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
+                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                     colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        try session.addScreenshot(MeetingScreenshot.decode(png), to: second)
+        XCTAssertNil(session.imageProblem)
+    }
+
+    func testAnImageProblemNeverShowsAPathOrAFileName() throws {
+        let meeting = try MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: localDate(2026, 11, 3, 10, 0))
+        let session = try MeetingTypedNotesSession(meeting: meeting)
+        let id = session.entries[0].id
+        let noSpace = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError, userInfo: [
+            NSLocalizedDescriptionKey: "Mysli could not write /Users/mira/Clients/Acme/plan.png.",
+            NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)),
+        ])
+        let unknown = NSError(domain: NSCocoaErrorDomain, code: NSFileReadUnknownError, userInfo: [
+            NSLocalizedDescriptionKey: "The file “Acme offer.png” couldn’t be opened.",
+        ])
+
+        session.showImageProblem(noSpace, on: id)
+        XCTAssertEqual(session.imageProblem?.message, "This image could not be added: \(String(cString: strerror(ENOSPC))).")
+        session.showImageProblem(unknown, on: id)
+        XCTAssertEqual(session.imageProblem?.message, "This image could not be added.")
+    }
+
     func testEntryKeepsItsCreationTimeAndRoundTripsMultilineText() throws {
         let meeting = try MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: localDate(2026, 11, 3, 10, 0))
         let session = try MeetingTypedNotesSession(meeting: meeting)

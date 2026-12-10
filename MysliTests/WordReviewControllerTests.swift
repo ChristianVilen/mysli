@@ -33,14 +33,20 @@ final class WordReviewControllerTests: XCTestCase {
         root = base.appendingPathComponent("Meetings", isDirectory: true)
         listURL = base.appendingPathComponent("Lists/known-words.md")
         lockURL = base.appendingPathComponent("Support/known-words.lock")
-        sut = WordReviewController(
+        sut = makeController(scanReviews: WordReview.atOnce)
+    }
+
+    private func makeController(scanReviews: @escaping WordReviewScanRunner) -> WordReviewController {
+        let controller = WordReviewController(
             root: { [unowned self] in root },
             knownWords: KnownWordsFile(url: { [unowned self] in listURL }, lockURL: lockURL,
                                        now: { localDate(2026, 10, 28, 10, 0) }),
+            scanReviews: scanReviews,
             isOrdinary: { [unowned self] in ordinary.contains($0) },
             requestUpdate: { [unowned self] in requested.append($0) },
             viewMeeting: { _ in })
-        sut.onChange = { [unowned self] in changes += 1 }
+        controller.onChange = { [unowned self] in changes += 1 }
+        return controller
     }
 
     @discardableResult
@@ -82,6 +88,11 @@ final class WordReviewControllerTests: XCTestCase {
         return page
     }
 
+    /// The answers carry the key of the question on screen, as the window's buttons do.
+    private func save(_ text: String) { sut.save(rightWord: text, forQuestion: questionPage?.key ?? "") }
+    private func keepAsHeard() { sut.keepAsHeard(question: questionPage?.key ?? "") }
+    private func skip() { sut.skip(question: questionPage?.key ?? "") }
+
     private func skipped(in meeting: MeetingFolder) -> Set<String>? {
         meeting.wordReview(knownWords: .empty)?.skipped
     }
@@ -122,7 +133,7 @@ final class WordReviewControllerTests: XCTestCase {
 
         XCTAssertEqual(sut.screen, WordReviewScreen(
             page: .finished(.init(meetingTitle: "Meeting on 2026-10-23 at 09:00", canUpdateNotes: true, isUpdating: false,
-                                  otherMeetings: 0)),
+                                  otherMeetings: 0, changedMeetings: [])),
             error: nil))
     }
 
@@ -163,7 +174,7 @@ final class WordReviewControllerTests: XCTestCase {
         let meeting = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [convio, yuri])
         sut.show(meeting)
 
-        sut.save(rightWord: " Konvio ")
+        save(" Konvio ")
 
         XCTAssertEqual(list?.hasSuffix("## Added from word review\n\n- Convio → **Konvio** ✓ confirmed 2026-10-28\n"), true, list ?? "no list")
         XCTAssertFalse(hasSkipFile(meeting))
@@ -179,7 +190,7 @@ final class WordReviewControllerTests: XCTestCase {
         sut.show(meeting)
         XCTAssertEqual(questionPage?.isOrdinary, true)
 
-        sut.save(rightWord: "Maikki")
+        save("Maikki")
 
         XCTAssertEqual(list?.hasSuffix("- my key → **Maikki** (provisional: ordinary words, so only the summary checks it; added 2026-10-28)\n"),
                        true, list ?? "no list")
@@ -205,7 +216,7 @@ final class WordReviewControllerTests: XCTestCase {
         let meeting = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [convio])
         sut.show(meeting)
 
-        sut.save(rightWord: "Convio ")
+        save("Convio ")
 
         XCTAssertEqual(list?.hasSuffix("## Correct as heard\n\n- **Convio** (correct as heard; added 2026-10-28)\n"), true,
                        list ?? "no list")
@@ -217,7 +228,7 @@ final class WordReviewControllerTests: XCTestCase {
                                           asking: [Ask(heard: "chatgpt", kind: "product", quote: "Then chatgpt can start.")])
         sut.show(meeting)
 
-        sut.save(rightWord: "ChatGPT")
+        save("ChatGPT")
 
         XCTAssertEqual(list?.hasSuffix("## Added from word review\n\n- chatgpt → **ChatGPT** ✓ confirmed 2026-10-28\n"), true,
                        list ?? "no list")
@@ -228,7 +239,7 @@ final class WordReviewControllerTests: XCTestCase {
         let meeting = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [yuri, convio])
         sut.show(meeting)
 
-        sut.keepAsHeard()
+        keepAsHeard()
 
         XCTAssertEqual(list?.hasSuffix("## Correct as heard\n\n- **Yuri** (correct as heard; added 2026-10-28)\n"), true,
                        list ?? "no list")
@@ -240,11 +251,32 @@ final class WordReviewControllerTests: XCTestCase {
         let meeting = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [convio, yuri])
         sut.show(meeting)
 
-        sut.skip()
+        skip()
 
         XCTAssertNil(list, "no list file")
         XCTAssertEqual(skipped(in: meeting), ["convio"])
         XCTAssertEqual(questionPage?.suggestion, "Jyri")
+    }
+
+    func testAnAnswerToAQuestionThatClosedSinceItShowedWritesNothingAndShowsTheOpenQuestion() throws {
+        let answers: [(String, () -> Void)] = [("Save", { self.save("Konvio") }), ("Correct as heard", keepAsHeard),
+                                               ("Skip", skip)]
+        for (day, (action, answer)) in zip(22..., answers) {
+            let meeting = try reviewedMeeting(at: localDate(2026, 10, day, 9, 0), asking: [convio, yuri])
+            sut.show(meeting)
+            XCTAssertEqual(questionPage?.heard, "Convio", action)
+            // An editor or a second Mysli answers the question on screen.
+            try writeList("- Convio → **Konvio** ✓\n")
+
+            answer()
+
+            XCTAssertEqual(list, "- Convio → **Konvio** ✓\n", action)
+            XCTAssertFalse(hasSkipFile(meeting), action)
+            XCTAssertEqual(questionPage?.heard, "Yuri", action)
+            XCTAssertNil(sut.screen?.error, action)
+            XCTAssertEqual(requested, [], action)
+            try FileManager.default.removeItem(at: listURL)
+        }
     }
 
     func testABusyListShowsWhySavesNoAnswerAndTheNextActionClearsTheError() throws {
@@ -253,7 +285,7 @@ final class WordReviewControllerTests: XCTestCase {
         try FileManager.default.createDirectory(at: lockURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let otherMysli = try FileLock.acquire(at: lockURL)
 
-        sut.save(rightWord: "Konvio")
+        save("Konvio")
 
         XCTAssertEqual(sut.screen?.error, KnownWordsFileError.busy.localizedDescription)
         XCTAssertNil(list)
@@ -261,7 +293,7 @@ final class WordReviewControllerTests: XCTestCase {
         XCTAssertEqual(questionPage?.suggestion, "Konvio", "the question stays open")
         otherMysli.release()
 
-        sut.save(rightWord: "Konvio")
+        save("Konvio")
 
         XCTAssertNil(sut.screen?.error)
         XCTAssertEqual(list?.hasSuffix("- Convio → **Konvio** ✓ confirmed 2026-10-28\n"), true, list ?? "no list")
@@ -272,15 +304,15 @@ final class WordReviewControllerTests: XCTestCase {
         let meeting = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [convio])
         sut.show(meeting)
 
-        sut.save(rightWord: "Kon / Vio")
+        save("Kon / Vio")
         XCTAssertEqual(sut.screen?.error, KnownWordAdditionError.unsupported(" / ").localizedDescription)
-        sut.save(rightWord: "  ")
+        save("  ")
         XCTAssertEqual(sut.screen?.error, KnownWordAdditionError.empty.localizedDescription)
 
         XCTAssertNil(list)
         XCTAssertFalse(hasSkipFile(meeting))
         XCTAssertEqual(questionPage?.heard, "Convio", "the question stays open")
-        sut.skip()
+        skip()
         XCTAssertNil(sut.screen?.error)
     }
 
@@ -291,7 +323,7 @@ final class WordReviewControllerTests: XCTestCase {
         try FileManager.default.createDirectory(at: meeting.url(for: .skipped).appendingPathComponent("blocked"),
                                                 withIntermediateDirectories: true)
 
-        sut.skip()
+        skip()
 
         XCTAssertNotNil(sut.screen?.error)
         XCTAssertEqual(questionPage?.heard, "Convio")
@@ -313,9 +345,9 @@ final class WordReviewControllerTests: XCTestCase {
         let meeting = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [convio, yuri])
         sut.show(meeting)
 
-        sut.save(rightWord: "Konvio")
+        save("Konvio")
         XCTAssertEqual(requested, [], "a question is still open")
-        sut.skip()
+        skip()
 
         XCTAssertEqual(requested, [meeting])
         XCTAssertNil(sut.screen)
@@ -327,7 +359,7 @@ final class WordReviewControllerTests: XCTestCase {
         try reviewedMeeting(at: localDate(2026, 10, 24, 9, 0), asking: [yuri])
         sut.show(first)
 
-        sut.save(rightWord: "Konvio")
+        save("Konvio")
 
         XCTAssertEqual(requested, [first], "not the meeting of 2026-10-23, whose question the same answer closed")
         XCTAssertEqual(questionPage?.meetingTitle, "Meeting on 2026-10-24 at 09:00")
@@ -338,8 +370,8 @@ final class WordReviewControllerTests: XCTestCase {
         let meeting = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [convio, yuri])
         sut.show(meeting)
 
-        sut.skip()
-        sut.skip()
+        skip()
+        skip()
 
         XCTAssertEqual(requested, [])
         XCTAssertNil(sut.screen)
@@ -353,7 +385,7 @@ final class WordReviewControllerTests: XCTestCase {
         let otherMysli = try FileLock.acquire(at: lockURL)
         defer { otherMysli.release() }
 
-        sut.save(rightWord: "Konvio")
+        save("Konvio")
 
         XCTAssertEqual(sut.screen?.error, KnownWordsFileError.busy.localizedDescription)
         XCTAssertEqual(questionPage?.heard, "Convio")
@@ -371,7 +403,7 @@ final class WordReviewControllerTests: XCTestCase {
 
         XCTAssertEqual(requested, [meeting])
         XCTAssertEqual(finishedPage, .init(meetingTitle: "Meeting on 2026-10-23 at 09:00", canUpdateNotes: false,
-                                           isUpdating: true, otherMeetings: 0))
+                                           isUpdating: true, otherMeetings: 0, changedMeetings: []))
     }
 
     func testUpdateNotesAsksNothingWhileAQuestionIsOpenOrEveryAnswerIsSkip() throws {
@@ -379,7 +411,7 @@ final class WordReviewControllerTests: XCTestCase {
         sut.show(meeting)
 
         sut.updateNotes()
-        sut.skip()
+        skip()
         sut.updateNotes()
 
         XCTAssertEqual(requested, [])
@@ -390,15 +422,37 @@ final class WordReviewControllerTests: XCTestCase {
         let second = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [convio, yuri])
         sut.show(first)
 
-        sut.save(rightWord: "Konvio")
+        save("Konvio")
 
         XCTAssertEqual(questionPage?.meetingTitle, "Meeting on 2026-10-23 at 09:00")
         XCTAssertEqual(questionPage?.heard, "Yuri")
         XCTAssertEqual(questionPage?.number, 2)
-        sut.skip()
+        skip()
         XCTAssertEqual(requested, [first, second], "the list learned Convio, a word of both meetings")
+        XCTAssertNil(sut.screen, "the window updated both meetings, so no meeting is left to list")
         XCTAssertEqual(skipped(in: second), ["yuri"])
         XCTAssertEqual(list?.components(separatedBy: "**Konvio**").count, 2, "one line for Convio: \(list ?? "no list")")
+    }
+
+    func testTheLastAnswerListsTheOtherMeetingsThatItChangedAndOneClickUpdatesOnlyThem() throws {
+        let first = try reviewedMeeting(at: localDate(2026, 10, 22, 9, 0), asking: [convio])
+        let second = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [convio])
+        try reviewedMeeting(at: localDate(2026, 10, 24, 9, 0), asking: [yuri], skipped: ["Yuri"])
+        sut.show(first)
+
+        save("Konvio")
+
+        XCTAssertEqual(requested, [first], "only the meeting in the window updates by itself")
+        XCTAssertEqual(finishedPage, .init(meetingTitle: "Meeting on 2026-10-22 at 09:00", canUpdateNotes: false,
+                                           isUpdating: true, otherMeetings: 0,
+                                           changedMeetings: ["Meeting on 2026-10-23 at 09:00"]))
+
+        sut.updateChangedMeetings()
+        sut.updateChangedMeetings()
+
+        XCTAssertEqual(requested, [first, second])
+        XCTAssertEqual(finishedPage?.changedMeetings, [])
+        XCTAssertEqual(finishedPage?.isUpdating, true)
     }
 
     func testNextMeetingShowsTheOldestOtherMeetingWithOpenQuestions() throws {
@@ -417,15 +471,41 @@ final class WordReviewControllerTests: XCTestCase {
 
         sut.show(meeting)
         XCTAssertEqual(changes, 1)
-        sut.skip()
+        skip()
         XCTAssertEqual(changes, 2)
         sut.close()
         XCTAssertNil(sut.screen)
         XCTAssertEqual(changes, 3)
         sut.close()
         XCTAssertEqual(changes, 3, "closing a closed window changes nothing")
-        sut.skip()
+        skip()
         XCTAssertEqual(skipped(in: meeting), ["convio"], "no answer without an open window")
+    }
+
+    func testTheWindowWaitsForTheFolderScanAndTakesItsStepsInTheOrderOfTheActions() throws {
+        var scans: [@MainActor () -> Void] = []
+        sut = makeController(scanReviews: { root, list, meeting, deliver in
+            scans.append { deliver(WordReview.scan(in: root, knownWords: list, checking: meeting)) }
+        })
+        let finished = try reviewedMeeting(at: localDate(2026, 10, 22, 9, 0), asking: [convio], skipped: ["Convio"])
+        try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [yuri])
+
+        sut.show(finished)
+        sut.showNextMeeting()
+        XCTAssertNil(sut.screen)
+        XCTAssertEqual(scans.count, 2)
+
+        scans[1]()
+        XCTAssertNil(sut.screen, "the step of the earlier action comes first")
+        scans[0]()
+        XCTAssertEqual(questionPage?.meetingTitle, "Meeting on 2026-10-23 at 09:00")
+        XCTAssertEqual(changes, 2, "the finished page of the first meeting, then the next meeting")
+
+        sut.showNextMeeting()
+        sut.close()
+        scans[2]()
+        XCTAssertNil(sut.screen, "a scan that ends after a close changes nothing")
+        XCTAssertEqual(changes, 3)
     }
 
     func testTheSpellCheckerFindsOrdinaryEnglishWordsButNotAName() throws {

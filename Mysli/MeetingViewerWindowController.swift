@@ -10,10 +10,13 @@ struct MeetingViewerServices {
     /// A job for the meeting waits in the queue or runs.
     var hasJob: (MeetingFolder) -> Bool
     var wordsToCheck: (MeetingFolder) -> Int
+    /// Read at each read of a meeting, never kept.
+    var knownWords: () -> KnownWordsList
     var checkWords: (MeetingFolder) -> Void
     var canUpdateSummary: (MeetingFolder) -> Bool
     var updateSummary: (MeetingFolder) -> Void
     var updateNotes: (MeetingFolder) -> Void
+    var canRetry: (MeetingFolder) -> Bool
     var retry: (MeetingFolder) -> Void
     /// Nil while the notes of the meeting are in the floating panel.
     var notesView: (MeetingFolder) throws -> MeetingTypedNotesView?
@@ -27,10 +30,12 @@ struct MeetingViewerServices {
          recordingMeeting: @escaping () -> MeetingFolder?,
          hasJob: @escaping (MeetingFolder) -> Bool,
          wordsToCheck: @escaping (MeetingFolder) -> Int,
+         knownWords: @escaping () -> KnownWordsList,
          checkWords: @escaping (MeetingFolder) -> Void,
          canUpdateSummary: @escaping (MeetingFolder) -> Bool,
          updateSummary: @escaping (MeetingFolder) -> Void,
          updateNotes: @escaping (MeetingFolder) -> Void,
+         canRetry: @escaping (MeetingFolder) -> Bool,
          retry: @escaping (MeetingFolder) -> Void,
          notesView: @escaping (MeetingFolder) throws -> MeetingTypedNotesView?,
          leftNotes: @escaping (MeetingFolder) -> Void,
@@ -44,10 +49,12 @@ struct MeetingViewerServices {
         self.recordingMeeting = recordingMeeting
         self.hasJob = hasJob
         self.wordsToCheck = wordsToCheck
+        self.knownWords = knownWords
         self.checkWords = checkWords
         self.canUpdateSummary = canUpdateSummary
         self.updateSummary = updateSummary
         self.updateNotes = updateNotes
+        self.canRetry = canRetry
         self.retry = retry
         self.notesView = notesView
         self.leftNotes = leftNotes
@@ -204,10 +211,7 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
         showInFinderItem.isEnabled = files?.folderExists != false
         updateSummaryItem.isEnabled = canAct && services.canUpdateSummary(meeting)
         updateNotesItem.isEnabled = canAct && files?.stage == .done && !hasJob
-        var failed = false
-        if case .failed? = files?.stage { failed = true }
-        retryItem.isHidden = !(canAct && failed)
-        retryItem.isEnabled = !hasJob
+        retryItem.isHidden = !(canAct && services.canRetry(meeting))
         let words = canAct ? services.wordsToCheck(meeting) : 0
         checkWordsItem.isHidden = words == 0
         checkWordsItem.label = "Check Words (\(words))"

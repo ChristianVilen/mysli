@@ -49,6 +49,21 @@ extension [SummaryEngine] {
     static var automatic: [SummaryEngine] { SummaryTool.automatic.defaultEngines }
 }
 
+extension MeetingListing {
+    /// Lists on the main actor and delivers before the request returns, so a test reads the menu at once.
+    static func atOnce(knownWords: @escaping () -> KnownWordsList = { .empty }) -> MeetingListingRunner {
+        { root, deliver in deliver(MeetingListing(in: root, knownWords: knownWords())) }
+    }
+}
+
+extension WordReview {
+    /// Reads the meetings folder on the main actor and delivers before the request returns, so a test
+    /// reads the window at once.
+    static let atOnce: WordReviewScanRunner = { root, knownWords, meeting, deliver in
+        deliver(WordReview.scan(in: root, knownWords: knownWords, checking: meeting))
+    }
+}
+
 /// The processor of the meeting tests: fake engines, a fake CLI runner that finds every CLI unless
 /// `isExecutable` says otherwise, no API key, a trash that deletes, and a fixed clock. By default it
 /// has no ordinary-words check.
@@ -171,6 +186,10 @@ class MeetingNotesTestCase: XCTestCase {
     var gate: CommandRunning?
     /// Read by the next `makeController()`. When false, the summarizer finds no CLI.
     var summaryToolInstalled = true
+    /// Read by the next `makeController()`. When set, Teams names are on and come from this source.
+    var speakerSource: RecordingSpeakerSource?
+    /// Read by the next `makeController()`. When nil, the menu gets each listing before the request returns.
+    var listMeetings: MeetingListingRunner?
     var clock = localDate(2026, 10, 23, 14, 2)
     var hostTime = HostTime(seconds: 1_000)
     var meterInterval: TimeInterval = 0.1
@@ -229,6 +248,8 @@ class MeetingNotesTestCase: XCTestCase {
             root: { [unowned self] in root },
             capture: capture,
             liveTranscriber: liveTranscriber,
+            teamsSpeakerNamesEnabled: { [speakerSource] in speakerSource != nil },
+            teamsSpeakerObserver: speakerSource ?? RecordingSpeakerSource(),
             notifier: notifier,
             alertStartFailure: { [unowned self] reason, offersPermissions in
                 alerts.append(reason)
@@ -248,7 +269,8 @@ class MeetingNotesTestCase: XCTestCase {
                 runner: gate ?? runner,
                 isExecutable: { [summaryToolInstalled] _ in summaryToolInstalled },
                 knownWords: { [unowned self] in knownWords }),
-            wordsToCheck: { [unowned self] in WordReview.openQuestionCount(of: $0, in: root, knownWords: knownWords) },
+            wordsToCheck: { [unowned self] in WordReview.openQuestionCount(of: $0, knownWords: knownWords) },
+            listMeetings: listMeetings ?? MeetingListing.atOnce(knownWords: { [unowned self] in knownWords }),
             summaryEngines: { .automatic },
             notifier: notifier,
             openURL: { [unowned self] in opened.append($0) },

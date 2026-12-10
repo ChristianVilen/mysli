@@ -54,7 +54,7 @@ final class MeetingRecorder {
     private enum State {
         /// `notice` is what the panel says about the meeting that just ended, until it closes.
         case idle(notice: EndNotice?)
-        case starting(Session)
+        case starting(Session, folder: MeetingFolder?)
         case active(ActiveMeeting)
 
         var phase: RecorderPhase {
@@ -123,6 +123,8 @@ final class MeetingRecorder {
 
     private var state: State = .idle(notice: nil) {
         didSet {
+            // Within Starting only the folder changes, and no callback needs to hear of that.
+            if case .starting = oldValue, case .starting = state { return }
             reconcileDisplayTimer()
             // Before `onControlsChange`: `onChange` reaches `MeetingNotesHosting`, which must move
             // the last meeting's notes out of the panel before the panel draws the new recording.
@@ -149,10 +151,16 @@ final class MeetingRecorder {
         guard case .active(let meeting) = state else { return nil }
         return meeting.folder
     }
+    /// The folder of a recording that has not started yet. The capture makes its track files before
+    /// the meeting is active.
+    var startingMeeting: MeetingFolder? {
+        guard case .starting(_, let folder) = state else { return nil }
+        return folder
+    }
     var activeSessionID: UUID? {
         switch state {
         case .idle: return nil
-        case .starting(let session): return session.id
+        case .starting(let session, _): return session.id
         case .active(let meeting): return meeting.session.id
         }
     }
@@ -160,7 +168,7 @@ final class MeetingRecorder {
     var displayTitle: String? {
         switch state {
         case .idle: return nil
-        case .starting(let session): return session.title
+        case .starting(let session, _): return session.title
         case .active(let meeting): return meeting.session.title
         }
     }
@@ -266,7 +274,7 @@ final class MeetingRecorder {
         guard case .idle = state else { return nil }
         let session = Session(id: UUID(), title: title.flatMap(MeetingTitle.normalized))
         let namesEnabled = teamsSpeakerNamesEnabled()
-        state = .starting(session)
+        state = .starting(session, folder: nil)
         notifier.requestPermission()
         let reason = await missingGrant()
         guard activeSessionID == session.id else { return nil }
@@ -281,13 +289,22 @@ final class MeetingRecorder {
         }
         do {
             let meeting = try MeetingFolder.create(in: root(), startingAt: now())
+            state = .starting(session, folder: meeting)
             do {
                 let lock = try meeting.lock()
                 if let title = session.title { try meeting.saveDisplayTitle(title) }
                 // Read the origin just before starting capture to align both tracks and click times.
                 let clock = RecordingClock(origin: hostNow())
-                let handle = try await capture.start(into: meeting, clock: clock) { [weak self] reason in
-                    self?.handleInterruption(of: meeting, reason: reason)
+                let handle: ActiveRecording
+                do {
+                    handle = try await capture.start(into: meeting, clock: clock) { [weak self] reason in
+                        self?.handleInterruption(of: meeting, reason: reason)
+                    }
+                } catch {
+                    // The capture never ran, so the track files that it made hold no audio. Without
+                    // them the folder has no stage, and the catch below removes it before recovery sees it.
+                    for track in MeetingTrack.allCases { try? FileManager.default.removeItem(at: meeting.audioURL(track)) }
+                    throw error
                 }
                 guard activeSessionID == session.id, !Task.isCancelled else {
                     handle.stop()
@@ -473,6 +490,8 @@ final class MeetingRecorder {
         alert.addButton(withTitle: offersPermissions ? "Open Permissions" : "OK")
         if offersPermissions { alert.addButton(withTitle: "Cancel") }
         NSApp.activate()
-        return offersPermissions && alert.runModal() == .alertFirstButtonReturn
+        // Not inside the `&&`: that skipped the alert for every failure without a Permissions button.
+        let response = alert.runModal()
+        return offersPermissions && response == .alertFirstButtonReturn
     }
 }

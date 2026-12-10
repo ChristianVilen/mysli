@@ -74,7 +74,7 @@ enum WordQuestions {
 
 /// One meeting's questions from `review.json` with the skips from `review-skipped.json`. It is read
 /// from disk each time and never stored.
-struct WordReview: Equatable {
+struct WordReview: Equatable, Sendable {
     let meeting: MeetingFolder
     /// Never empty: a meeting without questions has no review.
     let questions: [WordQuestion]
@@ -83,28 +83,61 @@ struct WordReview: Equatable {
     /// By `WordQuestion.key`: the questions whose heard form the list knows now. The list did not
     /// know it when Mysli asked, so it learned it since: from an answer in any meeting, or by hand.
     let known: Set<String>
+    /// By `WordQuestion.key`: the known questions whose heard form the list replaces, because a line
+    /// has it with ✓. "Correct as heard" and a line without ✓ close a question but change no
+    /// transcript text.
+    let replaced: Set<String>
 
     var openQuestions: [WordQuestion] { questions.filter { !skipped.contains($0.key) && !known.contains($0.key) } }
     var isFinished: Bool { openQuestions.isEmpty }
-    /// The list learned a word of this meeting since Mysli asked, so Update Notes can change something.
+    /// The list learned a word of this meeting since Mysli asked, in any form, so Update Notes can
+    /// change its notes: the summary gets the list, also "correct as heard" and lines without ✓.
     var hasLearnedWords: Bool { !known.isEmpty }
+    /// The list replaces a word of this meeting, so Update Notes can change its transcript, not only
+    /// its summary.
+    var hasReplacedWords: Bool { !replaced.isEmpty }
 
-    /// Done meetings whose review has open questions, oldest first.
-    static func unfinished(in root: URL, knownWords: KnownWordsList) -> [WordReview] {
+    /// Done meetings with questions, oldest first.
+    static func all(in root: URL, knownWords: KnownWordsList) -> [WordReview] {
         MeetingFolder.all(in: root)
             .compactMap { meeting, stage in stage == .done ? meeting.wordReview(knownWords: knownWords) : nil }
-            .filter { !$0.isFinished }
     }
 
-    /// The open questions of `meeting`, or with nil, of every done meeting in `root`: the number
-    /// that the menu's Check Words and the notes notification show.
-    static func openQuestionCount(of meeting: MeetingFolder?, in root: URL, knownWords: KnownWordsList) -> Int {
-        guard let meeting else {
-            return unfinished(in: root, knownWords: knownWords).reduce(0) { $0 + $1.openQuestions.count }
-        }
-        return meeting.wordReview(knownWords: knownWords)?.openQuestions.count ?? 0
+    /// The number that the notes notification shows. `MeetingListing` adds it up for Check Words.
+    static func openQuestionCount(of meeting: MeetingFolder, knownWords: KnownWordsList) -> Int {
+        meeting.wordReview(knownWords: knownWords)?.openQuestions.count ?? 0
+    }
+
+    /// `needsUpdateNotes` only for `meeting`, because it is too slow for every meeting.
+    static func scan(in root: URL, knownWords: KnownWordsList, checking meeting: MeetingFolder?) -> WordReviewScan {
+        WordReviewScan(reviews: all(in: root, knownWords: knownWords), meeting: meeting,
+                       needsUpdateNotes: meeting?.needsUpdateNotes(knownWords: knownWords) ?? false)
+    }
+
+    /// The app's runner. Measured in Release with 500 meetings, 220 of them with questions: one
+    /// scan takes about 40 ms, and the check of a 2-hour meeting about 0.2 s, so it runs off the main actor.
+    @MainActor
+    static func backgroundRunner(_ root: URL, _ knownWords: KnownWordsList, _ meeting: MeetingFolder?,
+                                 _ deliver: @escaping @MainActor (WordReviewScan) -> Void) {
+        Task { deliver(await offMainActor { scan(in: root, knownWords: knownWords, checking: meeting) }) }
     }
 }
+
+extension [WordReview] {
+    var unfinished: [WordReview] { filter { !$0.isFinished } }
+}
+
+/// The reviews of every done meeting, and whether one meeting needs Update Notes.
+struct WordReviewScan: Sendable {
+    let reviews: [WordReview]
+    /// The meeting that `needsUpdateNotes` is about. Nil when the scan checked none.
+    let meeting: MeetingFolder?
+    let needsUpdateNotes: Bool
+}
+
+/// Reads `WordReview.scan` and calls `deliver` with it on the main actor, now or later.
+typealias WordReviewScanRunner = @MainActor (_ root: URL, _ knownWords: KnownWordsList, _ meeting: MeetingFolder?,
+                                             _ deliver: @escaping @MainActor (WordReviewScan) -> Void) -> Void
 
 extension MeetingFolder {
     /// Nil when the meeting has no questions, or `review.json` cannot be read. A skip file that
@@ -118,7 +151,32 @@ extension MeetingFolder {
         else { return nil }
         return WordReview(meeting: self, questions: questions,
                           skipped: Set(questions.map(\.key)).intersection(storedSkips().map(WordQuestion.key(of:))),
-                          known: Set(questions.filter { knownWords.knows($0.heard) }.map(\.key)))
+                          known: Set(questions.filter { knownWords.knows($0.heard) }.map(\.key)),
+                          replaced: Set(questions.filter { knownWords.replaces($0.heard) }.map(\.key)))
+    }
+
+    /// The meeting is done, the list replaces a word of it, and Update Notes would apply other
+    /// corrections than the known-words note of `transcript.md` lists. So it turns false when Update
+    /// Notes ran with this list, and a hand edit of the transcript text does not keep it true. The
+    /// saved text is not corrected again: a right form that holds its heard form, as in
+    /// "Acme → Acme Corp", would match again. It corrects the whole heard copy, about 0.2 s for a
+    /// 2-hour meeting, so never call it on the main actor. It writes nothing: without the heard copy
+    /// it reads `transcript.md` as `heardTranscript()` would, and a heard copy that it cannot read
+    /// gives false.
+    func needsUpdateNotes(knownWords: KnownWordsList) -> Bool {
+        guard stage() == .done, wordReview(knownWords: knownWords)?.hasReplacedWords == true,
+              let saved = try? read(.transcript)
+        else { return false }
+        let heard: String
+        do {
+            heard = try read(.heardTranscript)
+        } catch CocoaError.fileReadNoSuchFile {
+            heard = Transcript.withoutCorrectionNote(saved)
+        } catch {
+            return false
+        }
+        return Transcript.correctionNote(Transcript.corrected(heard, by: knownWords.corrector).markdown)
+            != Transcript.correctionNote(saved)
     }
 
     /// For the summarize step only, before `summary.md`. Without questions it removes `review.json`,

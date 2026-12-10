@@ -70,6 +70,15 @@ final class ProcessCommandRunnerTests: XCTestCase {
         XCTAssertEqual(result.stdout, "0\n/usr/bin:/bin\n")
     }
 
+    /// The working folder is inside the run folder. A file that has no name there cannot stay on disk
+    /// after a crash or a Force Quit.
+    func testTheInputAndTheOutputHaveNoFileNameWhileTheChildRuns() async throws {
+        let result = try await runner.run(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "ls -A .."],
+                                          input: "Transcript:\nhello\n", searchPath: searchPath, timeout: .seconds(10))
+
+        XCTAssertEqual(result, CommandResult(termination: .exited(0), stdout: "work\n", stderr: ""))
+    }
+
     func testAMissingExecutableThrows() async {
         do {
             _ = try await runner.run(executable: URL(fileURLWithPath: "/nonexistent/agy"), arguments: [], input: nil,

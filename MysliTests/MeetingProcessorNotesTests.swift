@@ -205,6 +205,19 @@ final class MeetingProcessorNotesTests: MeetingProcessorTestCase {
         XCTAssertFalse(exists(.failure, in: meeting))
     }
 
+    func testUpdateNotesEndsTheNeedForUpdateNotes() async throws {
+        let meeting = try await makeDoneMeeting()
+        try meeting.write(#"{"questions": [{"heard": "Convio", "kind": "company", "quote": "Let's ask Convio and Yuri about Friday"}]}"#,
+                          to: .questions)
+        knownWords = KnownWordsList(markdown: "- Convio → **Konvio** ✓\n")
+        XCTAssertTrue(meeting.needsUpdateNotes(knownWords: knownWords))
+
+        let outcome = await makeProcessor().updateNotes(meeting, engines: .automatic)
+
+        XCTAssertEqual(outcome, .updated(summary: meeting.url(for: .summary)))
+        XCTAssertFalse(meeting.needsUpdateNotes(knownWords: knownWords))
+    }
+
     func testUpdateNotesAsksNoNewQuestions() async throws {
         let meeting = try await makeDoneMeeting()
         runner.results["agy"] = .reply("""

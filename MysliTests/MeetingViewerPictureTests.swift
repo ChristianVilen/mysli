@@ -16,6 +16,7 @@ final class MeetingViewerPictureTests: XCTestCase {
         let root = try makeTemporaryDirectory()
         let states: [(name: String, state: MeetingViewerSample.State, pane: MeetingViewerPane)] = [
             ("done-transcript", .done, .transcript),
+            ("needs-update-notes", .needsUpdateNotes, .transcript),
             ("done-notes", .done, .notes),
             ("recording", .recording, .transcript),
             ("summary-not-ready", .waitingForSummary, .transcript),

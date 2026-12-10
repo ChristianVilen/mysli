@@ -33,8 +33,6 @@ final class ProcessCommandRunner: CommandRunning {
         let emptyWorkingDirectory = runFolder.appendingPathComponent("work", isDirectory: true)
         try fileManager.createDirectory(at: emptyWorkingDirectory, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: runFolder) }
-        let stdoutURL = runFolder.appendingPathComponent("stdout")
-        let stderrURL = runFolder.appendingPathComponent("stderr")
 
         let process = Process()
         process.executableURL = executable
@@ -42,17 +40,21 @@ final class ProcessCommandRunner: CommandRunning {
         // Files, not pipes: a pipe holds 64 KB, and a child that fills it
         // blocks until someone reads, so pipes would need reading while the
         // child runs. The same holds for stdin in the other direction.
-        let stdinFile = try input.map { try Self.file(containing: $0, at: runFolder.appendingPathComponent("stdin")) }
-        let stdoutFile = try Self.emptyFile(at: stdoutURL)
-        let stderrFile = try Self.emptyFile(at: stderrURL)
-        defer {
-            try? stdinFile?.close()
-            try? stdoutFile.close()
-            try? stderrFile.close()
+        let stdinFile = try input.map { text in
+            let file = try UnnamedFile(in: runFolder, name: "stdin")
+            try file.writing.write(contentsOf: Data(text.utf8))
+            return file
         }
-        process.standardInput = stdinFile ?? FileHandle.nullDevice
-        process.standardOutput = stdoutFile
-        process.standardError = stderrFile
+        let stdoutFile = try UnnamedFile(in: runFolder, name: "stdout")
+        let stderrFile = try UnnamedFile(in: runFolder, name: "stderr")
+        defer {
+            stdinFile?.close()
+            stdoutFile.close()
+            stderrFile.close()
+        }
+        process.standardInput = stdinFile?.reading ?? FileHandle.nullDevice
+        process.standardOutput = stdoutFile.writing
+        process.standardError = stderrFile.writing
         // So the CLI reads no project files or instructions (such as
         // CLAUDE.md) and asks for no workspace trust.
         process.currentDirectoryURL = emptyWorkingDirectory
@@ -78,8 +80,8 @@ final class ProcessCommandRunner: CommandRunning {
 
         let termination: CommandResult.Termination = await timer.value ? .timedOut : .exited(process.terminationStatus)
         return CommandResult(termination: termination,
-                             stdout: String(decoding: try Data(contentsOf: stdoutURL), as: UTF8.self),
-                             stderr: String(decoding: try Data(contentsOf: stderrURL), as: UTF8.self))
+                             stdout: String(decoding: try stdoutFile.reading.readToEnd() ?? Data(), as: UTF8.self),
+                             stderr: String(decoding: try stderrFile.reading.readToEnd() ?? Data(), as: UTF8.self))
     }
 
     /// SIGTERM lets the CLI clean up. SIGKILL follows for a child that ignores it. Both go to the whole
@@ -106,14 +108,25 @@ final class ProcessCommandRunner: CommandRunning {
             kill(-pid, SIGKILL)
         }
     }
+}
 
-    private static func file(containing text: String, at url: URL) throws -> FileHandle {
-        try Data(text.utf8).write(to: url)
-        return try FileHandle(forReadingFrom: url)
+/// A file that has lost its name before it holds content. The transcript, the notes, and the summary
+/// in it go away with the last handle, so a crash, a Force Quit, or a power loss leaves none on disk.
+/// Each handle has its own offset, so the reader starts at the first byte after any write.
+private struct UnnamedFile {
+    let reading: FileHandle
+    let writing: FileHandle
+
+    init(in folder: URL, name: String) throws {
+        let url = folder.appendingPathComponent(name)
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        defer { unlink(url.path) }
+        writing = try FileHandle(forWritingTo: url)
+        reading = try FileHandle(forReadingFrom: url)
     }
 
-    private static func emptyFile(at url: URL) throws -> FileHandle {
-        FileManager.default.createFile(atPath: url.path, contents: nil)
-        return try FileHandle(forWritingTo: url)
+    func close() {
+        try? reading.close()
+        try? writing.close()
     }
 }

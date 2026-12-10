@@ -37,4 +37,25 @@ final class NoteRowTextViewTests: XCTestCase {
             XCTAssertEqual(editor.string, "Decision")
         }
     }
+
+    func testAnImageThatCannotBeAddedReportsWhy() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let editor = NoteRowTextView(entryID: UUID(), pasteboard: { board })
+        var failures: [String] = []
+        editor.onImageFailure = { failures.append($0.localizedDescription) }
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        editor.onImage = { _ in throw MeetingStepError("Could not save the screenshot.") }
+        board.declareTypes([.png], owner: nil)
+
+        board.setData(Data("not an image".utf8), forType: .png)
+        XCTAssertTrue(editor.pasteImage(from: board))
+        board.setData(try XCTUnwrap(bitmap.representation(using: .png, properties: [:])), forType: .png)
+        XCTAssertTrue(editor.pasteImage(from: board))
+
+        XCTAssertEqual(failures.count, 2)
+        XCTAssertEqual(failures.last, "Could not save the screenshot.")
+    }
 }

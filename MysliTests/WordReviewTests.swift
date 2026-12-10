@@ -140,7 +140,8 @@ final class WordReviewTests: XCTestCase {
 
         """
 
-        let suspects = SoundAlikeWords.suspects(in: transcript, knownWords: list, isOrdinary: { $0 == "genetic" })
+        let candidates = SoundAlikeWords.candidates(in: transcript, knownWords: list)
+        let suspects = SoundAlikeWords.suspects(among: candidates, isOrdinary: { $0 == "genetic" })
         let questions = WordQuestions.select(suspects, in: transcript, knownWords: list)
 
         XCTAssertEqual(questions.map(\.heard), ["Kornetic", "Carnetic", "Konevick", "Viaset", "Venkaty"])
@@ -148,7 +149,7 @@ final class WordReviewTests: XCTestCase {
         XCTAssertEqual(questions[2].quote, "Konevick's team called Viaset.")
         XCTAssertEqual(questions[2].reason, "Sounds like Conetic")
         XCTAssertEqual(questions[2].place, "Them at 00:00:01")
-        XCTAssertEqual(SoundAlikeWords.suspects(in: transcript, knownWords: list, isOrdinary: { _ in nil }), [],
+        XCTAssertEqual(SoundAlikeWords.suspects(among: candidates, isOrdinary: { _ in nil }), [],
                        "without the ordinary-words check")
     }
 
@@ -174,7 +175,7 @@ final class WordReviewTests: XCTestCase {
         let meeting = try makeMeeting()
         func review(skipped: [Int] = [], known: [Int] = []) -> WordReview {
             WordReview(meeting: meeting, questions: questions, skipped: Set(skipped.map { questions[$0].key }),
-                       known: Set(known.map { questions[$0].key }))
+                       known: Set(known.map { questions[$0].key }), replaced: [])
         }
 
         XCTAssertEqual(review().openQuestions.map(\.heard), ["Convio", "Yuri", "Kworix"])
@@ -302,11 +303,30 @@ final class WordReviewTests: XCTestCase {
         _ = try meeting(day: 27, done: true, questions: [])
         let earlier = try meeting(day: 23, done: true, questions: [convio, try question("Yuri")], answered: true)
 
-        let unfinished = WordReview.unfinished(in: root, knownWords: .empty)
+        let unfinished = WordReview.all(in: root, knownWords: .empty).unfinished
 
         XCTAssertEqual(unfinished.map(\.meeting.name), [earlier.name, later.name])
         XCTAssertEqual(unfinished.first?.openQuestions.map(\.heard), ["Yuri"])
-        XCTAssertEqual(WordReview.unfinished(in: root.appendingPathComponent("missing"), knownWords: .empty), [])
+        XCTAssertEqual(WordReview.all(in: root.appendingPathComponent("missing"), knownWords: .empty).unfinished, [])
+    }
+
+    func testADoneMeetingNeedsUpdateNotesOnlyWhenAWordThatTheListLearnedWouldChangeItsTranscript() throws {
+        let meeting = try makeMeeting()
+        try meeting.write("**[00:12:31] Them:** We should ask Convio about the rollout.\n", to: .transcript)
+        try meeting.saveQuestions([try question("Convio", quote: "We should ask Convio about the rollout.")])
+        let learned = KnownWordsList(markdown: "- Convio → **Konvio** ✓\n")
+        XCTAssertFalse(meeting.needsUpdateNotes(knownWords: learned), "not done, so Update Notes cannot run")
+
+        try meeting.write("# Summary", to: .summary)
+
+        XCTAssertTrue(meeting.needsUpdateNotes(knownWords: learned))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: meeting.url(for: .heardTranscript).path),
+                       "without a heard copy it reads transcript.md and writes nothing")
+        XCTAssertFalse(meeting.needsUpdateNotes(knownWords: .empty))
+        XCTAssertFalse(meeting.needsUpdateNotes(knownWords: KnownWordsList(markdown: "## Correct as heard\n\n- **Convio**\n")),
+                       "the transcript stays the same")
+        XCTAssertFalse(meeting.needsUpdateNotes(knownWords: KnownWordsList(markdown: "- rollout → **launch** ✓\n")),
+                       "the list learned no word of this meeting")
     }
 
     func testAQuestionWhoseWordTheListLearnedSinceIsNotOpenAndCountsAsLearned() throws {
@@ -321,14 +341,14 @@ final class WordReviewTests: XCTestCase {
         XCTAssertEqual(review.openQuestions.map(\.heard), ["Yuri"])
         XCTAssertEqual(review.skipped, [])
         XCTAssertTrue(review.hasLearnedWords)
-        XCTAssertEqual(WordReview.unfinished(in: root, knownWords: list).map(\.openQuestions.count), [1])
+        XCTAssertEqual(WordReview.all(in: root, knownWords: list).unfinished.map(\.openQuestions.count), [1])
 
         try meeting.saveSkip(questions[1])
 
         let finished = try XCTUnwrap(meeting.wordReview(knownWords: list))
         XCTAssertTrue(finished.isFinished)
         XCTAssertTrue(finished.hasLearnedWords, "a word that the list learned elsewhere is a word of this meeting too")
-        XCTAssertEqual(WordReview.unfinished(in: root, knownWords: list), [])
+        XCTAssertEqual(WordReview.all(in: root, knownWords: list).unfinished, [])
         XCTAssertEqual(meeting.wordReview(knownWords: .empty)?.openQuestions.map(\.heard), ["Convio"],
                        "derived when read, so nothing was written")
     }

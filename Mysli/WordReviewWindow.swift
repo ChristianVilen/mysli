@@ -15,6 +15,12 @@ enum WordReviewCopy {
     static let updatesAfterLastWord =
         "After the last word, Mysli updates the notes and replaces changes that you made to the transcript by hand."
     static let updating = "Mysli is updating the notes. You get a notification when they are ready."
+    static let updateChangedMeetings = "Update Notes for These Meetings"
+
+    static func changedMeetings(_ titles: [String]) -> String {
+        (["Your answers also apply to these meetings:"] + titles.map { "• \($0)" }
+            + ["Update Notes replaces changes that you made to their transcripts by hand."]).joined(separator: "\n")
+    }
 
     static func position(_ number: Int, of count: Int) -> String {
         "Word \(number) of \(count)"
@@ -64,6 +70,10 @@ final class WordReviewWindowController: NSWindowController, NSWindowDelegate, NS
     private let finishedLabel = NSTextField.makeWrappingLabel(size: 13, weight: .bold)
     private let explanationLabel = NSTextField.makeWrappingLabel(size: 13, color: .secondaryLabelColor)
     private let finishedErrorLabel = NSTextField.makeWrappingLabel(size: 13, color: .systemRed)
+    private let changedMeetingsLabel = NSTextField.makeWrappingLabel(size: 13, color: .secondaryLabelColor)
+    private lazy var updateChangedMeetingsButton = makeButton(WordReviewCopy.updateChangedMeetings,
+                                                              #selector(updateChangedMeetingsClicked))
+    private lazy var changedMeetingsRow = Self.row([updateChangedMeetingsButton, Self.spacer()])
     private lazy var openSummaryButton = makeButton(WordReviewCopy.openSummary, #selector(openSummaryClicked))
     private lazy var updateNotesButton = makeButton(WordReviewCopy.updateNotes, #selector(updateNotesClicked))
     private lazy var nextMeetingButton = makeButton(WordReviewCopy.nextMeeting, #selector(nextMeetingClicked))
@@ -150,9 +160,12 @@ final class WordReviewWindowController: NSWindowController, NSWindowDelegate, NS
         install(finishedPage)
         questionInField = nil
         finishedLabel.stringValue = WordReviewCopy.finished(page.meetingTitle)
-        let explanation = page.isUpdating ? WordReviewCopy.updating
-            : page.canUpdateNotes ? WordReviewCopy.updateExplanation : nil
-        explanationLabel.show(explanation)
+        // Both show after "Update Notes for These Meetings" on a meeting that still offers its own Update Notes.
+        let explanation = [page.isUpdating ? WordReviewCopy.updating : nil,
+                           page.canUpdateNotes ? WordReviewCopy.updateExplanation : nil].compactMap { $0 }
+        explanationLabel.show(explanation.isEmpty ? nil : explanation.joined(separator: "\n"))
+        changedMeetingsLabel.show(page.changedMeetings.isEmpty ? nil : WordReviewCopy.changedMeetings(page.changedMeetings))
+        changedMeetingsRow.isHidden = page.changedMeetings.isEmpty
         finishedErrorLabel.show(error)
         updateNotesButton.isHidden = !page.canUpdateNotes
         nextMeetingButton.isHidden = page.otherMeetings == 0
@@ -184,7 +197,7 @@ final class WordReviewWindowController: NSWindowController, NSWindowDelegate, NS
 
     private func makeFinishedPage() -> NSView {
         makePage([
-            finishedLabel, explanationLabel,
+            finishedLabel, explanationLabel, changedMeetingsLabel, changedMeetingsRow,
             Self.row([openSummaryButton, updateNotesButton, nextMeetingButton, Self.spacer(), closeButton]),
             finishedErrorLabel,
         ])
@@ -235,15 +248,18 @@ final class WordReviewWindowController: NSWindowController, NSWindowDelegate, NS
     }
 
     @objc private func saveClicked() {
-        controller.save(rightWord: field.stringValue)
+        guard let question = questionInField else { return }
+        controller.save(rightWord: field.stringValue, forQuestion: question.key)
     }
 
     @objc private func skipClicked() {
-        controller.skip()
+        guard let question = questionInField else { return }
+        controller.skip(question: question.key)
     }
 
     @objc private func correctAsHeardClicked() {
-        controller.keepAsHeard()
+        guard let question = questionInField else { return }
+        controller.keepAsHeard(question: question.key)
     }
 
     @objc private func openSummaryClicked() {
@@ -252,6 +268,10 @@ final class WordReviewWindowController: NSWindowController, NSWindowDelegate, NS
 
     @objc private func updateNotesClicked() {
         controller.updateNotes()
+    }
+
+    @objc private func updateChangedMeetingsClicked() {
+        controller.updateChangedMeetings()
     }
 
     @objc private func nextMeetingClicked() {

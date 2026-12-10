@@ -158,7 +158,8 @@ final class SettingsWindowControllerTests: XCTestCase {
         sut.show()
         let shown: [(CalendarReminderController.Status, Bool)] = [
             (.off, false), (.ready, false), (.requestingAccess, true),
-            (.calendarAccessRequired, true), (.notificationsRequired, true), (.readFailed, true)
+            (.calendarAccessRequired, true), (.notificationsRequired, true), (.readFailed, true),
+            (.notificationFailed, true)
         ]
         var texts: Set<String> = []
         for (status, isShown) in shown {
@@ -167,7 +168,7 @@ final class SettingsWindowControllerTests: XCTestCase {
             XCTAssertEqual(sut.calendarStatus.stringValue.isEmpty, !isShown, "\(status)")
             if isShown { texts.insert(sut.calendarStatus.stringValue) }
         }
-        XCTAssertEqual(texts.count, 4, "each status that needs the user says its own thing")
+        XCTAssertEqual(texts.count, 5, "each status that needs the user says its own thing")
         XCTAssertEqual(sut.calendarReminders.state, .off)
         settings.calendarRecordingRemindersEnabled = true
         sut.showCalendarStatus(.ready)

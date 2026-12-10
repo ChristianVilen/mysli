@@ -264,7 +264,7 @@ final class MeetingFolderTests: XCTestCase {
         XCTAssertNotEqual(other, created)
     }
 
-    func testDiscardAudioTrashesTheAudioFolderOnlyWhileItExists() throws {
+    func testDiscardAudioTrashesTheTracksOnlyWhileTheyExistAndRemovesTheEmptyAudioFolder() throws {
         let meeting = try MeetingFolder.create(in: try makeTemporaryDirectory(), startingAt: localDate(2026, 10, 23, 14, 2))
         FileManager.default.createFile(atPath: meeting.audioURL(.microphone).path, contents: Data())
         var trashed: [String] = []
@@ -276,7 +276,25 @@ final class MeetingFolderTests: XCTestCase {
         try meeting.discardAudio(trash: trash)
         try meeting.discardAudio(trash: trash)
 
-        XCTAssertEqual(trashed, ["audio"])
+        XCTAssertEqual(trashed, ["me.caf"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: meeting.url.appendingPathComponent("audio").path))
+    }
+
+    func testDiscardAudioKeepsAFileThatMysliDidNotWrite() throws {
+        let meeting = try MeetingFolder.create(in: try makeTemporaryDirectory(), startingAt: localDate(2026, 10, 23, 14, 2))
+        for track in MeetingTrack.allCases {
+            FileManager.default.createFile(atPath: meeting.audioURL(track).path, contents: Data())
+        }
+        let other = meeting.url.appendingPathComponent("audio/custom.wav")
+        FileManager.default.createFile(atPath: other.path, contents: Data())
+        var trashed: [String] = []
+
+        try meeting.discardAudio { url in
+            trashed.append(url.lastPathComponent)
+            try FileManager.default.removeItem(at: url)
+        }
+
+        XCTAssertEqual(trashed, ["me.caf", "them.caf"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.path))
     }
 }

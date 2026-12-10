@@ -140,7 +140,7 @@ A small panel floats near the top-right corner of the screen. It has the recorde
 While recording or paused, opening the notes also shows the live transcript above them. Other people can see both when you share that screen. To open the notes, click the notes button in the panel or choose **Write Meeting Notes…** in the menu.
 
 - Each row gets its timestamp when you first write in it. Return starts a new row, and Shift+Return adds a line inside the row.
-- Paste or drop a screenshot into a row to attach it. Mysli saves the image in the `attachments` folder of the meeting and links it from `notes.md`.
+- Paste or drop a screenshot into a row to attach it. Mysli saves the image in the `attachments` folder of the meeting and links it from `notes.md`. If Mysli cannot add the image, the reason shows below the row.
 - Each edit saves to `notes.md` in the meeting folder. Notes hold up to 64 KiB of text.
 - You can write while the recording is paused and after Stop. Notes that you add after Stop say **After recording**.
 - **Recent Meeting Notes** in the menu reopens the last five meetings and any unsaved drafts. The meeting that records now opens in the panel. Every other meeting opens in the [meeting window](#read-a-meeting), with **Notes** selected.
@@ -171,7 +171,7 @@ Type in **Filter** to find a meeting by its title or its date, for example `rele
 
 The toolbar has these actions:
 
-- **Retry** shows when a step of the meeting failed. The window shows the reason in place of the summary, and **Retry** tries that meeting again.
+- **Retry** shows when a step of the meeting failed. The window shows the reason in place of the summary, and **Retry** tries that meeting again. It also shows for a waiting meeting that Mysli does not process, for example a meeting folder that you renamed.
 - **Copy Summary** puts the text of `summary.md` on the clipboard.
 - **Check Words** shows when the meeting has words to check, with their number. It opens the review window.
 - The **More** menu has **Show in Finder**, **Open in Default App**, **Update Summary**, and **Update Notes**. **Open in Default App** gives `summary.md` to the app that macOS uses for Markdown files.
@@ -259,7 +259,8 @@ The summary tool also reports words that it suspects are wrong. Mysli also finds
 - An answer goes into the list, and Mysli stops asking about that word in every meeting.
 - A name always gets ✓. Another word gets no ✓ when its wrong form is ordinary words of the language, for example "my key".
 - After the last word, Mysli updates the notes when the list learned a word of the meeting. It makes the transcript and the summary again with your answers. Then the window shows the next meeting with words to check, or closes. If you skip every word, Mysli does not update the notes.
-- An answer also closes the same word in other meetings. Those meetings do not update by themselves. To update one, open it from its notification and click **Update Notes** in the review window, or choose **Update Notes** in the **More** menu of the meeting window.
+- An answer also closes the same word in other meetings. Those meetings do not update by themselves. When the window would close, it lists the meetings whose word an answer with ✓ replaced, and **Update Notes for These Meetings** updates all of them.
+- The meeting window shows a note and **Update Notes** on a meeting whose transcript the list would change, also after you edit the list by hand. A change that you make to `transcript.md` by hand does not show the note. You can also choose **Update Notes** in its **More** menu.
 
 The update builds `transcript.md` again from the text that speech recognition wrote. It replaces changes that you made to `transcript.md` by hand. To fix a word, add it to the list instead.
 
@@ -455,7 +456,7 @@ The menu lists each shortcut that Mysli could not register. The other shortcuts 
 
 The daily files are in `~/Library/Logs/Mysli/`, readable only by your account. Mysli removes files older than 14 days, and the oldest files above 20 MB in total.
 
-Logs replace private values with `<private>`. Participant names, transcript text, known words, meeting context, error descriptions, and summary tool output are private. If initial processing fails, the meeting's `error.md` records the reason.
+Logs replace private values with `<private>`. Participant names, transcript text, known words, meeting context, file paths, meeting folder names, error descriptions, and summary tool output are private. If initial processing fails, the meeting's `error.md` records the reason.
 
 To watch the messages in the macOS log, run:
 

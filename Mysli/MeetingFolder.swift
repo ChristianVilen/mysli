@@ -198,6 +198,18 @@ struct MeetingFolder: Hashable {
         StartName(name, calendar: calendar)?.start
     }
 
+    /// True for a name that `create` gives. Mysli has named every recording this way since its first version.
+    var hasRecordingName: Bool {
+        StartName(name, calendar: Self.nameCalendar) != nil
+    }
+
+    /// UTC has no hour that daylight saving skips, so a name made in another time zone also counts.
+    private static let nameCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return calendar
+    }()
+
     // `title` keeps its own pattern: it also words a name whose digits are not a valid date.
     var title: String {
         if let displayTitle { return displayTitle }
@@ -312,8 +324,11 @@ struct MeetingFolder: Hashable {
     }
 
     func discardAudio(trash: (URL) throws -> Void) throws {
-        guard FileManager.default.fileExists(atPath: audioFolder.path) else { return }
-        try trash(audioFolder)
+        for track in MeetingTrack.allCases where FileManager.default.fileExists(atPath: audioURL(track).path) {
+            try trash(audioURL(track))
+        }
+        // `rmdir` fails on a folder that is not empty, so a file that Mysli did not write stays.
+        rmdir(audioFolder.path)
     }
 
     /// Throws `MeetingLockError.held` when a recorder or processor already

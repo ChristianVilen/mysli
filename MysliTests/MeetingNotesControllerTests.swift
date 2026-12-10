@@ -66,6 +66,48 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
         XCTAssertEqual(notifier.posted.compactMap(\.click), [queued, nextQueued, active].map { .viewMeeting($0) })
     }
 
+    func testRecentNotesShowTheNewFolderAndKeepOnlyTheRecordingFromTheOldOne() async throws {
+        for hour in 8...13 { try leftoverMeeting(at: localDate(2026, 10, 22, hour, 0), transcript: true) }
+        await recorder.toggleRecording()
+        let active = try XCTUnwrap(recorder.activeMeeting)
+        sut.menuWillOpen()
+        XCTAssertEqual(sut.recentNotesMeetings.count, 5)
+        let newFolder = root.deletingLastPathComponent().appendingPathComponent("New notes", isDirectory: true)
+        let earlier = try MeetingFolder.create(in: newFolder, startingAt: localDate(2026, 10, 20, 9, 0))
+        let later = try MeetingFolder.create(in: newFolder, startingAt: localDate(2026, 10, 21, 9, 0))
+        for meeting in [earlier, later] { try meeting.write("**[00:00:01] Them:** Hello", to: .transcript) }
+
+        changeFolder(to: newFolder)
+
+        XCTAssertEqual(sut.recentNotesMeetings, [active, later, earlier])
+    }
+
+    func testADeletedMeetingLeavesRecentNotesWhenTheMenuOpensAgain() throws {
+        let kept = try leftoverMeeting(at: localDate(2026, 10, 22, 9, 0), transcript: true)
+        let deleted = try leftoverMeeting(at: localDate(2026, 10, 22, 10, 0), transcript: true)
+        sut.menuWillOpen()
+        XCTAssertEqual(sut.recentNotesMeetings, [deleted, kept])
+
+        try FileManager.default.removeItem(at: deleted.url)
+        sut.menuWillOpen()
+
+        XCTAssertEqual(sut.recentNotesMeetings, [kept])
+    }
+
+    func testAListingThatEndsAfterANewerOneChangesNothing() throws {
+        var deliveries: [@MainActor (MeetingListing) -> Void] = []
+        listMeetings = { _, deliver in deliveries.append(deliver) }
+        sut = makeController()
+        sut.menuWillOpen()
+        sut.menuWillOpen()
+        XCTAssertEqual(deliveries.count, 3, "one when the menu is made, then one at each opening")
+
+        deliveries[2](MeetingListing(newest: [], failedCount: 2, openQuestionCount: 0))
+        deliveries[1](MeetingListing(newest: [], failedCount: 1, openQuestionCount: 4))
+
+        XCTAssertEqual(visibleTitles.filter { $0.hasPrefix("Retry") || $0.hasPrefix("Check Words") }, ["Retry 2 Failed Meetings"])
+    }
+
     private func meetingNames() -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).sorted()
     }
@@ -250,6 +292,17 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
         XCTAssertEqual(notifications, [])
     }
 
+    func testCaptureThatFailsAfterMakingItsFilesLeavesNoFolder() async {
+        capture.startError = TestError(errorDescription: "The stream did not start.")
+        capture.startErrorAfterFiles = true
+
+        await recorder.toggleRecording()
+
+        XCTAssertEqual(recorder.phase, .idle)
+        XCTAssertEqual(meetingNames(), [])
+        XCTAssertEqual(alerts, ["The stream did not start."])
+    }
+
     func testMissingScreenRecordingSaysWhyAndOffersThePermissionsWindow() async {
         screenRecording = false
 
@@ -291,6 +344,46 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
         XCTAssertEqual(failed.stage(), .failed(.transcribe))
     }
 
+    func testRecoveryLeavesAFolderThatMysliDidNotName() async throws {
+        let meeting = try leftoverMeeting(at: localDate(2026, 10, 22, 9, 0))
+        let foreign = MeetingFolder(url: root.appendingPathComponent("Imported workshop", isDirectory: true))
+        try FileManager.default.createDirectory(at: foreign.url.appendingPathComponent("audio"), withIntermediateDirectories: true)
+        try foreign.write("**[00:00:01] Them:** Hello", to: .transcript)
+        let audio = foreign.url.appendingPathComponent("audio/custom.wav")
+        FileManager.default.createFile(atPath: audio.path, contents: Data())
+
+        sut.resumeUnfinished()
+        await sut.waitUntilIdle()
+
+        XCTAssertEqual(runner.calls.count, 1)
+        XCTAssertEqual(meeting.stage(), .done)
+        for file in [".lock", MeetingDocument.heardTranscript.rawValue, MeetingDocument.summary.rawValue] {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: foreign.url.appendingPathComponent(file).path), file)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: audio.path))
+    }
+
+    func testRecoveryWhileARecordingStartsLeavesItsFolderToTheRecorder() async throws {
+        var release: CheckedContinuation<Void, Never>?
+        capture.holdAfterFiles = { await withCheckedContinuation { release = $0 } }
+        let start = Task { await recorder.toggleRecording() }
+        await waitUntil { release != nil }
+        XCTAssertEqual(recorder.phase, .starting)
+        let meeting = try XCTUnwrap(MeetingFolder.all(in: root).first?.0)
+
+        sut.resumeUnfinished()
+        XCTAssertFalse(sut.hasJob(for: meeting))
+        await sut.waitUntilIdle()
+
+        release?.resume()
+        await start.value
+        XCTAssertEqual(recorder.activeMeeting, meeting)
+        recorder.stopRecording()
+        await sut.waitUntilIdle()
+        XCTAssertEqual(meeting.stage(), .done)
+        XCTAssertEqual(notifications, ["Meeting Notes Ready: Meeting on 2026-10-23 at 14:02. Click to open the summary."])
+    }
+
     func testRetryRunsFailedMeetingsFromTheStepThatFailed() async throws {
         let failed = try leftoverMeeting(at: localDate(2026, 10, 22, 10, 0), failure: "agy exited with status 1", transcript: true)
         sut.menuWillOpen()
@@ -303,6 +396,31 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
         XCTAssertEqual(failed.stage(), .done)
         XCTAssertEqual(notifications, ["Meeting Notes Ready: Meeting on 2026-10-22 at 10:00. Click to open the summary."])
         XCTAssertEqual(visibleTitles, ["Meeting Notes", "Start Recording Meeting", "Meetings…", "Recent Meeting Notes", "Open Meetings Folder", ""])
+    }
+
+    /// Recovery leaves a folder with another name, so only Retry can process it.
+    func testRetryRunsAWaitingMeetingThatNothingHandlesOnce() async throws {
+        let imported = MeetingFolder(url: root.appendingPathComponent("Imported", isDirectory: true))
+        try FileManager.default.createDirectory(at: imported.url, withIntermediateDirectories: true)
+        try imported.write("**[00:00:01] Them:** Hello", to: .transcript)
+        XCTAssertEqual(imported.stage(), .pending(.summarize))
+        XCTAssertTrue(sut.canRetry(imported))
+
+        sut.retry(imported)
+        XCTAssertFalse(sut.canRetry(imported))
+        sut.retry(imported)
+        await sut.waitUntilIdle()
+
+        XCTAssertEqual(runner.calls.count, 1)
+        XCTAssertEqual(imported.stage(), .done)
+    }
+
+    func testRetryIsNotOfferedForTheMeetingThatIsRecording() async throws {
+        await recorder.toggleRecording()
+        let active = try XCTUnwrap(recorder.activeMeeting)
+        XCTAssertEqual(active.stage(), .pending(.transcribe))
+
+        XCTAssertFalse(sut.canRetry(active))
     }
 
     func testTheRetryItemCountsTheFailedMeetings() throws {

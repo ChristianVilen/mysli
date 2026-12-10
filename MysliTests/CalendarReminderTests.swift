@@ -75,6 +75,34 @@ final class CalendarReminderTests: XCTestCase {
         XCTAssertEqual(notices.added.count, 1)
     }
 
+    func testAStartReminderThatCouldNotBeShownIsTriedAgainAtTheNextRefresh() async {
+        source.events = [event()]
+        notices.addFailure = NSError(domain: "test", code: 1)
+        await sut.setEnabled(true)
+        XCTAssertTrue(notices.visible.isEmpty)
+        XCTAssertEqual(sut.status, .notificationFailed)
+
+        notices.addFailure = nil
+        await sut.refresh()
+        XCTAssertEqual(notices.visible.map(\.kind), [.start(minutesUntilStart: 0)])
+        XCTAssertEqual(sut.status, .ready)
+    }
+
+    func testAnEndReminderThatCouldNotBeShownIsTriedAgainAtTheNextRefresh() async {
+        source.events = [event()]
+        await sut.setEnabled(true)
+        await sut.handle(.start, token: notices.visible.first?.token ?? UUID())
+        notices.addFailure = NSError(domain: "test", code: 1)
+        time += 600
+        await sut.refresh()
+        XCTAssertTrue(notices.visible.isEmpty)
+        XCTAssertEqual(sut.status, .notificationFailed)
+
+        notices.addFailure = nil
+        await sut.refresh()
+        XCTAssertEqual(notices.visible.map(\.kind), [.end])
+    }
+
     func testWakeGraceAndEligibility() async {
         var allDay = event("allDay"); allDay.allDay = true
         var cancelled = event("cancelled"); cancelled.cancelled = true
@@ -262,6 +290,20 @@ final class CalendarReminderTests: XCTestCase {
         await sut.setEnabled(true)
         let token = notices.visible.first?.token ?? UUID()
         source.events[0].title = "Changed"
+        await sut.handle(.start, token: token)
+        XCTAssertTrue(recorder.titles.isEmpty)
+        XCTAssertTrue(notices.visible.isEmpty)
+    }
+
+    /// `CalendarOccurrence ==` leaves out the video link, so the comparison alone misses this change.
+    func testStartRechecksTheVideoLinkChoiceOnTheFreshRead() async {
+        settings.calendarRemindersNeedVideoLink = true
+        var online = event()
+        online.videoLink = true
+        source.events = [online]
+        await sut.setEnabled(true)
+        let token = notices.visible.first?.token ?? UUID()
+        source.events[0].videoLink = false
         await sut.handle(.start, token: token)
         XCTAssertTrue(recorder.titles.isEmpty)
         XCTAssertTrue(notices.visible.isEmpty)
@@ -609,10 +651,12 @@ private final class CalendarNoticesFake: CalendarReminderNotifying {
     var added: [CalendarReminder] = []
     var visible: [CalendarReminder] = []
     var authorizationWait: (() async -> Bool)?
+    var addFailure: Error?
     func authorizationGranted() async -> Bool { await authorizationWait?() ?? authorized }
     func requestAccess() async -> Bool { prompts += 1; return authorized }
     func add(_ reminder: CalendarReminder) async throws {
         added.append(reminder)
+        if let addFailure { throw addFailure }
         visible.append(reminder)
     }
     func cancel(tokens: [UUID]) { visible.removeAll { tokens.contains($0.token) } }

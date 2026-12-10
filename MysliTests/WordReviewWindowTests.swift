@@ -32,6 +32,7 @@ final class WordReviewWindowTests: XCTestCase {
             root: { [unowned self] in root },
             knownWords: KnownWordsFile(url: { [unowned self] in listURL }, lockURL: lockURL,
                                        now: { localDate(2026, 10, 28, 10, 0) }),
+            scanReviews: WordReview.atOnce,
             isOrdinary: { [unowned self] in ordinary.contains($0) },
             requestUpdate: { [unowned self] in requested.append($0) },
             viewMeeting: { [unowned self] in viewed.append($0) })
@@ -290,6 +291,22 @@ final class WordReviewWindowTests: XCTestCase {
         XCTAssertEqual(texts, ["All words checked for Meeting on 2026-10-23 at 09:00.",
                                "Mysli is updating the notes. You get a notification when they are ready."])
         XCTAssertEqual(buttonTitles, ["Open Summary", "Close"])
+    }
+
+    func testTheLastAnswerShowsTheOtherMeetingsThatItChangedAndOneButtonUpdatesThem() throws {
+        let first = try reviewedMeeting(on: 22, asking: [convio])
+        let second = try reviewedMeeting(on: 23, asking: [convio])
+        sut.show(first)
+
+        click("Save")
+
+        XCTAssertEqual(texts.filter { $0.contains("Meeting on 2026-10-23 at 09:00") }.count, 1, "\(texts)")
+        XCTAssertEqual(buttonTitles, ["Update Notes for These Meetings", "Open Summary", "Close"])
+        click("Update Notes for These Meetings")
+
+        XCTAssertEqual(requested, [first, second])
+        XCTAssertEqual(buttonTitles, ["Open Summary", "Close"])
+        XCTAssertFalse(texts.contains { $0.contains("Meeting on 2026-10-23 at 09:00") }, "\(texts)")
     }
 
     func testOpenSummaryNextMeetingAndCloseReachTheController() throws {

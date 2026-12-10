@@ -57,6 +57,6 @@ struct MeetingContextFile {
     }
 
     private func omit(_ url: URL, reason: String) {
-        Log.meeting.error("Meeting context omitted at \(url.path, privacy: .public): \(reason, privacy: .public).")
+        Log.meeting.error("Meeting context omitted at \(url.path): \(reason, privacy: .public).")
     }
 }
