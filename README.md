@@ -57,7 +57,7 @@ Mysli has no Dock icon while only the menu is in use. The Dock icon appears whil
 
 Mysli saves each screenshot as a PNG in `~/Screenshots/`, for example `Screenshot_2026-02-23_at_14-30-00.png`, and copies it to the clipboard.
 
-A thumbnail then appears in the bottom-right corner for 5 seconds. **Show thumbnail for** in Settings changes the time to 3, 5, or 15 seconds, or Forever. Click the thumbnail to open the editor:
+A thumbnail then appears in the bottom-right corner for 5 seconds. **Show thumbnail for** in the menu bar or Settings changes the time to 3, 5, or 15 seconds, or Forever. Click the thumbnail to open the editor:
 
 - Pick **Draw**, **Arrow**, **Rectangle**, or **Pixelate** in the toolbar. Draw, Arrow, and Rectangle use the selected color (red, yellow, blue, or black).
 - **Undo** or `Command+Z` removes the last stroke, arrow, rectangle, or pixelated region.

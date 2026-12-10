@@ -13,13 +13,16 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
         let settings = Settings(defaults: defaults, loginItem: DisabledLoginItem())
         keepAwake = KeepAwakeController(wakeManager: WakeManager(preventer: PreviewSleepPreventer()),
                                         keepDisplayAwake: settings.keepDisplayAwake, notifier: PreviewNotifier())
-        statusMenu = StatusMenu(sections: [
-            EnabledMenuSection(keepAwake, isEnabled: { settings.keepAwakeEnabled })
-        ])
         settingsWindow = SettingsWindowController(
             settings: settings, apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
             permissionActions: .inert, meetingLanguages: FixedMeetingLanguages.sample, openURL: { _ in },
             present: present, activation: activation)
+        statusMenu = StatusMenu(sections: [
+            EnabledMenuSection(ScreenshotsMenuSection(settings: settings,
+                                                      onDurationChanged: { [weak settingsWindow] in settingsWindow?.refresh() }),
+                               isEnabled: { settings.screenshotShortcutsEnabled }),
+            EnabledMenuSection(keepAwake, isEnabled: { settings.keepAwakeEnabled })
+        ])
         super.init()
         let tools = ToolController(settings: settings, applyEffect: { [keepAwake] tool, enabled in
             if tool == .keepAwake && !enabled { keepAwake.deactivate() }
