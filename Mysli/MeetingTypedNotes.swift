@@ -177,11 +177,10 @@ final class MeetingTypedNotesSession {
         if imageProblem?.entryID == id { imageProblem = nil }
     }
 
-    /// A description with a "/" can hold a path. The path of a dropped file can name a client or a
-    /// person, and the notes can be on a shared screen.
+    /// Only Mysli's own text shows. A system description can quote the path or the name of a
+    /// dropped file, which can name a client or a person, and the notes can be on a shared screen.
     private static func imageProblemMessage(_ error: Error) -> String {
-        let description = error.localizedDescription
-        guard description.contains("/") else { return description }
+        if let error = error as? MeetingStepError { return error.localizedDescription }
         guard let code = posixCode(of: error as NSError) else { return "This image could not be added." }
         return "This image could not be added: \(String(cString: strerror(code)))."
     }

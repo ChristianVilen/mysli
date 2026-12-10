@@ -127,7 +127,7 @@ final class MeetingNoteEntriesTests: XCTestCase {
         XCTAssertNil(session.imageProblem)
     }
 
-    func testAnImageProblemNeverShowsAPath() throws {
+    func testAnImageProblemNeverShowsAPathOrAFileName() throws {
         let meeting = try MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: localDate(2026, 11, 3, 10, 0))
         let session = try MeetingTypedNotesSession(meeting: meeting)
         let id = session.entries[0].id
@@ -136,7 +136,7 @@ final class MeetingNoteEntriesTests: XCTestCase {
             NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)),
         ])
         let unknown = NSError(domain: NSCocoaErrorDomain, code: NSFileReadUnknownError, userInfo: [
-            NSLocalizedDescriptionKey: "Mysli could not read ~/Clients/Acme/plan.png.",
+            NSLocalizedDescriptionKey: "The file “Acme offer.png” couldn’t be opened.",
         ])
 
         session.showImageProblem(noSpace, on: id)
