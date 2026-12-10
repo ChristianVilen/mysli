@@ -51,9 +51,7 @@ while read -r test _; do
     fi
 done < "$allowed"
 
-lines=$(wc -l < AGENTS.md)
-if [ "$lines" -gt 150 ]; then
-    echo "AGENTS.md has $lines lines. Keep it at 150 or fewer."
+if ! scripts/check-rules.sh; then
     failed=1
 fi
 

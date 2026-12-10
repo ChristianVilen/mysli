@@ -5,11 +5,10 @@ DerivedData/
 *.xcodeproj/project.xcworkspace/xcuserdata/
 
 .claude
+.agents/
 
 # macOS
 .DS_Store
-
-.claude
 
 # App export
 *.app

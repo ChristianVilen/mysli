@@ -10,13 +10,30 @@ build:
 build-release:
     scripts/build-release.sh
 
-# Run all tests
+# Run all tests and check timing + repo rules
 test:
     xcodebuild -project Mysli.xcodeproj -scheme Mysli test
+    scripts/check-tests.sh
 
 # Run unit tests only
 test-unit:
     xcodebuild -project Mysli.xcodeproj -scheme Mysli -only-testing:MysliTests test
+
+# Run a single test class or method, e.g. `just test-one SettingsTests`
+test-one filter:
+    xcodebuild -project Mysli.xcodeproj -scheme Mysli -only-testing:MysliTests/{{filter}} test
+
+# Check mechanical AGENTS.md rules without running tests
+check-rules:
+    scripts/check-rules.sh
+
+# Render opt-in UI snapshots, e.g. `just snapshots panel /tmp/panel` (or `scripts/snapshots.sh --list`)
+snapshots surface out:
+    scripts/snapshots.sh {{surface}} {{out}}
+
+# Lint, format-check, and build the marketing site
+site-check:
+    cd site && pnpm run check && pnpm run build
 
 # Clean build artifacts
 clean:
