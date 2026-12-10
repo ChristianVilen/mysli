@@ -575,7 +575,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func openEditor(result: CaptureResult) {
         NSApp.activate(ignoringOtherApps: true)
 
-        let editor = EditorWindow(image: result.image, fileURL: result.fileURL, store: imageStore)
+        let editor = EditorWindow(image: result.image, fileURL: result.fileURL, store: imageStore,
+                                  liveText: VisionKitLiveText())
         editorWindow = editor
 
         // Release the image when this editor closes, without clearing a newer editor.

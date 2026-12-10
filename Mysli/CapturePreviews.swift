@@ -4,7 +4,8 @@ import SwiftUI
 
 #Preview("Edit screenshot · annotated") {
     let editor = EditorWindow(image: CapturePreview.sampleImage(), fileURL: PreviewImageStore.fileURL,
-                              store: PreviewImageStore(), screens: PreviewScreens())
+                              store: PreviewImageStore(), screens: PreviewScreens(),
+                              liveText: PreviewLiveText())
     editor.addPreviewStroke(NSBezierPath(ovalIn: NSRect(x: 305, y: 79, width: 149, height: 82)))
     editor.addPreviewAnnotation(.arrow(from: CGPoint(x: 240, y: 200), to: CGPoint(x: 310, y: 155), color: .blue))
     editor.addPreviewAnnotation(.rectangle(CGRect(x: 154, y: 76, width: 144, height: 88), color: .yellow))
@@ -115,5 +116,19 @@ private struct PreviewImageStore: ImageStoring {
     func storeCombined(top: NSImage, bottom: NSImage) -> CaptureResult? { nil }
     func saveAnnotated(image: NSImage, to url: URL) {}
     func delete(at url: URL) {}
+}
+
+@MainActor
+private final class PreviewLiveText: EditorLiveText {
+    let isSupported = true
+    let overlayView: NSView = {
+        let view = NSView()
+        view.isHidden = true
+        return view
+    }()
+
+    func attach(to contentView: NSView, image: NSImage) {}
+    func setEnabled(_ enabled: Bool) { overlayView.isHidden = !enabled }
+    func stop() { overlayView.isHidden = true }
 }
 #endif

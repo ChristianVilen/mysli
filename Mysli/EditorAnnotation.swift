@@ -7,6 +7,7 @@ enum EditorTool: Int, CaseIterable, Equatable {
     case rectangle
     case blur
     case crop
+    case text
 
     var symbolName: String {
         switch self {
@@ -15,6 +16,7 @@ enum EditorTool: Int, CaseIterable, Equatable {
         case .rectangle: return "rectangle"
         case .blur: return "checkerboard.rectangle"
         case .crop: return "crop"
+        case .text: return "text.viewfinder"
         }
     }
 
@@ -25,13 +27,21 @@ enum EditorTool: Int, CaseIterable, Equatable {
         case .rectangle: return "Rectangle"
         case .blur: return "Pixelate"
         case .crop: return "Crop"
+        case .text: return "Select Text"
         }
     }
 
     var usesColor: Bool {
         switch self {
         case .draw, .arrow, .rectangle: return true
-        case .blur, .crop: return false
+        case .blur, .crop, .text: return false
+        }
+    }
+
+    var drawsOnCanvas: Bool {
+        switch self {
+        case .draw, .arrow, .rectangle, .blur: return true
+        case .crop, .text: return false
         }
     }
 }
