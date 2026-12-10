@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { grain } from "../src/art/paper.ts";
 import { bowlArt, pieceArt, restingPlaces } from "../src/art/pieces.ts";
 import { description, headline } from "../src/data/copy.ts";
+import { tools } from "../src/data/tools.ts";
 
 const chrome = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const publicFolder = fileURLToPath(new URL("../public/", import.meta.url));
@@ -38,11 +39,11 @@ function screenshot(name: string, html: string, width: number, height: number) {
 	return image;
 }
 
-const pieces = Object.entries(restingPlaces)
-	.map(
-		([id, place]) =>
-			`<div class="piece" style="left:${place.left}%;top:${place.top}%;transform:translate(-50%,-50%) rotate(${place.turn}deg)">${pieceArt(id as keyof typeof restingPlaces)}</div>`,
-	)
+const pieces = tools
+	.map((tool) => {
+		const place = restingPlaces[tool.id];
+		return `<div class="piece" style="left:${place.left}%;top:${place.top}%;transform:translate(-50%,-50%) rotate(${place.turn}deg)">${pieceArt(tool.id)}</div>`;
+	})
 	.join("");
 
 const card = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${fonts}"><style>

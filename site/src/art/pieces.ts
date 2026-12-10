@@ -6,8 +6,7 @@ let serial = 0;
 /**
  * Where each piece rests in the bowl: its centre as a percentage of a 640 × 500 stage, and its tilt in degrees.
  * The hero paints the pieces in the order of `tools`, a later one over an earlier one, so the first three lean
- * at the back and the last three sit in front. The share card paints them in the order of the keys here, so keep
- * that order the same.
+ * at the back and the last three sit in front.
  */
 export const restingPlaces: Record<ToolId, { left: number; top: number; turn: number }> = {
 	screenshots: { left: 77, top: 41, turn: 13 },
