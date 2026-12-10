@@ -19,6 +19,16 @@ class ThumbnailStackManager {
         self.alertSaveFailure = alertSaveFailure
     }
 
+    /// Window IDs of all active floating thumbnail panels and Combine buttons,
+    /// used to exclude the stack from new ScreenCaptureKit captures without hiding it.
+    var activeWindowIDs: Set<CGWindowID> {
+        let windows: [NSWindow] = entries.map(\.panel) + combineButtons
+        return Set(windows.compactMap { window in
+            guard window.windowNumber > 0 else { return nil }
+            return CGWindowID(exactly: window.windowNumber)
+        })
+    }
+
     func add(image: NSImage, result: CaptureResult, screen: ScreenGeometry, duration: TimeInterval) {
         currentDuration = duration
         currentVisibleFrame = screen.visibleFrame

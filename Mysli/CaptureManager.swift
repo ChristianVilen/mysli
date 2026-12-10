@@ -5,14 +5,14 @@ import UniformTypeIdentifiers
 // MARK: - Protocols
 
 protocol ScreenCapturing {
-    func captureScreen(rect: CGRect) async -> CGImage?
+    func captureScreen(rect: CGRect, excludingWindowIDs: Set<CGWindowID>) async -> CGImage?
     func captureWindow(windowID: CGWindowID) async -> CGImage?
 }
 
 class SystemScreenCapture: ScreenCapturing {
     /// `rect` is in CG global coordinates (top-left origin), same contract as
     /// the old CGWindowListCreateImage-based implementation.
-    func captureScreen(rect: CGRect) async -> CGImage? {
+    func captureScreen(rect: CGRect, excludingWindowIDs: Set<CGWindowID>) async -> CGImage? {
         guard let content = await shareableContent() else { return nil }
         guard let display = content.displays.first(where: { $0.frame.contains(CGPoint(x: rect.midX, y: rect.midY)) })
                 ?? content.displays.first else {
@@ -26,7 +26,10 @@ class SystemScreenCapture: ScreenCapturing {
             width: rect.width,
             height: rect.height
         )
-        return await capture(filter: SCContentFilter(display: display, excludingWindows: []),
+        let excludedWindows = excludingWindowIDs.isEmpty
+            ? []
+            : content.windows.filter { excludingWindowIDs.contains($0.windowID) }
+        return await capture(filter: SCContentFilter(display: display, excludingWindows: excludedWindows),
                              sourceRect: sourceRect,
                              pointSize: sourceRect.size,
                              label: "Screen capture")
@@ -96,10 +99,10 @@ class CaptureManager {
         self.store = store
     }
 
-    func captureFullScreen(screenFrame: CGRect, primaryHeight: CGFloat) async throws -> CaptureResult? {
+    func captureFullScreen(screenFrame: CGRect, primaryHeight: CGFloat, excludingWindowIDs: Set<CGWindowID>) async throws -> CaptureResult? {
         let cgRect = ScreenCoordinates.flipVertical(screenFrame, primaryScreenHeight: primaryHeight)
 
-        guard let cgImage = await screenCapture.captureScreen(rect: cgRect) else {
+        guard let cgImage = await screenCapture.captureScreen(rect: cgRect, excludingWindowIDs: excludingWindowIDs) else {
             Log.capture.error("Full screen capture returned nil")
             return nil
         }
@@ -115,10 +118,10 @@ class CaptureManager {
         return try store.store(cgImage: cgImage)
     }
 
-    func capture(rect: CGRect, screenFrame: CGRect, primaryHeight: CGFloat) async throws -> CaptureResult? {
+    func capture(rect: CGRect, screenFrame: CGRect, primaryHeight: CGFloat, excludingWindowIDs: Set<CGWindowID>) async throws -> CaptureResult? {
         let cgRect = ScreenCoordinates.cgRect(forSelection: rect, inScreenFrame: screenFrame, primaryHeight: primaryHeight)
 
-        guard let cgImage = await screenCapture.captureScreen(rect: cgRect) else {
+        guard let cgImage = await screenCapture.captureScreen(rect: cgRect, excludingWindowIDs: excludingWindowIDs) else {
             Log.capture.error("Screen capture returned nil")
             return nil
         }

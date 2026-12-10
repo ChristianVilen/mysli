@@ -151,6 +151,28 @@ final class ThumbnailStackManagerTests: XCTestCase {
         XCTAssertTrue(sut.entries.isEmpty)
     }
 
+    // MARK: - activeWindowIDs
+
+    func testActiveWindowIDsTracksPanelsAndCombineButtons() {
+        XCTAssertTrue(sut.activeWindowIDs.isEmpty)
+
+        add(makeResult(name: "first.png"))
+        let firstPanelID = CGWindowID(sut.entries[0].panel.windowNumber)
+        XCTAssertEqual(sut.activeWindowIDs, [firstPanelID])
+
+        add(makeResult(name: "second.png"))
+        let secondPanelID = CGWindowID(sut.entries[0].panel.windowNumber)
+        let twoEntryIDs = sut.activeWindowIDs
+        XCTAssertEqual(twoEntryIDs.count, 3, "two thumbnail panels plus one Combine button")
+        XCTAssertTrue(twoEntryIDs.isSuperset(of: [firstPanelID, secondPanelID]))
+
+        sut.remove(panel: sut.entries[0].panel)
+        XCTAssertEqual(sut.activeWindowIDs, [firstPanelID])
+
+        sut.remove(panel: sut.entries[0].panel)
+        XCTAssertTrue(sut.activeWindowIDs.isEmpty)
+    }
+
     #if DEBUG
     /// Writes PNGs of one thumbnail and of a stack, in light and dark, when MYSLI_THUMBNAIL_SNAPSHOTS
     /// names a folder:
