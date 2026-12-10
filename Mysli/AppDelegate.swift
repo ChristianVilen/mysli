@@ -122,6 +122,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     )
     private lazy var wordReviewWindow = WordReviewWindowController(controller: wordReview)
     private lazy var statusMenu = StatusMenu(sections: [
+        EnabledMenuSection(ScreenshotsMenuSection(settings: settings,
+                                                  onDurationChanged: { [weak self] in self?.settingsWindow.refresh() }),
+                           isEnabled: { [settings] in settings.screenshotShortcutsEnabled }),
         EnabledMenuSection(keepAwake, isEnabled: { [settings] in settings.keepAwakeEnabled }),
         EnabledMenuSection(meetingNotes, isEnabled: { [settings] in settings.meetingsEnabled }),
         EnabledMenuSection(DictationMenuSection(controller: dictation, settings: settings, microphones: microphones,

@@ -2,9 +2,6 @@ import Cocoa
 
 @MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate, WindowFinding {
-    private static let thumbnailChoices: [(title: String, duration: Double)] = [
-        ("3 seconds", 3), ("5 seconds", 5), ("15 seconds", 15), ("Forever", 0)
-    ]
     typealias Picker = @MainActor (NSWindow, URL?, @escaping (URL?) -> Void) -> Void
     let launchAtLogin = NSSwitch()
     let screenshotShortcuts = NSSwitch()
@@ -354,11 +351,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         refreshCalendarReminderRules()
         let duration = settings.thumbnailDuration
         thumbnailDuration.removeAllItems()
-        for choice in Self.thumbnailChoices {
+        for choice in ThumbnailDurationChoice.choices(including: duration) {
             thumbnailDuration.addItem(withTitle: choice.title)
             thumbnailDuration.lastItem?.representedObject = choice.duration
         }
-        Self.select(duration, in: thumbnailDuration, customTitle: "Custom (\(duration) seconds)")
+        thumbnailDuration.select(thumbnailDuration.itemArray.first { $0.representedObject as? Double == duration })
         meetingLanguage.refresh()
         ai.made?.refresh()
         speech.made?.render()
