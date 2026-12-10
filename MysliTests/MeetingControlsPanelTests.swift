@@ -62,7 +62,8 @@ final class MeetingControlsPanelTests: XCTestCase {
             recorder: recorder, settings: settings, screens: screens,
             announce: { [unowned self] in announcements.append(($0, $1)) },
             displayOptions: { [unowned self] in (reduceMotion, reduceTransparency) },
-            mouseLocation: { [unowned self] in mouseLocation })
+            mouseLocation: { [unowned self] in mouseLocation },
+            constrainFrame: { $0 })
         sut.bindRecorder()
     }
 

@@ -36,6 +36,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private let screens: Screens
     private let announce: (String, NSAccessibilityPriorityLevel) -> Void
     private let displayOptions: () -> (reduceMotion: Bool, reduceTransparency: Bool)
+    private let constrainFrame: ((NSRect) -> NSRect)?
 
     /// Used only to announce changes; button actions read the recorder.
     private var announcedStatus: MeetingControls.Status?
@@ -98,12 +99,14 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     init(recorder: MeetingRecorder, settings: Settings, screens: Screens = SystemScreens(),
          announce: @escaping (String, NSAccessibilityPriorityLevel) -> Void = MeetingControlsPanel.postAnnouncement,
          displayOptions: @escaping () -> (reduceMotion: Bool, reduceTransparency: Bool) = MeetingControlsPanel.systemDisplayOptions,
-         mouseLocation: @escaping () -> CGPoint = { NSEvent.mouseLocation }) {
+         mouseLocation: @escaping () -> CGPoint = { NSEvent.mouseLocation },
+         constrainFrame: ((NSRect) -> NSRect)? = nil) {
         self.recorder = recorder
         self.settings = settings
         self.screens = screens
         self.announce = announce
         self.displayOptions = displayOptions
+        self.constrainFrame = constrainFrame
         drawer = MeetingTranscriptDrawer(mouseLocation: mouseLocation, reduceMotion: { displayOptions().reduceMotion })
         super.init(contentRect: NSRect(x: 0, y: 0, width: Layout.recordingWidth, height: Layout.pillHeight))
         pill.mouseLocation = mouseLocation
@@ -154,6 +157,12 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
     /// For keyboard use after Show Meeting Controls. A click on a button never makes it key.
     override var canBecomeKey: Bool { true }
+
+    /// AppKit moves a frame that overlaps the menu bar of a real screen down below it. A test
+    /// gives its own rule, because its fake `screens` can put the panel where a real menu bar is.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        constrainFrame?(frameRect) ?? super.constrainFrameRect(frameRect, to: screen)
+    }
 
     override func cancelOperation(_ sender: Any?) {
         presentation = .compact
