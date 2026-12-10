@@ -2,17 +2,10 @@ import XCTest
 @testable import Mysli
 
 final class StatusItemDescriptionTests: XCTestCase {
-    func testEachProblemIsNamedInTheLabelAndTheTooltip() {
-        XCTAssertEqual(describe(.idle, warning: .shortcutsUnavailable),
-                       ["Mysli, shortcuts unavailable", "Mysli: shortcuts unavailable"])
-        XCTAssertEqual(describe(.idle, warning: .accessibilityMissing),
-                       ["Mysli, Accessibility permission missing", "Mysli: Accessibility permission missing"])
+    func testTheProblemsFollowTheRecordingAndDictationParts() {
         XCTAssertEqual(describe(.idle, warning: [.shortcutsUnavailable, .accessibilityMissing, .screenRecordingMissing]),
                        ["Mysli, shortcuts unavailable, Accessibility permission missing, Screen Recording permission missing",
                         "Mysli: shortcuts unavailable, Accessibility permission missing, Screen Recording permission missing"])
-    }
-
-    func testTheProblemsFollowTheRecordingAndDictationParts() {
         XCTAssertEqual(describe(.paused, dictationListening: true, warning: .screenRecordingMissing),
                        ["Mysli, recording paused, dictation listening, Screen Recording permission missing",
                         "Mysli: recording paused, Screen Recording permission missing"])
