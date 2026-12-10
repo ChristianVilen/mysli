@@ -43,13 +43,21 @@ install-local:
     #!/bin/bash
     set -e
     scripts/build-release.sh --rc
-    app="/Applications/Mysli RC.app"
-    rc_id=io.github.christianvilen.mysli.rc
+    # The name and the identifier come from the build, because only scripts/build-release.sh sets them.
+    built=build/release/Build/Products/Release/Mysli.app
+    rc_id=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$built/Contents/Info.plist")
+    name=$(/usr/libexec/PlistBuddy -c "Print :CFBundleName" "$built/Contents/Info.plist")
+    released_id=io.github.christianvilen.mysli
+    if [ "$rc_id" = "$released_id" ] || [ "$name" = Mysli ]; then
+        echo "The build in build/release is the released Mysli, not Mysli RC. Nothing in /Applications changed." >&2
+        exit 1
+    fi
+    app="/Applications/$name.app"
     # Copy and check the new app before the old one moves, so that a failed copy leaves the working app in place.
-    staging=$(mktemp -d /Applications/.Mysli-RC-install.XXXXXX)
-    trap 'mv "$staging" "$HOME/.Trash/Mysli-RC-install-failed-$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true' EXIT
-    ditto build/release/Build/Products/Release/Mysli.app "$staging/Mysli RC.app"
-    codesign --verify --deep --strict "$staging/Mysli RC.app"
+    staging=$(mktemp -d "/Applications/.$name-install.XXXXXX")
+    trap 'mv "$staging" "$HOME/.Trash/$name-install-failed-$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true' EXIT
+    ditto "$built" "$staging/$name.app"
+    codesign --verify --deep --strict "$staging/$name.app"
     # Both apps run an executable named Mysli, so find Mysli RC by its bundle identifier, not by process name.
     is_running() { [ "$(osascript -e "application id \"$1\" is running" 2>/dev/null)" = true ]; }
     if is_running "$rc_id"; then
@@ -60,16 +68,16 @@ install-local:
         sleep 0.5
     done
     if is_running "$rc_id"; then
-        echo "Mysli RC is still running. Quit it, and then try again." >&2
+        echo "$name is still running. Quit it, and then try again." >&2
         exit 1
     fi
     if [ -d "$app" ]; then
-        mv "$app" "$HOME/.Trash/Mysli RC-$(date +%Y%m%d-%H%M%S).app"
+        mv "$app" "$HOME/.Trash/$name-$(date +%Y%m%d-%H%M%S).app"
     fi
-    mv "$staging/Mysli RC.app" "$app"
+    mv "$staging/$name.app" "$app"
     rmdir "$staging"
     echo "Installed to $app"
-    if is_running io.github.christianvilen.mysli; then
-        echo "Mysli is also running. Both apps use the same shortcuts and the Fn key, so quit Mysli to test Mysli RC."
+    if is_running "$released_id"; then
+        echo "Mysli is also running. Both apps use the same shortcuts and the Fn key, so quit Mysli to test $name."
     fi
     open "$app"
