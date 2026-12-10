@@ -75,7 +75,7 @@ Mysli tries again within a few seconds, and the rows change. It never changes ma
 
 ## Clipboard history
 
-Press `Shift+Command+C` to open a list of recent copies, newest first. Type to filter the list, select an item with the arrow keys, and press Return to paste it into the app that you used. For formatted text, Mysli first asks whether to keep the formatting. Paste without formatting is selected, so a second Return pastes plain text.
+Press `Shift+Command+C` to open a list of recent copies, newest first. Type to filter the list, select an item with the arrow keys, and press Return to paste it into the app that you used. A preview pane on the right shows the selected item — full scrollable text or a larger image preview — along with compact metadata such as character count or dimensions and when it was copied. For formatted text, Mysli first asks whether to keep the formatting. Paste without formatting is selected, so a second Return pastes plain text.
 
 Mysli records text and images, including its own screenshots. It skips empty copies, text that is only white space, and copies that a password manager marks as concealed or transient.
 

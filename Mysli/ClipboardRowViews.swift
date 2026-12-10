@@ -6,7 +6,9 @@ import Cocoa
 /// rather than in `ClipboardPanel`, because these are the numbers a row
 /// draws itself against — the panel reads the same table for its chrome.
 enum Metrics {
-    static let size = NSSize(width: 560, height: 400)
+    static let size = NSSize(width: 720, height: 420)
+    /// Width of the left-hand list column beside the preview pane.
+    static let listWidth: CGFloat = 340
     /// Matches the macOS 26 rounding of a panel this wide.
     static let cornerRadius: CGFloat = 20
     /// Panel edge to the search glyph, and to a row's type icon.
@@ -23,6 +25,14 @@ enum Metrics {
     /// vertical line as the search glyph.
     static let cellInset = contentInset - tableInset
     static let thumbnailBox = NSSize(width: 44, height: 24)
+    /// Target display box for the larger image preview in the right-hand pane.
+    static let previewImageBox = NSSize(width: 344, height: 300)
+    static let previewInset: CGFloat = 16
+    static let previewTopInset: CGFloat = 12
+    static let previewBottomInset: CGFloat = 10
+    static let previewMetadataGap: CGFloat = 8
+    static let previewFontSize: CGFloat = 12
+    static let metadataFontSize: CGFloat = 11
     static let searchFontSize: CGFloat = 18
     static let rowFontSize: CGFloat = 13
     static let headerFontSize: CGFloat = 11

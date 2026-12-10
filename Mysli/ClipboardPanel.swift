@@ -8,6 +8,7 @@ final class ClipboardPanel: FloatingPanel {
 
     private static let cellIdentifier = NSUserInterfaceItemIdentifier("ClipboardRowCell")
     private static let rowIdentifier = NSUserInterfaceItemIdentifier("ClipboardRowView")
+    private static let previewImageCacheLimit = 12
 
     /// The two chooser rows in the order `ClipboardHistoryController`
     /// indexes them: 0 is "without formatting" and is pre-selected, 1 is
@@ -19,6 +20,7 @@ final class ClipboardPanel: FloatingPanel {
 
     private let controller: ClipboardHistoryController
     private let screens: Screens
+    private let now: () -> Date
 
     private let searchGlyph = NSImageView()
     private let searchField = NSTextField()
@@ -29,23 +31,38 @@ final class ClipboardPanel: FloatingPanel {
     private let headerLabel = NSTextField(labelWithString: "")
     private let tableView = NSTableView()
     private let scrollView = NSScrollView()
+    private let previewView = ClipboardPreviewView()
     private var scrollTopConstraint: NSLayoutConstraint!
 
     /// Thumbnails only — each one is at most 2× `Metrics.thumbnailBox`, so
     /// the panel never holds a full-size bitmap.
     private let thumbnails: ClipboardThumbnailCache
+    /// Larger, bounded-count previews for the right-hand pane; decoded off
+    /// the main thread and cleared on `dismiss()`.
+    private let previewImages: ClipboardThumbnailCache
 
     /// Guards against re-entry: `orderOut` makes the panel resign key, and
     /// `resignKey` dismisses.
     private var isDismissing = false
 
     init(controller: ClipboardHistoryController, screens: Screens = SystemScreens(),
-         runThumbnailDecode: @escaping ClipboardThumbnailCache.DecodeRunner = ClipboardThumbnailCache.decodeOffMainThread) {
+         runThumbnailDecode: @escaping ClipboardThumbnailCache.DecodeRunner = ClipboardThumbnailCache.decodeOffMainThread,
+         runPreviewDecode: @escaping ClipboardThumbnailCache.DecodeRunner = ClipboardThumbnailCache.decodeOffMainThread,
+         now: @escaping () -> Date = Date.init) {
         self.controller = controller
         self.screens = screens
+        self.now = now
         thumbnails = ClipboardThumbnailCache(runDecode: runThumbnailDecode, isListed: { [controller] hash in
             controller.visibleItems.contains { $0.contentHash == hash }
         })
+        previewImages = ClipboardThumbnailCache(
+            box: Metrics.previewImageBox,
+            countLimit: Self.previewImageCacheLimit,
+            runDecode: runPreviewDecode,
+            isListed: { [controller] hash in
+                controller.visibleItems.contains { $0.contentHash == hash }
+            }
+        )
         super.init(contentRect: NSRect(origin: .zero, size: Metrics.size))
 
         // Mysli never activates; the NSPanel default would hide it as soon as it appears.
@@ -56,6 +73,7 @@ final class ClipboardPanel: FloatingPanel {
 
         buildChrome()
         thumbnails.onThumbnailReady = { [weak self] hash in self?.reloadRow(ofItemHash: hash) }
+        previewImages.onThumbnailReady = { [weak self] hash in self?.reloadPreviewImage(ofItemHash: hash) }
     }
 
     /// Claims the controller callbacks. The owner calls this once after construction,
@@ -122,6 +140,8 @@ final class ClipboardPanel: FloatingPanel {
         orderOut(nil)
         setAlphaImmediately(1)
         thumbnails.removeAll()
+        previewImages.removeAll()
+        previewView.clear()
         isDismissing = false
     }
 
@@ -168,6 +188,22 @@ final class ClipboardPanel: FloatingPanel {
         tableView.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(integer: 0))
     }
 
+    private func reloadPreviewImage(ofItemHash hash: String) {
+        guard let selected = controller.selectedItem,
+              selected.contentHash == hash,
+              let image = previewImages.thumbnail(for: selected) else { return }
+        previewView.setImage(image, forItemHash: hash)
+    }
+
+    private func updatePreview() {
+        guard let item = controller.selectedItem else {
+            previewView.clear()
+            return
+        }
+        let image = previewImages.thumbnail(for: item)
+        previewView.show(item: item, image: image, now: now())
+    }
+
     /// Caps the chooser header even on displays wide enough to show the whole preview.
     private static func headerText(for item: ClipboardItem) -> String {
         let preview = item.previewLabel
@@ -181,12 +217,13 @@ final class ClipboardPanel: FloatingPanel {
 
     private func syncSelection() {
         let row = controller.selectionIndex
-        guard row >= 0, row < tableView.numberOfRows, rowsAreSelectable else {
+        if row >= 0, row < tableView.numberOfRows, rowsAreSelectable {
+            tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            tableView.scrollRowToVisible(row)
+        } else {
             tableView.deselectAll(nil)
-            return
         }
-        tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        tableView.scrollRowToVisible(row)
+        updatePreview()
     }
 
     /// False only while the list mode shows its empty-state row, which is a
@@ -234,7 +271,14 @@ final class ClipboardPanel: FloatingPanel {
         separator.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         separator.translatesAutoresizingMaskIntoConstraints = false
 
-        for view in [searchGlyph, searchField, separator, headerLabel, scrollView] {
+        let verticalSeparator = NSBox()
+        verticalSeparator.boxType = .separator
+        verticalSeparator.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        verticalSeparator.translatesAutoresizingMaskIntoConstraints = false
+
+        previewView.translatesAutoresizingMaskIntoConstraints = false
+
+        for view in [searchGlyph, searchField, separator, verticalSeparator, headerLabel, scrollView, previewView] {
             container.addSubview(view)
         }
 
@@ -255,15 +299,25 @@ final class ClipboardPanel: FloatingPanel {
             separator.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             separator.heightAnchor.constraint(equalToConstant: Metrics.separatorHeight),
 
+            verticalSeparator.topAnchor.constraint(equalTo: separator.bottomAnchor),
+            verticalSeparator.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            verticalSeparator.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Metrics.listWidth),
+            verticalSeparator.widthAnchor.constraint(equalToConstant: Metrics.separatorHeight),
+
             headerLabel.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: Metrics.listTopGap),
             headerLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Metrics.contentInset),
-            headerLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Metrics.contentInset),
+            headerLabel.trailingAnchor.constraint(equalTo: verticalSeparator.leadingAnchor, constant: -Metrics.contentInset),
             headerLabel.heightAnchor.constraint(equalToConstant: Metrics.headerHeight),
 
             scrollTopConstraint,
             scrollView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Metrics.tableInset),
-            scrollView.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Metrics.tableInset),
+            scrollView.trailingAnchor.constraint(equalTo: verticalSeparator.leadingAnchor, constant: -Metrics.tableInset),
             scrollView.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -Metrics.bottomInset),
+
+            previewView.topAnchor.constraint(equalTo: separator.bottomAnchor),
+            previewView.leadingAnchor.constraint(equalTo: verticalSeparator.trailingAnchor),
+            previewView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            previewView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
 
         let glass = NSGlassEffectView(frame: NSRect(origin: .zero, size: Metrics.size))

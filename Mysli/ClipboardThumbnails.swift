@@ -31,12 +31,13 @@ final class ClipboardThumbnailCache {
     /// `isListed` is asked when a decode ends: the thumbnail of an item that
     /// is no longer in the list is dropped.
     init(box: NSSize = Metrics.thumbnailBox,
+         countLimit: Int = ClipboardHistory.maxItems,
          runDecode: @escaping DecodeRunner = ClipboardThumbnailCache.decodeOffMainThread,
          isListed: @escaping (String) -> Bool) {
         self.box = box
         self.runDecode = runDecode
         self.isListed = isListed
-        cache.countLimit = ClipboardHistory.maxItems
+        cache.countLimit = countLimit
     }
 
     /// The thumbnail for an image item, or nil for text. Nil for an image
@@ -99,7 +100,7 @@ final class ClipboardThumbnailCache {
     private static func image(_ cgImage: CGImage, fitting box: NSSize) -> NSImage {
         let pixelWidth = CGFloat(cgImage.width)
         let pixelHeight = CGFloat(cgImage.height)
-        let scale = min(box.width / pixelWidth, box.height / pixelHeight)
+        let scale = min(box.width / pixelWidth, box.height / pixelHeight, 1)
         let displaySize = NSSize(
             width: max((pixelWidth * scale).rounded(), 1),
             height: max((pixelHeight * scale).rounded(), 1)
