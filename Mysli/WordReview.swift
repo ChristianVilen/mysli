@@ -136,12 +136,19 @@ extension MeetingFolder {
     /// write a different `transcript.md`. So it turns false when Update Notes ran with this list. It
     /// corrects the whole transcript again, about 0.2 s for a 2-hour meeting, so never call it on the
     /// main actor. It writes nothing: without the heard copy it reads `transcript.md` as
-    /// `heardTranscript()` would.
+    /// `heardTranscript()` would, and a heard copy that it cannot read gives false.
     func needsUpdateNotes(knownWords: KnownWordsList) -> Bool {
         guard stage() == .done, wordReview(knownWords: knownWords)?.hasLearnedWords == true,
               let saved = try? read(.transcript)
         else { return false }
-        let heard = (try? read(.heardTranscript)) ?? Transcript.withoutCorrectionNote(saved)
+        let heard: String
+        do {
+            heard = try read(.heardTranscript)
+        } catch CocoaError.fileReadNoSuchFile {
+            heard = Transcript.withoutCorrectionNote(saved)
+        } catch {
+            return false
+        }
         return Transcript.corrected(heard, by: knownWords.corrector).markdown != saved
     }
 
