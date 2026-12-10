@@ -18,14 +18,17 @@ struct ClipboardItem: Equatable {
     let copiedAt: Date
 
     /// Private: the `text`/`image` factories below are the only way to
-    /// build an item, so hash and `previewLabel` can never drift out of
-    /// sync with `kind`.
-    private init(kind: ClipboardItemKind, contentHash: String, copiedAt: Date, previewLines: [String]) {
+    /// build an item, so hash, `previewLabel`, and text counts can never
+    /// drift out of sync with `kind`.
+    private init(kind: ClipboardItemKind, contentHash: String, copiedAt: Date,
+                 previewLines: [String], characterCount: Int, lineCount: Int) {
         self.kind = kind
         self.contentHash = contentHash
         self.copiedAt = copiedAt
         self.previewLines = previewLines
         self.previewLabel = previewLines.joined(separator: " ")
+        self.characterCount = characterCount
+        self.lineCount = lineCount
     }
 
     /// The text of the panel row, cut at the line breaks of the copied text
@@ -38,6 +41,12 @@ struct ClipboardItem: Equatable {
 
     /// `previewLines` joined into one line with spaces.
     let previewLabel: String
+
+    /// Full character and line counts for text items (0 for images), computed
+    /// once at creation so the preview pane never scans a multi-megabyte paste
+    /// on the main thread when arrowing through history.
+    let characterCount: Int
+    let lineCount: Int
 
     /// True only for text carrying an RTF or HTML flavor. Decides whether
     /// pasting shows the "with/without formatting" chooser.
@@ -79,13 +88,17 @@ extension ClipboardItem {
     private static let whitespaceOnlyLabel = "(whitespace)"
 
     /// Builds a text item, computing its content hash from the plain-text
-    /// UTF-8 bytes and its preview label once, up front.
+    /// UTF-8 bytes and its preview label and counts once, up front.
     static func text(plain: String, rtf: Data? = nil, html: Data? = nil, copiedAt: Date) -> ClipboardItem {
-        ClipboardItem(
+        var lineCount = 0
+        plain.enumerateLines { _, _ in lineCount += 1 }
+        return ClipboardItem(
             kind: .text(plain: plain, rtf: rtf, html: html),
             contentHash: ContentHash.of(utf8: plain),
             copiedAt: copiedAt,
-            previewLines: previewLines(of: plain)
+            previewLines: previewLines(of: plain),
+            characterCount: plain.count,
+            lineCount: lineCount
         )
     }
 
@@ -95,7 +108,9 @@ extension ClipboardItem {
             kind: .image(png: png, pixelSize: pixelSize),
             contentHash: ContentHash.of(png),
             copiedAt: copiedAt,
-            previewLines: ["Image \(Int(pixelSize.width))×\(Int(pixelSize.height))"]
+            previewLines: ["Image \(Int(pixelSize.width))×\(Int(pixelSize.height))"],
+            characterCount: 0,
+            lineCount: 0
         )
     }
 

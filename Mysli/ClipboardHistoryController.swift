@@ -83,6 +83,18 @@ final class ClipboardHistoryController {
         }
     }
 
+    /// The item currently highlighted in the list, or the item being decided
+    /// on in chooser mode; nil when the list is empty.
+    var selectedItem: ClipboardItem? {
+        switch panelState {
+        case .chooser(let item, _):
+            return item
+        case .list:
+            guard selectionIndex >= 0, selectionIndex < visibleItems.count else { return nil }
+            return visibleItems[selectionIndex]
+        }
+    }
+
     /// Fired when the item list or the mode changes, which needs a full
     /// reload of the panel's rows.
     var onListChanged: (@MainActor () -> Void)?

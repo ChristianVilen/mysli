@@ -515,6 +515,32 @@ final class ClipboardHistoryControllerTests: XCTestCase {
         XCTAssertEqual(controller.selectionIndex, 0)
     }
 
+    func testSelectedItemTracksListSelectionChooserAndEmptyState() {
+        controller.enable()
+        XCTAssertNil(controller.selectedItem)
+
+        let older = text("older")
+        let rich = text("rich", rtf: Data([0x01]))
+        copyToPasteboard(older)
+        controller.pollNow()
+        copyToPasteboard(rich)
+        controller.pollNow()
+
+        XCTAssertEqual(controller.selectedItem?.contentHash, rich.contentHash)
+
+        controller.moveSelectionDown()
+        XCTAssertEqual(controller.selectedItem?.contentHash, older.contentHash)
+
+        controller.moveSelectionUp()
+        controller.enterPressed() // enters chooser for `rich`
+        controller.moveSelectionDown() // chooser option 1 ("with formatting")
+        XCTAssertEqual(controller.selectedItem?.contentHash, rich.contentHash)
+
+        controller.escPressed()
+        controller.setSearchQuery("no-match")
+        XCTAssertNil(controller.selectedItem)
+    }
+
     // MARK: - Presentation
 
     func testPrepareForPresentationResetsQuerySelectionAndMode() {
@@ -566,7 +592,8 @@ final class ClipboardHistoryControllerTests: XCTestCase {
         let folder = try pictureFolder("MYSLI_CLIPBOARD_SNAPSHOTS",
                                        skipMessage: "Set MYSLI_CLIPBOARD_SNAPSHOTS to a folder to write pictures of the clipboard panel.")
         let decodes = HeldThumbnailDecodes()
-        let panel = ClipboardPanel(controller: controller, screens: FakeScreens(), runThumbnailDecode: decodes.run)
+        let panel = ClipboardPanel(controller: controller, screens: FakeScreens(),
+                                   runThumbnailDecode: decodes.run, runPreviewDecode: decodes.run)
         defer { panel.close() }
         panel.bindController()
         let content = try XCTUnwrap(panel.contentView)
