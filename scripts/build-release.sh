@@ -17,15 +17,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+usage() {
+    echo "Usage: scripts/build-release.sh [--rc] [VERSION]" >&2
+    exit 1
+}
 RC=false
 VERSION=""
 for arg in "$@"; do
     case "$arg" in
         --rc) RC=true ;;
+        -*) usage ;;
         *)
             if [ -n "$VERSION" ]; then
-                echo "Usage: scripts/build-release.sh [--rc] [VERSION]" >&2
-                exit 1
+                usage
             fi
             VERSION="$arg"
             ;;
