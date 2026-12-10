@@ -29,7 +29,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     )
     private lazy var thumbnailStack = ThumbnailStackManager(store: imageStore)
     private var editorWindow: EditorWindow?
-    private lazy var keepAwake = KeepAwakeController(keepDisplayAwake: settings.keepDisplayAwake)
+    private lazy var keepAwake = KeepAwakeController(keepDisplayAwake: settings.keepDisplayAwake,
+                                                     rekku: RekkuAwakeMonitor())
     private let windowTiling = WindowTilingController()
     private let clipboardHistory = ClipboardHistoryController()
     private lazy var clipboardPanel = ClipboardPanel(controller: clipboardHistory)
@@ -221,6 +222,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             dictationPanel.close()
             hotkeyManager.stop()
             keepAwake.deactivate()
+            keepAwake.stopObserving()
             clipboardHistory.disable()
             calendarReminderStartup?.cancel()
             calendarReminders?.shutDown()
@@ -528,6 +530,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.settingsWindow.refresh()
         }
         settingsWindow.onKeepScreenOnChanged = { [weak self] in self?.keepAwake.setDisplayAwake($0) }
+        keepAwake.startObserving()
+        updateStatus()
     }
 
     private func setupMeetingNotes() {
