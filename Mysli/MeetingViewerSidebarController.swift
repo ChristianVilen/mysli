@@ -26,6 +26,9 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
     /// change can select its row again.
     private var selectedMeeting: MeetingFolder?
     private var changingSelection = false
+    /// True when the current click targeted the row that was already selected, so `rowClicked`
+    /// only re-opens a body match and never duplicates `tableViewSelectionDidChange`.
+    private var clickedAlreadySelected = false
 
     init(now: @escaping () -> Date) {
         self.now = now
@@ -120,6 +123,8 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
     }
 
     @objc private func rowClicked() {
+        guard clickedAlreadySelected else { return }
+        clickedAlreadySelected = false
         let row = tableView.clickedRow
         guard visibleResults.indices.contains(row) else { return }
         let result = visibleResults[row]
@@ -177,7 +182,9 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
     /// while the detail still shows that meeting.
     func tableView(_ tableView: NSTableView,
                    selectionIndexesForProposedSelection proposed: IndexSet) -> IndexSet {
-        proposed.isEmpty ? tableView.selectedRowIndexes : proposed
+        let selection = proposed.isEmpty ? tableView.selectedRowIndexes : proposed
+        clickedAlreadySelected = !selection.isEmpty && selection == tableView.selectedRowIndexes
+        return selection
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {

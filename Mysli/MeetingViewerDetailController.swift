@@ -222,9 +222,7 @@ final class MeetingViewerDetailController: NSViewController {
         }
         pendingHighlight = highlight
         panes.selectedSegment = pane == .notes ? 1 : 0
-        let task = reload()
-        applyPendingHighlightIfReady()
-        return task
+        return reload()
     }
 
     /// Stops showing the meeting, so the notes can go back to their owner.
@@ -304,18 +302,16 @@ final class MeetingViewerDetailController: NSViewController {
 
     private func applyPendingHighlightIfReady() {
         guard let highlight = pendingHighlight else { return }
+        pendingHighlight = nil
+        guard case .meeting = content else { return }
         switch highlight.source {
         case .summary:
-            guard files != nil else { return }
-            pendingHighlight = nil
             applyTextHighlight(highlight.matchTerm, source: .summary, in: summaryView)
         case .transcript:
-            guard files != nil, pane == .transcript else { return }
-            pendingHighlight = nil
+            guard pane == .transcript else { return }
             applyTextHighlight(highlight.matchTerm, source: .transcript, in: transcriptView)
         case .notes:
             guard pane == .notes, let notesView else { return }
-            pendingHighlight = nil
             if let range = notesView.highlightFirstMatch(for: highlight.matchTerm) {
                 highlightedSource = .notes
                 highlightedRange = range

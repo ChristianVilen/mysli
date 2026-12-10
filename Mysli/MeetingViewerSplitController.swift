@@ -87,7 +87,7 @@ final class MeetingViewerSplitController: NSSplitViewController {
             // The cancel and this check both run on the main actor, so only the latest list gets here.
             guard let self, !Task.isCancelled else { return }
             apply(rows)
-            rebuildSearchCache(root: root, meetings: rows.map(\.meeting))
+            rebuildSearchCache(root: root, meetings: rows.filter { $0.state != .recording }.map(\.meeting))
         }
         listTask = task
         return task

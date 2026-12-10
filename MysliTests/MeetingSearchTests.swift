@@ -232,4 +232,39 @@ final class MeetingSearchTests: XCTestCase {
         split.sidebar.filter(by: "quantum")
         XCTAssertTrue(split.sidebar.visibleResults.isEmpty)
     }
+
+    @MainActor
+    func testRecordingMeetingBodyIsExcludedFromSearchCache() async throws {
+        let root = try makeTemporaryDirectory()
+        let recording = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 8, 12, 0))
+        try recording.saveDisplayTitle("Live Call")
+        FileManager.default.createFile(atPath: recording.audioURL(.microphone).path, contents: Data())
+        try recording.write(MeetingNoteDocument.render([MeetingNoteEntry(time: .recording(5), text: "secret live note")]), to: .notes)
+
+        let services = MeetingViewerServices(
+            meetingsFolder: { root },
+            recordingMeeting: { recording },
+            hasJob: { _ in false },
+            wordsToCheck: { _ in 0 },
+            knownWords: { .empty },
+            checkWords: { _ in },
+            canUpdateSummary: { _ in false },
+            updateSummary: { _ in },
+            updateNotes: { _ in },
+            canRetry: { _ in false },
+            retry: { _ in },
+            notesView: { _ in nil },
+            leftNotes: { _ in }
+        )
+
+        let split = MeetingViewerSplitController(services: services, now: { self.now })
+        _ = split.view
+        await split.reload().value
+        await split.searchCacheTask?.value
+
+        split.sidebar.filter(by: "secret")
+        XCTAssertTrue(split.sidebar.visibleResults.isEmpty)
+        split.sidebar.filter(by: "Live Call")
+        XCTAssertEqual(split.sidebar.visibleResults.map(\.row.meeting), [recording])
+    }
 }

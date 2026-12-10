@@ -89,11 +89,7 @@ struct MeetingSearchDocument: Equatable, Sendable {
 
     /// Removes common inline Markdown delimiters so snippets and rendered-text matching align.
     private static func stripInlineMarkdown(_ text: String) -> String {
-        var result = text.replacingOccurrences(
-            of: #"\[([^\]]+)\]\([^)]+\)"#,
-            with: "$1",
-            options: .regularExpression
-        )
+        var result = text.replacing(/\[([^\]]+)\]\([^)]+\)/) { $0.output.1 }
         for marker in ["**", "__", "~~", "`"] {
             result = result.replacingOccurrences(of: marker, with: "")
         }
@@ -210,48 +206,31 @@ enum MeetingSearch {
         let windowStart = text.index(range.lowerBound, offsetBy: -windowMargin, limitedBy: text.startIndex) ?? text.startIndex
         let windowEnd = text.index(range.upperBound, offsetBy: windowMargin, limitedBy: text.endIndex) ?? text.endIndex
 
-        let rawBefore = normalizeWhitespace(String(text[windowStart..<range.lowerBound]), trimLeading: windowStart == text.startIndex, trimTrailing: false)
-        let rawMatch = normalizeWhitespace(String(text[range]), trimLeading: true, trimTrailing: true)
-        let rawAfter = normalizeWhitespace(String(text[range.upperBound..<windowEnd]), trimLeading: false, trimTrailing: windowEnd == text.endIndex)
+        let before = normalizeWhitespace(String(text[windowStart..<range.lowerBound]),
+                                         trimLeading: windowStart == text.startIndex, trimTrailing: false)
+        let match = normalizeWhitespace(String(text[range]), trimLeading: false, trimTrailing: false)
+        let after = normalizeWhitespace(String(text[range.upperBound..<windowEnd]),
+                                        trimLeading: false, trimTrailing: windowEnd == text.endIndex)
+        let combined = before + match + after
+        let matchStart = combined.index(combined.startIndex, offsetBy: before.count)
+        let matchEnd = combined.index(matchStart, offsetBy: match.count)
 
-        var prefix = rawBefore
-        var truncatedStart = windowStart > text.startIndex
-        if prefix.count > leadingContext {
-            let cut = prefix.index(prefix.endIndex, offsetBy: -leadingContext)
-            let snapped = snapToWordStart(in: prefix, from: cut)
-            prefix = String(prefix[snapped...]).trimmingCharacters(in: .whitespaces)
-            if !prefix.isEmpty && !rawBefore.hasSuffix(" ") {
-                // Keep exact boundary when match is inside a word.
-            } else if !prefix.isEmpty {
-                prefix += " "
-            }
-            truncatedStart = true
-        } else {
-            let trimmed = prefix.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty {
-                prefix = ""
-            } else {
-                prefix = rawBefore.hasSuffix(" ") ? trimmed + " " : trimmed
+        var start = combined.index(matchStart, offsetBy: -leadingContext, limitedBy: combined.startIndex) ?? combined.startIndex
+        if start > combined.startIndex {
+            start = min(snapToWordStart(in: combined, from: start), matchStart)
+        }
+        let truncatedStart = windowStart > text.startIndex || start > combined.startIndex
+
+        var end = combined.index(start, offsetBy: maxLength, limitedBy: combined.endIndex) ?? combined.endIndex
+        if end < combined.endIndex {
+            let snapped = snapToWordEnd(in: combined, upTo: end)
+            if snapped >= min(matchEnd, end), snapped > start {
+                end = snapped
             }
         }
+        let truncatedEnd = windowEnd < text.endIndex || end < combined.endIndex
 
-        let remaining = max(0, maxLength - prefix.count - rawMatch.count)
-        var suffix = rawAfter
-        var truncatedEnd = windowEnd < text.endIndex
-        if suffix.count > remaining {
-            let cut = suffix.index(suffix.startIndex, offsetBy: remaining)
-            let snapped = snapToWordEnd(in: suffix, upTo: cut)
-            let hadLeadingSpace = suffix.hasPrefix(" ")
-            let trimmed = String(suffix[..<snapped]).trimmingCharacters(in: .whitespaces)
-            suffix = trimmed.isEmpty ? "" : (hadLeadingSpace ? " " + trimmed : trimmed)
-            truncatedEnd = true
-        } else {
-            let hadLeadingSpace = suffix.hasPrefix(" ")
-            let trimmed = suffix.trimmingCharacters(in: .whitespaces)
-            suffix = trimmed.isEmpty ? "" : (hadLeadingSpace ? " " + trimmed : trimmed)
-        }
-
-        let core = (prefix + rawMatch + suffix).trimmingCharacters(in: .whitespaces)
+        let core = combined[start..<end].trimmingCharacters(in: .whitespaces)
         return (truncatedStart ? "…" : "") + core + (truncatedEnd ? "…" : "")
     }
 
