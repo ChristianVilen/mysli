@@ -54,11 +54,13 @@ final class ClipboardHistoryController {
     private var timer: Timer?
     /// The `changeCount` as of the last processed poll (or the baseline
     /// captured at `init`/`enable()`/our own paste). A poll only touches
-    /// the reader when the current count differs from this.
+    /// the reader when the current count differs from this, with one
+    /// exception: the poll right after a recording checks the marker once
+    /// more, in `removeLastRecordedIfMarked`.
     private var lastSeenChangeCount: Int
     /// The item the last poll recorded, and the change count it recorded
-    /// it for. Kept until the count changes, so a marker that arrives later
-    /// for the same copy can still remove it.
+    /// it for. Kept for the next poll only, so a marker that the writer
+    /// adds right after the content can still remove it.
     private var lastRecorded: (hash: String, changeCount: Int)?
     private var panelState: PanelState = .list
 
@@ -159,7 +161,8 @@ final class ClipboardHistoryController {
         // another app can write marked content in between. A changed count
         // leaves the new content to the next poll. A writer that adds its
         // marker in a later call, after this check, is caught by
-        // `removeLastRecordedIfMarked` at a later poll.
+        // `removeLastRecordedIfMarked` at the next poll only. A writer adds
+        // all its types in one run-loop turn, well before that poll.
         guard reader.changeCount == currentCount, !reader.hasOptOutMarker else { return }
         history.add(item)
         lastRecorded = (item.contentHash, currentCount)
@@ -168,13 +171,10 @@ final class ClipboardHistoryController {
 
     private func removeLastRecordedIfMarked(changeCount: Int) {
         guard let recorded = lastRecorded else { return }
-        guard recorded.changeCount == changeCount,
-              history.items.contains(where: { $0.contentHash == recorded.hash }) else {
-            lastRecorded = nil
-            return
-        }
-        guard reader.hasOptOutMarker else { return }
         lastRecorded = nil
+        guard recorded.changeCount == changeCount,
+              history.items.contains(where: { $0.contentHash == recorded.hash }),
+              reader.hasOptOutMarker else { return }
         removeItem(hash: recorded.hash)
     }
 
