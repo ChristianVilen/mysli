@@ -402,6 +402,15 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertEqual(sut.selectedPage, .general)
     }
 
+    func testTheCommandFMenuItemFocusesSearch() throws {
+        sut.show(.dictation)
+        sut.window?.makeFirstResponder(sut.dictationMicrophone)
+        let find = try XCTUnwrap(StatusMenu(sections: []).applicationMenu().items
+            .compactMap(\.submenu).flatMap(\.items).first { $0.keyEquivalent == "f" })
+        XCTAssertTrue(try XCTUnwrap(sut.window).tryToPerform(try XCTUnwrap(find.action), with: find))
+        XCTAssertNotNil(sut.sidebar.searchField.currentEditor())
+    }
+
     func testSearchOpensGuideTextAndKeepsTheQueryAvailable() throws {
         sut.show()
         sut.sidebar.searchField.stringValue = "combining screenshots"

@@ -2,7 +2,7 @@ import Cocoa
 import UniformTypeIdentifiers
 
 @MainActor
-final class LogWindowController: NSWindowController, NSWindowDelegate {
+final class LogWindowController: NSWindowController, NSWindowDelegate, WindowFinding {
     let range = NSPopUpButton()
     let category = NSPopUpButton()
     let level = NSPopUpButton()
@@ -60,14 +60,13 @@ final class LogWindowController: NSWindowController, NSWindowDelegate {
         self.deleteLogs = deleteLogs
         self.repeatRefresh = repeatRefresh
         self.rowLimit = rowLimit
-        let window = LogWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 600),
-                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 600),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Mysli Log"
         window.minSize = NSSize(width: 780, height: 360)
         window.isReleasedWhenClosed = false
         super.init(window: window)
         window.delegate = self
-        window.onFind = { [weak self] in self?.showFind() }
         buildContent(in: window)
         window.center()
     }
@@ -208,7 +207,7 @@ final class LogWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    private func showFind() {
+    @objc func showFind(_ sender: Any?) {
         window?.makeFirstResponder(textView)
         let item = NSMenuItem()
         item.tag = NSTextFinder.Action.showFindInterface.rawValue
@@ -316,19 +315,6 @@ final class LogWindowController: NSWindowController, NSWindowDelegate {
             footer.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
             footer.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14)
         ])
-    }
-}
-
-@MainActor
-private final class LogWindow: NSWindow {
-    var onFind: (() -> Void)?
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-           event.charactersIgnoringModifiers?.lowercased() == "f" {
-            onFind?()
-            return true
-        }
-        return super.performKeyEquivalent(with: event)
     }
 }
 

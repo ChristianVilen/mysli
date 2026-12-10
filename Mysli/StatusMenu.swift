@@ -11,6 +11,12 @@ enum RecordingMark {
     case paused
 }
 
+/// A window controller with a Find. The Edit menu's Find… item has no target, so the responder
+/// chain sends it to the key window, and the item is off for a window without a Find.
+@MainActor @objc protocol WindowFinding {
+    func showFind(_ sender: Any?)
+}
+
 /// A feature's own group of menu items, ending with its own separator.
 @MainActor
 protocol MenuSection: AnyObject {
@@ -185,7 +191,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
                       NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"),
                       NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"),
                       NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"), .separator(),
-                      NSMenuItem(title: "Search Settings…", action: #selector(SettingsWindowController.focusSettingsSearch(_:)), keyEquivalent: "f")])
+                      NSMenuItem(title: "Find…", action: #selector(WindowFinding.showFind(_:)), keyEquivalent: "f")])
         ]
         let mainMenu = NSMenu()
         for (title, items) in menus {

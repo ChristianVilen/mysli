@@ -136,15 +136,15 @@ final class LogWindowControllerTests: XCTestCase {
         XCTAssertFalse(sut.textView.string.contains("closed result"))
     }
 
-    func testCommandFOpensTheNativeFindBar() async throws {
+    func testTheCommandFMenuItemOpensTheNativeFindBar() async throws {
         sut = makeWindow(WindowLogReader([row("find me")]))
         sut.show()
         await sut.refresh()?.value
-        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
-                                                  timestamp: 0, windowNumber: sut.window!.windowNumber,
-                                                  context: nil, characters: "f", charactersIgnoringModifiers: "f",
-                                                  isARepeat: false, keyCode: 3))
-        XCTAssertTrue(sut.window!.performKeyEquivalent(with: event))
+        sut.window!.makeFirstResponder(sut.range)
+        let find = try XCTUnwrap(StatusMenu(sections: []).applicationMenu().items
+            .compactMap(\.submenu).flatMap(\.items).first { $0.keyEquivalent == "f" })
+        XCTAssertNil(find.target)
+        XCTAssertTrue(sut.window!.tryToPerform(try XCTUnwrap(find.action), with: find))
         XCTAssertTrue(sut.scrollView.isFindBarVisible)
     }
 
