@@ -11,13 +11,14 @@ protocol SelectionRunning {
 /// Each method returns nil when the capture itself fails, and throws when
 /// the screenshot could not be saved.
 protocol CaptureProviding {
-    func capture(rect: CGRect, screenFrame: CGRect, primaryHeight: CGFloat) async throws -> CaptureResult?
+    func capture(rect: CGRect, screenFrame: CGRect, primaryHeight: CGFloat, excludingWindowIDs: Set<CGWindowID>) async throws -> CaptureResult?
     func captureWindow(windowID: CGWindowID) async throws -> CaptureResult?
-    func captureFullScreen(screenFrame: CGRect, primaryHeight: CGFloat) async throws -> CaptureResult?
+    func captureFullScreen(screenFrame: CGRect, primaryHeight: CGFloat, excludingWindowIDs: Set<CGWindowID>) async throws -> CaptureResult?
 }
 
 @MainActor
 protocol ThumbnailPresenting {
+    var activeWindowIDs: Set<CGWindowID> { get }
     func add(image: NSImage, result: CaptureResult, screen: ScreenGeometry, duration: TimeInterval)
 }
 
@@ -65,7 +66,12 @@ final class CaptureFlow {
             switch await selection.run(on: layout, mouseLocation: mouseLocation) {
             case .rect(let rect, let screen):
                 await settleAndShow(screen: screen) {
-                    try await self.capture.capture(rect: rect, screenFrame: screen.frame, primaryHeight: primaryHeight)
+                    try await self.capture.capture(
+                        rect: rect,
+                        screenFrame: screen.frame,
+                        primaryHeight: primaryHeight,
+                        excludingWindowIDs: self.thumbnails.activeWindowIDs
+                    )
                 }
             case .window(let windowID, let screen):
                 await settleAndShow(screen: screen) {
@@ -78,7 +84,11 @@ final class CaptureFlow {
         case .fullScreen:
             guard let screen = ScreenGeometry.under(mouseLocation, in: layout) ?? layout.first else { return }
             guard let result = await savedCapture({
-                try await self.capture.captureFullScreen(screenFrame: screen.frame, primaryHeight: primaryHeight)
+                try await self.capture.captureFullScreen(
+                    screenFrame: screen.frame,
+                    primaryHeight: primaryHeight,
+                    excludingWindowIDs: self.thumbnails.activeWindowIDs
+                )
             }) else { return }
             flash(screen)
             show(result: result, screen: screen)

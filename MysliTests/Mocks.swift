@@ -68,7 +68,7 @@ class MockScreenCapture: ScreenCapturing {
     var imageToReturn: CGImage?
     var windowImageToReturn: CGImage?
 
-    func captureScreen(rect: CGRect) async -> CGImage? {
+    func captureScreen(rect: CGRect, excludingWindowIDs: Set<CGWindowID>) async -> CGImage? {
         imageToReturn
     }
 

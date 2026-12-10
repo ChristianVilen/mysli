@@ -2,10 +2,10 @@ import XCTest
 @testable import Mysli
 
 final class SpyScreenCapture: ScreenCapturing {
-    var onCapture: ((CGRect) -> Void)?
+    var onCapture: ((CGRect, Set<CGWindowID>) -> Void)?
 
-    func captureScreen(rect: CGRect) async -> CGImage? {
-        onCapture?(rect)
+    func captureScreen(rect: CGRect, excludingWindowIDs: Set<CGWindowID>) async -> CGImage? {
+        onCapture?(rect, excludingWindowIDs)
         return MockScreenCapture.make1x1Image()
     }
 
@@ -27,11 +27,12 @@ final class CaptureManagerTests: XCTestCase {
         // CG y = 2000 - 0 - 800 = 1200, x unchanged.
         var capturedRect: CGRect?
         let spy = SpyScreenCapture()
-        spy.onCapture = { capturedRect = $0 }
+        spy.onCapture = { rect, _ in capturedRect = rect }
         let manager = CaptureManager(screenCapture: spy, store: fakeStore)
 
         let result = try await manager.captureFullScreen(screenFrame: CGRect(x: 2000, y: 0, width: 1000, height: 800),
-                                                         primaryHeight: 2000)
+                                                         primaryHeight: 2000,
+                                                         excludingWindowIDs: [])
 
         XCTAssertNotNil(result)
         XCTAssertEqual(fakeStore.storedImages.count, 1)
@@ -50,10 +51,10 @@ final class CaptureManagerTests: XCTestCase {
         // We can verify by checking what rect the screen capture receives
         var capturedRect: CGRect?
         let spy = SpyScreenCapture()
-        spy.onCapture = { capturedRect = $0 }
+        spy.onCapture = { rect, _ in capturedRect = rect }
         let manager = CaptureManager(screenCapture: spy, store: fakeStore)
 
-        let result = try await manager.capture(rect: rect, screenFrame: frame, primaryHeight: 1000)
+        let result = try await manager.capture(rect: rect, screenFrame: frame, primaryHeight: 1000, excludingWindowIDs: [])
 
         XCTAssertNotNil(result)
         XCTAssertNotNil(capturedRect)
@@ -61,5 +62,21 @@ final class CaptureManagerTests: XCTestCase {
         XCTAssertEqual(capturedRect!.origin.y, 700, accuracy: 0.01)
         XCTAssertEqual(capturedRect!.width, 100, accuracy: 0.01)
         XCTAssertEqual(capturedRect!.height, 100, accuracy: 0.01)
+    }
+
+    func testCaptureForwardsExcludedWindowIDs() async throws {
+        var receivedExcluded: [Set<CGWindowID>] = []
+        let spy = SpyScreenCapture()
+        spy.onCapture = { _, excluded in receivedExcluded.append(excluded) }
+        let manager = CaptureManager(screenCapture: spy, store: fakeStore)
+
+        let frame = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        _ = try await manager.capture(rect: CGRect(x: 10, y: 10, width: 100, height: 100),
+                                      screenFrame: frame, primaryHeight: 900,
+                                      excludingWindowIDs: [11, 22])
+        _ = try await manager.captureFullScreen(screenFrame: frame, primaryHeight: 900,
+                                                excludingWindowIDs: [33])
+
+        XCTAssertEqual(receivedExcluded, [[11, 22], [33]])
     }
 }

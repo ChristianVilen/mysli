@@ -4,10 +4,12 @@ import XCTest
 @MainActor
 final class FakeSelection: SelectionRunning {
     var result: SelectionResult = .cancelled
+    var onRun: (() -> Void)?
     private(set) var runCount = 0
 
     func run(on layout: [ScreenGeometry], mouseLocation: CGPoint) async -> SelectionResult {
         runCount += 1
+        onRun?()
         return result
     }
 }
@@ -18,9 +20,11 @@ final class FakeCapture: CaptureProviding {
     /// Thrown in place of `result`, as when the screenshot could not be saved.
     var saveError: Error?
     private(set) var calls: [String] = []
+    private(set) var lastExcludedWindowIDs: Set<CGWindowID>?
 
-    func capture(rect: CGRect, screenFrame: CGRect, primaryHeight: CGFloat) async throws -> CaptureResult? {
+    func capture(rect: CGRect, screenFrame: CGRect, primaryHeight: CGFloat, excludingWindowIDs: Set<CGWindowID>) async throws -> CaptureResult? {
         calls.append("rect")
+        lastExcludedWindowIDs = excludingWindowIDs
         return try resultOrSaveError()
     }
 
@@ -29,8 +33,9 @@ final class FakeCapture: CaptureProviding {
         return try resultOrSaveError()
     }
 
-    func captureFullScreen(screenFrame: CGRect, primaryHeight: CGFloat) async throws -> CaptureResult? {
+    func captureFullScreen(screenFrame: CGRect, primaryHeight: CGFloat, excludingWindowIDs: Set<CGWindowID>) async throws -> CaptureResult? {
         calls.append("fullscreen")
+        lastExcludedWindowIDs = excludingWindowIDs
         return try resultOrSaveError()
     }
 
@@ -42,6 +47,7 @@ final class FakeCapture: CaptureProviding {
 
 @MainActor
 final class FakeThumbnails: ThumbnailPresenting {
+    var activeWindowIDs: Set<CGWindowID> = []
     private(set) var added: [(screen: ScreenGeometry, duration: TimeInterval)] = []
 
     func add(image: NSImage, result: CaptureResult, screen: ScreenGeometry, duration: TimeInterval) {
@@ -166,5 +172,28 @@ final class CaptureFlowTests: XCTestCase {
         XCTAssertEqual(saveFailureAlerts, ["The disk is full."])
         XCTAssertTrue(flashedScreens.isEmpty)
         XCTAssertTrue(thumbnails.added.isEmpty)
+    }
+
+    // MARK: - Excluding active thumbnails
+
+    func testRectSelectionExcludesActiveThumbnailWindowsAtCaptureTime() async {
+        thumbnails.activeWindowIDs = [101, 202]
+        selection.result = .rect(CGRect(x: 1, y: 2, width: 300, height: 200), on: screen)
+        selection.onRun = { [thumbnails] in
+            // Simulate a thumbnail expiring while the user was selecting.
+            thumbnails?.activeWindowIDs = [202]
+        }
+
+        await flow.start(.interactive, layout: [screen], mouseLocation: mouseOnScreen)
+
+        XCTAssertEqual(capture.lastExcludedWindowIDs, [202])
+    }
+
+    func testFullScreenExcludesActiveThumbnailWindows() async {
+        thumbnails.activeWindowIDs = [303, 404]
+
+        await flow.start(.fullScreen, layout: [screen], mouseLocation: mouseOnScreen)
+
+        XCTAssertEqual(capture.lastExcludedWindowIDs, [303, 404])
     }
 }

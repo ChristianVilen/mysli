@@ -66,7 +66,7 @@ A thumbnail then appears in the bottom-right corner for 5 seconds. **Show thumbn
 - **Done** saves the result over the file and updates the clipboard.
 - The trash button, on the thumbnail or in the editor, deletes the file and its clipboard entry.
 
-Up to five thumbnails stay in a stack. Click **Combine** between two adjacent thumbnails to join those screenshots into one image.
+Up to five thumbnails stay in a stack. Click **Combine** between two adjacent thumbnails to join those screenshots into one image. Active thumbnails and **Combine** buttons are excluded from new screenshots, so back-to-back captures never include the corner stack.
 
 If macOS already uses the two shortcuts, Mysli lists the conflict in its menu. Click that menu line to open the **Screenshots** page in Settings. While a conflict exists, the page has a **macOS shortcuts** section, with a row for each shortcut that shows **macOS uses this** or **Ready**. After setup, Mysli opens this page one time by itself, unless you already saw the **Screenshot shortcuts** step. Choose **Open Keyboard Settings…**, then **Keyboard Shortcuts… → Screenshots**, and turn off these two macOS shortcuts:
 
