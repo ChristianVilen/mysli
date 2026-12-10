@@ -75,7 +75,7 @@ class EditorWindow: NSPanel, NSWindowDelegate {
 
         let tools = EditorTool.allCases
         let toolControl = NSSegmentedControl(
-            images: tools.compactMap { NSImage(systemSymbolName: $0.symbolName, accessibilityDescription: $0.label) },
+            images: tools.map { NSImage(systemSymbolName: $0.symbolName, accessibilityDescription: $0.label) ?? NSImage() },
             trackingMode: .selectOne,
             target: nil,
             action: nil
@@ -110,32 +110,40 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         isReleasedWhenClosed = false
         delegate = self
 
-        toolControl.target = self
-        toolControl.action = #selector(toolChanged(_:))
-
-        for button in colorButtons.values {
-            button.target = self
-            button.action = #selector(colorTapped(_:))
-        }
-
-        undoButton.target = self
-        undoButton.action = #selector(undo(_:))
-
         drawingView.onAnnotationsChanged = { [weak self] in
             guard let self else { return }
             self.undoButton.isEnabled = self.drawingView.canUndo
         }
 
         let container = NSView(frame: NSRect(origin: .zero, size: contentRect.size))
+        container.addSubview(makeToolbar(contentWidth: contentWidth, height: toolbarHeight))
 
-        // Toolbar at bottom
-        let toolbar = NSView(frame: NSRect(x: 0, y: 0, width: contentWidth, height: toolbarHeight))
+        drawingView.frame = imageFrame
+        container.addSubview(drawingView)
+        // Above the drawing view; it passes clicks through while Crop is off.
+        container.addSubview(cropOverlay)
+
+        contentView = container
+        center()
+    }
+
+    private func makeToolbar(contentWidth: CGFloat, height: CGFloat) -> NSView {
+        let toolbar = NSView(frame: NSRect(x: 0, y: 0, width: contentWidth, height: height))
+
+        toolControl.target = self
+        toolControl.action = #selector(toolChanged(_:))
         toolbar.addSubview(toolControl)
+
         for color in AnnotationColor.allCases {
             if let button = colorButtons[color] {
+                button.target = self
+                button.action = #selector(colorTapped(_:))
                 toolbar.addSubview(button)
             }
         }
+
+        undoButton.target = self
+        undoButton.action = #selector(undo(_:))
         toolbar.addSubview(undoButton)
 
         let deleteButton = NSButton(frame: NSRect(x: 322, y: 8, width: 34, height: 28))
@@ -152,15 +160,7 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         doneButton.frame = NSRect(x: contentWidth - 84, y: 8, width: 72, height: 28)
         toolbar.addSubview(doneButton)
 
-        container.addSubview(toolbar)
-
-        drawingView.frame = imageFrame
-        container.addSubview(drawingView)
-        // Above the drawing view; it passes clicks through while Crop is off.
-        container.addSubview(cropOverlay)
-
-        contentView = container
-        center()
+        return toolbar
     }
 
     @objc private func toolChanged(_ sender: NSSegmentedControl) {

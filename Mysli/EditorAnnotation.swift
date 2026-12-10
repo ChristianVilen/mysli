@@ -37,7 +37,7 @@ enum EditorTool: Int, CaseIterable, Equatable {
 }
 
 /// Compact color palette for Draw, Arrow, and Rectangle annotations.
-enum AnnotationColor: Int, CaseIterable, Equatable {
+enum AnnotationColor: CaseIterable, Equatable {
     case red
     case yellow
     case blue
@@ -87,7 +87,7 @@ enum AnnotationRenderer {
         let leftWing: CGPoint
         let rightWing: CGPoint
 
-        static func compute(from start: CGPoint, to end: CGPoint, lineWidth: CGFloat) -> ArrowGeometry? {
+        static func compute(from start: CGPoint, to end: CGPoint, lineWidth: CGFloat = baseLineWidth) -> ArrowGeometry? {
             let dx = end.x - start.x
             let dy = end.y - start.y
             let length = hypot(dx, dy)
@@ -112,38 +112,38 @@ enum AnnotationRenderer {
         }
     }
 
-    static func drawVector(_ annotation: Annotation, in context: CGContext, scaleX: CGFloat, scaleY: CGFloat) {
-        let lineWidth = baseLineWidth * scaleX
+    /// Renders `annotation` in view coordinates into `context`. Callers targeting
+    /// a full-resolution bitmap context scale `context` by `(scaleX, scaleY)`
+    /// beforehand so vector geometry and pixelated patches match on screen and on disk.
+    static func draw(_ annotation: Annotation, in context: CGContext, sourceImage: CGImage?, viewBounds: CGRect) {
         switch annotation {
         case .stroke(let points, let color):
             guard let first = points.first else { return }
             context.saveGState()
             context.setStrokeColor(color.cgColor)
-            context.setLineWidth(lineWidth)
+            context.setLineWidth(baseLineWidth)
             context.setLineCap(.round)
             context.setLineJoin(.round)
             context.beginPath()
-            context.move(to: CGPoint(x: first.x * scaleX, y: first.y * scaleY))
+            context.move(to: first)
             if points.count == 1 {
-                context.addLine(to: CGPoint(x: first.x * scaleX, y: first.y * scaleY))
+                context.addLine(to: first)
             } else {
                 for point in points.dropFirst() {
-                    context.addLine(to: CGPoint(x: point.x * scaleX, y: point.y * scaleY))
+                    context.addLine(to: point)
                 }
             }
             context.strokePath()
             context.restoreGState()
 
         case .arrow(let from, let to, let color):
-            let p1 = CGPoint(x: from.x * scaleX, y: from.y * scaleY)
-            let p2 = CGPoint(x: to.x * scaleX, y: to.y * scaleY)
-            guard let geom = ArrowGeometry.compute(from: p1, to: p2, lineWidth: lineWidth) else { return }
+            guard let geom = ArrowGeometry.compute(from: from, to: to, lineWidth: baseLineWidth) else { return }
             context.saveGState()
             context.setStrokeColor(color.cgColor)
-            context.setLineWidth(lineWidth)
+            context.setLineWidth(baseLineWidth)
             context.setLineCap(.round)
             context.beginPath()
-            context.move(to: p1)
+            context.move(to: from)
             context.addLine(to: geom.shaftEnd)
             context.strokePath()
 
@@ -157,21 +157,26 @@ enum AnnotationRenderer {
             context.restoreGState()
 
         case .rectangle(let rect, let color):
-            let scaled = CGRect(
-                x: rect.minX * scaleX,
-                y: rect.minY * scaleY,
-                width: rect.width * scaleX,
-                height: rect.height * scaleY
-            )
             context.saveGState()
             context.setStrokeColor(color.cgColor)
-            context.setLineWidth(lineWidth)
+            context.setLineWidth(baseLineWidth)
             context.setLineJoin(.round)
-            context.stroke(scaled)
+            context.stroke(rect)
             context.restoreGState()
 
-        case .blur:
-            break
+        case .blur(let rect):
+            guard let sourceImage, viewBounds.width > 0, viewBounds.height > 0 else { return }
+            let pixelSize = CGSize(width: sourceImage.width, height: sourceImage.height)
+            let scaleX = pixelSize.width / viewBounds.width
+            let cropRect = DrawingView.pixelRect(for: rect, in: viewBounds, imagePixelSize: pixelSize)
+            let blockSize = max(4, Int((blurBlockPoints * scaleX).rounded()))
+            guard let patch = pixelatedPatch(from: sourceImage, pixelCropRect: cropRect, blockSize: blockSize) else {
+                return
+            }
+            context.saveGState()
+            context.interpolationQuality = .none
+            context.draw(patch, in: rect)
+            context.restoreGState()
         }
     }
 

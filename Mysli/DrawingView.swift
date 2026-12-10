@@ -20,21 +20,25 @@ class DrawingView: NSView {
 
     var canUndo: Bool { !annotations.isEmpty }
 
+    private enum TwoPointKind {
+        case arrow(AnnotationColor)
+        case rectangle(AnnotationColor)
+        case blur
+    }
+
     private enum ActiveDrag {
-        case stroke(points: [CGPoint], color: AnnotationColor)
-        case arrow(origin: CGPoint, current: CGPoint, color: AnnotationColor)
-        case rectangle(origin: CGPoint, current: CGPoint, color: AnnotationColor)
-        case blur(origin: CGPoint, current: CGPoint)
+        case freehand(points: [CGPoint], color: AnnotationColor)
+        case twoPoint(TwoPointKind, origin: CGPoint, current: CGPoint)
 
         var previewAnnotation: Annotation {
             switch self {
-            case .stroke(let points, let color):
+            case .freehand(let points, let color):
                 return .stroke(points: points, color: color)
-            case .arrow(let origin, let current, let color):
+            case .twoPoint(.arrow(let color), let origin, let current):
                 return .arrow(from: origin, to: current, color: color)
-            case .rectangle(let origin, let current, let color):
+            case .twoPoint(.rectangle(let color), let origin, let current):
                 return .rectangle(Self.standardizedRect(from: origin, to: current), color: color)
-            case .blur(let origin, let current):
+            case .twoPoint(.blur, let origin, let current):
                 return .blur(Self.standardizedRect(from: origin, to: current))
             }
         }
@@ -42,29 +46,24 @@ class DrawingView: NSView {
         func committedAnnotation() -> Annotation? {
             let minDrag = AnnotationRenderer.minimumDragDistance
             switch self {
-            case .stroke(let points, let color):
+            case .freehand(let points, let color):
                 return points.isEmpty ? nil : .stroke(points: points, color: color)
-            case .arrow(let origin, let current, let color):
+            case .twoPoint(.arrow(let color), let origin, let current):
                 guard hypot(current.x - origin.x, current.y - origin.y) >= minDrag else { return nil }
                 return .arrow(from: origin, to: current, color: color)
-            case .rectangle(let origin, let current, let color):
+            case .twoPoint(let kind, let origin, let current):
                 let rect = Self.standardizedRect(from: origin, to: current)
                 guard rect.width >= minDrag && rect.height >= minDrag else { return nil }
-                return .rectangle(rect, color: color)
-            case .blur(let origin, let current):
-                let rect = Self.standardizedRect(from: origin, to: current)
-                guard rect.width >= minDrag && rect.height >= minDrag else { return nil }
-                return .blur(rect)
+                switch kind {
+                case .rectangle(let color): return .rectangle(rect, color: color)
+                case .blur: return .blur(rect)
+                case .arrow: return nil
+                }
             }
         }
 
         private static func standardizedRect(from a: CGPoint, to b: CGPoint) -> CGRect {
-            CGRect(
-                x: min(a.x, b.x),
-                y: min(a.y, b.y),
-                width: abs(b.x - a.x),
-                height: abs(b.y - a.y)
-            )
+            CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
         }
     }
 
@@ -110,35 +109,12 @@ class DrawingView: NSView {
         let pixelSize = CGSize(width: cgImage.width, height: cgImage.height)
         context.draw(cgImage, in: CGRect(origin: .zero, size: pixelSize))
 
-        let scaleX = pixelSize.width / bounds.width
-        let scaleY = pixelSize.height / bounds.height
-
+        context.saveGState()
+        context.scaleBy(x: pixelSize.width / bounds.width, y: pixelSize.height / bounds.height)
         for annotation in annotations {
-            switch annotation {
-            case .blur(let blurRect):
-                guard let snapshot = context.makeImage() else { continue }
-                let cropRect = Self.pixelRect(for: blurRect, in: bounds, imagePixelSize: pixelSize)
-                let blockSize = max(4, Int((AnnotationRenderer.blurBlockPoints * scaleX).rounded()))
-                guard let patch = AnnotationRenderer.pixelatedPatch(
-                    from: snapshot,
-                    pixelCropRect: cropRect,
-                    blockSize: blockSize
-                ) else { continue }
-                let drawRect = CGRect(
-                    x: cropRect.minX,
-                    y: pixelSize.height - cropRect.maxY,
-                    width: cropRect.width,
-                    height: cropRect.height
-                )
-                context.saveGState()
-                context.interpolationQuality = .none
-                context.draw(patch, in: drawRect)
-                context.restoreGState()
-
-            case .stroke, .arrow, .rectangle:
-                AnnotationRenderer.drawVector(annotation, in: context, scaleX: scaleX, scaleY: scaleY)
-            }
+            AnnotationRenderer.draw(annotation, in: context, sourceImage: cgImage, viewBounds: bounds)
         }
+        context.restoreGState()
 
         guard let composited = context.makeImage() else { return image }
         let output = rect.flatMap {
@@ -170,44 +146,26 @@ class DrawingView: NSView {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
 
         for annotation in annotations {
-            drawAnnotation(annotation, in: context, isLive: false)
+            AnnotationRenderer.draw(annotation, in: context, sourceImage: sourceCGImage, viewBounds: bounds)
         }
         if let active = activeDrag {
-            drawAnnotation(active.previewAnnotation, in: context, isLive: true)
+            let preview = active.previewAnnotation
+            AnnotationRenderer.draw(preview, in: context, sourceImage: sourceCGImage, viewBounds: bounds)
+            if case .blur(let rect) = preview, rect.width > 0 && rect.height > 0 {
+                drawBlurGuide(rect, in: context)
+            }
         }
     }
 
-    private func drawAnnotation(_ annotation: Annotation, in context: CGContext, isLive: Bool) {
-        switch annotation {
-        case .blur(let rect):
-            if let cgImage = sourceCGImage, bounds.width > 0, bounds.height > 0 {
-                let pixelSize = CGSize(width: cgImage.width, height: cgImage.height)
-                let scaleX = pixelSize.width / bounds.width
-                let cropRect = Self.pixelRect(for: rect, in: bounds, imagePixelSize: pixelSize)
-                let blockSize = max(4, Int((AnnotationRenderer.blurBlockPoints * scaleX).rounded()))
-                if let patch = AnnotationRenderer.pixelatedPatch(
-                    from: cgImage,
-                    pixelCropRect: cropRect,
-                    blockSize: blockSize
-                ) {
-                    context.saveGState()
-                    context.interpolationQuality = .none
-                    context.draw(patch, in: rect)
-                    context.restoreGState()
-                }
-            }
-            if isLive && rect.width > 0 && rect.height > 0 {
-                context.saveGState()
-                context.setStrokeColor(NSColor.white.withAlphaComponent(0.9).cgColor)
-                context.setLineWidth(1.5)
-                context.setLineDash(phase: 0, lengths: [4, 4])
-                context.stroke(rect)
-                context.restoreGState()
-            }
-
-        case .stroke, .arrow, .rectangle:
-            AnnotationRenderer.drawVector(annotation, in: context, scaleX: 1, scaleY: 1)
-        }
+    private func drawBlurGuide(_ rect: CGRect, in context: CGContext) {
+        context.saveGState()
+        context.setStrokeColor(NSColor.black.withAlphaComponent(0.55).cgColor)
+        context.setLineWidth(1.5)
+        context.stroke(rect)
+        context.setStrokeColor(NSColor.white.withAlphaComponent(0.9).cgColor)
+        context.setLineDash(phase: 0, lengths: [4, 4])
+        context.stroke(rect)
+        context.restoreGState()
     }
 
     // MARK: - Pointer interaction
@@ -228,13 +186,13 @@ class DrawingView: NSView {
         let clamped = clamp(point)
         switch tool {
         case .draw:
-            activeDrag = .stroke(points: [clamped], color: color)
+            activeDrag = .freehand(points: [clamped], color: color)
         case .arrow:
-            activeDrag = .arrow(origin: clamped, current: clamped, color: color)
+            activeDrag = .twoPoint(.arrow(color), origin: clamped, current: clamped)
         case .rectangle:
-            activeDrag = .rectangle(origin: clamped, current: clamped, color: color)
+            activeDrag = .twoPoint(.rectangle(color), origin: clamped, current: clamped)
         case .blur:
-            activeDrag = .blur(origin: clamped, current: clamped)
+            activeDrag = .twoPoint(.blur, origin: clamped, current: clamped)
         case .crop:
             return
         }
@@ -245,15 +203,11 @@ class DrawingView: NSView {
         guard let active = activeDrag else { return }
         let clamped = clamp(point)
         switch active {
-        case .stroke(var points, let color):
+        case .freehand(var points, let color):
             points.append(clamped)
-            activeDrag = .stroke(points: points, color: color)
-        case .arrow(let origin, _, let color):
-            activeDrag = .arrow(origin: origin, current: clamped, color: color)
-        case .rectangle(let origin, _, let color):
-            activeDrag = .rectangle(origin: origin, current: clamped, color: color)
-        case .blur(let origin, _):
-            activeDrag = .blur(origin: origin, current: clamped)
+            activeDrag = .freehand(points: points, color: color)
+        case .twoPoint(let kind, let origin, _):
+            activeDrag = .twoPoint(kind, origin: origin, current: clamped)
         }
         needsDisplay = true
     }
