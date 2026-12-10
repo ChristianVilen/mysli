@@ -103,6 +103,125 @@ final class OnboardingWindowTests: XCTestCase {
         XCTAssertFalse(controller.showScreenshotSetupIfNeeded(issues: [.init(shortcut: .captureArea, failure: .systemConflict)]))
     }
 
+    private func openAIStep(tools: Set<MysliTool>) throws -> (OnboardingView, OnboardingAIStep) {
+        controller = makeController(model)
+        controller.show()
+        let view = try XCTUnwrap(controller.onboardingView)
+        view.nextButton.performClick(nil)
+        for tool in tools { try XCTUnwrap(view.toolButtons[tool]).performClick(nil) }
+        while model.step != .ai { view.nextButton.performClick(nil) }
+        return (view, try XCTUnwrap(view.aiStep))
+    }
+
+    func testAIStepOpensUnselectedWithoutWritingSummaryTool() throws {
+        let (_, aiStep) = try openAIStep(tools: [.meetings])
+        XCTAssertEqual(settings.summaryTool, .automatic)
+        XCTAssertNil(defaults.object(forKey: "summaryTool"))
+        for tool in OnboardingAIStep.summaryOptions {
+            XCTAssertEqual(aiStep.summaryOptionButtons[tool]?.state, .off)
+        }
+        XCTAssertFalse(aiStep.summaryChooseHint.isHidden)
+        XCTAssertTrue(aiStep.summaryAPIKeys.isHidden)
+        XCTAssertTrue(aiStep.summaryModelGroup.isHidden)
+        XCTAssertTrue(aiStep.summaryCLIGroup.isHidden)
+        XCTAssertTrue(aiStep.dictationSection.isHidden)
+    }
+
+    func testAIStepProgressiveDisclosureForEachSummaryTool() throws {
+        let (_, aiStep) = try openAIStep(tools: [.meetings])
+
+        try XCTUnwrap(aiStep.summaryOptionButtons[.claudeAPI]).performClick(nil)
+        XCTAssertEqual(settings.summaryTool, .claudeAPI)
+        XCTAssertTrue(aiStep.summaryChooseHint.isHidden)
+        XCTAssertFalse(aiStep.summaryAPIKeys.isHidden)
+        XCTAssertEqual(aiStep.summaryAPIKeys.visibleProviders, [.anthropic])
+        XCTAssertFalse(aiStep.summaryModelGroup.isHidden)
+        XCTAssertTrue(aiStep.summaryCLIGroup.isHidden)
+        XCTAssertTrue(aiStep.dictationSection.isHidden)
+        XCTAssertTrue(aiStep.controls.contains { $0 === aiStep.summaryModel })
+        XCTAssertFalse(aiStep.controls.contains { $0 === aiStep.summaryDictationModel })
+
+        try XCTUnwrap(aiStep.summaryOptionButtons[.geminiAPI]).performClick(nil)
+        XCTAssertEqual(settings.summaryTool, .geminiAPI)
+        XCTAssertFalse(aiStep.summaryAPIKeys.isHidden)
+        XCTAssertEqual(aiStep.summaryAPIKeys.visibleProviders, [.google])
+        XCTAssertFalse(aiStep.summaryModelGroup.isHidden)
+        XCTAssertTrue(aiStep.summaryCLIGroup.isHidden)
+        XCTAssertTrue(aiStep.dictationSection.isHidden)
+
+        try XCTUnwrap(aiStep.summaryOptionButtons[.claude]).performClick(nil)
+        XCTAssertEqual(settings.summaryTool, .claude)
+        XCTAssertTrue(aiStep.summaryAPIKeys.isHidden)
+        XCTAssertEqual(aiStep.summaryAPIKeys.visibleProviders, [])
+        XCTAssertTrue(aiStep.summaryModelGroup.isHidden)
+        XCTAssertFalse(aiStep.summaryCLIGroup.isHidden)
+
+        try XCTUnwrap(aiStep.summaryOptionButtons[.antigravity]).performClick(nil)
+        XCTAssertEqual(settings.summaryTool, .antigravity)
+        XCTAssertTrue(aiStep.summaryAPIKeys.isHidden)
+        XCTAssertTrue(aiStep.summaryModelGroup.isHidden)
+        XCTAssertFalse(aiStep.summaryCLIGroup.isHidden)
+    }
+
+    func testAIStepWithMeetingsAndDictationShowsSeparateDictationOnlyForNonClaudeChoices() throws {
+        let (_, aiStep) = try openAIStep(tools: [.meetings, .dictation])
+
+        try XCTUnwrap(aiStep.summaryOptionButtons[.claudeAPI]).performClick(nil)
+        XCTAssertTrue(aiStep.dictationSection.isHidden)
+        XCTAssertTrue(aiStep.controls.contains { $0 === aiStep.summaryDictationModel })
+
+        try XCTUnwrap(aiStep.summaryOptionButtons[.claude]).performClick(nil)
+        XCTAssertTrue(aiStep.dictationSection.isHidden)
+
+        try XCTUnwrap(aiStep.summaryOptionButtons[.geminiAPI]).performClick(nil)
+        XCTAssertFalse(aiStep.dictationSection.isHidden)
+        XCTAssertEqual(aiStep.summaryAPIKeys.visibleProviders, [.google])
+        XCTAssertTrue(aiStep.dictationAPIKeys.isHidden)
+
+        try XCTUnwrap(aiStep.dictationOptionButtons[.claudeAPI]).performClick(nil)
+        XCTAssertFalse(aiStep.dictationAPIKeys.isHidden)
+        XCTAssertEqual(aiStep.dictationAPIKeys.visibleProviders, [.anthropic])
+        XCTAssertFalse(aiStep.dictationModelGroup.isHidden)
+        XCTAssertTrue(aiStep.dictationCLIGroup.isHidden)
+        XCTAssertEqual(settings.summaryTool, .geminiAPI)
+
+        try XCTUnwrap(aiStep.dictationOptionButtons[.claudeCode]).performClick(nil)
+        XCTAssertTrue(aiStep.dictationAPIKeys.isHidden)
+        XCTAssertTrue(aiStep.dictationModelGroup.isHidden)
+        XCTAssertFalse(aiStep.dictationCLIGroup.isHidden)
+
+        try XCTUnwrap(aiStep.summaryOptionButtons[.antigravity]).performClick(nil)
+        XCTAssertFalse(aiStep.dictationSection.isHidden)
+    }
+
+    func testAIStepInDictationOnlyModeAndSwitchingToolsOnBack() throws {
+        let (view, aiStep) = try openAIStep(tools: [.dictation])
+        XCTAssertTrue(aiStep.summarySection.isHidden)
+        XCTAssertFalse(aiStep.dictationSection.isHidden)
+        XCTAssertFalse(aiStep.dictationChooseHint.isHidden)
+
+        try XCTUnwrap(aiStep.dictationOptionButtons[.claudeAPI]).performClick(nil)
+        XCTAssertEqual(settings.summaryTool, .automatic)
+        XCTAssertNil(defaults.object(forKey: "summaryTool"))
+        XCTAssertFalse(aiStep.dictationAPIKeys.isHidden)
+        XCTAssertEqual(aiStep.dictationAPIKeys.visibleProviders, [.anthropic])
+        XCTAssertFalse(aiStep.dictationModelGroup.isHidden)
+        XCTAssertTrue(aiStep.dictationCLIGroup.isHidden)
+
+        try XCTUnwrap(aiStep.dictationOptionButtons[.claudeCode]).performClick(nil)
+        XCTAssertEqual(settings.summaryTool, .automatic)
+        XCTAssertNil(defaults.object(forKey: "summaryTool"))
+        XCTAssertTrue(aiStep.dictationAPIKeys.isHidden)
+        XCTAssertTrue(aiStep.dictationModelGroup.isHidden)
+        XCTAssertFalse(aiStep.dictationCLIGroup.isHidden)
+
+        view.backButton.performClick(nil)
+        XCTAssertEqual(model.step, .tools)
+        try XCTUnwrap(view.toolButtons[.meetings]).performClick(nil)
+        while model.step != .ai { view.nextButton.performClick(nil) }
+        XCTAssertFalse(aiStep.summarySection.isHidden)
+    }
+
     /// TEST_RUNNER_MYSLI_ONBOARDING_SNAPSHOTS=<folder> xcodebuild -project Mysli.xcodeproj -scheme Mysli test -only-testing:MysliTests/OnboardingWindowTests/testPictures
     func testPictures() throws {
         guard let path = ProcessInfo.processInfo.environment["MYSLI_ONBOARDING_SNAPSHOTS"] else {
@@ -148,6 +267,14 @@ final class OnboardingWindowTests: XCTestCase {
         view.nextButton.performClick(nil)
         while model.step != .permissions {
             try captureStep()
+            if model.step == .ai, let aiStep = view.aiStep {
+                try XCTUnwrap(aiStep.summaryOptionButtons[.claudeAPI]).performClick(nil)
+                try captureStep("-claude-api")
+                try XCTUnwrap(aiStep.summaryOptionButtons[.claude]).performClick(nil)
+                try captureStep("-claude-code")
+                defaults.removeObject(forKey: "summaryTool")
+                aiStep.refresh()
+            }
             view.nextButton.performClick(nil)
         }
         controller.close()

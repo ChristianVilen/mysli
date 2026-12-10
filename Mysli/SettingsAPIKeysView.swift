@@ -13,6 +13,7 @@ final class SettingsAPIKeysView: NSStackView, NSTextFieldDelegate {
         let remove = NSButton(title: "Remove", target: nil, action: nil)
         let getKey = NSButton(title: "Get a key…", target: nil, action: nil)
         let status = SettingsNote()
+        let container = SettingsLayout.stack(spacing: 8)
         var message = ""
         var busy = false
         var hadFocus = false
@@ -22,16 +23,21 @@ final class SettingsAPIKeysView: NSStackView, NSTextFieldDelegate {
 
     private let keys: APIKeys
     private let openURL: (URL) -> Void
-    private let rows = LLMProvider.allCases.map { ProviderRow($0) }
+    private let rows: [ProviderRow]
+    private(set) var visibleProviders: Set<LLMProvider>
     private(set) var searchDestinations: [SettingsSearchDestination] = []
 
     var controls: [NSView] {
-        rows.flatMap { row in [row.getKey, row.field, row.save, row.remove].filter { !$0.isHidden } }
+        rows.filter { visibleProviders.contains($0.provider) }.flatMap { row in
+            [row.getKey, row.field, row.save, row.remove].filter { !$0.isHidden }
+        }
     }
 
-    init(keys: APIKeys, openURL: @escaping (URL) -> Void) {
+    init(keys: APIKeys, providers: [LLMProvider] = LLMProvider.allCases, openURL: @escaping (URL) -> Void) {
         self.keys = keys
         self.openURL = openURL
+        rows = providers.map { ProviderRow($0) }
+        visibleProviders = Set(providers)
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
@@ -73,8 +79,9 @@ final class SettingsAPIKeysView: NSStackView, NSTextFieldDelegate {
             let group = SettingsLayout.group([
                 SettingsLayout.row(title, detail: row.provider.keyUsage, control: row.getKey), keyLine
             ])
-            SettingsLayout.add(group, to: self)
-            SettingsLayout.add(row.status, to: self)
+            SettingsLayout.add(group, to: row.container)
+            SettingsLayout.add(row.status, to: row.container)
+            SettingsLayout.add(row.container, to: self)
             searchDestinations.append(.init(item: .init(page: .ai, title: title, detail: row.provider.keyUsage,
                                                         keywords: [row.provider.searchWords]),
                                             view: group, control: row.field, otherControl: row.remove))
@@ -89,6 +96,11 @@ final class SettingsAPIKeysView: NSStackView, NSTextFieldDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func setVisibleProviders(_ providers: Set<LLMProvider>) {
+        visibleProviders = providers
+        for row in rows { row.container.isHidden = !providers.contains(row.provider) }
+    }
 
     func controlTextDidChange(_ notification: Notification) {
         guard let row = rows.first(where: { $0.field === notification.object as? NSTextField }) else { return }

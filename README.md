@@ -34,7 +34,7 @@ The first launch shows these steps. Mysli shows only the steps for the tools tha
 1. **Welcome.** Click **Get Started**.
 2. **Choose your tools.** No tool starts selected. Select at least one tool to continue. A tool that you clear turns off and releases its shortcuts. When you select Dictation, choose its key here: **Fn / Globe** or **Control + Option + D**.
 3. **Set up Meetings**, when you select Meetings. Choose the meetings folder, the meeting language, and **Calendar reminders**, which starts off. When reminders are on, you can also choose **Remind me**, the time of the reminder. A new folder is for new meetings only. Mysli moves no files.
-4. **Choose your AI tools**, when you select Meetings or Dictation. It has the same choices as the **AI** page in Settings.
+4. **Choose your AI tools**, when you select Meetings or Dictation. Pick the AI tool you want to use (Claude API, Gemini API, Claude Code, or Antigravity for Meetings; Claude API or Claude Code for Dictation). Mysli shows only the API key, model, or CLI setup that your choice needs. You can also continue and set this up later on the **AI** page in Settings.
 5. **Screenshot shortcuts**, when you select Screenshots and macOS uses `Shift+Command+3` or `Shift+Command+4`. It shows how to turn off those macOS shortcuts, and each row changes to **Ready** when you turn its shortcut off. You can continue and do this later on the **Screenshots** page in Settings.
 6. **Allow access.** Grant the permissions for your tools. **Finish** works even when some permissions are missing.
 
@@ -436,7 +436,7 @@ The **Permissions** page in Settings shows only the rows that your tools need, a
 - For Microphone, Calendar, and Notifications, macOS asks you one time. If you refused before, Mysli opens the settings pane. Set the Mysli switch on.
 - For Accessibility, Screen Recording, and Input Monitoring, Mysli opens the settings pane and shows a small panel beside System Settings. Drag the Mysli icon from the panel into the list, or click **+** in the list and select Mysli. macOS asks for Touch ID or your password. If Mysli is already in the list, set its switch on.
 
-The panel shows the same rows as the Permissions page. It follows the System Settings window, and you can drag it to a different place. It hides while the System Settings window is minimized or on a different Space. It closes when your tools have all their access, or when you close System Settings. If Mysli starts while System Settings is open and a permission is still missing, for example after macOS asks you to quit and reopen Mysli, the panel opens again for that permission.
+The panel shows the same rows as the Permissions page. It follows the System Settings window, and you can drag it to a different place. It hides while System Settings is not active, minimized, or on a different Space. It closes when your tools have all their access, or when you close System Settings. If Mysli starts while System Settings is open and a permission is still missing, for example after macOS asks you to quit and reopen Mysli, the panel opens again for that permission.
 
 - **Accessibility** lets Mysli move windows, paste clipboard items and dictation, and read text near the cursor. Mysli detects the grant without a restart.
 - **Screen Recording** allows screenshots and the Mac audio track of a meeting. macOS can ask you to quit and reopen Mysli.

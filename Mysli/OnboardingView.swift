@@ -218,7 +218,7 @@ final class OnboardingView: NSView {
     /// Shows the saved values again, for example after the menu or the folder picker changed one. Writes nothing.
     func showSavedSettings() {
         meetingsStep?.refresh()
-        aiStep?.ai.refresh()
+        aiStep?.refresh()
         renderDictationKey()
         updateKeyViewLoop()
     }
@@ -231,8 +231,8 @@ final class OnboardingView: NSView {
             meetingsStep = step
         case .ai where aiStep == nil:
             let step = OnboardingAIStep(settings: settings, apiKeys: apiKeys, shellPaths: shellPaths,
-                                        speechModels: speechModels, openURL: openURL)
-            step.ai.onChange = { [weak self] in self?.updateKeyViewLoop() }
+                                        speechModels: speechModels, selectedTools: model.selectedTools, openURL: openURL)
+            step.onChange = { [weak self] in self?.updateKeyViewLoop() }
             step.speechModels.onChange = { [weak self] in self?.updateKeyViewLoop() }
             SettingsLayout.add(step, to: ai)
             aiStep = step
@@ -251,8 +251,8 @@ final class OnboardingView: NSView {
         switch model.step {
         case .meetings: meetingsStep?.refresh()
         case .ai:
-            aiStep?.ai.refresh()
-            aiStep?.ai.lookForTools()
+            aiStep?.configure(for: model.selectedTools)
+            aiStep?.lookForTools()
             aiStep?.speechModels.check()
         case .screenshots: showScreenshotConflicts()
         default: break
@@ -414,11 +414,11 @@ final class OnboardingView: NSView {
         SettingsLayout.add(toolsHint, to: tools)
     }
 
-    private func choiceRow(title: String, detail: String, needs: NSTextField, icon: NSImage, button: NSButton) -> ChoiceRow {
+    private func choiceRow(title: String, detail: String, needs: NSTextField, icon: NSImage, button: NSButton) -> ClickableButtonRow {
         let copy = Self.copy(title: title, labels: [SettingsLayout.label(detail, size: 12, secondary: true), needs])
         button.setContentHuggingPriority(.required, for: .horizontal)
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let row = ChoiceRow(views: [Self.icon(icon, size: Self.choiceIconSize), copy], checkbox: button)
+        let row = ClickableButtonRow(views: [Self.icon(icon, size: Self.choiceIconSize), copy, button], button: button)
         row.distribution = .fill
         row.alignment = .centerY
         row.spacing = Self.choiceSpacing
@@ -594,29 +594,29 @@ final class OnboardingView: NSView {
     }
 }
 
-/// A tool row whose whole area toggles its checkbox. The checkbox stays the only control for VoiceOver and the keyboard.
-private final class ChoiceRow: NSStackView {
-    private let checkbox: NSButton
+/// A choice row whose whole area activates its button. The button stays the only control for VoiceOver and the keyboard.
+final class ClickableButtonRow: NSStackView {
+    private let button: NSButton
 
-    init(views: [NSView], checkbox: NSButton) {
-        self.checkbox = checkbox
+    init(views: [NSView], button: NSButton) {
+        self.button = button
         super.init(frame: .zero)
-        for view in views + [checkbox] { addArrangedSubview(view) }
+        for view in views { addArrangedSubview(view) }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
-        return hit.isDescendant(of: checkbox) ? hit : self
+        return hit.isDescendant(of: button) ? hit : self
     }
 
-    override func mouseDown(with event: NSEvent) { checkbox.highlight(checkbox.isEnabled) }
+    override func mouseDown(with event: NSEvent) { button.highlight(button.isEnabled) }
 
     override func mouseUp(with event: NSEvent) {
-        checkbox.highlight(false)
-        guard checkbox.isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-        checkbox.performClick(nil)
+        button.highlight(false)
+        guard button.isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        button.performClick(nil)
     }
 }
 
