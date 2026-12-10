@@ -13,8 +13,7 @@ import ToolSheet from "./ToolSheet.astro";
 		<p class="hero-description">{description}</p>
 		<div class="hero-actions">
 			<a class="button-primary" href="#install">Get Mysli for Mac</a>
-			<button class="text-button needs-js" type="button" data-start="screenshots">Meet the mix</button>
-			<a class="text-button no-js" href="#tools">Meet the tools</a>
+			<a class="text-button" href="#tools" data-start="screenshots">Meet the mix</a>
 		</div>
 		<p class="fine-print">Free and open source. For macOS 26 or later.</p>
 	</div>
@@ -27,7 +26,7 @@ import ToolSheet from "./ToolSheet.astro";
 				<g class="scribble-marks"><path data-pencil d="m116 344 8 8m-9 0 10-8m415-226 8 8m-8 0 8-8" /><path data-pencil d="M577 231q8-11 13 0-5 8-13 0M163 56l1 7m-5-4 8-1" /></g>
 			</svg>
 			<p class="hand scene-note scene-note-left" aria-hidden="true">a few everyday<br />favourites</p>
-			<p class="hand scene-note scene-note-right needs-js" aria-hidden="true">pick a piece!</p>
+			<p class="hand scene-note scene-note-right pick-note" aria-hidden="true">pick a piece!</p>
 			<Bowl>
 				<div class="piece-layer">
 					{tools.map((tool) => {
@@ -293,6 +292,10 @@ import ToolSheet from "./ToolSheet.astro";
 	}
 	:global(html.js:not(.js-ready)) .tool-picker {
 		visibility: hidden;
+	}
+	/* The note asks for a click, so it waits for the bowl script as the picker does. */
+	:global(html:not(.js-ready)) .pick-note {
+		display: none;
 	}
 	.tool-picker button {
 		position: relative;

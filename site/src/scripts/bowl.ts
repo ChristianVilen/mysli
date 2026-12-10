@@ -174,8 +174,11 @@ function setUpBowl(hero: HTMLElement, stage: HTMLElement) {
 			if (lifted === id) lift(null);
 		});
 	}
-	for (const button of hero.querySelectorAll<HTMLElement>("[data-start]")) {
-		button.addEventListener("click", () => open(button.dataset.start ?? "", button));
+	for (const link of hero.querySelectorAll<HTMLElement>("[data-start]")) {
+		link.addEventListener("click", (event) => {
+			event.preventDefault();
+			open(link.dataset.start ?? "", link);
+		});
 	}
 	for (const button of hero.querySelectorAll<HTMLElement>("[data-close]")) {
 		button.addEventListener("click", () => close());
