@@ -3,8 +3,8 @@ import Carbon.HIToolbox
 /// The five OS calls used by the registrar. Tests replace calls, not registration policy.
 struct CarbonHotkeyAPI {
     var copySystemHotkeys: (inout Unmanaged<CFArray>?) -> OSStatus = { CopySymbolicHotKeys(&$0) }
-    var register: (HotkeyShortcut, EventHotKeyID, inout EventHotKeyRef?) -> OSStatus = { shortcut, id, reference in
-        RegisterEventHotKey(shortcut.keyCode, shortcut.modifiers, id,
+    var register: (HotkeyShortcut, KeyCombination, EventHotKeyID, inout EventHotKeyRef?) -> OSStatus = { _, combination, id, reference in
+        RegisterEventHotKey(combination.keyCode, combination.modifiers, id,
                             GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &reference)
     }
     var unregister: (EventHotKeyRef) -> OSStatus = { UnregisterEventHotKey($0) }

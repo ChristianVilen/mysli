@@ -99,6 +99,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     var onCalendarReminderRulesChanged: (() -> Void)?
     var onDictationKeyChanged: (() -> Void)?
     var onDictationKeyboardSettings: (() -> Void)?
+    var onShortcutsChanged: (() -> Void)?
+    var onShortcutRecordingChanged: ((Bool) -> Void)?
+    private weak var recordingShortcutRow: ShortcutRecorderRow?
 
     init(settings: Settings,
          apiKeys: APIKeys,
@@ -252,6 +255,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
 
     func windowWillClose(_ notification: Notification) {
+        pages.cancelShortcutRecording()
         refreshPermissionsVisibility(windowOpen: false)
         if let window { activation.close(window) }
     }
@@ -308,7 +312,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
 
     @discardableResult
     func showScreenshotSetupIfNeeded(issues: [HotkeyRegistrationIssue]) -> Bool {
-        let conflicts = issues.filter { $0.shortcut.isScreenshot && $0.failure == .systemConflict }.map(\.shortcut)
+        let conflicts = issues.filter {
+            $0.shortcut.isScreenshot && $0.combination == $0.shortcut.defaultCombination && $0.failure == .systemConflict
+        }.map(\.shortcut)
         guard onboarding?.isFinished != false, !conflicts.isEmpty, !settings.didShowScreenshotShortcutSetup else { return false }
         showScreenshotConflicts(conflicts)
         show(.screenshots)
@@ -331,7 +337,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         meetingsEnabled.state = settings.meetingsEnabled ? .on : .off
         dictationEnabled.state = settings.dictationEnabled ? .on : .off
         dictationNearbyText.state = settings.dictationNearbyText ? .on : .off
+        dictationKey.setCarbonTitle(settings.dictationCarbonTitle)
         dictationKey.mode = settings.dictationKeyMode
+        pages.refreshShortcuts()
         showMicrophones()
         calendarReminders.isEnabled = settings.meetingsEnabled
         keepScreenOn.state = settings.keepDisplayAwake ? .on : .off
@@ -456,25 +464,34 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         let launch = row(.general, "Launch at login", control: launchAtLogin, keywords: ["startup start automatically boot"])
         let setup = row(.general, "Setup guide", detail: "Go through the first-launch setup again. Your settings stay as they are until you change them.",
                         control: restartSetup, keywords: [restartSetup.title, "onboarding welcome"])
-        destinations += pages.registerToolPage(.general) { [unowned self] in
+        func registerToolPage(_ page: SettingsPage, views: @escaping () -> [NSView]) -> [SettingsSearchDestination] {
+            pages.registerToolPage(page,
+                                   settings: settings,
+                                   onShortcutChanged: { [weak self] in self?.shortcutChanged() },
+                                   onShortcutRecordingChanged: { [weak self] row, recording in
+                                       self?.shortcutRecordingChanged(row, recording: recording)
+                                   },
+                                   views: views)
+        }
+        destinations += registerToolPage(.general) { [unowned self] in
             [SettingsLayout.group([column([launch.value, loginError]), setup.value]), updatesSection]
         }
         let screenshots = row(.screenshots, "Use Mysli for screenshots", detail: "When off, Shift + Command + 3 and 4 go back to macOS.",
                               control: screenshotShortcuts, keywords: ["screen capture hotkey"])
         let thumbnail = row(.screenshots, "Show thumbnail for", control: thumbnailDuration, keywords: ["preview duration timeout seconds forever"])
-        destinations += pages.registerToolPage(.screenshots) { [unowned self] in
+        destinations += registerToolPage(.screenshots) { [unowned self] in
             [SettingsLayout.group([screenshots.value, thumbnail.value]), screenshotSection]
         }
         let clipboard = row(.clipboard, "Clipboard history", detail: "Keep recent copies until you quit Mysli.", control: clipboardHistory,
                             keywords: ["copy paste"])
-        destinations += pages.registerToolPage(.clipboard) { [SettingsLayout.group([clipboard.value])] }
+        destinations += registerToolPage(.clipboard) { [SettingsLayout.group([clipboard.value])] }
         let tiling = row(.windows, "Window tiling", detail: "Move windows with Control + Option.", control: windowTiling,
                          keywords: ["arrange resize snap maximize center"])
-        destinations += pages.registerToolPage(.windows) { [SettingsLayout.group([tiling.value])] }
+        destinations += registerToolPage(.windows) { [SettingsLayout.group([tiling.value])] }
         let keepAwake = row(.keepAwake, "Keep Awake", control: keepAwakeEnabled, keywords: ["sleep prevent caffeine caffeinate"])
         let keepScreen = row(.keepAwake, "Keep screen on", detail: "The display stays awake too while a session runs.",
                              control: keepScreenOn, keywords: ["display sleep"])
-        destinations += pages.registerToolPage(.keepAwake) {
+        destinations += registerToolPage(.keepAwake) {
             [SettingsLayout.group([keepAwake.value, keepScreen.value]), SettingsNote("Start a session from the Mysli menu.")]
         }
         let meetings = row(.meetings, "Meetings", control: meetingsEnabled, keywords: ["recording call audio transcript"])
@@ -510,7 +527,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         let microphone = row(.dictation, "Microphone", control: dictationMicrophone, keywords: ["input device headset usb audio"])
         let nearbyText = row(.dictation, "Send text near the cursor", detail: "Share up to 500 characters before the cursor with Claude. Secure fields are excluded.",
                              control: dictationNearbyText, keywords: ["preceding nearby context privacy"])
-        destinations += pages.registerToolPage(.dictation) { [unowned self] in [
+        destinations += registerToolPage(.dictation) { [unowned self] in [
             SettingsLayout.group([
                 dictation.value,
                 // Not a search result: search leads to the pop-up on the AI page.
@@ -567,6 +584,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
 
     private func selectPage(_ page: SettingsPage, focusSidebar: Bool = true) {
         let changed = selectedPage != page
+        if changed { pages.cancelShortcutRecording() }
         selectedPage = page
         refreshScreenshotSection()
         for (candidate, scroll) in pages.built where candidate != page {
@@ -636,8 +654,25 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         case .help: helpPage.controls
         }
         let navigation: [NSView] = [sidebar.searchField] + (sidebar.tableView.numberOfRows > 0 ? [sidebar.tableView] : [])
-        let keyViews = navigation + controls + (pages.guides(for: selectedPage)?.buttons ?? [])
+        let keyViews = navigation + controls + pages.shortcutControls(for: selectedPage) + (pages.guides(for: selectedPage)?.buttons ?? [])
         for (control, next) in zip(keyViews, keyViews.dropFirst() + [sidebar.searchField]) { control.nextKeyView = next }
+    }
+
+    private func shortcutChanged() {
+        dictationKey.setCarbonTitle(settings.dictationCarbonTitle)
+        pages.refreshShortcuts()
+        onShortcutsChanged?()
+    }
+
+    private func shortcutRecordingChanged(_ row: ShortcutRecorderRow, recording: Bool) {
+        if recording {
+            pages.cancelShortcutRecording(except: row)
+            recordingShortcutRow = row
+            onShortcutRecordingChanged?(true)
+        } else if recordingShortcutRow === row {
+            recordingShortcutRow = nil
+            onShortcutRecordingChanged?(false)
+        }
     }
 
     func applyDisplayOptions(_ options: SettingsDisplayOptions) {

@@ -102,6 +102,10 @@ When Stage Manager is on and the screen shows two or more windows, maximize leav
 
 Turn **Window tiling** off in Settings to release the shortcuts.
 
+### Customize or unbind shortcuts
+
+On any tool's Settings page (**Screenshots**, **Clipboard**, **Windows**, or **Dictation**), click a shortcut to record a new key combination, or press Escape to cancel. Custom shortcuts require at least one modifier key (Control, Option, Shift, or Command) and cannot duplicate another Mysli shortcut. Use the clear button beside a shortcut to unbind it individually without turning off the tool, or the reset button to restore its default. Mysli never changes macOS keyboard preferences.
+
 ## Keep Awake
 
 In the **Keep Awake** section of the menu, choose 30m, 1h, 2h, 4h, or ∞ (until you turn it off). **Turn Off** ends the session. A blue dot at the lower right of the menu bar icon marks an active session, and the menu shows the time left.

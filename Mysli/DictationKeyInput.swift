@@ -47,9 +47,10 @@ final class SystemDictationKeyInput: DictationKeyInput {
         switch mode {
         case .fn: return source.isAvailable
         case .carbon:
-            return manager.isRunning && manager.dictationEnabled && !manager.issues.contains {
-                $0.shortcut == .dictation || (cancellable && $0.shortcut == .dictationEscape)
-            }
+            return manager.isRunning && manager.dictationEnabled && manager.hasBinding(for: .dictation)
+                && !manager.issues.contains {
+                    $0.shortcut == .dictation || (cancellable && $0.shortcut == .dictationEscape)
+                }
         }
     }
 

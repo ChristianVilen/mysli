@@ -7,6 +7,7 @@ final class CarbonHotkeyRegistrar {
     private struct Registration {
         enum State { case active, pendingRelease }
         let id: UInt32
+        let combination: KeyCombination
         let reference: EventHotKeyRef
         var state = State.active
     }
@@ -24,38 +25,47 @@ final class CarbonHotkeyRegistrar {
     isolated deinit { stop() }
 
     func reconcile(desired: Set<HotkeyShortcut>) -> [HotkeyRegistrationIssue] {
-        var failures = systemIssues(for: desired)
-        let available = desired.subtracting(failures.keys)
+        reconcile(desired: Dictionary(uniqueKeysWithValues: desired.map { ($0, $0.defaultCombination) }))
+    }
+
+    func reconcile(desired: [HotkeyShortcut: KeyCombination]) -> [HotkeyRegistrationIssue] {
+        var failures: [HotkeyShortcut: (combination: KeyCombination, failure: HotkeyRegistrationFailure)] =
+            systemIssues(for: desired).mapValues { (combination: $0.combination, failure: $0.failure) }
+        let available = desired.filter { failures[$0.key] == nil }
         for shortcut in HotkeyShortcut.allCases {
             if let registration = registrations[shortcut],
-               registration.state == .pendingRelease || !available.contains(shortcut) {
+               registration.state == .pendingRelease || available[shortcut] != registration.combination {
                 // Invalidate dispatch before attempting release, even if the OS refuses.
                 registrations[shortcut]?.state = .pendingRelease
                 let status = api.unregister(registration.reference)
                 if status == noErr || status == eventHotKeyInvalidErr {
                     registrations[shortcut] = nil
                 } else {
-                    failures[shortcut] = .releaseFailed(status)
+                    failures[shortcut] = (registration.combination, .releaseFailed(status))
                 }
             }
-            if available.contains(shortcut), registrations[shortcut] == nil,
-               let failure = register(shortcut) {
-                failures[shortcut] = failure
+            if let combination = available[shortcut], registrations[shortcut] == nil,
+               let failure = register(shortcut, combination: combination) {
+                failures[shortcut] = (combination, failure)
             }
         }
         return HotkeyShortcut.allCases.compactMap { shortcut in
-            failures[shortcut].map { .init(shortcut: shortcut, failure: $0) }
+            failures[shortcut].map { .init(shortcut: shortcut, combination: $0.combination, failure: $0.failure) }
         }
     }
 
     /// The shortcuts that an enabled macOS shortcut uses, also those that Mysli does not register now.
     func systemConflicts(among shortcuts: Set<HotkeyShortcut>) -> Set<HotkeyShortcut> {
-        Set(systemIssues(for: shortcuts).filter { $0.value == .systemConflict }.keys)
+        systemConflicts(for: Dictionary(uniqueKeysWithValues: shortcuts.map { ($0, $0.defaultCombination) }))
+    }
+
+    func systemConflicts(for desired: [HotkeyShortcut: KeyCombination]) -> Set<HotkeyShortcut> {
+        Set(systemIssues(for: desired).filter { $0.value.failure == .systemConflict }.keys)
     }
 
     @discardableResult
     func stop() -> [HotkeyRegistrationIssue] {
-        let issues = reconcile(desired: [])
+        let issues = reconcile(desired: [:] as [HotkeyShortcut: KeyCombination])
         if let handler {
             _ = api.removeHandler(handler)
             self.handler = nil
@@ -65,39 +75,39 @@ final class CarbonHotkeyRegistrar {
 
     // RegisterEventHotKey succeeds even when an enabled macOS shortcut uses the same keys, so only
     // this list shows a conflict. A failed lookup blocks registration instead of registering blindly.
-    private func systemIssues(for desired: Set<HotkeyShortcut>) -> [HotkeyShortcut: HotkeyRegistrationFailure] {
+    private func systemIssues(for desired: [HotkeyShortcut: KeyCombination]) -> [HotkeyShortcut: (combination: KeyCombination, failure: HotkeyRegistrationFailure)] {
         guard !desired.isEmpty else { return [:] }
         var array: Unmanaged<CFArray>?
         let status = api.copySystemHotkeys(&array)
         guard status == noErr, let bindings = array?.takeRetainedValue() as? [[String: Any]] else {
             let error = status == noErr ? OSStatus(paramErr) : status
-            return Dictionary(uniqueKeysWithValues: desired.map { ($0, .systemLookupFailed(error)) })
+            return desired.mapValues { ($0, .systemLookupFailed(error)) }
         }
-        var issues: [HotkeyShortcut: HotkeyRegistrationFailure] = [:]
-        for shortcut in desired {
+        var issues: [HotkeyShortcut: (combination: KeyCombination, failure: HotkeyRegistrationFailure)] = [:]
+        for (shortcut, combination) in desired {
             if bindings.contains(where: {
                 ($0[kHISymbolicHotKeyEnabled] as? Bool) == true &&
-                ($0[kHISymbolicHotKeyCode] as? NSNumber)?.uint32Value == shortcut.keyCode &&
-                ($0[kHISymbolicHotKeyModifiers] as? NSNumber)?.uint32Value == shortcut.modifiers
+                ($0[kHISymbolicHotKeyCode] as? NSNumber)?.uint32Value == combination.keyCode &&
+                ($0[kHISymbolicHotKeyModifiers] as? NSNumber)?.uint32Value == combination.modifiers
             }) {
-                issues[shortcut] = .systemConflict
+                issues[shortcut] = (combination, .systemConflict)
             }
         }
         return issues
     }
 
-    private func register(_ shortcut: HotkeyShortcut) -> HotkeyRegistrationFailure? {
+    private func register(_ shortcut: HotkeyShortcut, combination: KeyCombination) -> HotkeyRegistrationFailure? {
         let handlerStatus = installHandler()
         guard handlerStatus == noErr else { return .registrationFailed(handlerStatus) }
         // Never reuse an ID: an event from a removed registration may still be queued.
         guard nextID < UInt32.max else { return .registrationFailed(OSStatus(eventInternalErr)) }
         nextID += 1
         var reference: EventHotKeyRef?
-        let status = api.register(shortcut, EventHotKeyID(signature: Self.signature, id: nextID), &reference)
+        let status = api.register(shortcut, combination, EventHotKeyID(signature: Self.signature, id: nextID), &reference)
         guard status == noErr, let reference else {
             return .registrationFailed(status == noErr ? OSStatus(eventInternalErr) : status)
         }
-        registrations[shortcut] = Registration(id: nextID, reference: reference)
+        registrations[shortcut] = Registration(id: nextID, combination: combination, reference: reference)
         return nil
     }
 

@@ -286,12 +286,70 @@ final class HotkeyManagerTests: XCTestCase {
         manager.screenshotsEnabled = true
         XCTAssertEqual(Set(system.callbacks.keys), [.captureFullScreen, .captureArea, .clipboardHistory])
     }
+    func testCustomCombinationRebindUnbindAndSuspendWorkThroughRegistrar() {
+        let system = FakeHotkeySystem()
+        var current = HotkeyShortcut.defaultCombinations
+        let customCenter = KeyCombination(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(controlKey | optionKey))
+        let manager = HotkeyManager(registrar: CarbonHotkeyRegistrar(api: system.api), combinations: { current })
+        manager.screenshotsEnabled = false
+        manager.clipboardHistoryEnabled = false
+        defer { manager.stop() }
+        var actions: [HotkeyAction] = []
+        manager.onAction = { actions.append($0) }
+
+        manager.start()
+        XCTAssertEqual(system.registeredCombinations[.center], HotkeyShortcut.center.defaultCombination)
+        let oldCenterPress = system.callbacks[.center]!
+
+        // Rebind .center to Control+Option+K: old registration is released, new combination registered.
+        current[.center] = customCenter
+        manager.refresh()
+        XCTAssertEqual(system.registeredCombinations[.center], customCenter)
+        oldCenterPress()
+        XCTAssertTrue(actions.isEmpty)
+        system.press(.center)
+        XCTAssertEqual(actions, [.tile(.center)])
+
+        // Unbind .center without disabling Window tiling: other tiling shortcuts stay registered.
+        current.removeValue(forKey: .center)
+        manager.refresh()
+        XCTAssertNil(system.registeredCombinations[.center])
+        XCTAssertEqual(system.registeredCombinations[.tileLeft], HotkeyShortcut.tileLeft.defaultCombination)
+
+        // Suspending while recording releases all hotkeys and restores them on resume.
+        manager.isSuspended = true
+        XCTAssertTrue(system.reservedShortcuts.isEmpty)
+        manager.isSuspended = false
+        XCTAssertNil(system.registeredCombinations[.center])
+        XCTAssertEqual(system.registeredCombinations[.tileLeft], HotkeyShortcut.tileLeft.defaultCombination)
+    }
+
+    func testCustomCombinationSystemConflictReportsCustomCombinationAndClearsWhenUnbound() {
+        let system = FakeHotkeySystem()
+        let customArea = KeyCombination(keyCode: UInt32(kVK_ANSI_A), modifiers: UInt32(controlKey | optionKey))
+        system.conflictCombinations.insert(customArea)
+        var current = HotkeyShortcut.defaultCombinations
+        current[.captureArea] = customArea
+        let manager = HotkeyManager(registrar: CarbonHotkeyRegistrar(api: system.api), combinations: { current })
+        manager.tilingEnabled = false
+        defer { manager.stop() }
+
+        manager.start()
+        XCTAssertEqual(manager.issues, [.init(shortcut: .captureArea, combination: customArea, failure: .systemConflict)])
+        XCTAssertEqual(manager.issues.first?.label, "⌃⌥A (selected area)")
+        XCTAssertNil(system.registeredCombinations[.captureArea])
+
+        current.removeValue(forKey: .captureArea)
+        manager.refresh()
+        XCTAssertTrue(manager.issues.isEmpty)
+    }
 }
 
 @MainActor
 final class FakeHotkeySystem {
     private struct Registered {
         let id: EventHotKeyID
+        let combination: KeyCombination
         let reference: EventHotKeyRef
     }
 
@@ -301,31 +359,34 @@ final class FakeHotkeySystem {
     var eventSignature: OSType?
     var failures: [HotkeyShortcut: OSStatus] = [:]
     var conflicts: Set<HotkeyShortcut> = []
+    var conflictCombinations: Set<KeyCombination> = []
     var attempts: [HotkeyShortcut: Int] = [:]
     var installedTypes: [EventTypeSpec] = []
     private var active: [HotkeyShortcut: Registered] = [:]
     private var handler: EventHandlerUPP?
     private var context: UnsafeMutableRawPointer?
     var reservedShortcuts: Set<HotkeyShortcut> { Set(active.keys) }
+    var registeredCombinations: [HotkeyShortcut: KeyCombination] { active.mapValues(\.combination) }
 
     var api: CarbonHotkeyAPI {
         CarbonHotkeyAPI(
             copySystemHotkeys: { array in
                 if let failure = self.lookupFailure { return failure }
-                let bindings: [[String: Any]] = self.conflicts.map {
+                let combinations = Set(self.conflicts.map(\.defaultCombination)).union(self.conflictCombinations)
+                let bindings: [[String: Any]] = combinations.map {
                     [kHISymbolicHotKeyEnabled: true, kHISymbolicHotKeyCode: $0.keyCode,
                      kHISymbolicHotKeyModifiers: $0.modifiers]
                 }
                 array = Unmanaged.passRetained(bindings as CFArray)
                 return noErr
             },
-            register: { shortcut, id, reference in
+            register: { shortcut, combination, id, reference in
                 self.attempts[shortcut, default: 0] += 1
                 if let failure = self.failures[shortcut] { return failure }
                 guard self.active[shortcut] == nil else { return OSStatus(eventHotKeyExistsErr) }
                 let ref = EventHotKeyRef(bitPattern: Int(id.id))!
                 reference = ref
-                self.active[shortcut] = Registered(id: id, reference: ref)
+                self.active[shortcut] = Registered(id: id, combination: combination, reference: ref)
                 return noErr
             },
             unregister: { reference in

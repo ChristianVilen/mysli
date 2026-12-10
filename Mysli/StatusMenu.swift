@@ -184,28 +184,31 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
         for issue in health.issues {
             switch issue.failure {
-            case .systemConflict where issue.shortcut.isScreenshot:
-                let item = NSMenuItem(title: "⚠️ \(issue.shortcut.label) is used by macOS",
+            case .systemConflict where issue.shortcut.isScreenshot && issue.combination == issue.shortcut.defaultCombination:
+                let item = NSMenuItem(title: "⚠️ \(issue.label) is used by macOS",
                                       action: #selector(showScreenshotShortcuts), keyEquivalent: "")
                 item.target = self
                 hotkeyWarningItems.append(item)
             case .systemConflict:
-                addLine("⚠️ \(issue.shortcut.label) is used by macOS")
+                addLine("⚠️ \(issue.label) is used by macOS")
             case .systemLookupFailed:
-                addLine("⚠️ \(issue.shortcut.label) could not be checked")
+                addLine("⚠️ \(issue.label) could not be checked")
             case .registrationFailed:
-                addLine("⚠️ \(issue.shortcut.label) could not be registered")
+                addLine("⚠️ \(issue.label) could not be registered")
             case .releaseFailed:
-                addLine("⚠️ \(issue.shortcut.label) could not be released")
+                addLine("⚠️ \(issue.label) could not be released")
             }
         }
         let conflicts = health.issues.filter { $0.failure == .systemConflict }
         if !conflicts.isEmpty {
             addLine("Keyboard Settings → Keyboard Shortcuts", indented: true)
-            if conflicts.contains(where: { $0.shortcut.isScreenshot }) {
+            let isDefaultScreenshotConflict: (HotkeyRegistrationIssue) -> Bool = {
+                $0.shortcut.isScreenshot && $0.combination == $0.shortcut.defaultCombination
+            }
+            if conflicts.contains(where: isDefaultScreenshotConflict) {
                 addLine("In Screenshots, turn off the matching macOS shortcut", indented: true)
             }
-            if conflicts.contains(where: { !$0.shortcut.isScreenshot }) {
+            if conflicts.contains(where: { !isDefaultScreenshotConflict($0) }) {
                 addLine("Turn off or change the matching macOS shortcut", indented: true)
             }
             let settings = NSMenuItem(title: "Open Keyboard Settings…", action: #selector(openKeyboardSettings), keyEquivalent: "")
