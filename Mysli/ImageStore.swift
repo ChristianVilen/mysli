@@ -14,6 +14,8 @@ protocol FileManaging {
 protocol ClipboardManaging {
     /// Grows with every write to the pasteboard, by any app.
     var changeCount: Int { get }
+    /// The PNG on the pasteboard now, from any app.
+    var pngData: Data? { get }
     /// Returns the change count of this write.
     func copyImage(tiffData: Data?, pngData: Data) -> Int
     func clearClipboard()
@@ -44,6 +46,8 @@ extension FileManager: FileManaging {
 
 class SystemClipboard: ClipboardManaging {
     var changeCount: Int { NSPasteboard.general.changeCount }
+
+    var pngData: Data? { NSPasteboard.general.data(forType: .png) }
 
     /// `clearContents()` returns the change count of this write; the
     /// `setData` calls after it do not raise the count.
@@ -110,9 +114,9 @@ final class ImageStore: ImageStoring {
     /// `createImageFile` fails for a name that another capture took.
     private let lock = NSLock()
     /// The stored file whose image was last copied to the clipboard, and the
-    /// pasteboard change count of that copy. Deleting the file clears the
-    /// clipboard only while the count is the same, so a newer copy from any
-    /// app stays. Deleting any other file leaves the clipboard alone.
+    /// pasteboard change count of that copy. While the count is the same,
+    /// deleting the file clears the clipboard without reading it. After the
+    /// count changed, see `clipboardHoldsImage`.
     private var lastCopy: (url: URL, changeCount: Int)?
     /// Content hashes (via the shared `ContentHash`) of every PNG
     /// this session copied to the clipboard for a given file URL — a set,
@@ -201,13 +205,12 @@ final class ImageStore: ImageStoring {
         // name records its own state only after the old state is cleared.
         let hashes = lock.withLock {
             try? fileManager.removeItem(at: url)
-            if let lastCopy, lastCopy.url == url {
-                if clipboard.changeCount == lastCopy.changeCount {
-                    clipboard.clearClipboard()
-                }
-                self.lastCopy = nil
+            let hashes = contentHashes.removeValue(forKey: url)
+            if clipboardHoldsImage(of: url, hashes: hashes) {
+                clipboard.clearClipboard()
             }
-            return contentHashes.removeValue(forKey: url)
+            if lastCopy?.url == url { lastCopy = nil }
+            return hashes
         }
         if let hashes, let onDeletedHash {
             // See `onDeletedHash`: delete(at:) runs on the main thread, but
@@ -216,6 +219,17 @@ final class ImageStore: ImageStoring {
                 hashes.forEach(onDeletedHash)
             }
         }
+    }
+
+    /// A newer copy from any app stays on the clipboard. Mysli itself also
+    /// writes a stored image again with a new change count: a paste from
+    /// clipboard history and the restore after a dictation paste. Both write
+    /// the PNG bytes unchanged, so the content hash finds them. Keep it so in
+    /// `SystemPasteboard.writeImage` and `DictationPasteboard`.
+    private func clipboardHoldsImage(of url: URL, hashes: Set<String>?) -> Bool {
+        if let lastCopy, lastCopy.url == url, clipboard.changeCount == lastCopy.changeCount { return true }
+        guard let hashes, let png = clipboard.pngData else { return false }
+        return hashes.contains(ContentHash.of(png))
     }
 
     func screenshotsDirectory() -> URL {

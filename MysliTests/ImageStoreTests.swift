@@ -223,6 +223,7 @@ final class ImageStoreTests: XCTestCase {
     func testDeleteKeepsANewerCopyFromAnotherApp() throws {
         let result = try sut.store(cgImage: MockScreenCapture.make1x1Image())
         mockClipboard.changeCount += 1
+        mockClipboard.pngData = nil
 
         sut.delete(at: result.fileURL)
 
