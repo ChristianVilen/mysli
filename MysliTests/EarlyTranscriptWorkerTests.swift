@@ -77,6 +77,7 @@ final class EarlyTranscriptWorkerTests: XCTestCase {
                                             microphoneAccess: { .granted }),
             root: { root },
             capture: FakeMeetingAudioCapture(), liveTranscriber: FakeLiveTranscriber(), notifier: FakeNotifier(),
+            sleepPreventer: FakeSleepPreventer(),
             closeSavedNoticeLater: { _ in },
             earlyTranscript: { [unowned self] meeting, _ in
                 let made = makeWorker(for: meeting)

@@ -29,7 +29,8 @@ final class TeamsSpeakerLifecycleTests: XCTestCase {
                                                         microphoneAccess: { .granted }, requestMicrophoneAccess: { true }),
                         root: { [unowned self] in root }, capture: capture, liveTranscriber: liveTranscriber,
                         teamsSpeakerNamesEnabled: { [unowned self] in reads += 1; return enabled },
-                        teamsSpeakerObserver: source, notifier: FakeNotifier(), alertStartFailure: { [unowned self] reason, _ in
+                        teamsSpeakerObserver: source, notifier: FakeNotifier(), sleepPreventer: FakeSleepPreventer(),
+                        alertStartFailure: { [unowned self] reason, _ in
                             alerts.append(reason)
                             return false
                         },

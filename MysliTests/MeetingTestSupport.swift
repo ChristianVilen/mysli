@@ -251,6 +251,7 @@ class MeetingNotesTestCase: XCTestCase {
             teamsSpeakerNamesEnabled: { [speakerSource] in speakerSource != nil },
             teamsSpeakerObserver: speakerSource ?? RecordingSpeakerSource(),
             notifier: notifier,
+            sleepPreventer: FakeSleepPreventer(),
             alertStartFailure: { [unowned self] reason, offersPermissions in
                 alerts.append(reason)
                 return offersPermissions

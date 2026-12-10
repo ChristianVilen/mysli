@@ -84,7 +84,7 @@ private enum MeetingPreviews {
                 microphoneAccess: { .denied }, inputMonitoringAccess: { false },
                 requestMicrophoneAccess: { false }, openURL: { _ in false }),
             root: { isolatedURL() }, capture: services, liveTranscriber: services,
-            teamsSpeakerObserver: services, notifier: services,
+            teamsSpeakerObserver: services, notifier: services, sleepPreventer: services,
             alertStartFailure: { _, _ in false }, closeSavedNoticeLater: { _ in })
         let panel = MeetingControlsPanel(
             recorder: recorder, settings: Settings(defaults: defaults.values, loginItem: PreviewLoginItem()),
@@ -166,7 +166,10 @@ private final class MeetingPreviewDirectory {
     deinit { try? FileManager.default.removeItem(at: url) }
 }
 
-private struct InertMeetingServices: MeetingAudioCapturing, LiveTranscribing, TeamsSpeakerObserving, Notifying {
+private final class InertMeetingServices: MeetingAudioCapturing, LiveTranscribing, TeamsSpeakerObserving, Notifying, SleepPreventing {
+    var isPreventing: Bool { false }
+    func begin(reason: String, keepDisplayAwake: Bool) -> Bool { false }
+    func end() {}
     func start(into meeting: MeetingFolder, clock: RecordingClock,
                onInterrupted: @escaping @MainActor (String) -> Void) async throws -> ActiveRecording {
         throw MeetingStepError("Recording is unavailable in previews.")

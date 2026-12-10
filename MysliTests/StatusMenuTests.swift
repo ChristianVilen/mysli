@@ -24,7 +24,8 @@ final class StatusMenuTests: XCTestCase {
                                             microphoneAccess: { .granted }),
             root: { [unowned self] in meetingsRoot },
             capture: FakeMeetingAudioCapture(),
-            notifier: FakeNotifier())
+            notifier: FakeNotifier(),
+            sleepPreventer: FakeSleepPreventer())
         let meetingNotes = MeetingNotesController(
             recorder: recorder,
             root: { [unowned self] in meetingsRoot },

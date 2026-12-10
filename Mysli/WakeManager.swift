@@ -19,8 +19,13 @@ protocol SleepPreventing: AnyObject {
 /// only the system awake, so the display sleeps and the screen locks on its
 /// normal schedule. Not thread-safe; call from the main thread.
 final class IOKitSleepPreventer: SleepPreventing {
+    private let log: Log
     private var assertionID: IOPMAssertionID = 0
     private(set) var isPreventing = false
+
+    init(log: Log = .keepAwake) {
+        self.log = log
+    }
 
     func begin(reason: String, keepDisplayAwake: Bool) -> Bool {
         guard !isPreventing else { return true }
@@ -35,7 +40,7 @@ final class IOKitSleepPreventer: SleepPreventing {
             &id
         )
         guard result == kIOReturnSuccess else {
-            Log.keepAwake.error("Failed to create power assertion (code \(result))")
+            log.error("Failed to create power assertion (code \(result))")
             return false
         }
         assertionID = id
@@ -47,7 +52,7 @@ final class IOKitSleepPreventer: SleepPreventing {
         guard isPreventing else { return }
         let result = IOPMAssertionRelease(assertionID)
         if result != kIOReturnSuccess {
-            Log.keepAwake.error("Failed to release power assertion (code \(result))")
+            log.error("Failed to release power assertion (code \(result))")
         }
         assertionID = 0
         isPreventing = false

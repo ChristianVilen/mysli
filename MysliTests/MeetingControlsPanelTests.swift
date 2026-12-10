@@ -55,6 +55,7 @@ final class MeetingControlsPanelTests: XCTestCase {
             capture: capture,
             liveTranscriber: liveTranscriber,
             notifier: FakeNotifier(),
+            sleepPreventer: FakeSleepPreventer(),
             alertStartFailure: { _, _ in false },
             hostNow: { [unowned self] in hostTime },
             closeSavedNoticeLater: { _ in })
