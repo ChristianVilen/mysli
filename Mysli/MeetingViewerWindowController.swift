@@ -301,18 +301,11 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
         if let start = meeting.start(calendar: .current) {
             parts.append(start.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year().hour().minute()))
         }
-        if let seconds = duration.flatMap(Self.seconds) {
+        if let seconds = duration.flatMap(TranscriptPage.seconds(from:)) {
             let units: Set<Duration.UnitsFormatStyle.Unit> = seconds < 60 ? [.seconds] : [.hours, .minutes]
             parts.append(Duration.seconds(seconds).formatted(.units(allowed: units, width: .abbreviated)))
         }
         return parts.joined(separator: " · ")
-    }
-
-    /// "01:03:20" or "42:18" as seconds.
-    private static func seconds(_ clock: String) -> Int? {
-        let parts = clock.split(separator: ":").map { Int($0) }
-        guard (2...3).contains(parts.count), !parts.contains(nil) else { return nil }
-        return parts.compactMap { $0 }.reduce(0) { $0 * 60 + $1 }
     }
 }
 

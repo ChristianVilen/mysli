@@ -66,6 +66,35 @@ final class MeetingViewerNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testNotesFindClientTracksSelectionAcrossRowsWhileFindBarHasFocus() throws {
+        let root = try makeTemporaryDirectory()
+        let meeting = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 10, 9, 0))
+        try meeting.write(MeetingNoteDocument.render([
+            MeetingNoteEntry(time: .recording(5), text: "First needle here"),
+            MeetingNoteEntry(time: .recording(25), text: "Second needle here"),
+        ]), to: .notes)
+        let session = try MeetingTypedNotesSession(meeting: meeting)
+        let notesView = MeetingTypedNotesView(session: session, requestUpdate: {})
+        let firstEditor = try XCTUnwrap(notesView.editor(for: session.entries[0].id))
+        let secondEditor = try XCTUnwrap(notesView.editor(for: session.entries[1].id))
+
+        let match1 = NSRange(location: 6, length: 6)
+        let row1Length = ("First needle here" as NSString).length
+        let match2 = NSRange(location: row1Length + 7, length: 6)
+
+        // Stepping to match 1 selects it in row 1 and reports match 1 as firstSelectedRange.
+        notesView.findClient.selectedRanges = [NSValue(range: match1)]
+        XCTAssertEqual(notesView.findClient.firstSelectedRange, match1)
+        XCTAssertEqual(firstEditor.selectedRange(), NSRange(location: 6, length: 6))
+
+        // Stepping to match 2 advances firstSelectedRange to row 2 and clears row 1's selection.
+        notesView.findClient.selectedRanges = [NSValue(range: match2)]
+        XCTAssertEqual(notesView.findClient.firstSelectedRange, match2)
+        XCTAssertEqual(firstEditor.selectedRange().length, 0)
+        XCTAssertEqual(secondEditor.selectedRange(), NSRange(location: 7, length: 6))
+    }
+
+    @MainActor
     func testClickingRecordingTimestampInNotesJumpsToNearestTranscriptLineWithBriefHighlight() async throws {
         let root = try makeTemporaryDirectory()
         let meeting = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 10, 10, 0))
