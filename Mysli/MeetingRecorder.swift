@@ -54,7 +54,7 @@ final class MeetingRecorder {
     private enum State {
         /// `notice` is what the panel says about the meeting that just ended, until it closes.
         case idle(notice: EndNotice?)
-        case starting(Session)
+        case starting(Session, folder: MeetingFolder?)
         case active(ActiveMeeting)
 
         var phase: RecorderPhase {
@@ -123,6 +123,8 @@ final class MeetingRecorder {
 
     private var state: State = .idle(notice: nil) {
         didSet {
+            // Within Starting only the folder changes, and no callback needs to hear of that.
+            if case .starting = oldValue, case .starting = state { return }
             reconcileDisplayTimer()
             // Before `onControlsChange`: `onChange` reaches `MeetingNotesHosting`, which must move
             // the last meeting's notes out of the panel before the panel draws the new recording.
@@ -132,8 +134,6 @@ final class MeetingRecorder {
     }
     /// Runs only while recording; the displayed time stops while paused.
     private var displayTimer: Timer?
-    /// Not in `state`, so that the panel does not hear of it. Counts only while its session starts.
-    private var startingFolder: (session: UUID, folder: MeetingFolder)?
 
     /// Fires on every change of `phase`, Starting and quit included: what the menu and the
     /// status icon show. The menu reads the recorded time at each tick.
@@ -154,13 +154,13 @@ final class MeetingRecorder {
     /// The folder of a recording that has not started yet. The capture makes its track files before
     /// the meeting is active.
     var startingMeeting: MeetingFolder? {
-        guard case .starting(let session) = state, let startingFolder, startingFolder.session == session.id else { return nil }
-        return startingFolder.folder
+        guard case .starting(_, let folder) = state else { return nil }
+        return folder
     }
     var activeSessionID: UUID? {
         switch state {
         case .idle: return nil
-        case .starting(let session): return session.id
+        case .starting(let session, _): return session.id
         case .active(let meeting): return meeting.session.id
         }
     }
@@ -168,7 +168,7 @@ final class MeetingRecorder {
     var displayTitle: String? {
         switch state {
         case .idle: return nil
-        case .starting(let session): return session.title
+        case .starting(let session, _): return session.title
         case .active(let meeting): return meeting.session.title
         }
     }
@@ -274,7 +274,7 @@ final class MeetingRecorder {
         guard case .idle = state else { return nil }
         let session = Session(id: UUID(), title: title.flatMap(MeetingTitle.normalized))
         let namesEnabled = teamsSpeakerNamesEnabled()
-        state = .starting(session)
+        state = .starting(session, folder: nil)
         notifier.requestPermission()
         let reason = await missingGrant()
         guard activeSessionID == session.id else { return nil }
@@ -289,7 +289,7 @@ final class MeetingRecorder {
         }
         do {
             let meeting = try MeetingFolder.create(in: root(), startingAt: now())
-            startingFolder = (session.id, meeting)
+            state = .starting(session, folder: meeting)
             do {
                 let lock = try meeting.lock()
                 if let title = session.title { try meeting.saveDisplayTitle(title) }
