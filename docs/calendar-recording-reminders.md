@@ -12,7 +12,9 @@ Meetings must be on. Turning Meetings off calls `setEnabled(false)` and disables
 
 Onboarding shows the same switch, off by default, on its Meetings step. Like the Settings switch, it sends the choice to `ToolController` at once, which applies it through `setEnabled(_:)` when it differs from the saved preference. A choice replaced before its task starts is not applied. Continue from Choose tools sends a `ToolSelection` with the saved reminder setting, so it does not change the reminder choice. `Onboarding` saves the next step before that callback can show permission prompts. Skip setup keeps the saved reminder setting.
 
-`AppDelegate` owns `controller.onStatusChange`. The callback runs on the main actor and updates the Meetings status line and permission snapshots. Views do not replace it. The status cases are `off`, `requestingAccess`, `ready`, `calendarAccessRequired`, `notificationsRequired`, and `readFailed`.
+`AppDelegate` owns `controller.onStatusChange`. The callback runs on the main actor and updates the Meetings status line and permission snapshots. Views do not replace it. The status cases are `off`, `requestingAccess`, `ready`, `calendarAccessRequired`, `notificationsRequired`, `readFailed`, and `notificationFailed`.
+
+When the notification center does not take a reminder, the reminder is not used up. The next refresh tries it again while the event still qualifies, and the status is `notificationFailed` until a reminder shows or nothing is due. The log has one line for each event that could not show.
 
 `setEnabled(true) async` requests Calendar access, then notification access if Calendar is allowed. A denied Calendar grant needs a change in System Settings. The system prompt does not repeat after a refusal. Event checks stay suspended across both permission requests, so polling cannot interrupt the request sequence.
 
