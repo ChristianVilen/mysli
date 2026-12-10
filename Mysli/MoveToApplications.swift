@@ -5,8 +5,7 @@ final class MoveToApplications {
     private static let dontAskAgainKey = "dontAskToMoveToApplications"
     /// From the running bundle, so that Mysli RC never replaces the released Mysli.
     private static let destination = URL(fileURLWithPath: "/Applications", isDirectory: true)
-        .appendingPathComponent("\(Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Mysli").app",
-                                isDirectory: true)
+        .appendingPathComponent("\(Bundle.main.appName).app", isDirectory: true)
 
     private let defaults: UserDefaults
     private let activation: OrdinaryWindowActivation

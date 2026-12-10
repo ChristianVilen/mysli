@@ -16,6 +16,8 @@ extension AppUpdating {
 
 extension Bundle {
     var shortVersion: String { object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
+    /// "Mysli", or "Mysli RC" for the local test build.
+    var appName: String { object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Mysli" }
 }
 
 final class UpdatesOff: AppUpdating {

@@ -12,7 +12,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         deleteLogs: { [logFiles] in try await logFiles.deleteAll() }
     )
     private var statusItem: NSStatusItem!
-    private let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Mysli"
+    private let appName = Bundle.main.appName
     private let hotkeyManager = HotkeyManager()
     private let settings = Settings()
     private let httpTransport = URLSessionTransport()
