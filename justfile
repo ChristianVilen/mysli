@@ -43,7 +43,7 @@ install-local: build-release
     set -e
     # Copy and check the new app before the old one moves, so that a failed copy leaves the working app in place.
     staging=$(mktemp -d /Applications/.Mysli-install.XXXXXX)
-    trap 'mv "$staging" "$HOME/.Trash/" 2>/dev/null || true' EXIT
+    trap 'mv "$staging" "$HOME/.Trash/Mysli-install-failed-$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true' EXIT
     ditto build/release/Build/Products/Release/Mysli.app "$staging/Mysli.app"
     codesign --verify --deep --strict "$staging/Mysli.app"
     osascript -e 'tell application "Mysli" to quit' 2>/dev/null || true
