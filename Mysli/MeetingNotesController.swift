@@ -44,7 +44,8 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     private var notesSessions: [MeetingFolder: MeetingTypedNotesSession] = [:]
     private var summaryResults: [MeetingFolder: TypedNotesSummaryResult] = [:]
     private var awaitingNotes: [RecordedMeeting] = []
-    private(set) var recentNotesMeetings: [MeetingFolder] = []
+    /// The newest meetings of the meetings folder at the last read, newest first.
+    private var newestOnDisk: [MeetingFolder] = []
 
     private let statusLineItem: NSMenuItem
     private let meterItem: NSMenuItem
@@ -113,7 +114,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
             item.isHidden = true
         }
         recorder.onChange = { [weak self] in
-            if let meeting = self?.recorder.activeMeeting { self?.remember(meeting) }
+            self?.rebuildRecentNotesMenu()
             self?.refreshNotesSessions()
             self?.updateMenu()
             self?.onStateChange?()
@@ -264,7 +265,6 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         notesSessions[meeting] = session
         session.context = { [weak self] in self?.notesContext(for: meeting) ?? (.idle, .idle) }
         session.onSaved = { [weak self] in self?.notesSaved(for: meeting) }
-        remember(meeting)
         refreshNotesSessions()
         return session
     }
@@ -329,18 +329,17 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         for session in notesSessions.values { session.onChange?() }
     }
 
-    private func remember(_ meeting: MeetingFolder) {
-        recentNotesMeetings.removeAll { $0 == meeting }
-        recentNotesMeetings.insert(meeting, at: 0)
-        recentNotesMeetings = Array(recentNotesMeetings.prefix(5))
-        pruneSummaryResults()
-        rebuildRecentNotesMenu()
+    /// The recording meeting stays even when its folder is not in the meetings folder now, because
+    /// a change of the meetings folder moves no recording. The rest comes only from the last read,
+    /// so a deleted meeting or a meeting of the previous folder leaves at the next read.
+    var recentNotesMeetings: [MeetingFolder] {
+        var seen = Set<MeetingFolder>()
+        let meetings = [recorder.activeMeeting].compactMap { $0 } + newestOnDisk
+        return Array(meetings.filter { seen.insert($0).inserted }.prefix(5))
     }
 
     private func reloadRecentNotes() {
-        let disk = MeetingFolder.all(in: root()).reversed().map(\.0)
-        var seen = Set<MeetingFolder>()
-        recentNotesMeetings = Array((recentNotesMeetings + disk).filter { seen.insert($0).inserted }.prefix(5))
+        newestOnDisk = MeetingFolder.all(in: root()).suffix(5).reversed().map(\.0)
         rebuildRecentNotesMenu()
     }
 

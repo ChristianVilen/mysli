@@ -66,6 +66,34 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
         XCTAssertEqual(notifier.posted.compactMap(\.click), [queued, nextQueued, active].map { .viewMeeting($0) })
     }
 
+    func testRecentNotesShowTheNewFolderAndKeepOnlyTheRecordingFromTheOldOne() async throws {
+        for hour in 8...13 { try leftoverMeeting(at: localDate(2026, 10, 22, hour, 0), transcript: true) }
+        await recorder.toggleRecording()
+        let active = try XCTUnwrap(recorder.activeMeeting)
+        sut.menuWillOpen()
+        XCTAssertEqual(sut.recentNotesMeetings.count, 5)
+        let newFolder = root.deletingLastPathComponent().appendingPathComponent("New notes", isDirectory: true)
+        let earlier = try MeetingFolder.create(in: newFolder, startingAt: localDate(2026, 10, 20, 9, 0))
+        let later = try MeetingFolder.create(in: newFolder, startingAt: localDate(2026, 10, 21, 9, 0))
+        for meeting in [earlier, later] { try meeting.write("**[00:00:01] Them:** Hello", to: .transcript) }
+
+        changeFolder(to: newFolder)
+
+        XCTAssertEqual(sut.recentNotesMeetings, [active, later, earlier])
+    }
+
+    func testADeletedMeetingLeavesRecentNotesWhenTheMenuOpensAgain() throws {
+        let kept = try leftoverMeeting(at: localDate(2026, 10, 22, 9, 0), transcript: true)
+        let deleted = try leftoverMeeting(at: localDate(2026, 10, 22, 10, 0), transcript: true)
+        sut.menuWillOpen()
+        XCTAssertEqual(sut.recentNotesMeetings, [deleted, kept])
+
+        try FileManager.default.removeItem(at: deleted.url)
+        sut.menuWillOpen()
+
+        XCTAssertEqual(sut.recentNotesMeetings, [kept])
+    }
+
     private func meetingNames() -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).sorted()
     }
