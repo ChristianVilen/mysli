@@ -18,11 +18,12 @@ extension LogReading {
 
 actor LogFileReader: LogReading {
     private let folder: URL
-    private let timeZone: TimeZone
+    /// Read at each use, so the file names follow a time-zone change without a relaunch.
+    private let timeZone: @Sendable () -> TimeZone
     private let load: @Sendable (URL) throws -> Data
     private var cache: [URL: CachedFile] = [:]
 
-    init(folder: URL, timeZone: TimeZone = .current,
+    init(folder: URL, timeZone: @escaping @Sendable () -> TimeZone = { .current },
          load: @escaping @Sendable (URL) throws -> Data = { try LogFileReader.readFile($0) }) {
         self.folder = folder
         self.timeZone = timeZone
@@ -31,16 +32,18 @@ actor LogFileReader: LogReading {
 
     func rows(in interval: DateInterval?) throws -> [LogRow] {
         try Task.checkCancellation()
+        let timeZone = timeZone()
         let files = try LogFileEntry.list(in: folder, timeZone: timeZone)
+        let fileDays = interval.map { Self.fileDays(around: $0, in: timeZone) }
         var current: [URL: CachedFile] = [:]
         var result: [LogRow] = []
         for file in files.sorted(by: { $0.url.lastPathComponent < $1.url.lastPathComponent }) {
             try Task.checkCancellation()
-            guard interval.map({ file.day >= $0.start && file.day < $0.end }) ?? true else { continue }
+            guard Self.date(file.day, isIn: fileDays) else { continue }
             let url = file.url
             let stamp = file.stamp
             let entry: CachedFile
-            if let cached = cache[url], cached.stamp == stamp {
+            if let cached = cache[url], cached.stamp == stamp, cached.day == file.day {
                 entry = cached
             } else {
                 let data: Data
@@ -49,19 +52,36 @@ actor LogFileReader: LogReading {
                 let text = String(decoding: data, as: UTF8.self)
                 var lines = text.isEmpty ? [] : text.components(separatedBy: "\n")
                 if lines.last == "" { lines.removeLast() }
-                entry = CachedFile(stamp: stamp, rows: lines.enumerated().map {
+                entry = CachedFile(stamp: stamp, day: file.day, rows: lines.enumerated().map {
                     LogRow(text: $0.element, day: file.day, id: .file(stamp.identity, line: $0.offset))
                 })
             }
             current[url] = entry
-            result.append(contentsOf: entry.rows)
+            result.append(contentsOf: entry.rows.filter { Self.date($0.date, isIn: interval) })
         }
         cache = current
         return result
     }
 
+    /// A daily file is named for the day in the time zone that wrote it. Time zones run from UTC-12
+    /// to UTC+14, so after a time-zone change a file named up to two days before or after the range
+    /// can hold rows from inside the range.
+    private static func fileDays(around interval: DateInterval, in timeZone: TimeZone) -> DateInterval {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return DateInterval(start: calendar.date(byAdding: .day, value: -2, to: interval.start)!,
+                            end: calendar.date(byAdding: .day, value: 2, to: interval.end)!)
+    }
+
+    /// Unlike `DateInterval.contains`, leaves out the end, which is the start of the next day.
+    private static func date(_ date: Date, isIn interval: DateInterval?) -> Bool {
+        interval.map { date >= $0.start && date < $0.end } ?? true
+    }
+
     private struct CachedFile {
         let stamp: LogFileEntry.Stamp
+        /// The rows carry it, and it changes with the time zone.
+        let day: Date
         let rows: [LogRow]
     }
 

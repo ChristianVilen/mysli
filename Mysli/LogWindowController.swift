@@ -25,7 +25,8 @@ final class LogWindowController: NSWindowController, NSWindowDelegate {
     private let launchDate: Date
     private let processID: Int32
     private let now: () -> Date
-    private let calendar: Calendar
+    /// Read at each refresh, so Today follows a time-zone change without a relaunch.
+    private let calendar: () -> Calendar
     private let activation: OrdinaryWindowActivation
     private let present: (NSWindow) -> Void
     private let copyText: (String) -> Void
@@ -36,7 +37,7 @@ final class LogWindowController: NSWindowController, NSWindowDelegate {
     private let rowLimit: Int
 
     init(reader: any LogReading, launchDate: Date, processID: Int32 = ProcessInfo.processInfo.processIdentifier,
-         now: @escaping () -> Date = Date.init, calendar: Calendar = .current,
+         now: @escaping () -> Date = Date.init, calendar: @escaping () -> Calendar = { .current },
          activation: OrdinaryWindowActivation = .shared,
          present: @escaping (NSWindow) -> Void = { $0.makeKeyAndOrderFront(nil) },
          copy: @escaping (String) -> Void = { NSPasteboard.general.clearContents(); NSPasteboard.general.setString($0, forType: .string) },
@@ -116,7 +117,7 @@ final class LogWindowController: NSWindowController, NSWindowDelegate {
         let date = now()
         let launch = launchDate
         let pid = processID
-        let calendar = calendar
+        let calendar = calendar()
         if textView.string.isEmpty { status.stringValue = "Loading logs…" }
         let task = Task { [weak self, reader] in
             do {

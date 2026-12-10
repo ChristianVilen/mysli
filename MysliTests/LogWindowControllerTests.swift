@@ -148,6 +148,23 @@ final class LogWindowControllerTests: XCTestCase {
         XCTAssertTrue(sut.scrollView.isFindBarVisible)
     }
 
+    func testTodayFollowsTheTimeZoneOfEachRefresh() async throws {
+        var zone = TimeZone.gmt
+        sut = makeWindow(WindowLogReader([row("early", date: "2026-10-30T05:00:00Z")]), calendar: {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            return calendar
+        })
+        sut.range.selectItem(withTitle: "Today")
+        sut.show()
+        await sut.refresh()?.value
+        XCTAssertTrue(sut.textView.string.contains("early"))
+        // At 11:00 UTC it is already the 31st in UTC+14, so a line from 05:00 UTC is yesterday there.
+        zone = TimeZone(secondsFromGMT: 14 * 3600)!
+        await sut.refresh()?.value
+        XCTAssertFalse(sut.textView.string.contains("early"))
+    }
+
     func testClosingStopsPeriodicReads() async throws {
         let reader = WindowLogReader([])
         var ticks: [@MainActor () -> Void] = []
@@ -348,9 +365,10 @@ final class LogWindowControllerTests: XCTestCase {
                             activation: OrdinaryWindowActivation? = nil,
                             repeatRefresh: @escaping (@escaping @MainActor () -> Void) -> () -> Void = { _ in {} },
                             rowLimit: Int = LogFilter.defaultRowLimit,
-                            launchDate: Date = logDate("2026-10-30T10:00:00Z")) -> LogWindowController {
+                            launchDate: Date = logDate("2026-10-30T10:00:00Z"),
+                            calendar: @escaping () -> Calendar = { Calendar(identifier: .gregorian) }) -> LogWindowController {
         LogWindowController(reader: reader, launchDate: launchDate, processID: 42,
-                            now: { logDate("2026-10-30T11:00:00Z") }, calendar: Calendar(identifier: .gregorian),
+                            now: { logDate("2026-10-30T11:00:00Z") }, calendar: calendar,
                             activation: activation ?? .fake(), present: { _ in }, copy: copy, save: save,
                             confirmDelete: confirm, deleteLogs: delete, repeatRefresh: repeatRefresh,
                             rowLimit: rowLimit)
