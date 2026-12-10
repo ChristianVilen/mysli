@@ -6,20 +6,27 @@ enum SoundAlikeWords {
     static let shortestRightForm = 5
     static let largestDistance = 2
 
-    /// One suspect for each word of the spoken text that the list does not know, that is not ordinary
-    /// words, and that is close to a one-token right form of the list, in transcript order. Its quote
-    /// is the sentence of its first use, and its suggestion is the closest right form. When
-    /// `isOrdinary` gives nil, this Mac cannot tell ordinary words, so there are no suspects.
-    @MainActor
-    static func suspects(in transcript: String, knownWords: KnownWordsList,
-                         isOrdinary: @MainActor (String) -> Bool?) -> [SuspectWord] {
+    /// A word that becomes a suspect unless it is ordinary words. The ordinary-words check needs the
+    /// main actor, and the scan of a 2-hour transcript takes about 0.2 s, so the scan is separate and
+    /// can run off the main actor.
+    struct Candidate: Equatable, Sendable {
+        let word: String
+        /// The closest right form.
+        let right: String
+        /// The sentence of the word's first use.
+        let quote: String
+    }
+
+    /// One candidate for each word of the spoken text that the list does not know and that is close
+    /// to a one-token right form of the list, in transcript order.
+    static func candidates(in transcript: String, knownWords: KnownWordsList) -> [Candidate] {
         let rightForms = knownWords.words.compactMap { word -> (right: String, key: [Character])? in
             guard let tokens = Phrase(word.right)?.tokens, tokens.count == 1, tokens[0].count >= shortestRightForm else { return nil }
             return (word.right, soundKey(tokens[0]))
         }
         guard !rightForms.isEmpty else { return [] }
         var seen: Set<String> = []
-        var suspects: [SuspectWord] = []
+        var candidates: [Candidate] = []
         for line in transcript.components(separatedBy: "\n") {
             guard let text = Transcript.spokenLine(line[...])?.text else { continue }
             for token in Phrase(String(text))?.tokens ?? [] {
@@ -27,14 +34,24 @@ enum SoundAlikeWords {
                 guard seen.insert(word).inserted, let right = closest(to: word, among: rightForms), !knownWords.knows(word),
                       let phrase = Phrase(word)
                 else { continue }
-                switch isOrdinary(word) {
-                case nil: return []
-                case true?: continue
-                case false?:
-                    suspects.append(SuspectWord(heard: word, suggestion: right, kind: .other,
-                                                quote: sentence(containing: phrase, in: String(text)),
-                                                reason: "Sounds like \(right)"))
-                }
+                candidates.append(Candidate(word: word, right: right, quote: sentence(containing: phrase, in: String(text))))
+            }
+        }
+        return candidates
+    }
+
+    /// One suspect for each candidate that is not ordinary words, in the same order. When
+    /// `isOrdinary` gives nil, this Mac cannot tell ordinary words, so there are no suspects.
+    @MainActor
+    static func suspects(among candidates: [Candidate], isOrdinary: @MainActor (String) -> Bool?) -> [SuspectWord] {
+        var suspects: [SuspectWord] = []
+        for candidate in candidates {
+            switch isOrdinary(candidate.word) {
+            case nil: return []
+            case true?: continue
+            case false?:
+                suspects.append(SuspectWord(heard: candidate.word, suggestion: candidate.right, kind: .other,
+                                            quote: candidate.quote, reason: "Sounds like \(candidate.right)"))
             }
         }
         return suspects

@@ -423,6 +423,25 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
         }
     }
 
+    func testACancellationWhileTheTranscriptIsCorrectedWritesNothingAndKeepsTheAudio() async throws {
+        let meeting = try makeMeeting()
+        let heard = "**[00:00:01] Them:** Let's ship on Friday\n"
+        try meeting.write(heard, to: .heardTranscript)
+        try meeting.write(heard, to: .transcript)
+        let processor = makeMeetingProcessor(knownWords: {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return KnownWordsList(markdown: "- Friday → **Monday** ✓")
+        })
+        let run = Task { await processor.process(meeting, engines: .automatic) { _ in } }
+
+        let outcome = await run.value
+
+        XCTAssertEqual(outcome, .cancelled)
+        XCTAssertEqual(try meeting.read(.transcript), heard)
+        XCTAssertTrue(audioExists(meeting))
+        XCTAssertEqual(meeting.stage(), .pending(.summarize))
+    }
+
     func testEachTrackGoesToTheSessionWithItsEarlyTextWhichGoesAwayWithTheTranscript() async throws {
         let meeting = try makeMeeting()
         let early = EarlyTranscript(source: EarlyTranscriptSource(transcriber: "Whisper", language: "en"), covered: 960_000,

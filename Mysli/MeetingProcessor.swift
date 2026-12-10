@@ -88,9 +88,10 @@ struct MeetingProcessor {
             let list: KnownWordsList
             switch source {
             case .correctedTranscript:
-                (content, list) = try correctedContent(in: meeting)
+                (content, list) = try await correctedContent(in: meeting)
             case .savedTranscript:
-                content = Transcript.contentForSummary(Transcript.withoutCorrectionNote(try meeting.read(.transcript)))
+                let saved = try meeting.read(.transcript)
+                content = await offMainActor { Transcript.contentForSummary(Transcript.withoutCorrectionNote(saved)) }
                 list = knownWords()
             }
             let result = try await summarizeContent(content, in: meeting, list: list, typedNotes: typedNotes,
@@ -172,13 +173,17 @@ struct MeetingProcessor {
         let (tracks, transcriber, failures) = try await transcribeTracks(meeting, progress: progress)
         let rooms = try await labelRooms(meeting, tracks: tracks, progress: progress)
         try Task.checkCancellation()
-        let speech = Transcript.resolvedSpeech(tracks.mapValues(\.segments), rooms: rooms, speakers: speakers)
-        let lines = Transcript.merge(speech)
-        let unnamed = TeamsUnnamedSegments(speech)
-        if let line = speakers.scans.mergeLine(for: lines, unnamed: unnamed) { Log.teams.notice(line) }
-        let duration = tracks.values.map(\.duration).max() ?? 0
-        let heard = Transcript.markdown(lines, title: meeting.title, duration: duration,
-                                        by: transcriber, after: failures, rooms: rooms, teams: speakers.scans)
+        let title = meeting.title
+        let heard = await offMainActor {
+            let speech = Transcript.resolvedSpeech(tracks.mapValues(\.segments), rooms: rooms, speakers: speakers)
+            let lines = Transcript.merge(speech)
+            let unnamed = TeamsUnnamedSegments(speech)
+            if let line = speakers.scans.mergeLine(for: lines, unnamed: unnamed) { Log.teams.notice(line) }
+            let duration = tracks.values.map(\.duration).max() ?? 0
+            return Transcript.markdown(lines, title: title, duration: duration,
+                                       by: transcriber, after: failures, rooms: rooms, teams: speakers.scans)
+        }
+        try Task.checkCancellation()
         try meeting.write(heard, to: .heardTranscript)
         try meeting.write(heard, to: .transcript)
     }
@@ -204,10 +209,12 @@ struct MeetingProcessor {
     }
 
     /// Skips downloading and diarization when no microphone segment passes the text and segment-echo filters.
-    /// Throws only when the meeting folder cannot be written.
+    /// Throws only when the meeting folder cannot be written, or on a cancellation.
     private func labelRooms(_ meeting: MeetingFolder, tracks: [MeetingTrack: TrackTranscript],
                             progress: (MeetingProgress) -> Void) async throws -> RoomLabels {
-        guard !Transcript.microphoneSpeech(tracks.mapValues(\.segments)).isEmpty else { return .notDiarized }
+        let hasMicrophoneSpeech = await offMainActor { !Transcript.microphoneSpeech(tracks.mapValues(\.segments)).isEmpty }
+        try Task.checkCancellation()
+        guard hasMicrophoneSpeech else { return .notDiarized }
         guard !meeting.roomLabelsStarted else { return .failed(.earlierAttemptStopped) }
         guard (tracks[.microphone]?.duration ?? 0) <= RoomLabelFailure.longestTrack else { return .failed(.tooLong) }
         if roomLabeller.needsDownload {
@@ -289,8 +296,10 @@ struct MeetingProcessor {
             Log.meeting.error("Could not delete the early text of \(meeting.name, privacy: .public) (code \((error as NSError).code)): \(error.localizedDescription)")
         }
         let typedNotes = try TypedNotes(in: meeting)
-        let (content, list) = try correctedContent(in: meeting)
-        if Transcript.isSilent(content), typedNotes.forTool.isEmpty {
+        let (content, list) = try await correctedContent(in: meeting)
+        let isSilent = await offMainActor { Transcript.isSilent(content) }
+        try Task.checkCancellation()
+        if isSilent, typedNotes.forTool.isEmpty {
             try meeting.write(SummaryDocument.noSpeech(title: meeting.title), to: .summary)
             return .noSpeech
         }
@@ -306,9 +315,12 @@ struct MeetingProcessor {
                                                 engines: engines, summaryInput: summaryInput)
         switch result {
         case .written(let notes, let suspects, _, _):
-            let soundAlikes = SoundAlikeWords.suspects(in: content, knownWords: list, isOrdinary: isOrdinary)
+            let candidates = await offMainActor { SoundAlikeWords.candidates(in: content, knownWords: list) }
+            let soundAlikes = SoundAlikeWords.suspects(among: candidates, isOrdinary: isOrdinary)
+            let questions = await offMainActor { WordQuestions.select(suspects + soundAlikes, in: content, knownWords: list) }
+            try Task.checkCancellation()
             // The questions, or the removal of old ones, go before `summary.md`, which marks the meeting done.
-            try meeting.saveQuestions(WordQuestions.select(suspects + soundAlikes, in: content, knownWords: list))
+            try meeting.saveQuestions(questions)
             try meeting.write(SummaryDocument.markdown(title: meeting.title, body: notes), to: .summary)
         case .failed(let failures):
             return .failed(failures)
@@ -318,12 +330,15 @@ struct MeetingProcessor {
 
     /// Rebuilds `transcript.md` from the heard copy, so corrections never apply twice and a removed
     /// list line undoes its replacement. This also replaces hand edits to `transcript.md`.
-    private func correctedContent(in meeting: MeetingFolder) throws -> (content: String, list: KnownWordsList) {
+    private func correctedContent(in meeting: MeetingFolder) async throws -> (content: String, list: KnownWordsList) {
         let heard = try meeting.heardTranscript()
         let list = knownWords()
-        let corrected = Transcript.corrected(heard, by: list.corrector)
-        try meeting.write(corrected.markdown, to: .transcript)
-        let content = Transcript.contentForSummary(corrected.body)
+        let (markdown, content) = await offMainActor {
+            let corrected = Transcript.corrected(heard, by: list.corrector)
+            return (corrected.markdown, Transcript.contentForSummary(corrected.body))
+        }
+        try Task.checkCancellation()
+        try meeting.write(markdown, to: .transcript)
         return (content, list)
     }
 
@@ -345,7 +360,8 @@ struct MeetingProcessor {
         // The saved text, not `forTool`: the notes editor compares this snapshot with its own text.
         summaryInput(typedNotes.saved)
         let summaryStart = now()
-        let result = await summarizer.summarize(transcript: content, knownWords: list.relevant(to: content), engines: engines,
+        let relevant = await offMainActor { list.relevant(to: content) }
+        let result = await summarizer.summarize(transcript: content, knownWords: relevant, engines: engines,
                                                 typedNotes: typedNotes.forTool)
         Log.meeting.notice("Step time: summary tool answered after \(seconds(since: summaryStart)) s")
         try Task.checkCancellation()
@@ -387,4 +403,11 @@ struct MeetingProcessor {
 struct MeetingStepError: LocalizedError {
     let errorDescription: String?
     init(_ message: String) { errorDescription = message }
+}
+
+/// Runs the transcript work of a step off the main actor. Measured in Release for a 2-hour meeting,
+/// each part takes 10 to 350 ms, which on the main actor would stop the menu and the notes editor.
+@concurrent
+private func offMainActor<Value: Sendable>(_ work: @Sendable () -> Value) async -> Value {
+    work()
 }

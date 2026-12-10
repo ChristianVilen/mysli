@@ -140,7 +140,8 @@ final class WordReviewTests: XCTestCase {
 
         """
 
-        let suspects = SoundAlikeWords.suspects(in: transcript, knownWords: list, isOrdinary: { $0 == "genetic" })
+        let candidates = SoundAlikeWords.candidates(in: transcript, knownWords: list)
+        let suspects = SoundAlikeWords.suspects(among: candidates, isOrdinary: { $0 == "genetic" })
         let questions = WordQuestions.select(suspects, in: transcript, knownWords: list)
 
         XCTAssertEqual(questions.map(\.heard), ["Kornetic", "Carnetic", "Konevick", "Viaset", "Venkaty"])
@@ -148,7 +149,7 @@ final class WordReviewTests: XCTestCase {
         XCTAssertEqual(questions[2].quote, "Konevick's team called Viaset.")
         XCTAssertEqual(questions[2].reason, "Sounds like Conetic")
         XCTAssertEqual(questions[2].place, "Them at 00:00:01")
-        XCTAssertEqual(SoundAlikeWords.suspects(in: transcript, knownWords: list, isOrdinary: { _ in nil }), [],
+        XCTAssertEqual(SoundAlikeWords.suspects(among: candidates, isOrdinary: { _ in nil }), [],
                        "without the ordinary-words check")
     }
 
