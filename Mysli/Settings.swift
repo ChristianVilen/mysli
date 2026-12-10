@@ -89,6 +89,31 @@ final class Settings {
         set { defaults.set(newValue, forKey: "dictationNearbyText") }
     }
 
+    /// Saved as `"auto"` or a Whisper language code such as `"en"` or `"fi"`. Nothing saved means Automatic.
+    var dictationLanguage: DictationLanguage {
+        get {
+            guard let raw = defaults.string(forKey: "dictationLanguage"), !raw.isEmpty else {
+                return .automatic
+            }
+            let parsed = DictationLanguage(rawValue: raw)
+            switch parsed {
+            case .automatic: return .automatic
+            case .language(let code):
+                return WhisperKitTranscriber.supportedLanguageCodes.contains(code) ? parsed : .automatic
+            }
+        }
+        set { defaults.set(newValue.rawValue, forKey: "dictationLanguage") }
+    }
+
+    var dictationPolishTool: DictationPolishTool {
+        get { defaults.string(forKey: "dictationPolishTool").flatMap(DictationPolishTool.init(rawValue:)) ?? .claudeCode }
+        set { defaults.set(newValue.rawValue, forKey: "dictationPolishTool") }
+    }
+
+    var hasStoredDictationPolishTool: Bool {
+        defaults.string(forKey: "dictationPolishTool").flatMap(DictationPolishTool.init(rawValue:)) != nil
+    }
+
     /// The dictation microphone that the user chose. Nil means the macOS default input. The name is the one
     /// at the time of the choice, and it is empty for a choice saved before Mysli saved names.
     var dictationMicrophone: DictationInputDevice? {
@@ -163,14 +188,21 @@ final class Settings {
         }
     }
 
-    /// A stored model that is not one of `AnthropicModel.dictationChoices` reads as Haiku.
-    var dictationModel: AnthropicModel {
-        get {
-            guard let model = defaults.string(forKey: "dictationModel").flatMap(AnthropicModel.init(rawValue:)),
-                  AnthropicModel.dictationChoices.contains(model) else { return .haiku }
-            return model
+    /// A stored model that is not one of the provider's dictation choices reads as its default.
+    func dictationModel(for provider: LLMProvider) -> LLMModel {
+        let id = defaults.string(forKey: Self.dictationModelKey(provider))
+        return LLMModel.dictationChoices(for: provider).first { $0.id == id } ?? .dictationDefault(for: provider)
+    }
+
+    func setDictationModel(_ model: LLMModel) {
+        defaults.set(model.id, forKey: Self.dictationModelKey(model.provider))
+    }
+
+    private static func dictationModelKey(_ provider: LLMProvider) -> String {
+        switch provider {
+        case .anthropic: "dictationModel"
+        case .google: "dictationModelGoogle"
         }
-        set { defaults.set(newValue.rawValue, forKey: "dictationModel") }
     }
 
     /// Defaults to ~/Meetings, not ~/Documents or ~/Desktop: with iCloud

@@ -1,8 +1,13 @@
 import XCTest
 @testable import Mysli
 
-private func answer(_ transport: FakeHTTPTransport, with text: String) {
+private func answerAnthropic(_ transport: FakeHTTPTransport, with text: String) {
     let body: [String: Any] = ["content": [["type": "text", "text": text]], "stop_reason": "end_turn"]
+    transport.reply(status: 200, json: String(decoding: try! JSONSerialization.data(withJSONObject: body), as: UTF8.self))
+}
+
+private func answerGemini(_ transport: FakeHTTPTransport, with text: String) {
+    let body: [String: Any] = ["candidates": [["content": ["parts": [["text": text]]], "finishReason": "STOP"]]]
     transport.reply(status: 200, json: String(decoding: try! JSONSerialization.data(withJSONObject: body), as: UTF8.self))
 }
 
@@ -19,19 +24,21 @@ private func retire(_ child: any DictationClaudeChild) async {
     await withCheckedContinuation { continuation in child.retire { continuation.resume() } }
 }
 
-/// Saves another Claude key while the request is out, then answers like `replies`.
+/// Saves another key while the request is out, then answers like `replies`.
 private final class KeyChangingTransport: HTTPTransport {
     let replies = FakeHTTPTransport()
     private let store: APIKeyStoring
+    private let provider: LLMProvider
     private let newKey: String
 
-    init(store: APIKeyStoring, newKey: String) {
+    init(store: APIKeyStoring, provider: LLMProvider = .anthropic, newKey: String) {
         self.store = store
+        self.provider = provider
         self.newKey = newKey
     }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        try store.save(newKey, for: .anthropic)
+        try store.save(newKey, for: provider)
         return try await replies.send(request)
     }
 }
@@ -40,25 +47,32 @@ private final class KeyChangingTransport: HTTPTransport {
 final class DictationAPIChildTests: XCTestCase {
     private var transport: FakeHTTPTransport!
     private var keys: APIKeys!
-    private var model = AnthropicModel.haiku
+    private var anthropicModel = AnthropicModel.haiku
+    private var geminiModel = GeminiModel.flashLite
 
     override func setUp() {
         super.setUp()
         transport = FakeHTTPTransport()
-        answer(transport, with: "Please send the draft before lunch.")
-        keys = APIKeys(store: InMemoryAPIKeyStore([.anthropic: "sk-test"]), check: { _, _ in })
-        model = .haiku
+        answerAnthropic(transport, with: "Please send the draft before lunch.")
+        keys = APIKeys(store: InMemoryAPIKeyStore([.anthropic: "sk-test", .google: "AIza-test"]), check: { _, _ in })
+        anthropicModel = .haiku
+        geminiModel = .flashLite
     }
 
-    private func child(transport: HTTPTransport? = nil) -> DictationAPIChild {
+    private func anthropicChild(transport: HTTPTransport? = nil) -> DictationAPIChild {
         DictationAPIChild(client: AnthropicClient(transport: transport ?? self.transport),
-                          model: { [unowned self] in model }, keys: keys)
+                          model: { [unowned self] in anthropicModel }, keys: keys)
+    }
+
+    private func geminiChild(transport: HTTPTransport? = nil) -> DictationAPIChild {
+        DictationAPIChild(client: GeminiClient(transport: transport ?? self.transport),
+                          model: { [unowned self] in geminiModel }, keys: keys)
     }
 
     func testAHaikuRequestCarriesTheInstructionsAndTheContentWithThinkingOffAndTheReplyIsReceived() async throws {
         let content = #"{"dictated_text_data":"please send the draft before lunch"}"#
 
-        let result = await reply(of: child(), to: content)
+        let result = await reply(of: anthropicChild(), to: content)
 
         XCTAssertEqual(try result.get(), "Please send the draft before lunch.")
         let sent = try XCTUnwrap(transport.requests.first)
@@ -74,8 +88,8 @@ final class DictationAPIChildTests: XCTestCase {
     }
 
     func testTheModelIsReadAtSendAndSonnetThinksOnlyBetweenTools() async throws {
-        let child = child()
-        model = .sonnet
+        let child = anthropicChild()
+        anthropicModel = .sonnet
 
         _ = await reply(of: child)
 
@@ -84,11 +98,41 @@ final class DictationAPIChildTests: XCTestCase {
         XCTAssertEqual(body["thinking"] as? NSDictionary, ["type": "between_tools"])
     }
 
+    func testAGeminiRequestCarriesSystemInstructionAndMaxOutputTokensAndTracksGoogleKeyState() async throws {
+        await keys.load()
+        answerGemini(transport, with: "Hei maailma.")
+        let content = #"{"dictated_text_data":"hei maailma"}"#
+        let child = geminiChild()
+        geminiModel = .hydrogen
+
+        let result = await reply(of: child, to: content)
+
+        XCTAssertEqual(try result.get(), "Hei maailma.")
+        let sent = try XCTUnwrap(transport.requests.first)
+        XCTAssertEqual(headers(sent)["x-goog-api-key"], "AIza-test")
+        XCTAssertEqual(sent.url?.lastPathComponent, "gemini-4-hydrogen:generateContent")
+        XCTAssertEqual(sent.timeoutInterval, 5)
+        let body = try jsonObject(sent.httpBody)
+        XCTAssertEqual(body["systemInstruction"] as? NSDictionary, ["parts": [["text": DictationClaudeWire.instructions]]])
+        XCTAssertEqual(body["contents"] as? NSArray, [["role": "user", "parts": [["text": content]]]])
+        XCTAssertEqual(body["generationConfig"] as? NSDictionary, ["maxOutputTokens": 4096])
+
+        transport.reply(status: 400, json: #"{"error":{"status":"INVALID_ARGUMENT","message":"API key not valid."}}"#)
+        let failed = await reply(of: geminiChild())
+        XCTAssertThrowsError(try failed.get()) { XCTAssertEqual($0 as? DictationPolishFailure, .keyRejected(.google)) }
+        XCTAssertEqual(keys.keyState(for: .google), .rejected)
+        XCTAssertEqual(keys.keyState(for: .anthropic), .saved)
+
+        answerGemini(transport, with: "Recovered.")
+        _ = await reply(of: geminiChild())
+        XCTAssertEqual(keys.keyState(for: .google), .saved)
+    }
+
     func testABlankOrOversizedReplyIsMalformed() async {
         for text in [" \n", String(repeating: "a", count: 65_537)] {
-            answer(transport, with: text)
+            answerAnthropic(transport, with: text)
 
-            let result = await reply(of: child())
+            let result = await reply(of: anthropicChild())
 
             XCTAssertThrowsError(try result.get()) { XCTAssertEqual($0 as? DictationClaudeFailure, .malformed) }
         }
@@ -98,13 +142,13 @@ final class DictationAPIChildTests: XCTestCase {
         await keys.load()
         transport.reply(status: 401, json: #"{"error":{"message":"invalid x-api-key"}}"#)
 
-        let result = await reply(of: child())
+        let result = await reply(of: anthropicChild())
 
-        XCTAssertThrowsError(try result.get()) { XCTAssertEqual($0 as? LLMError, .invalidKey) }
-        XCTAssertEqual(keys.claudeKey, .rejected)
-        answer(transport, with: "Please send the draft before lunch.")
-        _ = await reply(of: child())
-        XCTAssertEqual(keys.claudeKey, .saved)
+        XCTAssertThrowsError(try result.get()) { XCTAssertEqual($0 as? DictationPolishFailure, .keyRejected(.anthropic)) }
+        XCTAssertEqual(keys.keyState(for: .anthropic), .rejected)
+        answerAnthropic(transport, with: "Please send the draft before lunch.")
+        _ = await reply(of: anthropicChild())
+        XCTAssertEqual(keys.keyState(for: .anthropic), .saved)
     }
 
     func testAnAnswerAboutAKeyThatIsNoLongerSavedMarksNothing() async {
@@ -112,18 +156,18 @@ final class DictationAPIChildTests: XCTestCase {
         let rejecting = KeyChangingTransport(store: keys.store, newKey: "sk-new")
         rejecting.replies.reply(status: 401, json: #"{"error":{"message":"invalid x-api-key"}}"#)
 
-        _ = await reply(of: child(transport: rejecting))
+        _ = await reply(of: anthropicChild(transport: rejecting))
 
-        XCTAssertEqual(keys.claudeKey, .saved)
-        keys.markClaudeKeyRejected()
+        XCTAssertEqual(keys.keyState(for: .anthropic), .saved)
+        keys.markKeyRejected(for: .anthropic)
         let working = KeyChangingTransport(store: keys.store, newKey: "sk-newer")
-        answer(working.replies, with: "Please send the draft before lunch.")
-        _ = await reply(of: child(transport: working))
-        XCTAssertEqual(keys.claudeKey, .rejected)
+        answerAnthropic(working.replies, with: "Please send the draft before lunch.")
+        _ = await reply(of: anthropicChild(transport: working))
+        XCTAssertEqual(keys.keyState(for: .anthropic), .rejected)
     }
 
     func testAKeyReplacedAfterLaunchIsTheKeyThatIsSent() async {
-        let child = child()
+        let child = anthropicChild()
         _ = await keys.save("sk-new", for: .anthropic)
 
         _ = await reply(of: child)
@@ -132,7 +176,7 @@ final class DictationAPIChildTests: XCTestCase {
     }
 
     func testAKeyRemovedBeforeTheSendSendsNothingAndIsNotReady() async throws {
-        let child = child()
+        let child = anthropicChild()
         try await keys.remove(for: .anthropic)
 
         let result = await reply(of: child)
@@ -143,7 +187,7 @@ final class DictationAPIChildTests: XCTestCase {
 
     func testRetireCancelsTheRequestAndNothingIsReceivedAfterIt() async {
         let hanging = HangingHTTPTransport()
-        let child = child(transport: hanging)
+        let child = anthropicChild(transport: hanging)
         var received = false
         child.send("{}") { _ in received = true }
         await hanging.waitForRequest()
@@ -155,7 +199,7 @@ final class DictationAPIChildTests: XCTestCase {
     }
 
     func testARetireBeforeTheRequestStartsSendsNothing() async {
-        let child = child()
+        let child = anthropicChild()
         var received = false
         child.send("{}") { _ in received = true }
 
@@ -167,7 +211,7 @@ final class DictationAPIChildTests: XCTestCase {
 }
 
 @MainActor
-final class DictationClaudeLauncherTests: XCTestCase {
+final class DictationPolishLauncherTests: XCTestCase {
     private final class ProcessChild: DictationClaudeChild {
         func send(_ content: String, receive: @escaping @MainActor (Result<String, Error>) -> Void) {}
         func retire(_ reaped: @escaping @MainActor () -> Void) { reaped() }
@@ -175,55 +219,65 @@ final class DictationClaudeLauncherTests: XCTestCase {
 
     private var transport: FakeHTTPTransport!
     private var keys: APIKeys!
-    private var launcher: DictationClaudeLauncher!
+    private var selectedTool = DictationPolishTool.claudeCode
+    private var launcher: DictationPolishLauncher!
     private var processLaunches = 0
     private var pathChanges = 0
 
-    private func makeLauncher(_ saved: [LLMProvider: String]) {
+    private func makeLauncher(_ saved: [LLMProvider: String], tool: DictationPolishTool) {
         transport = FakeHTTPTransport()
         keys = APIKeys(store: InMemoryAPIKeyStore(saved), check: { _, _ in })
+        selectedTool = tool
         processLaunches = 0
         pathChanges = 0
-        launcher = DictationClaudeLauncher(keys: keys, transport: transport, model: { .haiku }, launchProcess: { [unowned self] in
-            processLaunches += 1
-            return ProcessChild()
-        })
+        launcher = DictationPolishLauncher(
+            keys: keys, transport: transport,
+            tool: { [unowned self] in selectedTool },
+            model: { $0 == .anthropic ? .anthropic(.haiku) : .google(.flashLite) },
+            launchProcess: { [unowned self] in
+                processLaunches += 1
+                return ProcessChild()
+            }
+        )
         launcher.onPathChange = { [unowned self] in pathChanges += 1 }
     }
 
-    func testWithoutAnAnthropicKeyTheProcessLaunches() async throws {
-        for saved in [[:], [LLMProvider.google: "AIza-test"]] {
-            makeLauncher(saved)
+    func testEachExplicitToolLaunchesOnlyItsOwnChildAndSavingKeysNeverSwitchesIt() async throws {
+        makeLauncher([.anthropic: "sk-test", .google: "AIza-test"], tool: .claudeCode)
+        let cli = try await launcher.launch()
+        XCTAssertTrue(cli is ProcessChild)
+        XCTAssertEqual(processLaunches, 1)
 
-            let child = try await launcher.launch()
+        makeLauncher([:], tool: .claudeAPI)
+        let claude = try await launcher.launch()
+        XCTAssertEqual((claude as? DictationAPIChild)?.provider, .anthropic)
+        XCTAssertEqual(processLaunches, 0, "API tool never falls back to CLI")
 
-            XCTAssertTrue(child is ProcessChild, "\(saved.keys)")
-            XCTAssertEqual(processLaunches, 1)
-        }
-    }
+        makeLauncher([:], tool: .geminiAPI)
+        let gemini = try await launcher.launch()
+        XCTAssertEqual((gemini as? DictationAPIChild)?.provider, .google)
+        XCTAssertEqual(processLaunches, 0, "API tool never falls back to CLI")
 
-    func testAfterTheFirstReadAnAnthropicKeyGivesAnAPIChild() async throws {
-        makeLauncher([.anthropic: "sk-test"])
-        XCTAssertFalse(keys.hasLoaded)
-
-        let child = try await launcher.launch()
-
-        XCTAssertTrue(child is DictationAPIChild)
+        makeLauncher([.anthropic: "sk-test"], tool: .localOnly)
+        let local = try await launcher.launch()
+        XCTAssertTrue(local is DictationLocalOnlyChild)
         XCTAssertEqual(processLaunches, 0)
     }
 
-    func testOnlyASaveOrARemoveOfTheAnthropicKeyChangesThePath() async throws {
-        makeLauncher([.anthropic: "sk-test"])
-        await keys.load()
-        keys.markClaudeKeyRejected()
-        keys.markClaudeKeyAccepted()
+    func testOnlyToolChangeNotifiesPathChange() async throws {
+        makeLauncher([.anthropic: "sk-test"], tool: .claudeAPI)
+        _ = try await launcher.launch()
         _ = await keys.save("AIza-test", for: .google)
+        try await keys.remove(for: .anthropic)
+        launcher.toolChanged()
         XCTAssertEqual(pathChanges, 0)
 
-        try await keys.remove(for: .anthropic)
+        selectedTool = .geminiAPI
+        launcher.toolChanged()
         XCTAssertEqual(pathChanges, 1)
-        try await keys.remove(for: .google)
-        _ = await keys.save("sk-test", for: .anthropic)
+
+        selectedTool = .localOnly
+        launcher.toolChanged()
         XCTAssertEqual(pathChanges, 2)
     }
 }

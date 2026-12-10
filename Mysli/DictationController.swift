@@ -79,7 +79,7 @@ final class DictationController {
     private let targeting: any DictationTargeting
     private let now: () -> Double
     private let schedule: DictationSchedule
-    private let prepareText: (String, DictationTarget) async throws -> DictationPreparation?
+    private let prepareText: (String, String?, DictationTarget) async throws -> DictationPreparation?
     private var state = State.disabled
     private var hasAccess = true
     private var terminating = false
@@ -105,7 +105,7 @@ final class DictationController {
          speech: any DictationSpeechPreparing, polisher: any DictationPolishing,
          paster: any DictationPasting, targeting: any DictationTargeting, now: @escaping () -> Double,
          schedule: @escaping DictationSchedule,
-         prepareText: @escaping (String, DictationTarget) async throws -> DictationPreparation?) {
+         prepareText: @escaping (String, String?, DictationTarget) async throws -> DictationPreparation?) {
         self.keys = keys
         self.recorder = recorder
         self.speech = speech
@@ -337,10 +337,10 @@ final class DictationController {
             switch result {
             case .noSpeech:
                 showNotice(.noSpeech(microphone: capture.microphoneName), ready: ready)
-            case .text(let heard):
+            case .text(let heard, let languageCode):
                 let target = await targetRead.value
                 guard owns(work) else { return }
-                let preparation = try await prepareText(heard, target)
+                let preparation = try await prepareText(heard, languageCode, target)
                 guard owns(work) else { return }
                 guard let preparation else {
                     Log.dictation.notice("Nothing to paste: the heard text was empty after local cleaning")
@@ -366,7 +366,11 @@ final class DictationController {
                             Log.dictation.error("Pasted without polish: \(failure)")
                         }
                         selected = request.localText
-                        notice = failure == .keyRejected ? .keyRejected : .unpolished
+                        if case .keyRejected(let provider) = failure {
+                            notice = .keyRejected(provider)
+                        } else {
+                            notice = .unpolished
+                        }
                     }
                 }
                 lastDictation = LastDictation(heardText: heard, selectedText: selected)

@@ -61,27 +61,32 @@ protocol DictationTargeting {
 struct DictationContext {
     private let knownWords: KnownWordsFile
     private let nearbyText: @MainActor () -> Bool
+    private let polishTool: @MainActor () -> DictationPolishTool
     private let readFrontApp: @MainActor () -> DictationFrontApp?
     private let accessibility: any DictationContextAccessibility
 
     init(knownWords: KnownWordsFile, nearbyText: @escaping @MainActor () -> Bool,
+         polishTool: @escaping @MainActor () -> DictationPolishTool = { .claudeCode },
          frontApp: @escaping @MainActor () -> DictationFrontApp? = { DictationFrontApp.current() },
          accessibility: any DictationContextAccessibility = DictationAXContext()) {
         self.knownWords = knownWords
         self.nearbyText = nearbyText
+        self.polishTool = polishTool
         self.readFrontApp = frontApp
         self.accessibility = accessibility
     }
 
     @concurrent
-    func prepareText(_ heard: String, for target: DictationTarget) async -> DictationPreparation? {
+    func prepareText(_ heard: String, languageCode: String? = "en", for target: DictationTarget) async -> DictationPreparation? {
         let list = knownWords.read()
-        guard let prepared = DictationText.local(heard, knownWords: list) else { return nil }
+        let isEnglish = languageCode?.lowercased() == "en"
+        guard let prepared = DictationText.local(heard, knownWords: list, spokenFormatting: isEnglish) else { return nil }
         let local: PasteText
         switch prepared {
         case .final(let text): return .final(text)
         case .prose(let text): local = text
         }
+        if await polishTool() == .localOnly { return .final(local) }
         var seen = Set<String>()
         let spellings = (list.words.map(\.right) + list.correctAsHeard.map(\.text))
             .filter { seen.insert($0).inserted }
@@ -112,7 +117,7 @@ extension DictationContext: DictationTargeting {
     @MainActor func frontApp() -> DictationFrontApp? { readFrontApp() }
 
     @MainActor func target(in app: DictationFrontApp?) async -> DictationTarget {
-        await readTarget(in: app, sharingText: nearbyText())
+        await readTarget(in: app, sharingText: polishTool() != .localOnly && nearbyText())
     }
 
     @MainActor func focusedField(pid: Int32) async -> DictationField? {

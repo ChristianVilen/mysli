@@ -98,6 +98,8 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
         return code
     }
 
+    static let supportedLanguageCodes: [String] = Array(Set(Constants.languages.values)).sorted()
+
     static func languageCode(for locale: Locale) -> String? {
         guard let code = locale.language.languageCode?.identifier else { return nil }
         let whisperCode = whisperSpellings[code] ?? code
@@ -132,12 +134,12 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
         private var source: EarlyTranscriptSource { EarlyTranscriptSource(transcriber: name, language: languageCode) }
 
         @concurrent
-        func transcribe(samples: [Float]) async throws -> String {
+        func transcribe(samples: [Float], languageCode: String?) async throws -> SampleTranscription {
             try Task.checkCancellation()
-            guard !samples.isEmpty else { return "" }
-            let segments = try await lease.model.transcribe(samples: samples, languageCode: languageCode)
+            guard !samples.isEmpty else { return SampleTranscription(text: "", languageCode: languageCode) }
+            let result = try await lease.model.transcribe(samples: samples, languageCode: languageCode)
             try Task.checkCancellation()
-            return segments.map(\.text).joined()
+            return SampleTranscription(text: result.segments.map(\.text).joined(), languageCode: result.languageCode)
         }
 
         @concurrent
@@ -205,7 +207,12 @@ protocol WhisperModel {
     /// `frames` of a 16 kHz mono file, in the chunks that Whisper decoded one by one. Chunk ends
     /// are frames of the file, and segment times are absolute in it.
     func transcribe(_ audio: URL, frames: Range<Int64>, languageCode: String) async throws -> [WhisperChunk]
-    func transcribe(samples: [Float], languageCode: String) async throws -> [TranscriptionSegment]
+    func transcribe(samples: [Float], languageCode: String?) async throws -> WhisperSampleResult
+}
+
+struct WhisperSampleResult {
+    let segments: [TranscriptionSegment]
+    let languageCode: String?
 }
 
 /// Audio that Whisper decoded on its own, so no word crosses its end, however wrong the segment
@@ -214,6 +221,13 @@ struct WhisperChunk {
     /// The frame after the chunk.
     let end: Int64
     let segments: [TranscriptionSegment]
+    let language: String?
+
+    init(end: Int64, segments: [TranscriptionSegment], language: String? = nil) {
+        self.end = end
+        self.segments = segments
+        self.language = language
+    }
 }
 
 struct WhisperKitLibrary: WhisperKitClient {
@@ -255,9 +269,10 @@ struct WhisperKitLibrary: WhisperKitClient {
     // threshold, as in the CLI: the library's default (-1.5) ends a segment on
     // a weak first token and retries it with random sampling, which dropped
     // sentences and changed the text between runs.
-    static func decodingOptions(languageCode: String) -> DecodingOptions {
-        DecodingOptions(language: languageCode, usePrefillPrompt: true, skipSpecialTokens: true,
-                        firstTokenLogProbThreshold: nil, concurrentWorkerCount: 4, chunkingStrategy: .vad)
+    static func decodingOptions(languageCode: String?) -> DecodingOptions {
+        DecodingOptions(language: languageCode, usePrefillPrompt: true, detectLanguage: languageCode == nil,
+                        skipSpecialTokens: true, firstTokenLogProbThreshold: nil, concurrentWorkerCount: 4,
+                        chunkingStrategy: .vad)
     }
 
     struct LoadedModel: WhisperModel {
@@ -283,7 +298,7 @@ struct WhisperKitLibrary: WhisperKitClient {
         }
 
         @concurrent
-        func transcribe(samples: [Float], languageCode: String) async throws -> [TranscriptionSegment] {
+        func transcribe(samples: [Float], languageCode: String?) async throws -> WhisperSampleResult {
             try await decode(samples, languageCode: languageCode, priority: true)
         }
 
@@ -320,23 +335,26 @@ struct WhisperKitLibrary: WhisperKitClient {
         }
 
         @concurrent
-        private func decode(_ samples: [Float], languageCode: String, priority: Bool) async throws -> [TranscriptionSegment] {
+        private func decode(_ samples: [Float], languageCode: String?, priority: Bool) async throws -> WhisperSampleResult {
             try Task.checkCancellation()
-            guard !samples.isEmpty else { return [] }
+            guard !samples.isEmpty else { return WhisperSampleResult(segments: [], languageCode: languageCode) }
             guard samples.count <= windowSamples else {
-                return try await decodeChunks(samples, languageCode: languageCode, priority: priority).flatMap(\.segments)
+                let chunks = try await decodeChunks(samples, languageCode: languageCode, priority: priority)
+                let detected = languageCode ?? chunks.compactMap(\.language).first(where: { !$0.isEmpty })
+                return WhisperSampleResult(segments: chunks.flatMap(\.segments), languageCode: detected)
             }
             let options = WhisperKitLibrary.decodingOptions(languageCode: languageCode)
             let results = try await inference.run(priority: priority) {
                 try await whisperKit.transcribe(audioArray: samples, decodeOptions: options)
             }
             try Task.checkCancellation()
-            return results.flatMap(\.segments)
+            let detected = languageCode ?? results.first(where: { !$0.language.isEmpty })?.language
+            return WhisperSampleResult(segments: results.flatMap(\.segments), languageCode: detected)
         }
 
         /// Chunk ends are indexes of `samples`.
         @concurrent
-        private func decodeChunks(_ samples: [Float], languageCode: String, priority: Bool) async throws -> [WhisperChunk] {
+        private func decodeChunks(_ samples: [Float], languageCode: String?, priority: Bool) async throws -> [WhisperChunk] {
             try Task.checkCancellation()
             guard !samples.isEmpty else { return [] }
             let options = WhisperKitLibrary.decodingOptions(languageCode: languageCode)
@@ -360,9 +378,11 @@ struct WhisperKitLibrary: WhisperKitClient {
                 // WhisperKit 1.1.1's offset helper silently drops failed chunks.
                 for result in results { _ = try result.get() }
                 for (chunk, result) in zip(batch, results) {
+                    let chunkResults = try result.get()
+                    let detected = chunkResults.first(where: { !$0.language.isEmpty })?.language
                     let segments = chunker.updateSeekOffsetsForResults(chunkedResults: [result], audioChunks: [chunk])
                     decoded.append(WhisperChunk(end: Int64(chunk.seekOffsetIndex + chunk.audioSamples.count),
-                                                segments: segments.flatMap(\.segments)))
+                                                segments: segments.flatMap(\.segments), language: detected))
                 }
             }
             return decoded

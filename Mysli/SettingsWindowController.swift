@@ -15,6 +15,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     let dictationEnabled = NSSwitch()
     let dictationNearbyText = NSSwitch()
     let dictationKey = DictationKeyPopUp()
+    let dictationLanguage = NSPopUpButton()
     let dictationMicrophone = NSPopUpButton()
     let dictationKeyboard = NSButton(title: "Open Keyboard Settings…", target: nil, action: nil)
     let keepScreenOn = NSSwitch()
@@ -75,6 +76,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     private lazy var ai = SettingsLazy { [unowned self] in
         let page = AISettingsView(settings: settings, apiKeys: apiKeys, shellPaths: shellPaths, place: .settings, openURL: openURL)
         page.onChange = { [weak self] in self?.showAIChoices() }
+        page.onPolishToolChanged = { [weak self] in self?.onDictationPolishToolChanged?() }
         return page
     }
     private lazy var speech = SettingsLazy { [unowned self] in
@@ -98,6 +100,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     var onCalendarRemindersChanged: ((Bool) -> Void)?
     var onCalendarReminderRulesChanged: (() -> Void)?
     var onDictationKeyChanged: (() -> Void)?
+    var onDictationPolishToolChanged: (() -> Void)?
     var onDictationKeyboardSettings: (() -> Void)?
     var onShortcutsChanged: (() -> Void)?
     var onShortcutRecordingChanged: ((Bool) -> Void)?
@@ -212,7 +215,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                                         setReminders: { [weak self] in self?.onCalendarRemindersChanged?($0) },
                                         setReminderTime: { [weak self] in self?.setCalendarReminderTime($0) },
                                         setDictationKey: { [weak self] in self?.setDictationKey($0) },
-                                        meetingLanguageChanged: { [weak self] in self?.onMeetingLanguageChanged?() })
+                                        meetingLanguageChanged: { [weak self] in self?.onMeetingLanguageChanged?() },
+                                        dictationPolishToolChanged: { [weak self] in self?.onDictationPolishToolChanged?() })
         let view = OnboardingView(model: onboarding, settings: settings, actions: actions, permissionActions: permissionActions,
                                   apiKeys: apiKeys, shellPaths: shellPaths, meetingLanguages: meetingLanguages,
                                   speechModels: speechModels, openURL: openURL, repeatingCheck: repeatingCheck)
@@ -339,6 +343,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         dictationNearbyText.state = settings.dictationNearbyText ? .on : .off
         dictationKey.setCarbonTitle(settings.dictationCarbonTitle)
         dictationKey.mode = settings.dictationKeyMode
+        selectDictationLanguage()
         pages.refreshShortcuts()
         showMicrophones()
         calendarReminders.isEnabled = settings.meetingsEnabled
@@ -371,10 +376,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     /// on the AI page and of the keys.
     private func showAIChoices() {
         let hasKey: (LLMProvider) -> Bool = apiKeys.saved.contains
+        let keyRejected: (LLMProvider) -> Bool = { [apiKeys] in apiKeys.keyState(for: $0) == .rejected }
         summaryToolMissing.show(MissingToolNote.summary(for: settings.summaryTool, hasKey: hasKey))
-        dictationToolMissing.show(MissingToolNote.dictation(hasKey: hasKey, keyRejected: apiKeys.claudeKey == .rejected))
+        dictationToolMissing.show(MissingToolNote.dictation(for: settings.dictationPolishTool, hasKey: hasKey,
+                                                            keyRejected: keyRejected))
         for (label, text) in [(summaryToolInWords, AISettingsView.summaryToolInWords(settings)),
-                              (polishToolInWords, AISettingsView.polishToolInWords(settings, hasClaudeKey: hasKey(.anthropic)))] {
+                              (polishToolInWords, AISettingsView.polishToolInWords(settings))] {
             label.stringValue = text
             label.toolTip = text
             label.setAccessibilityValue(text)
@@ -396,6 +403,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             (changePolishTool, #selector(openAIPage)),
             (dictationEnabled, #selector(dictationChanged)), (dictationNearbyText, #selector(nearbyTextChanged)),
             (dictationKeyboard, #selector(openDictationKeyboard)),
+            (dictationLanguage, #selector(dictationLanguageChanged)),
             (dictationMicrophone, #selector(dictationMicrophoneChanged))
         ] as [(NSControl, Selector)] {
             control.target = self
@@ -408,9 +416,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         clipboardHistory.setAccessibilityLabel("Record clipboard history")
         keepAwakeEnabled.setAccessibilityLabel("Enable Keep Awake")
         meetingsEnabled.setAccessibilityLabel("Enable Meetings")
-        dictationEnabled.setAccessibilityLabel("Enable Dictation and send dictated words to Claude")
+        dictationEnabled.setAccessibilityLabel("Enable Dictation")
         dictationNearbyText.setAccessibilityLabel("Send text near the cursor")
         dictationKey.onChoose = { [weak self] in self?.setDictationKey($0) }
+        dictationLanguage.setAccessibilityLabel("Dictation language")
         dictationKeyboard.setAccessibilityLabel("Open Keyboard Settings for Fn")
         dictationMicrophone.setAccessibilityLabel("Dictation microphone")
         // An unplugged choice keeps the disabled state that DictationMicrophoneOption gives it.
@@ -521,18 +530,22 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             summaryToolMissing,
             SettingsNote("The complete background file goes with the transcript. Automatic may send it to both providers on fallback. Clear keeps the file.")
         ] }
-        let dictation = row(.dictation, "Dictation", detail: "Send dictated words to Claude for polish, then paste them.",
+        let dictation = row(.dictation, "Dictation", detail: "Transcribe speech on this Mac, optionally polish it, and paste it.",
                             control: dictationEnabled, keywords: ["voice speech microphone"])
         let holdKey = row(.dictation, "Hold to dictate", control: dictationKey, keywords: ["fn globe key keyboard shortcut hotkey"])
+        let dictationLang = row(.dictation, "Language",
+                                detail: "Automatic detects the language. Spoken formatting such as “comma” and “new line” applies only to English.",
+                                control: dictationLanguage,
+                                keywords: ["dictation language locale speech whisper english automatic multilingual"])
         let microphone = row(.dictation, "Microphone", control: dictationMicrophone, keywords: ["input device headset usb audio"])
-        let nearbyText = row(.dictation, "Send text near the cursor", detail: "Share up to 500 characters before the cursor with Claude. Secure fields are excluded.",
+        let nearbyText = row(.dictation, "Send text near the cursor", detail: "Share up to 500 characters before the cursor with the polish tool. Secure fields are excluded.",
                              control: dictationNearbyText, keywords: ["preceding nearby context privacy"])
         destinations += registerToolPage(.dictation) { [unowned self] in [
             SettingsLayout.group([
                 dictation.value,
                 // Not a search result: search leads to the pop-up on the AI page.
                 SettingsLayout.row("Polish tool", value: polishToolInWords, control: changePolishTool),
-                holdKey.value, microphone.value, nearbyText.value
+                holdKey.value, dictationLang.value, microphone.value, nearbyText.value
             ]),
             dictationToolMissing,
             SettingsNote("Fn needs Input Monitoring. Both options need Microphone and Accessibility. Grant them on the Permissions page."),
@@ -595,6 +608,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         scroll.isHidden = false
         if scroll.superview !== pageContainer { SettingsLayout.fill(scroll, in: pageContainer) }
         if page == .dictation {
+            if dictationLanguage.numberOfItems == 0 { populateDictationLanguages() }
             microphoneDevices = microphones.inputDevices()
             showMicrophones()
         }
@@ -648,7 +662,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         case .keepAwake: [keepAwakeEnabled, keepScreenOn]
         case .meetings: [meetingsEnabled, chooseMeetingsFolder, meetingLanguage, teamsSpeakerNames, calendarReminders,
                          calendarReminderTime, calendarReminderEvents, chooseBackground, clearBackground, changeSummaryTool]
-        case .dictation: [dictationEnabled, changePolishTool, dictationKey, dictationMicrophone, dictationNearbyText, dictationKeyboard]
+        case .dictation: [dictationEnabled, changePolishTool, dictationKey, dictationLanguage, dictationMicrophone, dictationNearbyText, dictationKeyboard]
         case .ai: aiPage.controls + speechModelRow.controls
         case .permissions: permissionsPage.controls
         case .help: helpPage.controls
@@ -726,6 +740,41 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
 
     @objc private func openDictationKeyboard() { onDictationKeyboardSettings?() }
+
+    private static let dictationLanguageChoices: [(language: DictationLanguage, title: String)] = {
+        let locale = Locale(identifier: "en")
+        return WhisperKitTranscriber.supportedLanguageCodes
+            .map { code in
+                let localeID = code == "jw" ? "jv" : code
+                return (DictationLanguage.language(code), locale.localizedString(forLanguageCode: localeID) ?? code)
+            }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }()
+
+    private func populateDictationLanguages() {
+        let menu = NSMenu()
+        let auto = NSMenuItem(title: DictationLanguage.automatic.title, action: nil, keyEquivalent: "")
+        auto.representedObject = DictationLanguage.automatic
+        menu.addItem(auto)
+        menu.addItem(.separator())
+        for entry in Self.dictationLanguageChoices {
+            let item = NSMenuItem(title: entry.title, action: nil, keyEquivalent: "")
+            item.representedObject = entry.language
+            menu.addItem(item)
+        }
+        dictationLanguage.menu = menu
+        selectDictationLanguage()
+    }
+
+    private func selectDictationLanguage() {
+        let current = settings.dictationLanguage
+        dictationLanguage.select(dictationLanguage.itemArray.first { $0.representedObject as? DictationLanguage == current })
+    }
+
+    @objc private func dictationLanguageChanged() {
+        guard let language = dictationLanguage.selectedItem?.representedObject as? DictationLanguage else { return }
+        settings.dictationLanguage = language
+    }
 
     @objc private func dictationMicrophoneChanged() {
         guard let option = dictationMicrophone.selectedItem.flatMap(DictationMicrophoneOption.init(menuItem:)) else { return }

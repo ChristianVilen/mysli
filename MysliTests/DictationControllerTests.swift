@@ -59,7 +59,7 @@ final class DictationControllerTests: XCTestCase {
         let defaults = UserDefaults(suiteName: "DictationControllerTests.menu")!
         defer { defaults.removePersistentDomain(forName: "DictationControllerTests.menu") }
         let section = DictationMenuSection(controller: f.controller, settings: Settings(defaults: defaults, loginItem: FakeLoginItem()),
-                                           microphones: DictationTestMicrophones(), claudeKey: { .missing },
+                                           microphones: DictationTestMicrophones(), keyState: { _ in .missing },
                                            onMicrophoneChanged: {})
         section.buildMenuSection(into: menu)
         menu.update()
@@ -282,10 +282,10 @@ final class DictationControllerTests: XCTestCase {
 
     func testARejectedAPIKeyPastesTheLocalTextWithItsOwnNotice() async {
         let f = DictationFixture()
-        f.polisher.result = .unavailable(.keyRejected)
+        f.polisher.result = .unavailable(.keyRejected(.google))
         await f.enable()
         f.hold()
-        await f.waitFor(.keyRejected)
+        await f.waitFor(.keyRejected(.google))
         XCTAssertEqual(f.paste.texts.map(\.value), ["local"])
         f.clock.advance(to: f.clock.now + 2)
         XCTAssertEqual(f.controller.presentation, .idle)

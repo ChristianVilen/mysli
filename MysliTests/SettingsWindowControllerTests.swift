@@ -325,6 +325,54 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertTrue(summaryModel.isHiddenOrHasHiddenAncestor)
     }
 
+    func testThePolishToolAndModelPickersSwitchProvidersAndSaveOnlyOnUserChoice() {
+        var toolChanges = 0
+        sut.onDictationPolishToolChanged = { toolChanges += 1 }
+        sut.show(.ai)
+        let polishTool = sut.aiPage.dictationPolishTool, polishModel = sut.aiPage.dictationModel
+        XCTAssertEqual(polishTool.titleOfSelectedItem, DictationPolishTool.claudeCode.title)
+        XCTAssertTrue(polishModel.isHiddenOrHasHiddenAncestor)
+        XCTAssertNil(defaults.object(forKey: "dictationPolishTool"))
+
+        polishTool.selectItem(withTitle: DictationPolishTool.geminiAPI.title)
+        fire(polishTool)
+        XCTAssertEqual(settings.dictationPolishTool, .geminiAPI)
+        XCTAssertEqual(toolChanges, 1)
+        XCTAssertFalse(polishModel.isHiddenOrHasHiddenAncestor)
+        XCTAssertEqual(polishModel.itemTitles, GeminiModel.dictationChoices.map(\.title))
+        polishModel.selectItem(withTitle: GeminiModel.hydrogen.title)
+        fire(polishModel)
+        XCTAssertEqual(defaults.string(forKey: "dictationModelGoogle"), GeminiModel.hydrogen.rawValue)
+
+        polishTool.selectItem(withTitle: DictationPolishTool.claudeAPI.title)
+        fire(polishTool)
+        XCTAssertEqual(settings.dictationPolishTool, .claudeAPI)
+        XCTAssertEqual(toolChanges, 2)
+        XCTAssertEqual(polishModel.itemTitles, AnthropicModel.dictationChoices.map(\.title))
+        polishModel.selectItem(withTitle: AnthropicModel.sonnet.title)
+        fire(polishModel)
+        XCTAssertEqual(defaults.string(forKey: "dictationModel"), AnthropicModel.sonnet.rawValue)
+
+        polishTool.selectItem(withTitle: DictationPolishTool.localOnly.title)
+        fire(polishTool)
+        XCTAssertEqual(settings.dictationPolishTool, .localOnly)
+        XCTAssertEqual(toolChanges, 3)
+        XCTAssertTrue(polishModel.isHiddenOrHasHiddenAncestor)
+    }
+
+    func testTheDictationLanguagePickerShowsAutomaticAndWhisperLanguagesAndPersistsChoices() throws {
+        sut.show(.dictation)
+        XCTAssertNil(defaults.object(forKey: "dictationLanguage"))
+        XCTAssertEqual(sut.dictationLanguage.selectedItem?.representedObject as? DictationLanguage, .automatic)
+        let finnish = try XCTUnwrap(sut.dictationLanguage.itemArray.first {
+            $0.representedObject as? DictationLanguage == .language("fi")
+        })
+        sut.dictationLanguage.select(finnish)
+        fire(sut.dictationLanguage)
+        XCTAssertEqual(settings.dictationLanguage, .language("fi"))
+        XCTAssertEqual(defaults.string(forKey: "dictationLanguage"), "fi")
+    }
+
     func testLongPathsStayWithinTheFormAndExposeFullAccessibleValues() throws {
         let path = "/Users/example/" + String(repeating: "a long folder name/", count: 12) + "background.md"
         settings.meetingsFolder = URL(fileURLWithPath: path).deletingLastPathComponent()
@@ -529,9 +577,9 @@ final class SettingsWindowControllerTests: XCTestCase {
                              sut.calendarReminders, sut.calendarReminderTime, sut.calendarReminderEvents,
                              sut.chooseBackground, sut.clearBackground, sut.changeSummaryTool] + guides(.meetings)
             case .permissions: sut.permissionsPage.controls + guides(.permissions)
-            case .dictation: [sut.dictationEnabled, sut.changePolishTool, sut.dictationKey, sut.dictationMicrophone,
-                              sut.dictationNearbyText, sut.dictationKeyboard] + shortcuts(.dictation) + guides(.dictation)
-            case .ai: [sut.aiPage.summaryTool] + sut.aiPage.apiKeyRows.controls
+            case .dictation: [sut.dictationEnabled, sut.changePolishTool, sut.dictationKey, sut.dictationLanguage,
+                              sut.dictationMicrophone, sut.dictationNearbyText, sut.dictationKeyboard] + shortcuts(.dictation) + guides(.dictation)
+            case .ai: [sut.aiPage.summaryTool, sut.aiPage.dictationPolishTool] + sut.aiPage.apiKeyRows.controls
             case .help: sut.helpPage.controls
             }
             assertKeyViewCycle([sut.sidebar.searchField, sut.sidebar.tableView] + expected)

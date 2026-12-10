@@ -48,9 +48,92 @@ struct DictationAudio: Sendable {
     }
 }
 
+enum DictationLanguage: Equatable, Hashable, Sendable {
+    case automatic
+    case language(String)
+
+    /// Stored in UserDefaults under `"dictationLanguage"`.
+    var rawValue: String {
+        switch self {
+        case .automatic: "auto"
+        case .language(let code): code
+        }
+    }
+
+    init(rawValue: String) {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if trimmed.isEmpty || trimmed == "auto" {
+            self = .automatic
+        } else {
+            self = .language(trimmed)
+        }
+    }
+
+    /// Nil tells Whisper to auto-detect the language.
+    var whisperCode: String? {
+        switch self {
+        case .automatic: nil
+        case .language(let code): code
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .automatic: "Automatic"
+        case .language(let code): Self.displayName(for: code)
+        }
+    }
+
+    static func displayName(for code: String) -> String {
+        // Whisper uses legacy ISO 639-1 spellings for Javanese ("jw") and Tagalog ("tl").
+        let localeID = code == "jw" ? "jv" : code
+        return Locale(identifier: "en").localizedString(forLanguageCode: localeID) ?? code
+    }
+}
+
+/// The raw value is stored in Settings under `"dictationPolishTool"`.
+enum DictationPolishTool: String, CaseIterable, Sendable {
+    case claudeAPI = "claude-api"
+    case geminiAPI = "gemini-api"
+    case claudeCode = "claude"
+    case localOnly = "local"
+
+    var title: String {
+        switch self {
+        case .claudeAPI: LLMProvider.anthropic.title
+        case .geminiAPI: LLMProvider.google.title
+        case .claudeCode: SummaryCLI.claude.title
+        case .localOnly: "Local only"
+        }
+    }
+
+    var provider: LLMProvider? {
+        switch self {
+        case .claudeAPI: .anthropic
+        case .geminiAPI: .google
+        case .claudeCode, .localOnly: nil
+        }
+    }
+
+    var cli: SummaryCLI? {
+        switch self {
+        case .claudeCode: .claude
+        case .claudeAPI, .geminiAPI, .localOnly: nil
+        }
+    }
+
+    func isReady(hasKey: (LLMProvider) -> Bool,
+                 home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                 isExecutable: (String) -> Bool = SummaryCLI.isExecutable) -> Bool {
+        if let provider { return hasKey(provider) }
+        if let cli { return cli.installedPath(home: home, isExecutable: isExecutable) != nil }
+        return true
+    }
+}
+
 enum DictationSpeechResult: Sendable {
     case noSpeech
-    case text(String)
+    case text(String, languageCode: String? = "en")
 }
 
 enum DictationPreparation: Sendable {
@@ -70,26 +153,45 @@ enum DictationPolishResult: Sendable {
     case unavailable(DictationPolishFailure)
 }
 
-/// A fixed text for each reason, never dictation or Claude output, so a log can show it.
-enum DictationPolishFailure: String, Sendable, PublicLogValue {
-    case notInstalled = "claude not installed"
-    case notLoggedIn = "claude not logged in"
-    case couldNotStart = "claude could not start"
-    case notReady = "claude not ready"
-    case ended = "claude ended"
-    case unreadable = "claude reply unreadable"
-    case rejected = "claude reply rejected"
-    case tooLong = "text too long"
-    case timedOut = "timed out"
-    case cancelled = "cancelled"
-    case keyRejected = "api key rejected"
-    case apiLimited = "api rate or credit limit"
-    case apiUnavailable = "api not available"
-    case apiUnreachable = "api not reachable"
-    case apiRequestRejected = "api request rejected"
-    case apiRefused = "api declined"
+/// A fixed text for each reason, never dictation or provider output, so a log can show it.
+enum DictationPolishFailure: Equatable, Sendable, PublicLogValue {
+    case notInstalled
+    case notLoggedIn
+    case couldNotStart
+    case notReady
+    case ended
+    case unreadable
+    case rejected
+    case tooLong
+    case timedOut
+    case cancelled
+    case keyRejected(LLMProvider)
+    case apiLimited
+    case apiUnavailable
+    case apiUnreachable
+    case apiRequestRejected
+    case apiRefused
 
-    var description: String { rawValue }
+    var description: String {
+        switch self {
+        case .notInstalled: "claude not installed"
+        case .notLoggedIn: "claude not logged in"
+        case .couldNotStart: "claude could not start"
+        case .notReady: "polish tool not ready"
+        case .ended: "claude ended"
+        case .unreadable: "polish reply unreadable"
+        case .rejected: "polish reply rejected"
+        case .tooLong: "text too long"
+        case .timedOut: "timed out"
+        case .cancelled: "cancelled"
+        case .keyRejected(let provider): "\(provider.title) key rejected"
+        case .apiLimited: "api rate or credit limit"
+        case .apiUnavailable: "api not available"
+        case .apiUnreachable: "api not reachable"
+        case .apiRequestRejected: "api request rejected"
+        case .apiRefused: "api declined"
+        }
+    }
 }
 
 enum DictationKeyEvent: Equatable { case pressed, released, cancelled, unavailable }
@@ -166,7 +268,7 @@ enum DictationPresentation: Equatable {
     case listening(level: Float, warning: Bool, microphone: String?)
     case noSpeech(microphone: String?)
     case transcribing, polishing, unpolished, error
-    case keyRejected
+    case keyRejected(LLMProvider)
     /// The app or the field that had focus at key release lost it, so nothing was pasted.
     case focusChanged
 }

@@ -171,6 +171,31 @@ final class DictationContextTests: XCTestCase {
         XCTAssertTrue(node.ranges.isEmpty)
         XCTAssertEqual(ax.focusReads, [1, 1])
     }
+
+    func testLocalOnlySkipsPolishAndNearbyTextAndNonEnglishSkipsSpokenFormatting() async {
+        let ax = ContextAX()
+        let node = ContextNode()
+        node.selection = CFRange(location: 6, length: 0)
+        node.text = "before"
+        ax.node = node
+        let app = DictationFrontApp(pid: 1, name: "Editor")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let localOnly = DictationContext(knownWords: KnownWordsFile(url: { url }), nearbyText: { true },
+                                         polishTool: { .localOnly }, frontApp: { app }, accessibility: ax)
+        let target = await localOnly.target(in: app)
+        XCTAssertNil(target.precedingText)
+        XCTAssertTrue(node.ranges.isEmpty)
+
+        let prepared = await localOnly.prepareText("hello comma world", languageCode: "en", for: target)
+        if case .final(let text) = prepared {
+            XCTAssertEqual(text.value, "Hello, world.")
+        } else { XCTFail("Expected final text for Local only") }
+
+        let finnish = await localOnly.prepareText("moi comma maailma", languageCode: "fi", for: target)
+        if case .final(let text) = finnish {
+            XCTAssertEqual(text.value, "Moi comma maailma.")
+        } else { XCTFail("Expected final text without English spoken formatting") }
+    }
 }
 
 private final class ContextNode: DictationContextNode {

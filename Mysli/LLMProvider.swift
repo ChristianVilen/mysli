@@ -15,8 +15,8 @@ enum LLMProvider: String, CaseIterable, Sendable {
 
     var keyUsage: String {
         switch self {
-        case .anthropic: "For meeting summaries when Summary tool is Claude API, and for dictation polish."
-        case .google: "For meeting summaries when Summary tool is Gemini API."
+        case .anthropic: "For meeting summaries when Summary tool is Claude API, and for dictation when Polish tool is Claude API."
+        case .google: "For meeting summaries when Summary tool is Gemini API, and for dictation when Polish tool is Gemini API."
         }
     }
 
@@ -76,6 +76,20 @@ enum LLMModel: Equatable, Sendable {
         case .google: .google(.hydrogen)
         }
     }
+
+    static func dictationChoices(for provider: LLMProvider) -> [LLMModel] {
+        switch provider {
+        case .anthropic: AnthropicModel.dictationChoices.map(LLMModel.anthropic)
+        case .google: GeminiModel.dictationChoices.map(LLMModel.google)
+        }
+    }
+
+    static func dictationDefault(for provider: LLMProvider) -> LLMModel {
+        switch provider {
+        case .anthropic: .anthropic(.haiku)
+        case .google: .google(.flashLite)
+        }
+    }
 }
 
 enum AnthropicModel: String, CaseIterable, Sendable {
@@ -104,6 +118,8 @@ enum GeminiModel: String, CaseIterable, Sendable {
     case argon = "gemini-4-argon"
     case carbon = "gemini-4-carbon"
     case flashLite = "gemini-3.5-flash-lite"
+
+    static let dictationChoices: [GeminiModel] = [.flashLite, .hydrogen]
 
     var title: String {
         switch self {

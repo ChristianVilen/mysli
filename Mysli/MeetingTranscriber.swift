@@ -22,8 +22,15 @@ protocol TranscriptionSession {
     func transcribe(_ audio: URL, after early: EarlyTranscript?) async throws -> TrackTranscript
 }
 
+struct SampleTranscription: Equatable, Sendable {
+    let text: String
+    /// Whisper language code (such as `"en"` or `"fi"`), either requested or auto-detected.
+    let languageCode: String?
+}
+
 protocol SampleTranscriptionSession {
-    func transcribe(samples: [Float]) async throws -> String
+    /// `languageCode` is a Whisper language code (such as `"en"` or `"fi"`), or `nil` for auto-detection.
+    func transcribe(samples: [Float], languageCode: String?) async throws -> SampleTranscription
 }
 
 /// No download: a recording never downloads a model.

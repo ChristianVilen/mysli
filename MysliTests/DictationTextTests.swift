@@ -186,6 +186,23 @@ final class DictationTextTests: XCTestCase {
         XCTAssertNil(DictationText.accept("We need purple orange black white.", baseline: baseline))
     }
 
+    func testNonEnglishSkipsSpokenFormattingAndTreatsUnpunctuatedProseAsProse() {
+        let formatted = DictationText.local("moi comma Anna new line period", knownWords: .empty, spokenFormatting: false)
+        XCTAssertEqual(formatted?.text.value, "Moi comma Anna new line period.")
+        if case .prose = formatted {} else { XCTFail("Expected prose for non-English text") }
+
+        let finnish = DictationText.local("moi mitä kuuluu", knownWords: .empty, spokenFormatting: false)
+        XCTAssertEqual(finnish?.text.value, "Moi mitä kuuluu.")
+        if case .prose = finnish {} else { XCTFail("Unpunctuated Finnish should be prose, not a command") }
+
+        let japanese = DictationText.local("こんにちは。", knownWords: .empty, spokenFormatting: false)
+        XCTAssertEqual(japanese?.text.value, "こんにちは。")
+
+        let command = DictationText.local("git push", knownWords: .empty, spokenFormatting: false)
+        XCTAssertEqual(command?.text.value, "git push")
+        if case .final = command {} else { XCTFail("Explicit shell commands stay final in any language") }
+    }
+
     func testGuardCharacterLimitRejectsLongInventedWords() {
         let baseline = PasteText("I like red blue.")!
         XCTAssertNotNil(DictationText.accept("I like red xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.", baseline: baseline))

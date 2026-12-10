@@ -173,7 +173,7 @@ extension DictationPolishFailure: Error {
             return
         }
         if let error = error as? LLMError {
-            self = Self(error)
+            self = Self(error, provider: .anthropic)
             return
         }
         switch error as? DictationClaudeFailure {
@@ -186,9 +186,9 @@ extension DictationPolishFailure: Error {
         }
     }
 
-    init(_ error: LLMError) {
+    init(_ error: LLMError, provider: LLMProvider = .anthropic) {
         switch error {
-        case .invalidKey: self = .keyRejected
+        case .invalidKey: self = .keyRejected(provider)
         case .rateLimited: self = .apiLimited
         case .unavailable: self = .apiUnavailable
         case .network: self = .apiUnreachable

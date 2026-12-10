@@ -1,15 +1,15 @@
 import Cocoa
 
-/// Every AI choice: the summary tool and its model, the dictation polish model, the API keys, and
-/// whether each command-line tool is installed. The AI page of Settings shows one, and onboarding
-/// can show another. Each one reads `Settings` and `APIKeys` again at `refresh()` and after each
-/// change of the keys or of the shell paths, so two of them stay correct side by side.
+/// Every AI choice: the summary tool and its model, the dictation polish tool and its model, the API
+/// keys, and whether each command-line tool is installed. The AI page of Settings shows one. It reads
+/// `Settings` and `APIKeys` again at `refresh()` and after each change of the keys or of the shell paths.
 @MainActor
 final class AISettingsView: NSStackView {
     enum Place { case setup, settings }
 
     let summaryTool = NSPopUpButton()
     let summaryModel = NSPopUpButton()
+    let dictationPolishTool = NSPopUpButton()
     let dictationModel = NSPopUpButton()
     let apiKeyRows: SettingsAPIKeysView
     private let settings: Settings
@@ -23,14 +23,17 @@ final class AISettingsView: NSStackView {
     private(set) var searchDestinations: [SettingsSearchDestination] = []
     /// Runs after a choice of the user and after each change of the keys.
     var onChange: (() -> Void)?
+    /// Runs after the user changes the dictation polish tool.
+    var onPolishToolChanged: (() -> Void)?
 
     var controls: [NSView] {
-        [summaryTool] + (showsSummaryModel ? [summaryModel] : []) + (showsDictationModel ? [dictationModel] : [])
+        [summaryTool] + (showsSummaryModel ? [summaryModel] : [])
+            + [dictationPolishTool] + (showsDictationModel ? [dictationModel] : [])
             + apiKeyRows.controls
     }
 
     private var showsSummaryModel: Bool { settings.summaryTool.provider != nil }
-    private var showsDictationModel: Bool { apiKeys.saved.contains(.anthropic) }
+    private var showsDictationModel: Bool { settings.dictationPolishTool.provider != nil }
 
     init(settings: Settings, apiKeys: APIKeys, shellPaths: ShellToolPaths, place: Place,
          openURL: @escaping (URL) -> Void) {
@@ -46,6 +49,7 @@ final class AISettingsView: NSStackView {
         let popUps: [(NSPopUpButton, Selector, String)] = [
             (summaryTool, #selector(summaryToolChanged), "Summary tool"),
             (summaryModel, #selector(summaryModelChanged), "Summary model"),
+            (dictationPolishTool, #selector(dictationPolishToolChanged), "Polish tool"),
             (dictationModel, #selector(dictationModelChanged), "Polish model")
         ]
         for (popUp, action, label) in popUps {
@@ -57,9 +61,9 @@ final class AISettingsView: NSStackView {
             summaryTool.addItem(withTitle: tool.title)
             summaryTool.lastItem?.representedObject = tool
         }
-        for model in AnthropicModel.dictationChoices {
-            dictationModel.addItem(withTitle: model.title)
-            dictationModel.lastItem?.representedObject = model
+        for tool in DictationPolishTool.allCases {
+            dictationPolishTool.addItem(withTitle: tool.title)
+            dictationPolishTool.lastItem?.representedObject = tool
         }
         buildSections()
         // The key rows added their observer first, so their controls are current when `onChange` runs.
@@ -82,7 +86,9 @@ final class AISettingsView: NSStackView {
     /// last answer of the login shell, because it runs at each update of the page and a shell takes time.
     func refresh() {
         summaryTool.select(summaryTool.itemArray.first { $0.representedObject as? SummaryTool == settings.summaryTool })
-        dictationModel.select(dictationModel.itemArray.first { $0.representedObject as? AnthropicModel == settings.dictationModel })
+        dictationPolishTool.select(dictationPolishTool.itemArray.first {
+            $0.representedObject as? DictationPolishTool == settings.dictationPolishTool
+        })
         for (cli, status, detail) in cliRows {
             let path = cli.installedPath()
             status.stringValue = path == nil ? "Not installed" : "Installed"
@@ -105,17 +111,16 @@ final class AISettingsView: NSStackView {
         return "\(tool.title) with \(settings.summaryModel(for: provider).title)"
     }
 
-    /// What polishes dictation, in words, by the rule of `DictationClaudeLauncher`: the Claude API
-    /// while a Claude API key is saved, and Claude Code with Haiku otherwise.
-    static func polishToolInWords(_ settings: Settings, hasClaudeKey: Bool) -> String {
-        if hasClaudeKey { return "\(LLMProvider.anthropic.title) with \(settings.dictationModel.title)" }
-        let claude = SummaryCLI.claude
-        return claude.installedPath() == nil ? "None" : "\(claude.productName) with Haiku"
+    /// The dictation polish tool in words, with its model when it has one.
+    static func polishToolInWords(_ settings: Settings) -> String {
+        let tool = settings.dictationPolishTool
+        guard let provider = tool.provider else { return tool.title }
+        return "\(tool.title) with \(settings.dictationModel(for: provider).title)"
     }
 
     private static func usage(of cli: SummaryCLI) -> String {
         switch cli {
-        case .claude: "For summaries with Automatic or Claude Code, and for dictation polish while no Claude API key is saved."
+        case .claude: "For summaries with Automatic or Claude Code, and for dictation when Polish tool is Claude Code."
         case .antigravity: "For summaries with Automatic or Antigravity."
         }
     }
@@ -136,13 +141,12 @@ final class AISettingsView: NSStackView {
         SettingsLayout.add(row("Summary model", control: summaryModel,
                                keywords: ["model sonnet haiku opus fable gemini hydrogen argon carbon flash lite"],
                                shownWhen: { [unowned self] in showsSummaryModel }), to: summary)
-        let dictationModelRow = SettingsLayout.row("Polish model", detail: "Used with your Claude API key.", control: dictationModel)
-        let dictationGroup = SettingsLayout.group([dictationModelRow])
-        conditionalRows.append((dictationGroup, { [unowned self] in showsDictationModel }))
-        searchDestinations.append(.init(item: .init(page: .ai, title: "Polish model", detail: "Used with your Claude API key.",
-                                                    keywords: ["model haiku sonnet claude api dictation"]),
-                                        view: dictationModelRow, control: dictationModel,
-                                        isAvailable: { !dictationGroup.isHidden }))
+        let dictation = SettingsLayout.stack(spacing: 6)
+        SettingsLayout.add(row("Polish tool", control: dictationPolishTool,
+                               keywords: ["provider claude gemini api code local dictation polish"]), to: dictation)
+        SettingsLayout.add(row("Polish model", control: dictationModel,
+                               keywords: ["model haiku sonnet gemini hydrogen flash lite claude api dictation"],
+                               shownWhen: { [unowned self] in showsDictationModel }), to: dictation)
         searchDestinations += apiKeyRows.searchDestinations
         let tools = SettingsLayout.group([SummaryCLI.claude, .antigravity].map { cli in
             let status = SettingsLayout.label("", secondary: true)
@@ -157,9 +161,8 @@ final class AISettingsView: NSStackView {
         for view in [
             SettingsLayout.sectionTitle("Meeting summaries"), SettingsLayout.group([summary]), summaryToolMissing,
             SettingsNote("Automatic tries Antigravity (Google), then Claude Code (Anthropic), and never uses an API key. An explicit choice uses only that tool. Changes apply when the next job starts."),
-            SettingsLayout.sectionTitle("Dictation"), dictationGroup,
-            SettingsNote("Dictation uses the Claude API while a Claude API key is saved, and Claude Code with Haiku otherwise."),
-            dictationToolMissing,
+            SettingsLayout.sectionTitle("Dictation"), SettingsLayout.group([dictation]), dictationToolMissing,
+            SettingsNote("Claude API and Gemini API use your saved key. Claude Code uses the claude CLI with Haiku. Local only cleans text on this Mac without sending it anywhere."),
             SettingsLayout.sectionTitle("API keys"), apiKeyRows,
             SettingsLayout.sectionTitle("Command-line tools"), tools,
             SettingsNote("Mysli looks for each tool in /opt/homebrew/bin, /usr/local/bin, and ~/.local/bin, and then in the PATH of your login shell.")
@@ -170,15 +173,22 @@ final class AISettingsView: NSStackView {
 
     private func refreshKeyDependents() {
         let hasKey: (LLMProvider) -> Bool = apiKeys.saved.contains
+        let keyRejected: (LLMProvider) -> Bool = { [apiKeys] in apiKeys.keyState(for: $0) == .rejected }
         let later = place == .setup ? " You can continue now and set this up later in \(SettingsPage.ai.settingsPath)." : ""
         summaryToolMissing.show(MissingToolNote.summary(for: settings.summaryTool, hasKey: hasKey).map { $0 + later })
-        dictationToolMissing.show(MissingToolNote.dictation(hasKey: hasKey, keyRejected: apiKeys.claudeKey == .rejected)
-            .map { $0 + later })
+        dictationToolMissing.show(MissingToolNote.dictation(for: settings.dictationPolishTool, hasKey: hasKey,
+                                                            keyRejected: keyRejected).map { $0 + later })
         summaryModel.removeAllItems()
         if let provider = settings.summaryTool.provider {
             let choices = LLMModel.summaryChoices(for: provider)
             summaryModel.addItems(withTitles: choices.map(\.title))
             summaryModel.selectItem(at: choices.firstIndex(of: settings.summaryModel(for: provider)) ?? -1)
+        }
+        dictationModel.removeAllItems()
+        if let provider = settings.dictationPolishTool.provider {
+            let choices = LLMModel.dictationChoices(for: provider)
+            dictationModel.addItems(withTitles: choices.map(\.title))
+            dictationModel.selectItem(at: choices.firstIndex(of: settings.dictationModel(for: provider)) ?? -1)
         }
         for row in conditionalRows { row.view.isHidden = !row.isShown() }
     }
@@ -198,9 +208,19 @@ final class AISettingsView: NSStackView {
         onChange?()
     }
 
+    @objc private func dictationPolishToolChanged() {
+        guard let tool = dictationPolishTool.selectedItem?.representedObject as? DictationPolishTool else { return }
+        settings.dictationPolishTool = tool
+        refreshKeyDependents()
+        onPolishToolChanged?()
+        onChange?()
+    }
+
     @objc private func dictationModelChanged() {
-        guard let model = dictationModel.selectedItem?.representedObject as? AnthropicModel else { return }
-        settings.dictationModel = model
+        guard let provider = settings.dictationPolishTool.provider else { return }
+        let choices = LLMModel.dictationChoices(for: provider)
+        guard choices.indices.contains(dictationModel.indexOfSelectedItem) else { return }
+        settings.setDictationModel(choices[dictationModel.indexOfSelectedItem])
         onChange?()
     }
 }
