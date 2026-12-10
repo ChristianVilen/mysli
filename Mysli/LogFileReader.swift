@@ -30,6 +30,7 @@ actor LogFileReader: LogReading {
         self.load = load
     }
 
+    /// Returns the rows of every file that can hold a row in the interval. `LogFilter` decides which rows stay.
     func rows(in interval: DateInterval?) throws -> [LogRow] {
         try Task.checkCancellation()
         let timeZone = timeZone()
@@ -57,7 +58,7 @@ actor LogFileReader: LogReading {
                 })
             }
             current[url] = entry
-            result.append(contentsOf: entry.rows.filter { Self.date($0.date, isIn: interval) })
+            result.append(contentsOf: entry.rows)
         }
         cache = current
         return result

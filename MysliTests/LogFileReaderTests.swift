@@ -103,7 +103,7 @@ final class LogFileReaderTests: XCTestCase {
         })
         let interval = DateInterval(start: logDate("2026-10-30T00:00:00Z"), end: logDate("2026-10-31T00:00:00Z"))
         let rows = try await reader.rows(in: interval)
-        XCTAssertTrue(rows.isEmpty)
+        XCTAssertEqual(rows.map(\.text), ["older", "old", "future", "later"])
         XCTAssertEqual(loaded.withLock { $0 }, ["Mysli-2026-10-28.log", "Mysli-2026-10-29.log", "Mysli-2026-10-30.log",
                                                 "Mysli-2026-10-31.log", "Mysli-2026-11-01.log"])
     }
@@ -120,13 +120,21 @@ final class LogFileReaderTests: XCTestCase {
             2026-10-31 03:00:00.000 +1400 [42] info app: y late
 
             """)
-        let west = LogFileReader(folder: root, timeZone: { TimeZone(secondsFromGMT: -12 * 3600)! })
-        let the29thInTheWest = DateInterval(start: logDate("2026-10-29T12:00:00Z"), end: logDate("2026-10-30T12:00:00Z"))
-        let westRows = try await west.rows(in: the29thInTheWest)
+        let westZone = TimeZone(secondsFromGMT: -12 * 3600)!
+        var westCalendar = Calendar(identifier: .gregorian)
+        westCalendar.timeZone = westZone
+        let west = LogFileReader(folder: root, timeZone: { westZone })
+        let westRows = try await west.filteredRows(using: LogFilter(range: .today), now: logDate("2026-10-29T15:00:00Z"),
+                                                   launchDate: logDate("2026-10-29T15:00:00Z"), processID: 42,
+                                                   calendar: westCalendar)
         XCTAssertEqual(westRows.map(\.line?.message), ["x early", "x late", "y early"])
-        let east = LogFileReader(folder: root, timeZone: { TimeZone(secondsFromGMT: 14 * 3600)! })
-        let the31stInTheEast = DateInterval(start: logDate("2026-10-30T10:00:00Z"), end: logDate("2026-10-31T10:00:00Z"))
-        let eastRows = try await east.rows(in: the31stInTheEast)
+        let eastZone = TimeZone(secondsFromGMT: 14 * 3600)!
+        var eastCalendar = Calendar(identifier: .gregorian)
+        eastCalendar.timeZone = eastZone
+        let east = LogFileReader(folder: root, timeZone: { eastZone })
+        let eastRows = try await east.filteredRows(using: LogFilter(range: .today), now: logDate("2026-10-30T15:00:00Z"),
+                                                   launchDate: logDate("2026-10-30T15:00:00Z"), processID: 42,
+                                                   calendar: eastCalendar)
         XCTAssertEqual(eastRows.map(\.line?.message), ["x late", "y early", "y late"])
     }
 
