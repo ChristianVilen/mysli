@@ -1,6 +1,7 @@
 main_branch: main
 
 panes:
-  - command: <agent>
+  - command: agy
     focus: true
   - split: horizontal
+    percentage: 30
