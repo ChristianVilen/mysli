@@ -32,6 +32,19 @@ final class SettingsTests: XCTestCase {
         }
     }
 
+    func testSummaryStyleDefaultsAndUnknownValuesDoNotWriteAndChoicesPersist() {
+        XCTAssertEqual(sut.summaryStyle, .automatic)
+        XCTAssertNil(defaults.object(forKey: "summaryStyle"))
+        defaults.set("future", forKey: "summaryStyle")
+        XCTAssertEqual(sut.summaryStyle, .automatic)
+        XCTAssertEqual(defaults.string(forKey: "summaryStyle"), "future")
+        for style in SummaryStyle.allCases {
+            sut.summaryStyle = style
+            XCTAssertEqual(defaults.string(forKey: "summaryStyle"), style.rawValue)
+            XCTAssertEqual(Settings(defaults: defaults, loginItem: loginItem).summaryStyle, style)
+        }
+    }
+
     func testAPIToolsAndModelsUseTheirKeysAndRawValuesAndAnUnknownOrOtherProviderModelReadsAsTheDefault() {
         XCTAssertEqual(sut.summaryModel(for: .anthropic), .anthropic(.sonnet))
         XCTAssertEqual(sut.summaryModel(for: .google), .google(.hydrogen))

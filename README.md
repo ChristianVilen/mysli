@@ -184,7 +184,7 @@ The toolbar has these actions:
 - **Retry** shows when a step of the meeting failed. The window shows the reason in place of the summary, and **Retry** tries that meeting again. It also shows for a waiting meeting that Mysli does not process, for example a meeting folder that you renamed.
 - **Copy Summary** puts the text of `summary.md` on the clipboard.
 - **Check Words** shows when the meeting has words to check, with their number. It opens the review window.
-- The **More** menu has **Show in Finder**, **Open in Default App**, **Update Summary**, and **Update Notes**. **Open in Default App** gives `summary.md` to the app that macOS uses for Markdown files.
+- The **More** menu has **Show in Finder**, **Open in Default App**, **Update Summary**, **Update Summary As**, and **Update Notes**. **Update Summary As** regenerates `summary.md` with a specific style (**Automatic**, **Standard**, **Brief / Slack**, **1:1**, or **Talk / Notes**) without changing your default style. **Open in Default App** gives `summary.md` to the app that macOS uses for Markdown files.
 
 For a meeting that records now, the window says that its notes are in the panel. It never shows the live transcript.
 
@@ -207,6 +207,8 @@ While you record, Whisper already transcribes the finished parts of the call int
 The **Summary tool** setting on the AI page selects the AI tool. **Automatic**, the default, tries `agy` first and uses `claude` if `agy` fails. Automatic never uses an API key. Mysli reads the tool and the model when each queued job starts, and a running job keeps its choice. Claude Code summaries use Sonnet with medium effort.
 
 With **Claude API** or **Gemini API**, Mysli sends one request to that provider with your key. **Summary model** selects the model: Sonnet 5.5 is the default for Claude, and Gemini 4 Hydrogen is the default for Gemini. If the request fails, the meeting shows the reason and you can retry. Mysli does not try a different tool.
+
+The **Summary style** setting on the Meetings page chooses the default format for `summary.md`. **Automatic** (the default) adapts the section structure to the type of call and omits sections that do not apply. Built-in templates (**Standard**, **Brief / Slack**, **1:1**, and **Talk / Notes**) give a fixed structure. All styles keep the same evidence, action-owner, and word-review rules.
 
 In the transcript, "Them" is everyone else on the call, taken from the sound that your Mac plays. Your microphone hears you and anyone in your room:
 

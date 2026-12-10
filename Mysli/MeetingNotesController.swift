@@ -6,12 +6,12 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     private enum Job: Equatable {
         case process(RecordedMeeting)
         case updateNotes(MeetingFolder)
-        case updateSummary(MeetingFolder)
+        case updateSummary(MeetingFolder, style: SummaryStyle?)
 
         var meeting: MeetingFolder {
             switch self {
             case .process(let recording): return recording.folder
-            case .updateNotes(let meeting), .updateSummary(let meeting): return meeting
+            case .updateNotes(let meeting), .updateSummary(let meeting, _): return meeting
             }
         }
 
@@ -19,7 +19,8 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
             switch (lhs, rhs) {
             case (.process(let lhs), .process(let rhs)): return lhs.folder == rhs.folder
             case (.updateNotes(let lhs), .updateNotes(let rhs)): return lhs == rhs
-            case (.updateSummary(let lhs), .updateSummary(let rhs)): return lhs == rhs
+            case (.updateSummary(let lhs, let lhsStyle), .updateSummary(let rhs, let rhsStyle)):
+                return lhs == rhs && lhsStyle == rhsStyle
             default: return false
             }
         }
@@ -30,6 +31,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     private let processor: MeetingProcessor
     /// Read when a job starts, so a change in Settings applies from the next job.
     private let summaryEngines: () -> [SummaryEngine]
+    private let summaryStyle: () -> SummaryStyle
     private let wordsToCheck: (MeetingFolder) -> Int
     private let listMeetings: MeetingListingRunner
     private let notifier: Notifying
@@ -81,6 +83,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
          wordsToCheck: @escaping (MeetingFolder) -> Int,
          listMeetings: @escaping MeetingListingRunner,
          summaryEngines: @escaping () -> [SummaryEngine],
+         summaryStyle: @escaping () -> SummaryStyle = { .automatic },
          notifier: Notifying = SystemNotifier.shared,
          openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
          meterInterval: TimeInterval = 0.1) {
@@ -88,6 +91,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         self.root = root
         self.processor = processor
         self.summaryEngines = summaryEngines
+        self.summaryStyle = summaryStyle
         self.wordsToCheck = wordsToCheck
         self.listMeetings = listMeetings
         self.notifier = notifier
@@ -253,9 +257,9 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     }
 
     @discardableResult
-    func updateSummary(_ meeting: MeetingFolder) -> Bool {
+    func updateSummary(_ meeting: MeetingFolder, style: SummaryStyle? = nil) -> Bool {
         guard canUpdateSummary(meeting) else { return false }
-        enqueue(.updateSummary(meeting))
+        enqueue(.updateSummary(meeting, style: style))
         return true
     }
 
@@ -396,6 +400,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         while !queue.isEmpty, !Task.isCancelled {
             let job = queue.removeFirst()
             let engines = summaryEngines()
+            let defaultStyle = summaryStyle()
             current = (job, "Processing", nil)
             refreshNotesSessions()
             onMeetingsChanged?()
@@ -407,7 +412,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
             case .process(let recording):
                 let meeting = recording.folder
                 let outcome = await processor.process(meeting, speakers: recording.speakers, engines: engines,
-                                                       summaryInput: summaryInput) { [weak self] progress in
+                                                       style: defaultStyle, summaryInput: summaryInput) { [weak self] progress in
                     self?.current?.activity = progress.title
                     self?.updateMenu()
                 }
@@ -431,15 +436,16 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
             case .updateNotes(let meeting):
                 current?.activity = "Updating notes"
                 updateMenu()
-                let outcome = await processor.updateNotes(meeting, engines: engines, summaryInput: summaryInput)
+                let outcome = await processor.updateNotes(meeting, engines: engines, style: defaultStyle, summaryInput: summaryInput)
                 let snapshot = current?.snapshot
                 current = nil
                 finishSummaryUpdate(outcome, for: meeting, snapshot: snapshot)
                 report(outcome, for: meeting)
-            case .updateSummary(let meeting):
+            case .updateSummary(let meeting, let overrideStyle):
                 current?.activity = "Updating summary"
                 updateMenu()
-                let outcome = await processor.updateSummary(meeting, engines: engines, summaryInput: summaryInput)
+                let outcome = await processor.updateSummary(meeting, engines: engines,
+                                                            style: overrideStyle ?? defaultStyle, summaryInput: summaryInput)
                 let snapshot = current?.snapshot
                 current = nil
                 finishSummaryUpdate(outcome, for: meeting, snapshot: snapshot)

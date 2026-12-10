@@ -4,6 +4,7 @@ import XCTest
 @MainActor
 final class SummaryToolJobTests: MeetingNotesTestCase {
     private var tool = SummaryTool.antigravity
+    private var style = SummaryStyle.automatic
 
     private func installController(transcriber: Transcribing) {
         sut.shutDown()
@@ -14,6 +15,7 @@ final class SummaryToolJobTests: MeetingNotesTestCase {
             wordsToCheck: { _ in 0 },
             listMeetings: MeetingListing.atOnce(),
             summaryEngines: { [unowned self] in tool.defaultEngines },
+            summaryStyle: { [unowned self] in style },
             notifier: notifier,
             openURL: { _ in })
         menu = NSMenu()
@@ -52,6 +54,27 @@ final class SummaryToolJobTests: MeetingNotesTestCase {
         sut.updateNotes(meeting)
         await sut.waitUntilIdle()
         XCTAssertEqual(toolsRun, ["claude", "agy"])
+    }
+
+    func testSummaryStyleReadsLatestDefaultAndUpdateSummaryOverrideDoesNotChangeDefault() async throws {
+        installController(transcriber: transcriber)
+        let meeting = try leftoverMeeting(at: clock, transcript: true)
+        try meeting.write("# Meeting\n\n## Summary\nOld.\n", to: .summary)
+        tool = .claude
+
+        style = .brief
+        XCTAssertTrue(sut.updateSummary(meeting))
+        await sut.waitUntilIdle()
+        XCTAssertTrue(try XCTUnwrap(runner.calls.last?.input).contains(SummaryStyle.brief.formatInstructions))
+
+        XCTAssertTrue(sut.updateSummary(meeting, style: .oneOnOne))
+        await sut.waitUntilIdle()
+        XCTAssertTrue(try XCTUnwrap(runner.calls.last?.input).contains(SummaryStyle.oneOnOne.formatInstructions))
+        XCTAssertEqual(style, .brief)
+
+        XCTAssertTrue(sut.updateSummary(meeting))
+        await sut.waitUntilIdle()
+        XCTAssertTrue(try XCTUnwrap(runner.calls.last?.input).contains(SummaryStyle.brief.formatInstructions))
     }
 }
 

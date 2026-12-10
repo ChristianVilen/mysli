@@ -82,7 +82,7 @@ enum MeetingViewerSample {
         MeetingViewerServices(
             meetingsFolder: { root }, recordingMeeting: { recording }, hasJob: { _ in false },
             wordsToCheck: { _ in wordsToCheck }, knownWords: { learnedWords }, checkWords: { _ in },
-            canUpdateSummary: { _ in false }, updateSummary: { _ in }, updateNotes: { _ in },
+            canUpdateSummary: { _ in false }, updateSummary: { _, _ in }, updateNotes: { _ in },
             canRetry: { if case .failed? = $0.stage() { true } else { false } }, retry: { _ in },
             notesView: notesView, leftNotes: { _ in }, openURL: { _ in }, showInFinder: { _ in }, copy: { _ in })
     }

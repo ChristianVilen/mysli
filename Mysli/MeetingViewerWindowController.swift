@@ -14,7 +14,8 @@ struct MeetingViewerServices {
     var knownWords: () -> KnownWordsList
     var checkWords: (MeetingFolder) -> Void
     var canUpdateSummary: (MeetingFolder) -> Bool
-    var updateSummary: (MeetingFolder) -> Void
+    /// Nil style uses the current default style from Settings.
+    var updateSummary: (MeetingFolder, SummaryStyle?) -> Void
     var updateNotes: (MeetingFolder) -> Void
     var canRetry: (MeetingFolder) -> Bool
     var retry: (MeetingFolder) -> Void
@@ -33,7 +34,7 @@ struct MeetingViewerServices {
          knownWords: @escaping () -> KnownWordsList,
          checkWords: @escaping (MeetingFolder) -> Void,
          canUpdateSummary: @escaping (MeetingFolder) -> Bool,
-         updateSummary: @escaping (MeetingFolder) -> Void,
+         updateSummary: @escaping (MeetingFolder, SummaryStyle?) -> Void,
          updateNotes: @escaping (MeetingFolder) -> Void,
          canRetry: @escaping (MeetingFolder) -> Bool,
          retry: @escaping (MeetingFolder) -> Void,
@@ -90,6 +91,7 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
     private lazy var showInFinderItem = makeMenuItem("Show in Finder", #selector(showInFinderClicked))
     private lazy var openInDefaultAppItem = makeMenuItem("Open in Default App", #selector(openInDefaultAppClicked))
     private lazy var updateSummaryItem = makeMenuItem("Update Summary", #selector(updateSummaryClicked))
+    private lazy var updateSummaryAsItem = makeUpdateSummaryAsItem()
     private lazy var updateNotesItem = makeMenuItem("Update Notes", #selector(updateNotesClicked))
     private lazy var moreItem = makeMoreItem()
 
@@ -195,7 +197,8 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
             window.title = "Meetings"
             window.subtitle = ""
             copySummaryItem.isEnabled = false
-            for item in [openInDefaultAppItem, showInFinderItem, updateSummaryItem, updateNotesItem] { item.isEnabled = false }
+            for item in [openInDefaultAppItem, showInFinderItem, updateSummaryItem, updateSummaryAsItem, updateNotesItem] { item.isEnabled = false }
+            updateSummaryAsItem.submenu?.items.forEach { $0.isEnabled = false }
             checkWordsItem.isHidden = true
             retryItem.isHidden = true
             return
@@ -209,7 +212,10 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
         copySummaryItem.isEnabled = hasSummary
         openInDefaultAppItem.isEnabled = hasSummary
         showInFinderItem.isEnabled = files?.folderExists != false
-        updateSummaryItem.isEnabled = canAct && services.canUpdateSummary(meeting)
+        let canUpdate = canAct && services.canUpdateSummary(meeting)
+        updateSummaryItem.isEnabled = canUpdate
+        updateSummaryAsItem.isEnabled = canUpdate
+        updateSummaryAsItem.submenu?.items.forEach { $0.isEnabled = canUpdate }
         updateNotesItem.isEnabled = canAct && files?.stage == .done && !hasJob
         retryItem.isHidden = !(canAct && services.canRetry(meeting))
         let words = canAct ? services.wordsToCheck(meeting) : 0
@@ -235,7 +241,7 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
     private func makeMoreItem() -> NSMenuToolbarItem {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        for item in [showInFinderItem, openInDefaultAppItem, .separator(), updateSummaryItem, updateNotesItem] {
+        for item in [showInFinderItem, openInDefaultAppItem, .separator(), updateSummaryItem, updateSummaryAsItem, updateNotesItem] {
             menu.addItem(item)
         }
         updateNotesItem.toolTip = "Makes the transcript and the summary again with the known words. It replaces changes that you made to the transcript by hand."
@@ -251,6 +257,19 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
     private func makeMenuItem(_ title: String, _ action: Selector) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
         item.target = self
+        return item
+    }
+
+    private func makeUpdateSummaryAsItem() -> NSMenuItem {
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        for style in SummaryStyle.allCases {
+            let item = makeMenuItem(style.title, #selector(updateSummaryWithStyleClicked(_:)))
+            item.representedObject = style
+            submenu.addItem(item)
+        }
+        let item = NSMenuItem(title: "Update Summary As", action: nil, keyEquivalent: "")
+        item.submenu = submenu
         return item
     }
 
@@ -275,7 +294,12 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
     }
 
     @objc private func updateSummaryClicked() {
-        if let meeting = detail.meeting { services.updateSummary(meeting) }
+        if let meeting = detail.meeting { services.updateSummary(meeting, nil) }
+    }
+
+    @objc private func updateSummaryWithStyleClicked(_ sender: NSMenuItem) {
+        guard let meeting = detail.meeting, let style = sender.representedObject as? SummaryStyle else { return }
+        services.updateSummary(meeting, style)
     }
 
     @objc private func updateNotesClicked() {

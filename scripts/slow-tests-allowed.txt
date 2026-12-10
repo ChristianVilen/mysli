@@ -2,5 +2,7 @@
 # result names it, then the reason. scripts/check-tests.sh reads this file.
 MeetingCombinedPanelTests/testNotesRemainAfterStopAndNoticeExpires() Lays out the real panel through a recording, Stop, the notice, and a resize.
 SettingsWindowControllerTests/testEveryPageKeepsItsControlsInsideTheCompactViewport() Lays out all ten pages of the Mysli window at the smallest window size.
+SettingsWindowControllerTests/testEachPageCyclesTheKeyboardThroughNavigationAndItsLabelledControls() Shows all ten pages of the Mysli window to build and verify each page's controls and key-view loop.
+SettingsWindowControllerTests/testEveryPageUsesOneMysliWindowWithoutChangingPreferences() Shows all ten pages of the Mysli window to build each page and verify no preferences are written.
 SettingsWindowControllerTests/testSearchFindsKeyboardSetupAndItsInstructionsWithoutOpeningSystemSettings() Opens the Mysli window three times, and each time searches it and moves to another page. Measures 0.10 to 0.12 s.
 AppLaunchModeTests/testPreviewOpensItsSettingsWindowAndWritesOnlyIsolatedPreferencesWithInertLogin() Builds the preview app with its menu and the Mysli window. Measures 0.09 to 0.11 s.

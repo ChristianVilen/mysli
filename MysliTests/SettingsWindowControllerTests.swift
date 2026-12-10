@@ -575,7 +575,7 @@ final class SettingsWindowControllerTests: XCTestCase {
             case .keepAwake: [sut.keepAwakeEnabled, sut.keepScreenOn] + guides(.keepAwake)
             case .meetings: [sut.meetingsEnabled, sut.chooseMeetingsFolder, sut.meetingLanguage, sut.teamsSpeakerNames,
                              sut.calendarReminders, sut.calendarReminderTime, sut.calendarReminderEvents,
-                             sut.chooseBackground, sut.clearBackground, sut.changeSummaryTool] + guides(.meetings)
+                             sut.summaryStyle, sut.chooseBackground, sut.clearBackground, sut.changeSummaryTool] + guides(.meetings)
             case .permissions: sut.permissionsPage.controls + guides(.permissions)
             case .dictation: [sut.dictationEnabled, sut.changePolishTool, sut.dictationKey, sut.dictationLanguage,
                               sut.dictationMicrophone, sut.dictationNearbyText, sut.dictationKeyboard] + shortcuts(.dictation) + guides(.dictation)
