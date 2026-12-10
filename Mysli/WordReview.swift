@@ -84,12 +84,17 @@ struct WordReview: Equatable, Sendable {
     /// know it when Mysli asked, so it learned it since: from an answer in any meeting, or by hand.
     let known: Set<String>
     /// By `WordQuestion.key`: the known questions whose heard form the list replaces, because a line
-    /// has it with ✓. "Correct as heard" and a line without ✓ close a question but change no text.
+    /// has it with ✓. "Correct as heard" and a line without ✓ close a question but change no
+    /// transcript text.
     let replaced: Set<String>
 
     var openQuestions: [WordQuestion] { questions.filter { !skipped.contains($0.key) && !known.contains($0.key) } }
     var isFinished: Bool { openQuestions.isEmpty }
-    /// The list replaces a word of this meeting, so Update Notes can change its transcript.
+    /// The list learned a word of this meeting since Mysli asked, in any form, so Update Notes can
+    /// change its notes: the summary gets the list, also "correct as heard" and lines without ✓.
+    var hasLearnedWords: Bool { !known.isEmpty }
+    /// The list replaces a word of this meeting, so Update Notes can change its transcript, not only
+    /// its summary.
     var hasReplacedWords: Bool { !replaced.isEmpty }
 
     /// Done meetings with questions, oldest first.

@@ -194,7 +194,7 @@ final class WordReviewControllerTests: XCTestCase {
 
         XCTAssertEqual(list?.hasSuffix("- my key → **Maikki** (provisional: ordinary words, so only the summary checks it; added 2026-10-28)\n"),
                        true, list ?? "no list")
-        XCTAssertEqual(requested, [], "a form without ✓ replaces no text")
+        XCTAssertEqual(requested, [meeting], "the list knows a provisional form too")
         XCTAssertFalse(hasSkipFile(meeting))
     }
 

@@ -245,9 +245,10 @@ final class WordReviewController {
 
     /// Answers the question with `key` only while it is open. An editor or a second Mysli can close it
     /// after the window showed it; then nothing is written and the window shows the current state.
-    /// An answer that leaves no open question asks for Update Notes when the list replaces a word of
-    /// this meeting, then shows the next meeting with open questions. After the last meeting, the
-    /// finished page stays when it lists other meetings that the answers changed; else the window closes.
+    /// An answer that leaves no open question asks for Update Notes when the list learned a word of
+    /// this meeting, also without ✓, because the summary gets the list. Then it shows the next
+    /// meeting with open questions. After the last meeting, the finished page stays when it lists
+    /// other meetings that the answers changed; else the window closes.
     private func answer(_ key: String, _ write: (MeetingFolder, WordQuestion) throws -> Void) {
         error = nil
         guard let meeting,
@@ -270,13 +271,13 @@ final class WordReviewController {
             render(list)
             return
         }
-        if review.hasReplacedWords { update(meeting) }
+        if review.hasLearnedWords { update(meeting) }
         afterScan(list) { [weak self] list, scan in
             guard let self else { return }
             if let next = scan.reviews.unfinished.first?.meeting {
                 open(next, list, scan: scan)
             } else if !changedMeetings(among: scan.reviews).isEmpty {
-                isUpdating = review.hasReplacedWords
+                isUpdating = review.hasLearnedWords
                 render(list, scan: scan)
             } else {
                 close()
