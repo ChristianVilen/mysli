@@ -160,9 +160,10 @@ final class WordReviewWindowController: NSWindowController, NSWindowDelegate, NS
         install(finishedPage)
         questionInField = nil
         finishedLabel.stringValue = WordReviewCopy.finished(page.meetingTitle)
-        let explanation = page.isUpdating ? WordReviewCopy.updating
-            : page.canUpdateNotes ? WordReviewCopy.updateExplanation : nil
-        explanationLabel.show(explanation)
+        // Both show after "Update Notes for These Meetings" on a meeting that still offers its own Update Notes.
+        let explanation = [page.isUpdating ? WordReviewCopy.updating : nil,
+                           page.canUpdateNotes ? WordReviewCopy.updateExplanation : nil].compactMap { $0 }
+        explanationLabel.show(explanation.isEmpty ? nil : explanation.joined(separator: "\n"))
         changedMeetingsLabel.show(page.changedMeetings.isEmpty ? nil : WordReviewCopy.changedMeetings(page.changedMeetings))
         changedMeetingsRow.isHidden = page.changedMeetings.isEmpty
         finishedErrorLabel.show(error)
