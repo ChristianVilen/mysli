@@ -35,11 +35,30 @@ jobs:
         id: version
         env:
           BUMP: ${{ inputs.bump }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           TAGS=$(git tag --list 'V*' --sort=-version:refname)
           # A run again after a failure finds the tag that the first run pushed, and keeps its version.
           CURRENT=$(git tag --points-at HEAD --list 'V*' --sort=-version:refname | head -1)
           if [ -n "$CURRENT" ]; then
+            echo "Run again for $CURRENT, the tag on this commit. The bump input ($BUMP) is ignored."
+            HIGHEST=$(head -1 <<< "$TAGS")
+            if [ "$CURRENT" != "$HIGHEST" ]; then
+              echo "$CURRENT is not the newest release, $HIGHEST is. A run for an old commit would set the Homebrew cask back, so this run stops." >&2
+              exit 1
+            fi
+            # A run that pushed the tag and then failed leaves no release. Any other error stops, because it could hide a complete release.
+            if ! ASSETS=$(gh release view "$CURRENT" --json assets --jq '.assets[].name' 2> "$RUNNER_TEMP/release-view.log"); then
+              if ! grep -q 'release not found' "$RUNNER_TEMP/release-view.log"; then
+                cat "$RUNNER_TEMP/release-view.log" >&2
+                exit 1
+              fi
+              ASSETS=""
+            fi
+            if grep -qxF Mysli.zip <<< "$ASSETS" && grep -qxF Mysli.dmg <<< "$ASSETS" && grep -qxF appcast.xml <<< "$ASSETS"; then
+              echo "The release $CURRENT is complete. This run stops and does not replace its public files. A new release needs a new commit on main." >&2
+              exit 1
+            fi
             PREVIOUS=$(awk -v tag="$CURRENT" 'found { print; exit } $0 == tag { found = 1 }' <<< "$TAGS")
             VERSION="${CURRENT#V}"
           else
@@ -53,6 +72,7 @@ jobs:
               *) echo "Unknown bump: $BUMP" >&2; exit 1 ;;
             esac
             VERSION="${MAJOR}.${MINOR}.${PATCH}"
+            echo "New version V$VERSION from the bump input ($BUMP), after ${PREVIOUS:-no earlier tag}."
           fi
           {
             echo "tag=V$VERSION"
