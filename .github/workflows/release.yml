@@ -184,11 +184,12 @@ jobs:
       - name: Update Homebrew Tap
         env:
           TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA256: ${{ steps.sha.outputs.sha256 }}
         run: |
           git clone https://x-access-token:${TAP_GITHUB_TOKEN}@github.com/${{ github.repository_owner }}/homebrew-mysli.git tap
-          VERSION="${{ steps.version.outputs.tag }}"
-          sed -i '' "s/version \".*\"/version \"${VERSION}\"/" tap/Casks/mysli.rb
-          sed -i '' "s/sha256 \".*\"/sha256 \"${{ steps.sha.outputs.sha256 }}\"/" tap/Casks/mysli.rb
+          sed -i '' "s/version \".*\"/version \"${TAG}\"/" tap/Casks/mysli.rb
+          sed -i '' "s/sha256 \".*\"/sha256 \"${SHA256}\"/" tap/Casks/mysli.rb
           cd tap
           git config user.name "github-actions"
           git config user.email "actions@github.com"
@@ -196,6 +197,6 @@ jobs:
           if git diff --cached --quiet; then
             echo "The cask already has this version and checksum."
           else
-            git commit -m "Update Mysli to ${{ steps.version.outputs.tag }}"
+            git commit -m "Update Mysli to $TAG"
             git push
           fi
