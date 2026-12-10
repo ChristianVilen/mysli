@@ -77,7 +77,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
                 NSBezierPath(ovalIn: dot).fill()
             }
             if keepAwakeActive {
-                // Not the accent colour: the lingonberry accent would look like the recording mark.
                 drawDot(NSRect(x: rect.maxX - 8, y: rect.minY + 1, width: 7, height: 7), color: .systemBlue)
             }
             if let recording {
