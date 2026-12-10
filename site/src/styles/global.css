@@ -53,10 +53,6 @@ p {
 	clip-path: inset(50%);
 	white-space: nowrap;
 }
-html:not(.js) .needs-js,
-html.js .no-js {
-	display: none !important;
-}
 .skip-link {
 	position: absolute;
 	left: 1rem;

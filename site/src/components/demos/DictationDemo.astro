@@ -1,0 +1,222 @@
+---
+import DemoFrame from "./DemoFrame.astro";
+
+const spoken = "um… can we meet on friday question mark";
+---
+<DemoFrame name="dictation" label="Say a few words" status="Just say it.">
+	<div class="dictation-scene" aria-hidden="true">
+		<p class="dictation-field"><span class="field-placeholder">Message</span><span class="field-text">Can we meet on Friday?</span><span class="field-caret"></span></p>
+		<p class="hand spoken-words">{spoken.split(" ").map((word) => <span>{word} </span>)}</p>
+		<div class="dictation-hold">
+			<span class="hold-key">fn</span>
+			<span class="dictation-pill"><span class="pill-bars"><i></i><i></i><i></i><i></i><i></i></span>MacBook Microphone</span>
+		</div>
+	</div>
+</DemoFrame>
+
+<script>
+	import { SHEET_CLOSED } from "../../scripts/sheet-events";
+	import { reduceMotion } from "../../scripts/spring";
+	import { type DemoParts, findDemo } from "./demo";
+
+	function setUp({ root, button, status, sheet }: DemoParts) {
+		const scene = root.querySelector<HTMLElement>(".dictation-scene");
+		const words = [...root.querySelectorAll<HTMLElement>(".spoken-words span")];
+		if (!scene) return;
+		const start = { button: button.textContent, status: status.textContent };
+		let dictated = false;
+		let timers: number[] = [];
+		const later = (delay: number, step: () => void) => {
+			timers.push(window.setTimeout(step, delay));
+		};
+
+		const paste = () => {
+			for (const word of words) word.classList.add("is-heard");
+			scene.classList.remove("is-listening");
+			scene.classList.add("is-pasted");
+			status.textContent = "Tidied and pasted.";
+		};
+		const reset = () => {
+			for (const timer of timers) window.clearTimeout(timer);
+			timers = [];
+			dictated = false;
+			scene.classList.remove("is-listening", "is-pasted");
+			for (const word of words) word.classList.remove("is-heard");
+			button.textContent = start.button;
+			status.textContent = start.status;
+		};
+
+		button.addEventListener("click", () => {
+			if (dictated) {
+				reset();
+				return;
+			}
+			dictated = true;
+			button.textContent = "Clear the field";
+			if (reduceMotion.matches) {
+				paste();
+				return;
+			}
+			scene.classList.add("is-listening");
+			status.textContent = "Listening…";
+			words.forEach((word, index) => {
+				later(350 + index * 190, () => word.classList.add("is-heard"));
+			});
+			later(350 + words.length * 190 + 450, paste);
+		});
+		sheet.addEventListener(SHEET_CLOSED, reset);
+	}
+
+	const demo = findDemo("dictation");
+	if (demo) setUp(demo);
+</script>
+
+<style>
+	.dictation-scene {
+		display: grid;
+		grid-template-rows: auto 1fr auto;
+		gap: 0.5rem;
+		min-height: 7.4rem;
+	}
+	.dictation-field {
+		display: flex;
+		align-items: center;
+		min-height: 2.35rem;
+		padding: 0.4rem 0.75rem;
+		font-size: 0.9rem;
+		color: #45514f;
+		background: #fffefb;
+		border: 1px solid #dbe0d9;
+		border-radius: 4px;
+		box-shadow: 0 2px 3px #0000000a;
+	}
+	.field-placeholder {
+		color: #9aa6a4;
+	}
+	.field-text {
+		display: none;
+	}
+	.field-caret {
+		order: -1;
+		width: 1.5px;
+		height: 1.1em;
+		margin-inline: 1px;
+		background: #3d4ab8;
+	}
+	.is-pasted .field-placeholder {
+		display: none;
+	}
+	.is-pasted .field-text {
+		display: inline;
+		animation: paste-in 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+	}
+	.is-pasted .field-caret {
+		order: 0;
+	}
+	@keyframes paste-in {
+		from {
+			opacity: 0;
+			transform: translateY(4px);
+		}
+	}
+	.spoken-words {
+		align-self: center;
+		font-size: 1.25rem;
+		line-height: 1.1;
+		text-align: center;
+		color: #6c5b93;
+		transform: rotate(-2deg);
+		transition: opacity 0.3s ease;
+	}
+	.spoken-words span {
+		opacity: 0;
+		transition: opacity 0.2s ease;
+	}
+	.spoken-words span.is-heard {
+		opacity: 1;
+	}
+	.is-pasted .spoken-words {
+		opacity: 0.45;
+	}
+	.dictation-hold {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.6rem;
+	}
+	.hold-key {
+		min-width: 2.4em;
+		padding: 0.1rem 0.5rem;
+		font: 500 0.8rem / 1.35 var(--font-sans);
+		letter-spacing: 0.05em;
+		text-align: center;
+		color: #303333;
+		background: #ffffff;
+		border: 1px solid #b9c4c1;
+		border-bottom-width: 3px;
+		border-radius: 5px;
+		transition:
+			transform 0.12s ease,
+			border-bottom-width 0.12s ease,
+			background-color 0.12s ease;
+	}
+	.is-listening .hold-key {
+		background: #ebe6f4;
+		border-bottom-width: 1px;
+		transform: translateY(2px);
+	}
+	.dictation-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		padding: 0.25rem 0.75rem 0.25rem 0.6rem;
+		font-size: 0.72rem;
+		font-weight: 500;
+		white-space: nowrap;
+		color: #e9ecea;
+		background: #2f3535;
+		border-radius: 99px;
+		opacity: 0.45;
+		transform: scale(0.96);
+		transition:
+			opacity 0.2s ease,
+			transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+	}
+	.is-listening .dictation-pill {
+		opacity: 1;
+		transform: none;
+	}
+	.pill-bars {
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		height: 0.8rem;
+	}
+	.pill-bars i {
+		width: 3px;
+		height: 100%;
+		border-radius: 2px;
+		background: #c3b6e0;
+		transform: scaleY(0.3);
+	}
+	.is-listening .pill-bars i {
+		animation: level 0.42s ease-in-out infinite alternate;
+	}
+	.is-listening .pill-bars i:nth-child(2) {
+		animation-delay: -0.15s;
+	}
+	.is-listening .pill-bars i:nth-child(3) {
+		animation-delay: -0.3s;
+	}
+	.is-listening .pill-bars i:nth-child(4) {
+		animation-delay: -0.08s;
+	}
+	.is-listening .pill-bars i:nth-child(5) {
+		animation-delay: -0.22s;
+	}
+	@keyframes level {
+		to {
+			transform: scaleY(1);
+		}
+	}
+</style>

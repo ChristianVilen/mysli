@@ -35,7 +35,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 - Use native AppKit controls for standard navigation and menu section headers.
 - Show every ordinary window through `OrdinaryWindowActivation`, so Mysli stays a regular app until the last one closes.
 - Key equivalents come only from `StatusMenu.applicationMenu()`. No window handles one itself.
-- Launch, opening a window, and a refresh never write a preference. Only a user action writes one. The only exception is the `SU…` keys that Sparkle writes for its own state (decided by the user, 2026-12-03).
+- Launch, opening a window, and a refresh never write a preference. Only a user action writes one. The only exceptions are the `SU…` keys that Sparkle writes for its own state (decided by the user, 2026-12-03), and `didShowScreenshotShortcutSetup`, which records that Mysli showed the screenshot shortcut setup one time (decided by the user, 2026-12-09).
 - Post every notification through `Notifying`. `SystemNotifier` is the only notification delegate. Ask for notification permission only when the user starts something that notifies.
 - Never show the macOS system prompt for Accessibility, Screen Recording, or Input Monitoring. `PermissionsManager` opens the pane, and the permission guide gives the app icon to drag into the list (decided by the user, 2026-12-09).
 - The marks on the status icon differ by shape, not only by colour.

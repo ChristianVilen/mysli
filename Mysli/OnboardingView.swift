@@ -384,7 +384,7 @@ final class OnboardingView: NSView {
             case .clipboard: "Search and paste recent copies with Shift + Command + C."
             case .windows: "Tile windows with Control + Option and the arrow keys."
             case .keepAwake: "Keep the Mac awake for a set time."
-            case .meetings: "Record calls into transcripts and summaries on this Mac."
+            case .meetings: "Record calls on this Mac. The summary tool you choose gets the transcript and your typed notes."
             case .dictation: "Hold a key to dictate. Send the words to Claude, then paste them."
             }
             let button = NSButton(checkboxWithTitle: "", target: self, action: #selector(toolChanged(_:)))
