@@ -450,7 +450,7 @@ The menu lists each shortcut that Mysli could not register. The other shortcuts 
 
 The daily files are in `~/Library/Logs/Mysli/`, readable only by your account. Mysli removes files older than 14 days, and the oldest files above 20 MB in total.
 
-Logs replace private values with `<private>`. Participant names, transcript text, known words, meeting context, error descriptions, and summary tool output are private. If initial processing fails, the meeting's `error.md` records the reason.
+Logs replace private values with `<private>`. Participant names, transcript text, known words, meeting context, file paths, meeting folder names, error descriptions, and summary tool output are private. If initial processing fails, the meeting's `error.md` records the reason.
 
 To watch the messages in the macOS log, run:
 

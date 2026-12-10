@@ -293,7 +293,7 @@ struct MeetingProcessor {
         do {
             try meeting.removeEarlyTranscripts()
         } catch {
-            Log.meeting.error("Could not delete the early text of \(meeting.name, privacy: .public) (code \((error as NSError).code)): \(error.localizedDescription)")
+            Log.meeting.error("Could not delete the early text of \(meeting.name) (code \((error as NSError).code)): \(error.localizedDescription)")
         }
         let typedNotes = try TypedNotes(in: meeting)
         let (content, list) = try await correctedContent(in: meeting)
@@ -368,11 +368,11 @@ struct MeetingProcessor {
         switch result {
         case .written(_, _, let engine, let earlier):
             for failure in earlier {
-                Log.meeting.notice("\(engine.name, privacy: .public) wrote the notes of \(meeting.name, privacy: .public). Earlier failure: \(failure.logMessage)")
+                Log.meeting.notice("\(engine.name, privacy: .public) wrote the notes of \(meeting.name). Earlier failure: \(failure.logMessage)")
             }
         case .failed(let failures):
             for failure in failures {
-                Log.meeting.error("Could not summarize \(meeting.name, privacy: .public): \(failure.logMessage)")
+                Log.meeting.error("Could not summarize \(meeting.name):\(failure.logMessage)")
             }
         }
         return result

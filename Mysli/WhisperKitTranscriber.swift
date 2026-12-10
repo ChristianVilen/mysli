@@ -163,9 +163,9 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
             let name = audio.lastPathComponent
             let perSecond = EarlyTranscript.framesPerSecond
             if let start {
-                Log.meeting.notice("Step time: early text covered \(start.covered / perSecond) s of \(length / perSecond) s of \(name, privacy: .public)")
+                Log.meeting.notice("Step time: early text covered \(start.covered / perSecond) s of \(length / perSecond) s of \(name)")
             } else if early != nil {
-                Log.meeting.notice("Early text of \(name, privacy: .public) does not fit this transcript, so the whole track is transcribed")
+                Log.meeting.notice("Early text of \(name) does not fit this transcript, so the whole track is transcribed")
             }
             let segments = (start?.segments ?? []) + rest.flatMap(\.segments).map(WhisperKitTranscriber.trackSegment)
             return WhisperKitTranscriber.trackTranscript(segments, duration: Double(length) / Double(perSecond))

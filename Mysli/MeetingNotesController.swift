@@ -238,7 +238,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
             try meeting.clearFailure()
             enqueue(.process(RecordedMeeting(folder: meeting, speakers: .empty)))
         } catch {
-            Log.meeting.error("Could not clear the failure of \(meeting.name, privacy: .public) (code \((error as NSError).code)): \(error.localizedDescription)")
+            Log.meeting.error("Could not clear the failure of \(meeting.name) (code \((error as NSError).code)): \(error.localizedDescription)")
         }
     }
 
@@ -523,7 +523,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
                           body: "\(meeting.title). \(failures.shortReason), so the summary did not change. The transcript has your answers.\(next)",
                           onClick: .viewMeeting(meeting))
         case .failed(let message):
-            Log.meeting.error("Could not update the notes of \(meeting.name, privacy: .public): \(message)")
+            Log.meeting.error("Could not update the notes of \(meeting.name):\(message)")
             notifier.post(title: "Notes Not Updated",
                           body: "\(meeting.title). Mysli could not update the notes, so the summary did not change.",
                           onClick: .viewMeeting(meeting))

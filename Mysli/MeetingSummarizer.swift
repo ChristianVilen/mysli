@@ -182,7 +182,9 @@ struct SummaryFailure: Equatable, CustomStringConvertible {
     var logMessage: LogMessage {
         let name = engine.name
         switch reason {
-        case .notInstalled, .notLoggedIn, .timedOut, .emptyOutput, .noAPIKey:
+        case .notInstalled(let searched):
+            return "\(name, privacy: .public) is not installed. Mysli looked for it at \(searched.joined(separator: ", ")) and in the PATH of the login shell."
+        case .notLoggedIn, .timedOut, .emptyOutput, .noAPIKey:
             return "\(description, privacy: .public)"
         case .couldNotLaunch(let message):
             return "\(name, privacy: .public) could not start: \(message)"
