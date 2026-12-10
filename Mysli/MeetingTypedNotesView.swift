@@ -176,7 +176,7 @@ final class MeetingTypedNotesView: NSView {
                 stack.insertArrangedSubview(row, at: index)
                 row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
             }
-            row.show(entry)
+            row.show(entry, imageProblem: session.imageProblem.flatMap { $0.entryID == entry.id ? $0.message : nil })
         }
         saveLabel.stringValue = session.saveError.map { "Not saved. " + $0 } ?? "Saved to notes.md"
         summaryLabel.stringValue = session.summaryMessage
@@ -209,6 +209,14 @@ final class MeetingTypedNotesView: NSView {
             guard let self else { return }
             try self.session.addScreenshot(data, to: entry.id)
         }
+        editor.onImageFailure = { [weak self] error in
+            guard let self else { return }
+            NSSound.beep()
+            self.session.showImageProblem(error, on: entry.id)
+            if let message = self.session.imageProblem?.message {
+                MeetingControlsPanel.postAnnouncement(message, priority: .high)
+            }
+        }
         return editor
     }
 
@@ -236,6 +244,7 @@ private final class MeetingNoteRowView: NSStackView {
     let editor: NoteRowTextView
     private let time = NSTextField.makeLabel(size: 11, color: .secondaryLabelColor)
     private let images = NSStackView()
+    private let imageProblem = NSTextField.makeWrappingLabel(size: 11, color: .systemRed)
     private let thumbnails: MeetingScreenshotThumbnails
     private var attachmentNames: [String] = []
 
@@ -250,18 +259,21 @@ private final class MeetingNoteRowView: NSStackView {
         images.alignment = .leading
         images.spacing = 6
         images.isHidden = true
-        for view in [time, editor, images] as [NSView] { addArrangedSubview(view) }
+        imageProblem.isHidden = true
+        for view in [time, editor, images, imageProblem] as [NSView] { addArrangedSubview(view) }
         NSLayoutConstraint.activate([
             editor.widthAnchor.constraint(equalTo: widthAnchor),
             editor.heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
             images.widthAnchor.constraint(equalTo: widthAnchor),
+            imageProblem.widthAnchor.constraint(equalTo: widthAnchor),
         ])
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func show(_ entry: MeetingNoteEntry) {
+    func show(_ entry: MeetingNoteEntry, imageProblem problem: String?) {
         time.stringValue = entry.time.label
+        imageProblem.show(problem)
         if editor.string != entry.text { editor.replaceFromSession(entry.text) }
         guard attachmentNames != entry.attachments else { return }
         attachmentNames = entry.attachments
@@ -303,6 +315,7 @@ final class NoteRowTextView: NSTextView, NSTextStorageDelegate {
     let entryID: UUID
     var onNewRow: (() -> Void)?
     var onImage: ((MeetingScreenshot) throws -> Void)?
+    var onImageFailure: ((Error) -> Void)?
     var onEdit: (() -> Void)?
     private var isReplacing = false
     private let pasteboard: () -> NSPasteboard
@@ -363,7 +376,17 @@ final class NoteRowTextView: NSTextView, NSTextStorageDelegate {
     @discardableResult
     func pasteImage(from pasteboard: NSPasteboard) -> Bool {
         guard let data = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff) else { return false }
-        do { try onImage?(MeetingScreenshot.decode(data)); return true } catch { NSSound.beep(); return true }
+        _ = addImage { try MeetingScreenshot.decode(data) }
+        return true
+    }
+    private func addImage(_ screenshot: () throws -> MeetingScreenshot) -> Bool {
+        do {
+            try onImage?(screenshot())
+            return true
+        } catch {
+            onImageFailure?(error)
+            return false
+        }
     }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         Self.acceptsImage(from: sender.draggingPasteboard) ? .copy : []
@@ -379,7 +402,7 @@ final class NoteRowTextView: NSTextView, NSTextStorageDelegate {
     func dropImage(from board: NSPasteboard) -> Bool {
         if pasteImage(from: board) { return true }
         guard let url = NSURL(from: board) as URL?, url.isFileURL else { return false }
-        do { try onImage?(MeetingScreenshot.read(from: url)); return true } catch { NSSound.beep(); return false }
+        return addImage { try MeetingScreenshot.read(from: url) }
     }
 }
 

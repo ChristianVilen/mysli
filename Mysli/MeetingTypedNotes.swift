@@ -70,6 +70,9 @@ final class MeetingTypedNotesSession {
     private(set) var saveError: String?
     private(set) var entries: [MeetingNoteEntry]
     private var pendingEntries: Set<UUID> = []
+    /// Why the last paste or drop of an image failed. It shows below its row until an image is added
+    /// or that row changes.
+    private(set) var imageProblem: ImageProblem?
     let undoManager = UndoManager()
     var noteTime: () -> MeetingNoteTime = { .afterRecording }
     var context: () -> (recordingPhase: RecorderPhase, summaryState: TypedNotesSummaryState) = { (.idle, .idle) } {
@@ -113,6 +116,7 @@ final class MeetingTypedNotesSession {
 
     func updateEntry(id: UUID, text: String) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        clearImageProblem(on: id)
         entries[index].text = text
         stampFirstContent(at: index)
         saveEntries()
@@ -122,6 +126,7 @@ final class MeetingTypedNotesSession {
         guard let entry = entries.first(where: { $0.id == id }), let range = Range(selection, in: entry.text) else { return nil }
         let next = MeetingNoteEntry(time: noteTime(), text: String(entry.text[range.upperBound...]))
         pendingEntries.insert(next.id)
+        clearImageProblem(on: id)
         applySplit(id: id, first: String(entry.text[..<range.lowerBound]), next: next)
         return next.id
     }
@@ -154,7 +159,36 @@ final class MeetingTypedNotesSession {
     func addScreenshot(_ screenshot: MeetingScreenshot, to id: UUID) throws {
         guard entries.contains(where: { $0.id == id }) else { throw MeetingStepError("Reopen the note before adding a screenshot.") }
         let name = try MeetingScreenshotStore(meeting: meeting).write(screenshot)
+        imageProblem = nil
         setAttachment(name, on: id, present: true)
+    }
+
+    struct ImageProblem: Equatable {
+        let entryID: UUID
+        let message: String
+    }
+
+    func showImageProblem(_ error: Error, on id: UUID) {
+        imageProblem = ImageProblem(entryID: id, message: Self.imageProblemMessage(error))
+        onChange?()
+    }
+
+    private func clearImageProblem(on id: UUID) {
+        if imageProblem?.entryID == id { imageProblem = nil }
+    }
+
+    /// A description with a "/" can hold a path. The path of a dropped file can name a client or a
+    /// person, and the notes can be on a shared screen.
+    private static func imageProblemMessage(_ error: Error) -> String {
+        let description = error.localizedDescription
+        guard description.contains("/") else { return description }
+        guard let code = posixCode(of: error as NSError) else { return "This image could not be added." }
+        return "This image could not be added: \(String(cString: strerror(code)))."
+    }
+
+    private static func posixCode(of error: NSError) -> Int32? {
+        if error.domain == NSPOSIXErrorDomain { return Int32(error.code) }
+        return (error.userInfo[NSUnderlyingErrorKey] as? NSError).flatMap(posixCode)
     }
 
     /// Undo removes only the reference and keeps the PNG, so redo can add it back.

@@ -140,7 +140,7 @@ A small panel floats near the top-right corner of the screen. It has the recorde
 While recording or paused, opening the notes also shows the live transcript above them. Other people can see both when you share that screen. To open the notes, click the notes button in the panel or choose **Write Meeting Notes…** in the menu.
 
 - Each row gets its timestamp when you first write in it. Return starts a new row, and Shift+Return adds a line inside the row.
-- Paste or drop a screenshot into a row to attach it. Mysli saves the image in the `attachments` folder of the meeting and links it from `notes.md`.
+- Paste or drop a screenshot into a row to attach it. Mysli saves the image in the `attachments` folder of the meeting and links it from `notes.md`. If Mysli cannot add the image, the reason shows below the row.
 - Each edit saves to `notes.md` in the meeting folder. Notes hold up to 64 KiB of text.
 - You can write while the recording is paused and after Stop. Notes that you add after Stop say **After recording**.
 - **Recent Meeting Notes** in the menu reopens the last five meetings and any unsaved drafts. The meeting that records now opens in the panel. Every other meeting opens in the [meeting window](#read-a-meeting), with **Notes** selected.
