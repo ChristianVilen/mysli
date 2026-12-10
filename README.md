@@ -62,6 +62,7 @@ A thumbnail then appears in the bottom-right corner for 5 seconds. **Show thumbn
 - Pick **Draw**, **Arrow**, **Rectangle**, or **Pixelate** in the toolbar. Draw, Arrow, and Rectangle use the selected color (red, yellow, blue, or black).
 - **Undo** or `Command+Z` removes the last stroke, arrow, rectangle, or pixelated region.
 - Pick **Crop** and drag a box. Drag its handles to resize it, or drag inside it to move it.
+- Pick **Select Text** to drag-select text in the screenshot with on-device Live Text and copy it with `Command+C`, or use the Live Text button in the corner to copy all text. Switching back to a drawing or crop tool pauses text selection.
 - **Done** saves the result over the file and updates the clipboard.
 - The trash button, on the thumbnail or in the editor, deletes the file and its clipboard entry.
 

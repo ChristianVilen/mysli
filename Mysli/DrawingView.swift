@@ -12,6 +12,7 @@ class DrawingView: NSView {
             guard tool != oldValue else { return }
             activeDrag = nil
             needsDisplay = true
+            window?.invalidateCursorRects(for: self)
         }
     }
 
@@ -138,6 +139,7 @@ class DrawingView: NSView {
     }
 
     override func resetCursorRects() {
+        guard tool != .crop, tool != .text else { return }
         addCursorRect(bounds, cursor: .crosshair)
     }
 
@@ -193,7 +195,7 @@ class DrawingView: NSView {
             activeDrag = .twoPoint(.rectangle(color), origin: clamped, current: clamped)
         case .blur:
             activeDrag = .twoPoint(.blur, origin: clamped, current: clamped)
-        case .crop:
+        case .crop, .text:
             return
         }
         needsDisplay = true

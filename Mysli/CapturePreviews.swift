@@ -4,7 +4,8 @@ import SwiftUI
 
 #Preview("Edit screenshot · annotated") {
     let editor = EditorWindow(image: CapturePreview.sampleImage(), fileURL: PreviewImageStore.fileURL,
-                              store: PreviewImageStore(), screens: PreviewScreens())
+                              store: PreviewImageStore(), screens: PreviewScreens(),
+                              liveText: InertEditorLiveText())
     editor.addPreviewStroke(NSBezierPath(ovalIn: NSRect(x: 305, y: 79, width: 149, height: 82)))
     editor.addPreviewAnnotation(.arrow(from: CGPoint(x: 240, y: 200), to: CGPoint(x: 310, y: 155), color: .blue))
     editor.addPreviewAnnotation(.rectangle(CGRect(x: 154, y: 76, width: 144, height: 88), color: .yellow))

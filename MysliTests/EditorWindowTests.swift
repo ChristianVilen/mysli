@@ -4,6 +4,7 @@ import XCTest
 @MainActor
 final class EditorWindowTests: XCTestCase {
     private var store: FakeImageStore!
+    private var liveText: FakeEditorLiveText!
     private var fileURL: URL!
     private var editor: EditorWindow!
     private var closeCount = 0
@@ -21,10 +22,12 @@ final class EditorWindowTests: XCTestCase {
     override func setUp() {
         super.setUp()
         store = FakeImageStore()
+        liveText = FakeEditorLiveText()
         fileURL = URL(fileURLWithPath: "/tmp/mysli-test/shot.png")
         closeCount = 0
         shownSaveFailures = []
         editor = EditorWindow(image: NSImage(size: NSSize(width: 20, height: 20)), fileURL: fileURL, store: store, screens: screens,
+                              liveText: liveText,
                               showSaveFailure: { [unowned self] _, error in
                                   self.shownSaveFailures.append(error.localizedDescription)
                               })
@@ -67,7 +70,7 @@ final class EditorWindowTests: XCTestCase {
         // image caps first to w=800, then height wins: h=640, w=640 —
         // content is 640 wide, 640 + 44 toolbar tall.
         let capped = EditorWindow(image: NSImage(size: NSSize(width: 1000, height: 1000)),
-                                  fileURL: fileURL, store: store, screens: screens)
+                                  fileURL: fileURL, store: store, screens: screens, liveText: FakeEditorLiveText())
         defer { capped.close() }
 
         XCTAssertEqual(capped.contentView?.frame.size, NSSize(width: 640, height: 684))
@@ -75,10 +78,10 @@ final class EditorWindowTests: XCTestCase {
 
     func testNarrowImageStillGetsTheMinimumToolbarWidth() {
         let narrow = EditorWindow(image: NSImage(size: NSSize(width: 100, height: 100)),
-                                  fileURL: fileURL, store: store, screens: screens)
+                                  fileURL: fileURL, store: store, screens: screens, liveText: FakeEditorLiveText())
         defer { narrow.close() }
 
-        XCTAssertEqual(narrow.contentView?.frame.size, NSSize(width: 460, height: 144))
+        XCTAssertEqual(narrow.contentView?.frame.size, NSSize(width: 490, height: 144))
     }
 
     func testDoneSavesTheCroppedImage() {
@@ -86,7 +89,7 @@ final class EditorWindowTests: XCTestCase {
         // equal pixels: a 100x50 pt box must save a 100x50 px image.
         let cg = MockScreenCapture.makeImage(width: 200, height: 100)
         let image = NSImage(cgImage: cg, size: NSSize(width: 200, height: 100))
-        let cropping = EditorWindow(image: image, fileURL: fileURL, store: store, screens: screens)
+        let cropping = EditorWindow(image: image, fileURL: fileURL, store: store, screens: screens, liveText: FakeEditorLiveText())
         defer { cropping.close() }
 
         cropping.cropRect = CGRect(x: 0, y: 0, width: 100, height: 50)
@@ -124,7 +127,7 @@ final class EditorWindowTests: XCTestCase {
         context.fill(CGRect(x: 0, y: 0, width: 100, height: 80))
         let image = NSImage(cgImage: context.makeImage()!, size: NSSize(width: 100, height: 80))
 
-        let annotating = EditorWindow(image: image, fileURL: fileURL, store: store, screens: screens)
+        let annotating = EditorWindow(image: image, fileURL: fileURL, store: store, screens: screens, liveText: FakeEditorLiveText())
         defer { annotating.close() }
 
         annotating.activeTool = .rectangle
@@ -142,6 +145,48 @@ final class EditorWindowTests: XCTestCase {
         XCTAssertLessThan(pixel.redComponent, 0.25)
     }
 
+    func testLiveTextAttachesOnOpenAndEnablesOnlyInSelectTextTool() {
+        XCTAssertTrue(liveText.attachedContentView === editor.drawingView)
+        XCTAssertEqual(liveText.overlayView.frame, editor.drawingView.frame)
+        XCTAssertTrue(liveText.overlayView.superview === editor.contentView)
+        XCTAssertFalse(liveText.isEnabled)
+
+        editor.activeTool = .text
+        XCTAssertTrue(liveText.isEnabled)
+        XCTAssertTrue(editor.firstResponder === liveText.overlayView)
+
+        for tool in [EditorTool.draw, .arrow, .rectangle, .blur, .crop] {
+            editor.activeTool = .text
+            XCTAssertTrue(liveText.isEnabled)
+
+            editor.activeTool = tool
+            XCTAssertFalse(liveText.isEnabled, "Live Text must pause while \(tool) is active")
+            XCTAssertFalse(editor.firstResponder === liveText.overlayView)
+        }
+    }
+
+    func testClosingEditorStopsLiveText() {
+        editor.activeTool = .text
+        XCTAssertEqual(liveText.stopCount, 0)
+
+        editor.close()
+
+        XCTAssertEqual(liveText.stopCount, 1)
+        XCTAssertFalse(liveText.isEnabled)
+    }
+
+    func testUnsupportedLiveTextStaysDisabledWhenTextToolIsSelected() {
+        let unsupported = FakeEditorLiveText(isSupported: false)
+        let window = EditorWindow(image: NSImage(size: NSSize(width: 100, height: 100)),
+                                  fileURL: fileURL, store: store, screens: screens, liveText: unsupported)
+        defer { window.close() }
+
+        window.activeTool = .text
+
+        XCTAssertFalse(unsupported.isEnabled)
+        XCTAssertFalse(window.firstResponder === unsupported.overlayView)
+    }
+
     #if DEBUG
     /// Writes one PNG per editor state, in light and dark, when MYSLI_EDITOR_SNAPSHOTS names a folder:
     ///
@@ -155,7 +200,7 @@ final class EditorWindowTests: XCTestCase {
         }
 
         let sample = CapturePreview.sampleImage()
-        let annotated = EditorWindow(image: sample, fileURL: fileURL, store: store, screens: screens)
+        let annotated = EditorWindow(image: sample, fileURL: fileURL, store: store, screens: screens, liveText: FakeEditorLiveText())
         defer { annotated.close() }
         annotated.addPreviewStroke(NSBezierPath(ovalIn: NSRect(x: 305, y: 79, width: 149, height: 82)))
         annotated.addPreviewAnnotation(.arrow(from: CGPoint(x: 240, y: 200), to: CGPoint(x: 310, y: 155), color: .blue))
@@ -173,9 +218,46 @@ final class EditorWindowTests: XCTestCase {
             sample.draw(in: rect)
             return true
         }
-        let narrow = EditorWindow(image: small, fileURL: fileURL, store: store, screens: screens)
+        let narrow = EditorWindow(image: small, fileURL: fileURL, store: store, screens: screens, liveText: FakeEditorLiveText())
         defer { narrow.close() }
         try snap(narrow, "03-narrow-image")
     }
     #endif
+}
+
+@MainActor
+private final class FakeEditorLiveText: EditorLiveText {
+    let isSupported: Bool
+    let overlayView: NSView = {
+        let view = FirstResponderView()
+        view.isHidden = true
+        return view
+    }()
+
+    private(set) var attachedContentView: NSView?
+    private(set) var isEnabled = false
+    private(set) var stopCount = 0
+
+    init(isSupported: Bool = true) {
+        self.isSupported = isSupported
+    }
+
+    func attach(to contentView: NSView, image: NSImage) {
+        attachedContentView = contentView
+    }
+
+    func setEnabled(_ enabled: Bool) {
+        isEnabled = enabled
+        overlayView.isHidden = !enabled
+    }
+
+    func stop() {
+        stopCount += 1
+        isEnabled = false
+        overlayView.isHidden = true
+    }
+}
+
+private final class FirstResponderView: NSView {
+    override var acceptsFirstResponder: Bool { true }
 }

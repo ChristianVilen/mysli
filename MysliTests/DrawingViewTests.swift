@@ -215,6 +215,19 @@ final class DrawingViewTests: XCTestCase {
         XCTAssertEqual(undoneEdge.blueComponent, 1, accuracy: 0.02)
     }
 
+    func testSelectTextToolIgnoresDrags() {
+        let cg = makeSolidImage(width: 100, height: 80, r: 1, g: 1, b: 1)
+        let view = DrawingView(image: NSImage(cgImage: cg, size: NSSize(width: 100, height: 80)))
+        view.frame = NSRect(x: 0, y: 0, width: 100, height: 80)
+
+        view.tool = .text
+        view.beginDrag(at: CGPoint(x: 10, y: 10))
+        view.drag(to: CGPoint(x: 50, y: 50))
+        view.endDrag()
+
+        XCTAssertTrue(view.annotations.isEmpty)
+    }
+
     // MARK: - Private
 
     /// 100x80 px: top half red, bottom half green. CGContext's y axis points

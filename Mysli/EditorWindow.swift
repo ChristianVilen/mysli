@@ -2,13 +2,14 @@ import Cocoa
 
 class EditorWindow: NSPanel, NSWindowDelegate {
     /// Smaller images are centered in a window of this width, so the toolbar
-    /// (tools 12–166, colors 176–268, Undo 282–316, trash 322–356, Done 376–448)
+    /// (tools 12–196, colors 206–298, Undo 312–346, trash 352–386, Done 406–478)
     /// keeps a clear space before Done.
-    static let minimumContentWidth: CGFloat = 460
+    static let minimumContentWidth: CGFloat = 490
 
     var onClose: (() -> Void)?
     let drawingView: DrawingView
     private let cropOverlay: CropOverlayView
+    private let liveText: any EditorLiveText
     private let toolControl: NSSegmentedControl
     private let colorButtons: [AnnotationColor: ColorSwatchButton]
     private let undoButton: NSButton
@@ -21,6 +22,14 @@ class EditorWindow: NSPanel, NSWindowDelegate {
             toolControl.selectedSegment = activeTool.rawValue
             drawingView.tool = activeTool
             cropOverlay.isEditing = activeTool == .crop
+            let liveTextActive = activeTool == .text && liveText.isSupported
+            liveText.setEnabled(liveTextActive)
+            if liveTextActive {
+                makeFirstResponder(liveText.overlayView)
+            } else if let responderView = firstResponder as? NSView,
+                      responderView.isDescendant(of: liveText.overlayView) {
+                makeFirstResponder(nil)
+            }
             let swatchAlpha: CGFloat = activeTool.usesColor ? 1.0 : 0.4
             for button in colorButtons.values {
                 button.alphaValue = swatchAlpha
@@ -46,8 +55,10 @@ class EditorWindow: NSPanel, NSWindowDelegate {
     }
 
     init(image: NSImage, fileURL: URL, store: ImageStoring, screens: Screens = SystemScreens(),
+         liveText: any EditorLiveText,
          showSaveFailure: @escaping @MainActor (NSWindow, Error) -> Void = EditorWindow.showSaveFailureSheet) {
         drawingView = DrawingView(image: image)
+        self.liveText = liveText
         self.fileURL = fileURL
         self.store = store
         self.showSaveFailure = showSaveFailure
@@ -85,20 +96,24 @@ class EditorWindow: NSPanel, NSWindowDelegate {
             toolControl.setWidth(29, forSegment: index)
             toolControl.setToolTip(tool.label, forSegment: index)
         }
+        if !liveText.isSupported {
+            toolControl.setEnabled(false, forSegment: EditorTool.text.rawValue)
+            toolControl.setToolTip("Live Text Unavailable", forSegment: EditorTool.text.rawValue)
+        }
         toolControl.selectedSegment = EditorTool.draw.rawValue
-        toolControl.frame = NSRect(x: 12, y: 8, width: 154, height: 28)
+        toolControl.frame = NSRect(x: 12, y: 8, width: 184, height: 28)
         self.toolControl = toolControl
 
         var colorButtons: [AnnotationColor: ColorSwatchButton] = [:]
         for (index, color) in AnnotationColor.allCases.enumerated() {
             let button = ColorSwatchButton(color: color)
-            button.frame = NSRect(x: 176 + CGFloat(index) * 24, y: 12, width: 20, height: 20)
+            button.frame = NSRect(x: 206 + CGFloat(index) * 24, y: 12, width: 20, height: 20)
             button.isSelected = color == .red
             colorButtons[color] = button
         }
         self.colorButtons = colorButtons
 
-        let undoButton = NSButton(frame: NSRect(x: 282, y: 8, width: 34, height: 28))
+        let undoButton = NSButton(frame: NSRect(x: 312, y: 8, width: 34, height: 28))
         undoButton.bezelStyle = .rounded
         undoButton.image = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: "Undo")
         undoButton.toolTip = "Undo"
@@ -122,8 +137,13 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         container.addSubview(drawingView)
         // Above the drawing view; it passes clicks through while Crop is off.
         container.addSubview(cropOverlay)
+        // Above both overlays; hidden and disabled unless Select Text is active.
+        liveText.overlayView.frame = imageFrame
+        container.addSubview(liveText.overlayView)
 
         contentView = container
+        liveText.attach(to: drawingView, image: image)
+        liveText.setEnabled(false)
         center()
     }
 
@@ -146,7 +166,7 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         undoButton.action = #selector(undo(_:))
         toolbar.addSubview(undoButton)
 
-        let deleteButton = NSButton(frame: NSRect(x: 322, y: 8, width: 34, height: 28))
+        let deleteButton = NSButton(frame: NSRect(x: 352, y: 8, width: 34, height: 28))
         deleteButton.bezelStyle = .rounded
         deleteButton.image = NSImage(systemSymbolName: "trash", accessibilityDescription: "Delete")
         deleteButton.toolTip = "Delete"
@@ -215,6 +235,7 @@ class EditorWindow: NSPanel, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        liveText.stop()
         // Fires for Done/Delete, the title-bar close button, and Escape —
         // the single place the owner drops its reference so the window
         // (and its full-resolution image) can deallocate.
