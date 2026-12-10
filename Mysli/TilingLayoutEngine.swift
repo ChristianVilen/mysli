@@ -139,7 +139,7 @@ struct TilingLayoutEngine {
         )
     }
 
-    private static func isWithinTolerance(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
+    static func isWithinTolerance(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
         abs(lhs.origin.x - rhs.origin.x) <= frameMatchTolerance
             && abs(lhs.origin.y - rhs.origin.y) <= frameMatchTolerance
             && isWithinTolerance(lhs.size, rhs.size)

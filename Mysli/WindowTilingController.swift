@@ -55,20 +55,28 @@ final class WindowTilingController {
 
         switch resolution {
         case .move(let target, let savePrevious):
-            let previousFrame = focused.frame
-            let achievedFrame = windowControl.setFrame(target, of: handle)
             // Only record state when the move actually landed; otherwise a
             // later restore could snap the window to a frame it never left.
-            if savePrevious, let achievedFrame {
-                savedFrames[handle] = TilingRestoreState(previousFrame: previousFrame, achievedFrame: achievedFrame)
+            if let achievedFrame = move(focused, to: target), savePrevious {
+                savedFrames[handle] = TilingRestoreState(previousFrame: focused.frame, achievedFrame: achievedFrame)
             }
         case .restore(let saved):
             // Only drop the saved entry once the restore actually landed, so
             // a failed restore can be retried instead of starting over as a
             // fresh maximize.
-            guard windowControl.setFrame(saved, of: handle) != nil else { return }
+            guard move(focused, to: saved) != nil else { return }
             savedFrames.removeValue(forKey: handle)
         }
+    }
+
+    /// The frame the window landed on, or nil when the move failed. The adapter
+    /// re-reads the frame even after a failed AX write, so a window that is
+    /// still where it was counts as a failed move. A frame that the app
+    /// adjusted, for example to keep a minimum size, still counts as a move.
+    private func move(_ window: FocusedWindow, to target: CGRect) -> CGRect? {
+        guard let achievedFrame = windowControl.setFrame(target, of: window.handle),
+              !TilingLayoutEngine.isWithinTolerance(achievedFrame, window.frame) else { return nil }
+        return achievedFrame
     }
 
     /// Index (into `screens`) of the screen `windowFrame` overlaps the most,

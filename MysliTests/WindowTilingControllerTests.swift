@@ -73,6 +73,21 @@ final class WindowTilingControllerTests: XCTestCase {
         XCTAssertEqual(mock.setFrameCalls[1].frame, idealTarget)
     }
 
+    func testMaximizeThatLeavesTheWindowInPlaceSavesNothing() {
+        let mock = MockWindowControlling()
+        let controller = makeController(mock)
+        let originalFrame = CGRect(x: screen.frame.minX + 10, y: screen.frame.minY + 10, width: 300, height: 300)
+
+        // The AX writes fail, and the re-read reports the frame that the window never left.
+        mock.focusedWindowToReturn = focusedWindow(frame: originalFrame)
+        mock.achievedFrameToReturn = originalFrame
+        controller.tile(.maximize)
+        controller.tile(.maximize)
+
+        XCTAssertEqual(mock.setFrameCalls.count, 2)
+        XCTAssertEqual(mock.setFrameCalls[1].frame, screen.visibleFrame)
+    }
+
     // MARK: - Save on success, restore on second press, then clear the entry
 
     func testEntryIsRemovedAfterRestoreSoThirdPressMaximizesAgain() {
@@ -94,17 +109,19 @@ final class WindowTilingControllerTests: XCTestCase {
 
         // Second press: the window sits at the achieved frame, not the ideal
         // target, and still restores to the original frame, so the first
-        // press recorded both frames.
+        // press recorded both frames. The app keeps a minimum size, so the
+        // restore lands larger than asked, and that still counts as a move.
         mock.focusedWindowToReturn = focusedWindow(frame: achievedFrame)
+        mock.achievedFrameToReturn = CGRect(origin: originalFrame.origin, size: CGSize(width: 350, height: 350))
         controller.tile(.maximize) // restore, entry removed
 
         XCTAssertEqual(mock.setFrameCalls.count, 2)
         XCTAssertEqual(mock.setFrameCalls[1].frame, originalFrame)
 
-        // Third press: the window is still sitting at achievedFrame (nothing
-        // else moved it), but the entry was removed by the restore above, so
-        // this has to be judged against the ideal target again, not the
-        // stale achieved frame, and treated as a fresh maximize.
+        // Third press: the window is back at achievedFrame, but the entry
+        // was removed by the restore above, so this has to be judged against
+        // the ideal target again, not the stale achieved frame, and treated
+        // as a fresh maximize.
         mock.focusedWindowToReturn = focusedWindow(frame: achievedFrame)
         controller.tile(.maximize)
 
@@ -142,6 +159,26 @@ final class WindowTilingControllerTests: XCTestCase {
         controller.tile(.maximize)
 
         XCTAssertEqual(mock.setFrameCalls.count, 3)
+        XCTAssertEqual(mock.setFrameCalls[2].frame, originalFrame)
+    }
+
+    func testRestoreThatLeavesTheWindowInPlaceKeepsEntry() {
+        let mock = MockWindowControlling()
+        let controller = makeController(mock)
+        let originalFrame = CGRect(x: screen.frame.minX + 10, y: screen.frame.minY + 10, width: 300, height: 300)
+        let achievedFrame = CGRect(x: screen.frame.minX + 5, y: screen.frame.minY + 5, width: 400, height: 400)
+
+        mock.focusedWindowToReturn = focusedWindow(frame: originalFrame)
+        mock.achievedFrameToReturn = achievedFrame
+        controller.tile(.maximize) // move + save
+
+        // The AX writes fail, and the re-read reports the frame that the window never left.
+        mock.focusedWindowToReturn = focusedWindow(frame: achievedFrame)
+        controller.tile(.maximize)
+        controller.tile(.maximize)
+
+        XCTAssertEqual(mock.setFrameCalls.count, 3)
+        XCTAssertEqual(mock.setFrameCalls[1].frame, originalFrame)
         XCTAssertEqual(mock.setFrameCalls[2].frame, originalFrame)
     }
 
