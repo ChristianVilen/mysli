@@ -5,7 +5,7 @@ import UserNotifications
 class AppDelegate: NSObject, NSApplicationDelegate {
     private let launchDate = Date()
     private let logFolder = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Logs/Mysli", isDirectory: true)
+        .appendingPathComponent("Library/Logs/\(Bundle.main.appName)", isDirectory: true)
     private lazy var logFiles = LogFiles(folder: logFolder, onFailure: { LogOutput.shared.reportFileFailure($0) })
     private lazy var logWindow = LogWindowController(
         reader: LogFileReader(folder: logFolder), launchDate: launchDate,
