@@ -19,8 +19,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
             switch (lhs, rhs) {
             case (.process(let lhs), .process(let rhs)): return lhs.folder == rhs.folder
             case (.updateNotes(let lhs), .updateNotes(let rhs)): return lhs == rhs
-            case (.updateSummary(let lhs, let lhsStyle), .updateSummary(let rhs, let rhsStyle)):
-                return lhs == rhs && lhsStyle == rhsStyle
+            case (.updateSummary(let lhs, _), .updateSummary(let rhs, _)): return lhs == rhs
             default: return false
             }
         }

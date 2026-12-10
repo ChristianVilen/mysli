@@ -37,7 +37,7 @@ enum SummaryStyle: String, CaseIterable, Equatable, Sendable {
             ## Decisions
             A bullet list. Write "None recorded." if there are none.
             ## Action items
-            A checklist in the form "- [ ] Owner: task". Write "None recorded." if there are none.
+            A checklist. Write "None recorded." if there are none.
             ## Key points
             A bullet list.
             """
@@ -49,7 +49,7 @@ enum SummaryStyle: String, CaseIterable, Equatable, Sendable {
             ## Highlights
             At most five short bullets covering the main updates or decisions.
             ## Action items
-            A checklist in the form "- [ ] Owner: task". Omit this section if there are no action items.
+            A checklist. Omit this section if there are no action items.
             Keep it brief and omit filler or minor back-and-forth.
             """
         case .oneOnOne:
@@ -60,7 +60,7 @@ enum SummaryStyle: String, CaseIterable, Equatable, Sendable {
             ## Topics discussed
             Concise bullets grouped by theme, including updates, feedback, or concerns.
             ## Action items
-            A checklist in the form "- [ ] Owner: task". Omit this section if there are no action items.
+            A checklist. Omit this section if there are no action items.
             ## Open questions
             A bullet list of unresolved items or topics to revisit. Omit this section if there are none.
             """
@@ -74,7 +74,7 @@ enum SummaryStyle: String, CaseIterable, Equatable, Sendable {
             ## Notable details
             Specific facts, examples, or caveats from the talk. Omit this section if there are none.
             ## Follow-ups
-            A checklist in the form "- [ ] Owner: task". Omit this section if there are no explicit follow-ups.
+            A checklist. Omit this section if there are no explicit follow-ups.
             """
         }
     }

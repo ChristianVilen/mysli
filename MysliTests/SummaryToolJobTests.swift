@@ -75,6 +75,11 @@ final class SummaryToolJobTests: MeetingNotesTestCase {
         XCTAssertTrue(sut.updateSummary(meeting))
         await sut.waitUntilIdle()
         XCTAssertTrue(try XCTUnwrap(runner.calls.last?.input).contains(SummaryStyle.brief.formatInstructions))
+
+        style = .talk
+        sut.updateNotes(meeting)
+        await sut.waitUntilIdle()
+        XCTAssertTrue(try XCTUnwrap(runner.calls.last?.input).contains(SummaryStyle.talk.formatInstructions))
     }
 }
 

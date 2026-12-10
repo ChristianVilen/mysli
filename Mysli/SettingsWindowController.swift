@@ -358,7 +358,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         }
         thumbnailDuration.select(thumbnailDuration.itemArray.first { $0.representedObject as? Double == duration })
         meetingLanguage.refresh()
-        Self.select(settings.summaryStyle, in: summaryStyle, customTitle: settings.summaryStyle.title)
+        summaryStyle.select(summaryStyle.itemArray.first { $0.representedObject as? SummaryStyle == settings.summaryStyle })
         ai.made?.refresh()
         speech.made?.render()
         showAIChoices()

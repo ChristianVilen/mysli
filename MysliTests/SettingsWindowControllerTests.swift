@@ -296,6 +296,11 @@ final class SettingsWindowControllerTests: XCTestCase {
             fire(summaryTool)
             XCTAssertEqual(settings.summaryTool, tool)
         }
+        for style in SummaryStyle.allCases {
+            sut.summaryStyle.selectItem(withTitle: style.title)
+            fire(sut.summaryStyle)
+            XCTAssertEqual(settings.summaryStyle, style)
+        }
     }
 
     func testTheSummaryModelListsTheModelsOfTheChosenAPIAndOnlyAUserChoiceSavesOne() {
