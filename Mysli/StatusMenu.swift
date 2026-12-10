@@ -1,14 +1,47 @@
 import Cocoa
 
-/// The menu gives the details behind the status icon's warning dot.
-enum StatusWarning {
-    case shortcutsUnavailable
-    case screenRecordingMissing
+/// The problems behind the status icon's warning mark. The menu gives the details.
+struct StatusWarning: OptionSet {
+    let rawValue: Int
+
+    static let shortcutsUnavailable = StatusWarning(rawValue: 1 << 0)
+    static let accessibilityMissing = StatusWarning(rawValue: 1 << 1)
+    static let screenRecordingMissing = StatusWarning(rawValue: 1 << 2)
+
+    init(rawValue: Int) { self.rawValue = rawValue }
+
+    init(health: HotkeyHealth, screenRecordingMissing: Bool) {
+        self = []
+        if !health.issues.isEmpty { insert(.shortcutsUnavailable) }
+        if health.accessibilityMissing { insert(.accessibilityMissing) }
+        if screenRecordingMissing { insert(.screenRecordingMissing) }
+    }
+
+    fileprivate var names: [String] {
+        [(StatusWarning.shortcutsUnavailable, "shortcuts unavailable"),
+         (.accessibilityMissing, "Accessibility permission missing"),
+         (.screenRecordingMissing, "Screen Recording permission missing")]
+            .filter { contains($0.0) }.map(\.1)
+    }
 }
 
 enum RecordingMark {
     case recording
     case paused
+}
+
+/// The status item's VoiceOver label and tooltip. They say what the marks on the icon show.
+struct StatusItemDescription {
+    let accessibilityLabel: String
+    let toolTip: String?
+
+    init(phase: RecorderPhase, dictationListening: Bool, warning: StatusWarning) {
+        let spoken = [phase.statusDescription, dictationListening ? "dictation listening" : nil].compactMap { $0 }
+            + warning.names
+        let shown = [phase.statusDescription].compactMap { $0 } + warning.names
+        accessibilityLabel = (["Mysli"] + spoken).joined(separator: ", ")
+        toolTip = shown.isEmpty ? nil : "Mysli: " + shown.joined(separator: ", ")
+    }
 }
 
 /// A window controller with a Find. The Edit menu's Find… item has no target, so the responder
@@ -53,16 +86,16 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         build()
     }
 
-    /// Separate corners let all four marks show at once. Recording and pause also have
-    /// different shapes, so the state does not rely on colour alone. The recording mark covers
+    /// Separate corners let all four marks show at once. Recording and pause have different
+    /// shapes, and so do the two warning marks, so no state relies on colour alone. The recording mark covers
     /// the berry in `MenuBarIcon.svg`, so keep the berry inside the mark's rectangle.
-    func icon(keepAwakeActive: Bool, recording: RecordingMark?, warning: StatusWarning?, dictationListening: Bool = false) -> NSImage {
+    func icon(keepAwakeActive: Bool, recording: RecordingMark?, warning: StatusWarning, dictationListening: Bool = false) -> NSImage {
         guard let base = NSImage(named: "MenuBarIcon") else {
             return NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "Mysli") ?? NSImage()
         }
         let size = NSSize(width: 18, height: 18)
 
-        guard keepAwakeActive || recording != nil || warning != nil || dictationListening else {
+        guard keepAwakeActive || recording != nil || !warning.isEmpty || dictationListening else {
             let icon = (base.copy() as? NSImage) ?? base
             icon.size = size
             icon.isTemplate = true
@@ -106,10 +139,24 @@ final class StatusMenu: NSObject, NSMenuDelegate {
                 NSBezierPath(roundedRect: mark, xRadius: 1, yRadius: 1).fill()
             }
             let corner = NSRect(x: rect.minX + 1, y: rect.minY + 1, width: 7, height: 7)
-            switch warning {
-            case .shortcutsUnavailable: drawDot(corner, color: .systemRed)
-            case .screenRecordingMissing: drawDot(corner, color: .systemOrange)
-            case nil: break
+            if warning.contains(.shortcutsUnavailable) {
+                drawDot(corner, color: .systemRed)
+                NSColor.white.setFill()
+                NSBezierPath(rect: NSRect(x: corner.minX + 1.5, y: corner.midY - 1,
+                                          width: corner.width - 3, height: 2)).fill()
+            } else if !warning.isEmpty {
+                let triangle = NSBezierPath()
+                triangle.move(to: NSPoint(x: corner.minX, y: corner.minY))
+                triangle.line(to: NSPoint(x: corner.maxX, y: corner.minY))
+                triangle.line(to: NSPoint(x: corner.midX, y: corner.maxY))
+                triangle.close()
+                // Half of the stroke lies outside the fill: the same 1.5-point edge as a dot's ring.
+                NSColor.white.setStroke()
+                triangle.lineWidth = 3
+                triangle.lineJoinStyle = .round
+                triangle.stroke()
+                NSColor.systemOrange.setFill()
+                triangle.fill()
             }
             return true
         }

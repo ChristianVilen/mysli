@@ -438,7 +438,7 @@ The **Permissions** page in Settings shows only the rows that your tools need, a
 - **Notifications** is required only for calendar reminders. Other tools ask when you first start something that notifies.
 - Teams speaker names uses Accessibility but adds no required row.
 
-A red dot at the lower left of the menu bar icon means that an Accessibility grant or a shortcut is missing. An orange dot means that Screen Recording is missing.
+A red dot with a white bar at the lower left of the menu bar icon means that Mysli could not register a shortcut. An orange triangle in the same place means that the Accessibility or Screen Recording permission is missing. VoiceOver and the tooltip of the icon name each problem.
 
 The menu lists each shortcut that Mysli could not register. The other shortcuts keep working.
 
