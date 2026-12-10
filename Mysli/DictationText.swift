@@ -24,16 +24,16 @@ enum DictationText {
         let corrector = knownWords.corrector
         let corrected = formatted.text.components(separatedBy: "\n")
             .map { corrector.correct($0).text }.joined(separator: "\n")
-        guard let text = PasteText(cleanProse(corrected)) else { return nil }
+        guard let text = PasteText(cleanProse(corrected, isEnglish: spokenFormatting)) else { return nil }
         return text.value.rangeOfCharacter(from: .alphanumerics) == nil ? .final(text) : .prose(text)
     }
 
-    static func accept(_ output: String, baseline: PasteText) -> PasteText? {
+    static func accept(_ output: String, baseline: PasteText, isEnglish: Bool = true) -> PasteText? {
         guard !PasteText.containsUnsafeControls(output) else { return nil }
         let source = baseline.value
         var candidate = output.replacingOccurrences(of: "\r\n", with: "\n")
         if !source.contains("\n") { candidate = candidate.trimmingCharacters(in: .whitespacesAndNewlines) }
-        let cleaned = cleanProse(candidate)
+        let cleaned = cleanProse(candidate, isEnglish: isEnglish)
         let sourceLines = source.components(separatedBy: "\n")
         let resultLines = cleaned.components(separatedBy: "\n")
         guard sourceLines.count == resultLines.count else { return nil }
@@ -90,17 +90,18 @@ enum DictationText {
         text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
     }
 
-    private static func cleanProse(_ text: String) -> String {
-        var result = text.components(separatedBy: "\n").map(cleanLine).joined(separator: "\n")
+    private static func cleanProse(_ text: String, isEnglish: Bool) -> String {
+        var result = text.components(separatedBy: "\n").map { cleanLine($0, stripFillers: isEnglish) }.joined(separator: "\n")
         if let last = result.last, last != "\n", !".,;:!?。！？".contains(last) { result += "." }
         return result
     }
 
-    private static func cleanLine(_ text: String) -> String {
+    private static func cleanLine(_ text: String, stripFillers: Bool) -> String {
         let quoted = DictationQuotes.ranges(in: text)
         let punctuation = CharacterSet(charactersIn: ",.!?")
         let tokens = text.split(whereSeparator: \.isWhitespace).filter { token in
-            quoted.contains(where: { $0.overlaps(token.startIndex..<token.endIndex) })
+            !stripFillers
+                || quoted.contains(where: { $0.overlaps(token.startIndex..<token.endIndex) })
                 || !fillers.contains(token.lowercased().trimmingCharacters(in: punctuation))
         }
         var kept: [Substring] = []

@@ -233,7 +233,8 @@ final class DictationPolishLauncherTests: XCTestCase {
         launcher = DictationPolishLauncher(
             keys: keys, transport: transport,
             tool: { [unowned self] in selectedTool },
-            model: { $0 == .anthropic ? .anthropic(.haiku) : .google(.flashLite) },
+            anthropicModel: { .haiku },
+            geminiModel: { .flashLite },
             launchProcess: { [unowned self] in
                 processLaunches += 1
                 return ProcessChild()

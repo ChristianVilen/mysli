@@ -45,7 +45,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var dictationPolishLauncher = DictationPolishLauncher(
         keys: apiKeys, transport: httpTransport,
         tool: { [settings] in settings.dictationPolishTool },
-        model: { [settings] in settings.dictationModel(for: $0) },
+        anthropicModel: { [settings] in settings.dictationAnthropicModel },
+        geminiModel: { [settings] in settings.dictationGeminiModel },
         launchProcess: { try await DictationClaudeProcess.launch() })
     private lazy var dictationPolisher: DictationPolisher = {
         let polisher = DictationPolisher(launch: { [dictationPolishLauncher] in try await dictationPolishLauncher.launch() })

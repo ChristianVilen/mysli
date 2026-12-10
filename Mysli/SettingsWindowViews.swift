@@ -404,11 +404,7 @@ enum MissingToolNote {
     static func dictation(for tool: DictationPolishTool, hasKey: (LLMProvider) -> Bool,
                           keyRejected: (LLMProvider) -> Bool) -> String? {
         let page = SettingsPage.ai.settingsPath
-        switch tool {
-        case .localOnly:
-            return nil
-        case .claudeAPI, .geminiAPI:
-            guard let provider = tool.provider else { return nil }
+        if let provider = tool.provider {
             if keyRejected(provider) {
                 return "⚠️ \(provider.title) did not accept the API key, so dictated text is pasted without polish. "
                     + "Check the key in \(page)."
@@ -416,12 +412,12 @@ enum MissingToolNote {
             guard !hasKey(provider) else { return nil }
             return "⚠️ No API key is saved for \(provider.title), so dictated text is pasted without polish. "
                 + "Add one in \(page)."
-        case .claudeCode:
-            let claude = SummaryCLI.claude
-            guard claude.installedPath() == nil else { return nil }
-            return "⚠️ \(claude.productName) is not installed, so dictated text is pasted without polish. "
-                + "\(claude.setUpHint) Or choose another polish tool in \(page)."
         }
+        guard tool == .claudeCode else { return nil }
+        let claude = SummaryCLI.claude
+        guard claude.installedPath() == nil else { return nil }
+        return "⚠️ \(claude.productName) is not installed, so dictated text is pasted without polish. "
+            + "\(claude.setUpHint) Or choose another polish tool in \(page)."
     }
 
     static func summary(for tool: SummaryTool, hasKey: (LLMProvider) -> Bool) -> String? {

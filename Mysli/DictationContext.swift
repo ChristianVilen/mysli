@@ -91,7 +91,8 @@ struct DictationContext {
         let spellings = (list.words.map(\.right) + list.correctAsHeard.map(\.text))
             .filter { seen.insert($0).inserted }
         return .polish(DictationPolishRequest(localText: local, correctSpellings: spellings,
-                                             appName: target.app?.name ?? "", precedingText: target.precedingText))
+                                             appName: target.app?.name ?? "", precedingText: target.precedingText,
+                                             isEnglish: isEnglish))
     }
 
     static func precedingText(in node: any DictationContextNode) -> String? {

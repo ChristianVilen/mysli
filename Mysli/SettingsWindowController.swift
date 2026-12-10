@@ -15,7 +15,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     let dictationEnabled = NSSwitch()
     let dictationNearbyText = NSSwitch()
     let dictationKey = DictationKeyPopUp()
-    let dictationLanguage = NSPopUpButton()
+    let dictationLanguage: DictationLanguagePopUp
     let dictationMicrophone = NSPopUpButton()
     let dictationKeyboard = NSButton(title: "Open Keyboard Settings…", target: nil, action: nil)
     let keepScreenOn = NSSwitch()
@@ -135,6 +135,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         self.apiKeys = apiKeys
         self.shellPaths = shellPaths
         meetingLanguage = MeetingLanguagePopUp(settings: settings, languages: meetingLanguages)
+        dictationLanguage = DictationLanguagePopUp(settings: settings)
         self.chooseFolder = chooseFolder
         self.chooseContext = chooseContext
         self.present = present
@@ -343,7 +344,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         dictationNearbyText.state = settings.dictationNearbyText ? .on : .off
         dictationKey.setCarbonTitle(settings.dictationCarbonTitle)
         dictationKey.mode = settings.dictationKeyMode
-        selectDictationLanguage()
+        dictationLanguage.selectCurrent()
         pages.refreshShortcuts()
         showMicrophones()
         calendarReminders.isEnabled = settings.meetingsEnabled
@@ -403,7 +404,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             (changePolishTool, #selector(openAIPage)),
             (dictationEnabled, #selector(dictationChanged)), (dictationNearbyText, #selector(nearbyTextChanged)),
             (dictationKeyboard, #selector(openDictationKeyboard)),
-            (dictationLanguage, #selector(dictationLanguageChanged)),
             (dictationMicrophone, #selector(dictationMicrophoneChanged))
         ] as [(NSControl, Selector)] {
             control.target = self
@@ -419,7 +419,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         dictationEnabled.setAccessibilityLabel("Enable Dictation")
         dictationNearbyText.setAccessibilityLabel("Send text near the cursor")
         dictationKey.onChoose = { [weak self] in self?.setDictationKey($0) }
-        dictationLanguage.setAccessibilityLabel("Dictation language")
         dictationKeyboard.setAccessibilityLabel("Open Keyboard Settings for Fn")
         dictationMicrophone.setAccessibilityLabel("Dictation microphone")
         // An unplugged choice keeps the disabled state that DictationMicrophoneOption gives it.
@@ -608,7 +607,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         scroll.isHidden = false
         if scroll.superview !== pageContainer { SettingsLayout.fill(scroll, in: pageContainer) }
         if page == .dictation {
-            if dictationLanguage.numberOfItems == 0 { populateDictationLanguages() }
+            dictationLanguage.prepareAndSelect()
             microphoneDevices = microphones.inputDevices()
             showMicrophones()
         }
@@ -740,41 +739,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
 
     @objc private func openDictationKeyboard() { onDictationKeyboardSettings?() }
-
-    private static let dictationLanguageChoices: [(language: DictationLanguage, title: String)] = {
-        let locale = Locale(identifier: "en")
-        return WhisperKitTranscriber.supportedLanguageCodes
-            .map { code in
-                let localeID = code == "jw" ? "jv" : code
-                return (DictationLanguage.language(code), locale.localizedString(forLanguageCode: localeID) ?? code)
-            }
-            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-    }()
-
-    private func populateDictationLanguages() {
-        let menu = NSMenu()
-        let auto = NSMenuItem(title: DictationLanguage.automatic.title, action: nil, keyEquivalent: "")
-        auto.representedObject = DictationLanguage.automatic
-        menu.addItem(auto)
-        menu.addItem(.separator())
-        for entry in Self.dictationLanguageChoices {
-            let item = NSMenuItem(title: entry.title, action: nil, keyEquivalent: "")
-            item.representedObject = entry.language
-            menu.addItem(item)
-        }
-        dictationLanguage.menu = menu
-        selectDictationLanguage()
-    }
-
-    private func selectDictationLanguage() {
-        let current = settings.dictationLanguage
-        dictationLanguage.select(dictationLanguage.itemArray.first { $0.representedObject as? DictationLanguage == current })
-    }
-
-    @objc private func dictationLanguageChanged() {
-        guard let language = dictationLanguage.selectedItem?.representedObject as? DictationLanguage else { return }
-        settings.dictationLanguage = language
-    }
 
     @objc private func dictationMicrophoneChanged() {
         guard let option = dictationMicrophone.selectedItem.flatMap(DictationMicrophoneOption.init(menuItem:)) else { return }

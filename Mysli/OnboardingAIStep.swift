@@ -33,7 +33,6 @@ final class OnboardingAIStep: NSStackView {
     private let apiKeys: APIKeys
     private let shellPaths: ShellToolPaths
     private var selectedTools: Set<MysliTool>
-    private var chosenDictation: DictationPolishTool?
     private let subtitleLabel = SettingsLayout.label("", secondary: true)
     private let summaryClaudeAPIDetail = SettingsLayout.label("", size: 12, secondary: true)
     private let summaryGeminiAPIDetail = SettingsLayout.label("", size: 12, secondary: true)
@@ -53,8 +52,7 @@ final class OnboardingAIStep: NSStackView {
     }
 
     private var effectiveDictationChoice: DictationPolishTool? {
-        if let chosenDictation { return chosenDictation }
-        return settings.hasStoredDictationPolishTool ? settings.dictationPolishTool : nil
+        settings.hasStoredDictationPolishTool ? settings.dictationPolishTool : nil
     }
 
     private var showsSeparateDictation: Bool {
@@ -70,7 +68,7 @@ final class OnboardingAIStep: NSStackView {
             if selectedSummaryTool?.provider != nil {
                 result += summaryAPIKeys.controls
                 result.append(summaryModel)
-                if (selectedSummaryTool == .claudeAPI || selectedSummaryTool == .geminiAPI), hasDictation {
+                if hasDictation {
                     result.append(summaryDictationModel)
                 }
             }
@@ -282,9 +280,8 @@ final class OnboardingAIStep: NSStackView {
             let choices = LLMModel.summaryChoices(for: provider)
             summaryModel.addItems(withTitles: choices.map(\.title))
             summaryModel.selectItem(at: choices.firstIndex(of: settings.summaryModel(for: provider)) ?? -1)
-            let showsPolishModel = (chosen == .claudeAPI || chosen == .geminiAPI) && hasDictation
-            summaryDictationModelRow.isHidden = !showsPolishModel
-            if showsPolishModel {
+            summaryDictationModelRow.isHidden = !hasDictation
+            if hasDictation {
                 populateDictationModel(summaryDictationModel, for: provider)
             }
             summaryModelGroup.isHidden = false
@@ -347,21 +344,15 @@ final class OnboardingAIStep: NSStackView {
         let tool = Self.summaryOptions[sender.tag]
         settings.summaryTool = tool
         if hasDictation {
-            switch tool {
-            case .claudeAPI:
-                settings.dictationPolishTool = .claudeAPI
-                chosenDictation = .claudeAPI
+            let matching: DictationPolishTool? = switch tool {
+            case .claudeAPI: .claudeAPI
+            case .geminiAPI: .geminiAPI
+            case .claude: .claudeCode
+            case .antigravity, .automatic: nil
+            }
+            if let matching {
+                settings.dictationPolishTool = matching
                 onPolishToolChanged?()
-            case .geminiAPI:
-                settings.dictationPolishTool = .geminiAPI
-                chosenDictation = .geminiAPI
-                onPolishToolChanged?()
-            case .claude:
-                settings.dictationPolishTool = .claudeCode
-                chosenDictation = .claudeCode
-                onPolishToolChanged?()
-            case .antigravity, .automatic:
-                break
             }
         }
         refresh()
@@ -370,9 +361,7 @@ final class OnboardingAIStep: NSStackView {
 
     @objc private func dictationOptionClicked(_ sender: NSButton) {
         guard Self.dictationOptions.indices.contains(sender.tag) else { return }
-        let choice = Self.dictationOptions[sender.tag]
-        chosenDictation = choice
-        settings.dictationPolishTool = choice
+        settings.dictationPolishTool = Self.dictationOptions[sender.tag]
         onPolishToolChanged?()
         refresh()
         onChange?()

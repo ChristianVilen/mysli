@@ -111,18 +111,20 @@ final class DictationPolishLauncher {
     private let anthropic: AnthropicClient
     private let gemini: GeminiClient
     private let tool: () -> DictationPolishTool
-    private let model: (LLMProvider) -> LLMModel
+    private let anthropicModel: () -> AnthropicModel
+    private let geminiModel: () -> GeminiModel
     private let launchProcess: () async throws -> any DictationClaudeChild
     private var currentTool: DictationPolishTool?
 
     init(keys: APIKeys, transport: HTTPTransport, tool: @escaping () -> DictationPolishTool,
-         model: @escaping (LLMProvider) -> LLMModel,
+         anthropicModel: @escaping () -> AnthropicModel, geminiModel: @escaping () -> GeminiModel,
          launchProcess: @escaping () async throws -> any DictationClaudeChild) {
         self.keys = keys
         anthropic = AnthropicClient(transport: transport)
         gemini = GeminiClient(transport: transport)
         self.tool = tool
-        self.model = model
+        self.anthropicModel = anthropicModel
+        self.geminiModel = geminiModel
         self.launchProcess = launchProcess
     }
 
@@ -132,16 +134,10 @@ final class DictationPolishLauncher {
         switch selected {
         case .claudeAPI:
             await keys.load()
-            return DictationAPIChild(client: anthropic, model: { [model] in
-                if case .anthropic(let chosen) = model(.anthropic) { return chosen }
-                return .haiku
-            }, keys: keys)
+            return DictationAPIChild(client: anthropic, model: anthropicModel, keys: keys)
         case .geminiAPI:
             await keys.load()
-            return DictationAPIChild(client: gemini, model: { [model] in
-                if case .google(let chosen) = model(.google) { return chosen }
-                return .flashLite
-            }, keys: keys)
+            return DictationAPIChild(client: gemini, model: geminiModel, keys: keys)
         case .claudeCode:
             return try await launchProcess()
         case .localOnly:

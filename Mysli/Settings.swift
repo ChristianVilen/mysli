@@ -188,20 +188,36 @@ final class Settings {
         }
     }
 
+    var dictationAnthropicModel: AnthropicModel {
+        get {
+            guard let model = defaults.string(forKey: "dictationModel").flatMap(AnthropicModel.init(rawValue:)),
+                  AnthropicModel.dictationChoices.contains(model) else { return .haiku }
+            return model
+        }
+        set { defaults.set(newValue.rawValue, forKey: "dictationModel") }
+    }
+
+    var dictationGeminiModel: GeminiModel {
+        get {
+            guard let model = defaults.string(forKey: "dictationModelGoogle").flatMap(GeminiModel.init(rawValue:)),
+                  GeminiModel.dictationChoices.contains(model) else { return .flashLite }
+            return model
+        }
+        set { defaults.set(newValue.rawValue, forKey: "dictationModelGoogle") }
+    }
+
     /// A stored model that is not one of the provider's dictation choices reads as its default.
     func dictationModel(for provider: LLMProvider) -> LLMModel {
-        let id = defaults.string(forKey: Self.dictationModelKey(provider))
-        return LLMModel.dictationChoices(for: provider).first { $0.id == id } ?? .dictationDefault(for: provider)
+        switch provider {
+        case .anthropic: .anthropic(dictationAnthropicModel)
+        case .google: .google(dictationGeminiModel)
+        }
     }
 
     func setDictationModel(_ model: LLMModel) {
-        defaults.set(model.id, forKey: Self.dictationModelKey(model.provider))
-    }
-
-    private static func dictationModelKey(_ provider: LLMProvider) -> String {
-        switch provider {
-        case .anthropic: "dictationModel"
-        case .google: "dictationModelGoogle"
+        switch model {
+        case .anthropic(let chosen): dictationAnthropicModel = chosen
+        case .google(let chosen): dictationGeminiModel = chosen
         }
     }
 

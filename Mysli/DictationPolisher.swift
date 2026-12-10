@@ -16,14 +16,16 @@ final class DictationPolisher: DictationPolishing {
     private final class Request {
         let child: any DictationClaudeChild
         let baseline: PasteText
+        let isEnglish: Bool
         let continuation: CheckedContinuation<DictationPolishResult, Never>
         let cancelled: OSAllocatedUnfairLock<Bool>
         var cancelDeadline: (() -> Void)?
 
-        init(child: any DictationClaudeChild, baseline: PasteText,
+        init(child: any DictationClaudeChild, baseline: PasteText, isEnglish: Bool,
              continuation: CheckedContinuation<DictationPolishResult, Never>, cancelled: OSAllocatedUnfairLock<Bool>) {
             self.child = child
             self.baseline = baseline
+            self.isEnglish = isEnglish
             self.continuation = continuation
             self.cancelled = cancelled
         }
@@ -92,7 +94,8 @@ final class DictationPolisher: DictationPolishing {
         let cancelled = OSAllocatedUnfairLock(initialState: false)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                let pending = Request(child: child, baseline: request.localText, continuation: continuation, cancelled: cancelled)
+                let pending = Request(child: child, baseline: request.localText, isEnglish: request.isEnglish,
+                                      continuation: continuation, cancelled: cancelled)
                 active = pending
                 pending.cancelDeadline = schedule(2.5) { [weak self, weak pending] in
                     guard let pending else { return }
@@ -102,7 +105,7 @@ final class DictationPolisher: DictationPolishing {
                     guard let self, let pending else { return }
                     switch result {
                     case .success(let output):
-                        let accepted = DictationText.accept(output, baseline: pending.baseline)
+                        let accepted = DictationText.accept(output, baseline: pending.baseline, isEnglish: pending.isEnglish)
                         self.finish(pending, accepted.map(DictationPolishResult.polished) ?? .unavailable(.rejected))
                     case .failure(let error):
                         self.finish(pending, .unavailable(DictationPolishFailure(error)))

@@ -53,22 +53,20 @@ final class DictationMenuSection: NSObject, MenuSection, NSMenuItemValidation {
     @objc private func pasteAgain() { controller.pasteLastAgain() }
 
     private func showPolishNote() {
-        let lines: [String] = switch settings.dictationPolishTool {
-        case .localOnly:
-            []
-        case .claudeAPI, .geminiAPI:
-            if let provider = settings.dictationPolishTool.provider {
-                switch keyState(provider) {
-                case .saved: []
-                case .rejected: ["⚠️ \(provider.title) did not accept the API key",
-                                 "Check it in \(SettingsPage.ai.settingsPath)"]
-                case .missing: ["⚠️ No \(provider.title) key saved",
-                                "Text is pasted without polish"]
-                }
-            } else { [] }
-        case .claudeCode:
-            SummaryCLI.claude.installedPath() != nil ? []
-                : ["⚠️ \(SummaryCLI.claude.productName) is not installed", "Text is pasted without polish"]
+        let tool = settings.dictationPolishTool
+        let lines: [String]
+        if let provider = tool.provider {
+            lines = switch keyState(provider) {
+            case .saved: []
+            case .rejected: ["⚠️ \(provider.title) did not accept the API key",
+                             "Check it in \(SettingsPage.ai.settingsPath)"]
+            case .missing: ["⚠️ No \(provider.title) key saved",
+                            "Text is pasted without polish"]
+            }
+        } else if tool == .claudeCode, SummaryCLI.claude.installedPath() == nil {
+            lines = ["⚠️ \(SummaryCLI.claude.productName) is not installed", "Text is pasted without polish"]
+        } else {
+            lines = []
         }
         for (item, line) in zip(polishWarning, lines) { item.title = line }
         for item in polishWarning { item.isHidden = lines.isEmpty }

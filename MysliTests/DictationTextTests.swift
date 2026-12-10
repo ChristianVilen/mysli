@@ -201,6 +201,15 @@ final class DictationTextTests: XCTestCase {
         let command = DictationText.local("git push", knownWords: .empty, spokenFormatting: false)
         XCTAssertEqual(command?.text.value, "git push")
         if case .final = command {} else { XCTFail("Explicit shell commands stay final in any language") }
+
+        let german = DictationText.local("wir treffen uns um zehn Uhr", knownWords: .empty, spokenFormatting: false)
+        XCTAssertEqual(german?.text.value, "Wir treffen uns um zehn Uhr.")
+        XCTAssertEqual(DictationText.accept("Wir treffen uns um zehn Uhr.", baseline: german!.text, isEnglish: false)?.value,
+                       "Wir treffen uns um zehn Uhr.")
+        let portuguese = DictationText.local("quero um café", knownWords: .empty, spokenFormatting: false)
+        XCTAssertEqual(portuguese?.text.value, "Quero um café.")
+        XCTAssertEqual(DictationText.accept("Quero um café.", baseline: portuguese!.text, isEnglish: false)?.value,
+                       "Quero um café.")
     }
 
     func testGuardCharacterLimitRejectsLongInventedWords() {

@@ -146,6 +146,15 @@ struct DictationPolishRequest: Sendable {
     let correctSpellings: [String]
     let appName: String
     let precedingText: String?
+    let isEnglish: Bool
+
+    init(localText: PasteText, correctSpellings: [String], appName: String, precedingText: String?, isEnglish: Bool = true) {
+        self.localText = localText
+        self.correctSpellings = correctSpellings
+        self.appName = appName
+        self.precedingText = precedingText
+        self.isEnglish = isEnglish
+    }
 }
 
 enum DictationPolishResult: Sendable {
