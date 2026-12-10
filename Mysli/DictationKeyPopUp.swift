@@ -13,6 +13,12 @@ final class DictationKeyPopUp: NSPopUpButton {
         set { selectItem(at: Self.choices.firstIndex { $0.mode == newValue } ?? 0) }
     }
 
+    func setCarbonTitle(_ title: String) {
+        guard let index = Self.choices.firstIndex(where: { $0.mode == .carbon }),
+              let item = item(at: index) else { return }
+        item.title = title
+    }
+
     init() {
         super.init(frame: .zero, pullsDown: false)
         addItems(withTitles: Self.choices.map(\.title))

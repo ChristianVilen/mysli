@@ -13,7 +13,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     )
     private var statusItem: NSStatusItem!
     private let appName = Bundle.main.appName
-    private let hotkeyManager = HotkeyManager()
+    private lazy var hotkeyManager = HotkeyManager(combinations: { [settings] in settings.shortcutCombinations })
     private let settings = Settings()
     private let httpTransport = URLSessionTransport()
     private lazy var apiKeys = APIKeys(store: KeychainAPIKeyStore(), check: APIKeyEntry.providerCheck(transport: httpTransport))
@@ -375,7 +375,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showScreenshotSetupIfNeeded() {
         guard permissionHandlingEnabled, !settings.didShowScreenshotShortcutSetup,
-              hotkeyManager.issues.contains(where: { $0.shortcut.isScreenshot && $0.failure == .systemConflict }) else { return }
+              hotkeyManager.issues.contains(where: {
+                  $0.shortcut.isScreenshot && $0.combination == $0.shortcut.defaultCombination && $0.failure == .systemConflict
+              }) else { return }
         settingsWindow.showScreenshotSetupIfNeeded(issues: hotkeyManager.issues)
     }
 
@@ -423,6 +425,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.onMeetingsFolderChanged = { [weak self] _ in
             self?.meetingNotes.meetingsFolderChanged()
             self?.meetingViewer?.refresh()
+        }
+        settingsWindow.onShortcutsChanged = { [weak self] in
+            guard let self else { return }
+            hotkeyManager.refresh()
+            dictationSetup.refresh()
+            updateStatus()
+        }
+        settingsWindow.onShortcutRecordingChanged = { [weak self] recording in
+            self?.hotkeyManager.isSuspended = recording
         }
         statusMenu.onShowLog = { [weak self] in self?.logWindow.show() }
         statusMenu.onOpenKeyboardSettings = { [weak self] in self?.permissions.openSettings(.keyboardShortcuts) }
@@ -600,7 +611,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             : .healthy
         statusMenu.updateHotkeyHealth(health)
         settingsWindow.showScreenshotConflicts(
-            hotkeyManager.issues.filter { $0.shortcut.isScreenshot && $0.failure == .systemConflict }.map(\.shortcut))
+            hotkeyManager.issues.filter {
+                $0.shortcut.isScreenshot && $0.combination == $0.shortcut.defaultCombination && $0.failure == .systemConflict
+            }.map(\.shortcut))
         let warning = StatusWarning(
             health: health,
             screenRecordingMissing: permissionHandlingEnabled

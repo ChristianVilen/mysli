@@ -516,26 +516,26 @@ final class SettingsWindowControllerTests: XCTestCase {
 
     func testEachPageCyclesTheKeyboardThroughNavigationAndItsLabelledControls() throws {
         let guides = { [unowned self] (page: SettingsPage) in sut.pages.guides(for: page)?.buttons ?? [] }
-        let expected: [SettingsPage: [NSView]] = [
-            .general: [sut.launchAtLogin, sut.restartSetup] + sut.updatesSection.controls,
-            .screenshots: [sut.screenshotShortcuts, sut.thumbnailDuration] + guides(.screenshots),
-            .clipboard: [sut.clipboardHistory] + guides(.clipboard),
-            .windows: [sut.windowTiling] + guides(.windows),
-            .keepAwake: [sut.keepAwakeEnabled, sut.keepScreenOn] + guides(.keepAwake),
-            .meetings: [sut.meetingsEnabled, sut.chooseMeetingsFolder, sut.meetingLanguage, sut.teamsSpeakerNames,
-                        sut.calendarReminders, sut.calendarReminderTime, sut.calendarReminderEvents,
-                        sut.chooseBackground, sut.clearBackground, sut.changeSummaryTool] + guides(.meetings),
-            .permissions: sut.permissionsPage.controls + guides(.permissions),
-            .dictation: [sut.dictationEnabled, sut.changePolishTool, sut.dictationKey, sut.dictationMicrophone,
-                         sut.dictationNearbyText, sut.dictationKeyboard] + guides(.dictation),
-            .ai: [sut.aiPage.summaryTool] + sut.aiPage.apiKeyRows.controls,
-            .help: sut.helpPage.controls
-        ]
+        let shortcuts = { [unowned self] (page: SettingsPage) in sut.pages.shortcutControls(for: page) }
         for page in SettingsPage.allCases {
             sut.show(page)
-            let controls = try XCTUnwrap(expected[page])
-            assertKeyViewCycle([sut.sidebar.searchField, sut.sidebar.tableView] + controls)
-            for control in controls {
+            let expected: [NSView] = switch page {
+            case .general: [sut.launchAtLogin, sut.restartSetup] + sut.updatesSection.controls
+            case .screenshots: [sut.screenshotShortcuts, sut.thumbnailDuration] + shortcuts(.screenshots) + guides(.screenshots)
+            case .clipboard: [sut.clipboardHistory] + shortcuts(.clipboard) + guides(.clipboard)
+            case .windows: [sut.windowTiling] + shortcuts(.windows) + guides(.windows)
+            case .keepAwake: [sut.keepAwakeEnabled, sut.keepScreenOn] + guides(.keepAwake)
+            case .meetings: [sut.meetingsEnabled, sut.chooseMeetingsFolder, sut.meetingLanguage, sut.teamsSpeakerNames,
+                             sut.calendarReminders, sut.calendarReminderTime, sut.calendarReminderEvents,
+                             sut.chooseBackground, sut.clearBackground, sut.changeSummaryTool] + guides(.meetings)
+            case .permissions: sut.permissionsPage.controls + guides(.permissions)
+            case .dictation: [sut.dictationEnabled, sut.changePolishTool, sut.dictationKey, sut.dictationMicrophone,
+                              sut.dictationNearbyText, sut.dictationKeyboard] + shortcuts(.dictation) + guides(.dictation)
+            case .ai: [sut.aiPage.summaryTool] + sut.aiPage.apiKeyRows.controls
+            case .help: sut.helpPage.controls
+            }
+            assertKeyViewCycle([sut.sidebar.searchField, sut.sidebar.tableView] + expected)
+            for control in expected {
                 XCTAssertFalse(control.accessibilityLabel()?.isEmpty ?? true, "\(page): \(control) has no VoiceOver label")
             }
         }
@@ -572,13 +572,21 @@ final class SettingsWindowControllerTests: XCTestCase {
     }
 
     func testToolPagesShowEveryRegisteredShortcutWithSpokenKeyNames() {
-        let rows = SettingsPage.allCases.flatMap(\.shortcuts)
+        let shortcutPages = SettingsPage.allCases.filter { !$0.shortcuts.isEmpty }
+        let rows = shortcutPages.flatMap(\.shortcuts)
         XCTAssertEqual(Set(rows.flatMap(\.shortcuts)), Set(HotkeyShortcut.allCases))
-        let keys = SettingsPage.allCases.flatMap { page in
+        for page in shortcutPages { _ = sut.pages.scrollView(for: page) }
+        let recorderButtons = shortcutPages.flatMap { sut.pages.shortcutRows(for: $0).map(\.recorder) }
+        let staticKeys = shortcutPages.flatMap { page in
             descendants(sut.pages.scrollView(for: page)).filter { $0.isAccessibilityElement() && $0.accessibilityRole() == .group }
         }
-        XCTAssertEqual(keys.count, rows.count + sut.screenshotSection.guide.rows.count, "the shortcut rows and the rows of the macOS shortcut guide")
-        XCTAssertTrue(keys.allSatisfy { !($0.accessibilityLabel() ?? "").isEmpty }, "every keycap row has a spoken name")
+        let customizableCount = HotkeyShortcut.allCases.filter(\.isCustomizable).count
+        let fixedCount = HotkeyShortcut.allCases.count - customizableCount
+        XCTAssertEqual(recorderButtons.count, customizableCount)
+        XCTAssertEqual(staticKeys.count, fixedCount + sut.screenshotSection.guide.rows.count,
+                       "the fixed shortcut rows and the rows of the macOS shortcut guide")
+        XCTAssertTrue(recorderButtons.allSatisfy { !($0.accessibilityLabel() ?? "").isEmpty }, "every recorder has a spoken name")
+        XCTAssertTrue(staticKeys.allSatisfy { !($0.accessibilityLabel() ?? "").isEmpty }, "every keycap row has a spoken name")
     }
 
     func testReduceTransparencyUsesSolidBackgroundsAndIncreaseContrastStrengthensBorders() throws {

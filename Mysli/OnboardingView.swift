@@ -270,6 +270,7 @@ final class OnboardingView: NSView {
 
     private func renderDictationKey() {
         let mode = settings.dictationKeyMode
+        dictationKey.setCarbonTitle(settings.dictationCarbonTitle)
         dictationKey.mode = mode
         let needed = RequiredPermissions(tools: [.dictation], calendarReminders: false, dictationKeyMode: mode).permissions
         dictationNeeds.stringValue = "Needs: \(needed.map(\.title).joined(separator: ", "))"

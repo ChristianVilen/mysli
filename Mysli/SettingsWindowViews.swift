@@ -57,7 +57,11 @@ enum SettingsPage: CaseIterable {
         switch self {
         case .screenshots: [("Capture an area", [.captureArea]), ("Capture the screen under the pointer", [.captureFullScreen])]
         case .clipboard: [("Open clipboard history", [.clipboardHistory])]
-        case .windows: [("Tile left or right", [.tileLeft, .tileRight]), ("Tile top or bottom", [.tileTop, .tileBottom]), ("Maximize or restore", [.maximize]), ("Center window", [.center])]
+        case .windows: [
+            ("Tile left", [.tileLeft]), ("Tile right", [.tileRight]),
+            ("Tile top", [.tileTop]), ("Tile bottom", [.tileBottom]),
+            ("Maximize or restore", [.maximize]), ("Center window", [.center])
+        ]
         case .dictation: [("Alternative dictation key", [.dictation]), ("Cancel dictation", [.dictationEscape])]
         default: []
         }

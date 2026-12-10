@@ -8,6 +8,7 @@ final class SettingsPageRegistry {
     private var builders: [SettingsPage: () -> NSStackView] = [:]
     private var contents: [SettingsPage: NSStackView] = [:]
     private var guideSets: [SettingsPage: SettingsGuides] = [:]
+    private var shortcutRowSets: [SettingsPage: [SettingsLazy<ShortcutRecorderRow>]] = [:]
     /// The pages that exist so far, each in its scroll view.
     private(set) var built: [SettingsPage: NSScrollView] = [:]
 
@@ -17,22 +18,65 @@ final class SettingsPageRegistry {
     }
 
     /// A tool page shows `views`, then its shortcuts, then its guides. Returns the search results of the shortcuts.
-    func registerToolPage(_ page: SettingsPage, views: @escaping () -> [NSView]) -> [SettingsSearchDestination] {
-        let shortcuts = page.shortcuts.map { title, keys in
-            (title: title, keys: keys, row: SettingsLazy { SettingsShortcuts.row(title, shortcuts: keys) })
-        }
+    func registerToolPage(_ page: SettingsPage,
+                          settings: Settings? = nil,
+                          onShortcutChanged: (() -> Void)? = nil,
+                          onShortcutRecordingChanged: ((ShortcutRecorderRow, Bool) -> Void)? = nil,
+                          views: @escaping () -> [NSView]) -> [SettingsSearchDestination] {
+        var lazyRecorderRows: [SettingsLazy<ShortcutRecorderRow>] = []
+        let shortcuts: [(title: String, keys: [HotkeyShortcut], makeView: () -> NSView, focus: () -> NSView?)] =
+            page.shortcuts.map { title, keys in
+                if let settings, keys.count == 1, let shortcut = keys.first, shortcut.isCustomizable {
+                    let lazyRow = SettingsLazy {
+                        let row = ShortcutRecorderRow(title: title, shortcut: shortcut, settings: settings)
+                        row.onChange = onShortcutChanged
+                        row.onRecordingChanged = onShortcutRecordingChanged
+                        return row
+                    }
+                    lazyRecorderRows.append(lazyRow)
+                    return (title, keys, { lazyRow.value.view }, { lazyRow.value.recorder })
+                } else {
+                    let lazyView = SettingsLazy { SettingsShortcuts.row(title, shortcuts: keys) }
+                    return (title, keys, { lazyView.value }, { nil })
+                }
+            }
+        if !lazyRecorderRows.isEmpty { shortcutRowSets[page] = lazyRecorderRows }
         register(page) {
             let content = SettingsLayout.page(title: page.title, subtitle: page.subtitle)
             for view in views() { SettingsLayout.add(view, to: content) }
             if !shortcuts.isEmpty {
                 SettingsLayout.add(SettingsLayout.sectionTitle("Shortcuts"), to: content)
-                SettingsLayout.add(SettingsLayout.group(shortcuts.map(\.row.value)), to: content)
+                SettingsLayout.add(SettingsLayout.group(shortcuts.map { $0.makeView() }), to: content)
             }
             return content
         }
-        return shortcuts.map { title, keys, row in
+        return shortcuts.map { title, keys, makeView, focus in
             let names = keys.flatMap { $0.modifierKeycaps + [$0.keycap] }.map(\.name)
-            return SettingsSearchDestination(item: .init(page: page, title: title, keywords: names)) { .init(view: row.value) }
+            return SettingsSearchDestination(item: .init(page: page, title: title, keywords: names)) {
+                .init(view: makeView(), control: focus())
+            }
+        }
+    }
+
+    func shortcutRows(for page: SettingsPage) -> [ShortcutRecorderRow] {
+        (shortcutRowSets[page] ?? []).compactMap(\.made)
+    }
+
+    func shortcutControls(for page: SettingsPage) -> [NSView] {
+        shortcutRows(for: page).flatMap(\.controls)
+    }
+
+    func refreshShortcuts() {
+        for rows in shortcutRowSets.values {
+            for row in rows { row.made?.refresh() }
+        }
+    }
+
+    func cancelShortcutRecording(except active: ShortcutRecorderRow? = nil) {
+        for rows in shortcutRowSets.values {
+            for row in rows {
+                if let made = row.made, made !== active { made.cancelRecording() }
+            }
         }
     }
 
