@@ -2,16 +2,42 @@ import Cocoa
 
 class EditorWindow: NSPanel, NSWindowDelegate {
     /// Smaller images are centered in a window of this width, so the toolbar
-    /// (Undo 12–92, Crop 100–180, trash 196–276, Done 368–448) keeps a wide
-    /// space before Done.
+    /// (tools 12–166, colors 176–268, Undo 282–316, trash 322–356, Done 376–448)
+    /// keeps a clear space before Done.
     static let minimumContentWidth: CGFloat = 460
 
     var onClose: (() -> Void)?
-    private let drawingView: DrawingView
+    let drawingView: DrawingView
     private let cropOverlay: CropOverlayView
+    private let toolControl: NSSegmentedControl
+    private let colorButtons: [AnnotationColor: ColorSwatchButton]
+    private let undoButton: NSButton
     private let fileURL: URL
     private let store: ImageStoring
     private let showSaveFailure: @MainActor (NSWindow, Error) -> Void
+
+    var activeTool: EditorTool = .draw {
+        didSet {
+            toolControl.selectedSegment = activeTool.rawValue
+            drawingView.tool = activeTool
+            cropOverlay.isEditing = activeTool == .crop
+            let swatchAlpha: CGFloat = activeTool.usesColor ? 1.0 : 0.4
+            for button in colorButtons.values {
+                button.alphaValue = swatchAlpha
+            }
+        }
+    }
+
+    var selectedColor: AnnotationColor = .red {
+        didSet {
+            drawingView.color = selectedColor
+            for (color, button) in colorButtons {
+                button.isSelected = color == selectedColor
+            }
+        }
+    }
+
+    var canUndo: Bool { drawingView.canUndo }
 
     /// The crop box in image-view coordinates; nil when there is none.
     var cropRect: CGRect? {
@@ -47,31 +73,75 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         cropOverlay = CropOverlayView(frame: imageFrame, imagePixelSize: drawingView.imagePixelSize)
         let contentRect = NSRect(x: 0, y: 0, width: contentWidth, height: h + toolbarHeight)
 
+        let tools = EditorTool.allCases
+        let toolControl = NSSegmentedControl(
+            images: tools.compactMap { NSImage(systemSymbolName: $0.symbolName, accessibilityDescription: $0.label) },
+            trackingMode: .selectOne,
+            target: nil,
+            action: nil
+        )
+        toolControl.segmentStyle = .automatic
+        for (index, tool) in tools.enumerated() {
+            toolControl.setWidth(29, forSegment: index)
+            toolControl.setToolTip(tool.label, forSegment: index)
+        }
+        toolControl.selectedSegment = EditorTool.draw.rawValue
+        toolControl.frame = NSRect(x: 12, y: 8, width: 154, height: 28)
+        self.toolControl = toolControl
+
+        var colorButtons: [AnnotationColor: ColorSwatchButton] = [:]
+        for (index, color) in AnnotationColor.allCases.enumerated() {
+            let button = ColorSwatchButton(color: color)
+            button.frame = NSRect(x: 176 + CGFloat(index) * 24, y: 12, width: 20, height: 20)
+            button.isSelected = color == .red
+            colorButtons[color] = button
+        }
+        self.colorButtons = colorButtons
+
+        let undoButton = NSButton(frame: NSRect(x: 282, y: 8, width: 34, height: 28))
+        undoButton.bezelStyle = .rounded
+        undoButton.image = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: "Undo")
+        undoButton.toolTip = "Undo"
+        undoButton.isEnabled = false
+        self.undoButton = undoButton
+
         super.init(contentRect: contentRect, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         title = "Edit Screenshot"
         isReleasedWhenClosed = false
         delegate = self
 
+        toolControl.target = self
+        toolControl.action = #selector(toolChanged(_:))
+
+        for button in colorButtons.values {
+            button.target = self
+            button.action = #selector(colorTapped(_:))
+        }
+
+        undoButton.target = self
+        undoButton.action = #selector(undo(_:))
+
+        drawingView.onAnnotationsChanged = { [weak self] in
+            guard let self else { return }
+            self.undoButton.isEnabled = self.drawingView.canUndo
+        }
+
         let container = NSView(frame: NSRect(origin: .zero, size: contentRect.size))
 
         // Toolbar at bottom
         let toolbar = NSView(frame: NSRect(x: 0, y: 0, width: contentWidth, height: toolbarHeight))
-
-        let undoButton = NSButton(title: "Undo", target: self, action: #selector(undoStroke))
-        undoButton.bezelStyle = .rounded
-        undoButton.frame = NSRect(x: 12, y: 8, width: 80, height: 28)
+        toolbar.addSubview(toolControl)
+        for color in AnnotationColor.allCases {
+            if let button = colorButtons[color] {
+                toolbar.addSubview(button)
+            }
+        }
         toolbar.addSubview(undoButton)
 
-        let cropButton = NSButton(title: "Crop", target: self, action: #selector(cropTapped(_:)))
-        cropButton.setButtonType(.pushOnPushOff)
-        cropButton.bezelStyle = .rounded
-        cropButton.frame = NSRect(x: 100, y: 8, width: 80, height: 28)
-        toolbar.addSubview(cropButton)
-
-        // A wider gap than between Undo and Crop sets Delete apart as its own group.
-        let deleteButton = NSButton(frame: NSRect(x: 196, y: 8, width: 80, height: 28))
+        let deleteButton = NSButton(frame: NSRect(x: 322, y: 8, width: 34, height: 28))
         deleteButton.bezelStyle = .rounded
         deleteButton.image = NSImage(systemSymbolName: "trash", accessibilityDescription: "Delete")
+        deleteButton.toolTip = "Delete"
         deleteButton.target = self
         deleteButton.action = #selector(deleteTapped)
         toolbar.addSubview(deleteButton)
@@ -79,7 +149,7 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         let doneButton = NSButton(title: "Done", target: self, action: #selector(doneTapped))
         doneButton.bezelStyle = .rounded
         doneButton.keyEquivalent = "\r"
-        doneButton.frame = NSRect(x: contentWidth - 92, y: 8, width: 80, height: 28)
+        doneButton.frame = NSRect(x: contentWidth - 84, y: 8, width: 72, height: 28)
         toolbar.addSubview(doneButton)
 
         container.addSubview(toolbar)
@@ -93,12 +163,26 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         center()
     }
 
-    @objc private func undoStroke() {
+    @objc private func toolChanged(_ sender: NSSegmentedControl) {
+        if let tool = EditorTool(rawValue: sender.selectedSegment) {
+            activeTool = tool
+        }
+    }
+
+    @objc private func colorTapped(_ sender: ColorSwatchButton) {
+        selectedColor = sender.swatchColor
+    }
+
+    /// Reached by both the toolbar Undo button and Cmd+Z via `StatusMenu.applicationMenu()`.
+    @objc func undo(_ sender: Any?) {
         drawingView.undo()
     }
 
-    @objc private func cropTapped(_ sender: NSButton) {
-        cropOverlay.isEditing = sender.state == .on
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == Selector(("undo:")) {
+            return drawingView.canUndo
+        }
+        return super.validateMenuItem(menuItem)
     }
 
     @objc func doneTapped() {
@@ -138,10 +222,52 @@ class EditorWindow: NSPanel, NSWindowDelegate {
     }
 }
 
+private final class ColorSwatchButton: NSButton {
+    let swatchColor: AnnotationColor
+
+    var isSelected = false {
+        didSet { needsDisplay = true }
+    }
+
+    init(color: AnnotationColor) {
+        self.swatchColor = color
+        super.init(frame: .zero)
+        isBordered = false
+        title = ""
+        toolTip = color.label
+        setAccessibilityLabel(color.label)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dotRect = bounds.insetBy(dx: 4, dy: 4)
+        let dotPath = NSBezierPath(ovalIn: dotRect)
+        swatchColor.nsColor.setFill()
+        dotPath.fill()
+
+        NSColor.labelColor.withAlphaComponent(0.25).setStroke()
+        dotPath.lineWidth = 0.75
+        dotPath.stroke()
+
+        if isSelected {
+            let ringRect = bounds.insetBy(dx: 1.25, dy: 1.25)
+            let ringPath = NSBezierPath(ovalIn: ringRect)
+            NSColor.labelColor.withAlphaComponent(0.85).setStroke()
+            ringPath.lineWidth = 1.5
+            ringPath.stroke()
+        }
+    }
+}
+
 #if DEBUG
 extension EditorWindow {
-    func addPreviewStroke(_ path: NSBezierPath) {
-        drawingView.addPreviewStroke(path)
+    func addPreviewStroke(_ path: NSBezierPath, color: AnnotationColor = .red) {
+        drawingView.addPreviewStroke(path, color: color)
+    }
+
+    func addPreviewAnnotation(_ annotation: Annotation) {
+        drawingView.addPreviewAnnotation(annotation)
     }
 }
 #endif
