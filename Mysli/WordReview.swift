@@ -74,7 +74,7 @@ enum WordQuestions {
 
 /// One meeting's questions from `review.json` with the skips from `review-skipped.json`. It is read
 /// from disk each time and never stored.
-struct WordReview: Equatable {
+struct WordReview: Equatable, Sendable {
     let meeting: MeetingFolder
     /// Never empty: a meeting without questions has no review.
     let questions: [WordQuestion]
@@ -104,7 +104,24 @@ struct WordReview: Equatable {
     static func openQuestionCount(of meeting: MeetingFolder, knownWords: KnownWordsList) -> Int {
         meeting.wordReview(knownWords: knownWords)?.openQuestions.count ?? 0
     }
+
+    /// The app's runner. Measured in Release with 500 meetings, 220 of them with questions: one
+    /// scan takes about 40 ms, so it runs off the main actor.
+    @MainActor
+    static func offMainActor(_ root: URL, _ knownWords: KnownWordsList,
+                             _ deliver: @escaping @MainActor ([WordReview]) -> Void) {
+        Task { deliver(await scanned(in: root, knownWords: knownWords)) }
+    }
+
+    @concurrent
+    private static func scanned(in root: URL, knownWords: KnownWordsList) async -> [WordReview] {
+        all(in: root, knownWords: knownWords)
+    }
 }
+
+/// Reads `WordReview.all` and calls `deliver` with it on the main actor, now or later.
+typealias WordReviewScanRunner = @MainActor (_ root: URL, _ knownWords: KnownWordsList,
+                                             _ deliver: @escaping @MainActor ([WordReview]) -> Void) -> Void
 
 extension MeetingFolder {
     /// Nil when the meeting has no questions, or `review.json` cannot be read. A skip file that

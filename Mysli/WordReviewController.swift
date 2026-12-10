@@ -65,6 +65,7 @@ extension WordReviewScreen.HighlightedQuote {
 
 /// Reads questions, skips, and the list from disk for each action and screen.
 /// Answers write only the list; skips write only the meeting. A failed write keeps the question open.
+/// A step that needs the reviews of every meeting waits for a scan off the main actor.
 @MainActor
 final class WordReviewController {
     /// Nil while the window is closed.
@@ -75,9 +76,17 @@ final class WordReviewController {
 
     private let root: () -> URL
     private let knownWords: KnownWordsFile
+    private let scanReviews: WordReviewScanRunner
     private let isOrdinary: @MainActor (String) -> Bool?
     private let requestUpdate: @MainActor (MeetingFolder) -> Void
     private let viewMeeting: @MainActor (MeetingFolder) -> Void
+
+    /// The steps that wait for a scan, by the number of their scan. A step runs only after every
+    /// earlier step, so the window takes its steps in the order of the actions, whatever order the
+    /// scans end in. A close drops the steps that still wait.
+    private var scansAsked = 0
+    private var stepsTaken = 0
+    private var waitingSteps: [Int: @MainActor () -> Void] = [:]
 
     private var meeting: MeetingFolder?
     /// Update Notes was asked from the page on screen.
@@ -92,11 +101,13 @@ final class WordReviewController {
     /// `viewMeeting` shows a meeting in the meeting viewer.
     init(root: @escaping () -> URL,
          knownWords: KnownWordsFile,
+         scanReviews: @escaping WordReviewScanRunner,
          isOrdinary: @escaping @MainActor (String) -> Bool?,
          requestUpdate: @escaping @MainActor (MeetingFolder) -> Void,
          viewMeeting: @escaping @MainActor (MeetingFolder) -> Void) {
         self.root = root
         self.knownWords = knownWords
+        self.scanReviews = scanReviews
         self.isOrdinary = isOrdinary
         self.requestUpdate = requestUpdate
         self.viewMeeting = viewMeeting
@@ -106,10 +117,20 @@ final class WordReviewController {
     /// first open question, or its finished page when no question is open.
     func show(_ meeting: MeetingFolder?) {
         let list = knownWords.read()
-        self.meeting = meeting ?? WordReview.unfinished(in: root(), knownWords: list).first?.meeting
+        guard meeting == nil else {
+            open(meeting, list, reviews: nil)
+            return
+        }
+        afterScan(list) { [weak self] list, reviews in
+            self?.open(reviews.first { !$0.isFinished }?.meeting, list, reviews: reviews)
+        }
+    }
+
+    private func open(_ meeting: MeetingFolder?, _ list: KnownWordsList, reviews: [WordReview]?) {
+        self.meeting = meeting
         isUpdating = false
         error = nil
-        render(list)
+        render(list, reviews: reviews)
     }
 
     /// Text equal to the heard form counts as correct as heard. Other text is saved with ✓, or
@@ -150,13 +171,15 @@ final class WordReviewController {
     /// meetings never update by themselves, because only the meeting in the window does.
     func updateChangedMeetings() {
         error = nil
-        let list = knownWords.read()
-        let changed = changedMeetings(among: WordReview.all(in: root(), knownWords: list))
-        if !changed.isEmpty {
-            isUpdating = true
-            for meeting in changed { update(meeting) }
+        afterScan(knownWords.read()) { [weak self] list, reviews in
+            guard let self else { return }
+            let changed = changedMeetings(among: reviews)
+            if !changed.isEmpty {
+                isUpdating = true
+                for meeting in changed { update(meeting) }
+            }
+            render(list, reviews: reviews)
         }
-        render(list)
     }
 
     private func update(_ meeting: MeetingFolder) {
@@ -180,20 +203,36 @@ final class WordReviewController {
     }
 
     func showNextMeeting() {
-        let list = knownWords.read()
-        guard let next = nextMeeting(list) else {
-            error = nil
-            render(list)
-            return
+        afterScan(knownWords.read()) { [weak self] list, reviews in
+            guard let self else { return }
+            guard let next = reviews.first(where: { !$0.isFinished })?.meeting else {
+                error = nil
+                render(list, reviews: reviews)
+                return
+            }
+            open(next, list, reviews: reviews)
         }
-        show(next)
     }
 
-    private func nextMeeting(_ list: KnownWordsList) -> MeetingFolder? {
-        WordReview.unfinished(in: root(), knownWords: list).first?.meeting
+    /// Runs `step` with the reviews of every done meeting, read with `list`, after the steps of the
+    /// earlier actions.
+    private func afterScan(_ list: KnownWordsList,
+                           _ step: @escaping @MainActor (KnownWordsList, [WordReview]) -> Void) {
+        scansAsked += 1
+        let number = scansAsked
+        scanReviews(root(), list) { [weak self] reviews in
+            guard let self, number > stepsTaken else { return }
+            waitingSteps[number] = { step(list, reviews) }
+            while let next = waitingSteps.removeValue(forKey: stepsTaken + 1) {
+                stepsTaken += 1
+                next()
+            }
+        }
     }
 
     func close() {
+        stepsTaken = scansAsked
+        waitingSteps = [:]
         meeting = nil
         isUpdating = false
         error = nil
@@ -230,24 +269,30 @@ final class WordReviewController {
             return
         }
         if review.hasLearnedWords { update(meeting) }
-        let reviews = WordReview.all(in: root(), knownWords: list)
-        if let next = reviews.first(where: { !$0.isFinished })?.meeting {
-            show(next)
-        } else if !changedMeetings(among: reviews).isEmpty {
-            isUpdating = review.hasLearnedWords
-            render(list)
-        } else {
-            close()
+        afterScan(list) { [weak self] list, reviews in
+            guard let self else { return }
+            if let next = reviews.first(where: { !$0.isFinished })?.meeting {
+                open(next, list, reviews: reviews)
+            } else if !changedMeetings(among: reviews).isEmpty {
+                isUpdating = review.hasLearnedWords
+                render(list, reviews: reviews)
+            } else {
+                close()
+            }
         }
     }
 
-    private func render(_ list: KnownWordsList) {
+    /// The finished page counts the other meetings, so without `reviews` it waits for a scan.
+    private func render(_ list: KnownWordsList, reviews: [WordReview]? = nil) {
         guard let meeting, let review = meeting.wordReview(knownWords: list) else {
             screen = nil
             return
         }
         guard let question = review.openQuestions.first else {
-            let reviews = WordReview.all(in: root(), knownWords: list)
+            guard let reviews else {
+                afterScan(list) { [weak self] list, reviews in self?.render(list, reviews: reviews) }
+                return
+            }
             screen = WordReviewScreen(
                 page: .finished(.init(meetingTitle: meeting.title,
                                       canUpdateNotes: review.hasLearnedWords && !updatedMeetings.contains(meeting),

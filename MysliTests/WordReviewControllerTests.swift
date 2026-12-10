@@ -33,14 +33,20 @@ final class WordReviewControllerTests: XCTestCase {
         root = base.appendingPathComponent("Meetings", isDirectory: true)
         listURL = base.appendingPathComponent("Lists/known-words.md")
         lockURL = base.appendingPathComponent("Support/known-words.lock")
-        sut = WordReviewController(
+        sut = makeController(scanReviews: WordReview.atOnce)
+    }
+
+    private func makeController(scanReviews: @escaping WordReviewScanRunner) -> WordReviewController {
+        let controller = WordReviewController(
             root: { [unowned self] in root },
             knownWords: KnownWordsFile(url: { [unowned self] in listURL }, lockURL: lockURL,
                                        now: { localDate(2026, 10, 28, 10, 0) }),
+            scanReviews: scanReviews,
             isOrdinary: { [unowned self] in ordinary.contains($0) },
             requestUpdate: { [unowned self] in requested.append($0) },
             viewMeeting: { _ in })
-        sut.onChange = { [unowned self] in changes += 1 }
+        controller.onChange = { [unowned self] in changes += 1 }
+        return controller
     }
 
     @discardableResult
@@ -474,6 +480,32 @@ final class WordReviewControllerTests: XCTestCase {
         XCTAssertEqual(changes, 3, "closing a closed window changes nothing")
         skip()
         XCTAssertEqual(skipped(in: meeting), ["convio"], "no answer without an open window")
+    }
+
+    func testTheWindowWaitsForTheFolderScanAndTakesItsStepsInTheOrderOfTheActions() throws {
+        var scans: [@MainActor () -> Void] = []
+        sut = makeController(scanReviews: { root, list, deliver in
+            scans.append { deliver(WordReview.all(in: root, knownWords: list)) }
+        })
+        let finished = try reviewedMeeting(at: localDate(2026, 10, 22, 9, 0), asking: [convio], skipped: ["Convio"])
+        try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [yuri])
+
+        sut.show(finished)
+        sut.showNextMeeting()
+        XCTAssertNil(sut.screen)
+        XCTAssertEqual(scans.count, 2)
+
+        scans[1]()
+        XCTAssertNil(sut.screen, "the step of the earlier action comes first")
+        scans[0]()
+        XCTAssertEqual(questionPage?.meetingTitle, "Meeting on 2026-10-23 at 09:00")
+        XCTAssertEqual(changes, 2, "the finished page of the first meeting, then the next meeting")
+
+        sut.showNextMeeting()
+        sut.close()
+        scans[2]()
+        XCTAssertNil(sut.screen, "a scan that ends after a close changes nothing")
+        XCTAssertEqual(changes, 3)
     }
 
     func testTheSpellCheckerFindsOrdinaryEnglishWordsButNotAName() throws {

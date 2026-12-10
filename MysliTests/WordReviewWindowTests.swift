@@ -32,6 +32,7 @@ final class WordReviewWindowTests: XCTestCase {
             root: { [unowned self] in root },
             knownWords: KnownWordsFile(url: { [unowned self] in listURL }, lockURL: lockURL,
                                        now: { localDate(2026, 10, 28, 10, 0) }),
+            scanReviews: WordReview.atOnce,
             isOrdinary: { [unowned self] in ordinary.contains($0) },
             requestUpdate: { [unowned self] in requested.append($0) },
             viewMeeting: { [unowned self] in viewed.append($0) })

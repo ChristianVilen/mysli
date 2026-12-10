@@ -112,6 +112,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var wordReview = WordReviewController(
         root: { [settings] in settings.meetingsFolder },
         knownWords: knownWords,
+        scanReviews: WordReview.offMainActor,
         isOrdinary: OrdinaryWords.dictionaryCheck(language: { [settings] in settings.meetingLocale }),
         requestUpdate: { [weak self] in self?.meetingNotes.updateNotes($0) },
         viewMeeting: { [weak self] in self?.viewMeeting($0) }

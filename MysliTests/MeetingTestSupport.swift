@@ -56,6 +56,14 @@ extension MeetingListing {
     }
 }
 
+extension WordReview {
+    /// Reads the meetings folder on the main actor and delivers before the request returns, so a test
+    /// reads the window at once.
+    static let atOnce: WordReviewScanRunner = { root, knownWords, deliver in
+        deliver(WordReview.all(in: root, knownWords: knownWords))
+    }
+}
+
 /// The processor of the meeting tests: fake engines, a fake CLI runner that finds every CLI unless
 /// `isExecutable` says otherwise, no API key, a trash that deletes, and a fixed clock. By default it
 /// has no ordinary-words check.
