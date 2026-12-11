@@ -29,24 +29,45 @@ final class DictationPanel: FloatingPanel {
         static let dismissKey = "dictation.dismiss"
     }
 
-    /// Coarse visual phase used to decide when content should crossfade across states.
-    fileprivate enum PhaseKind: Equatable {
-        case hidden
-        case listening
-        case transcribing
-        case polishing
-        case pasted
-        case notice
-    }
-
     /// What the pill shows for one presentation.
     fileprivate struct Look {
         enum Content {
-            case spinner
+            case spinner(shimmer: Bool = false)
             case meter(level: Float, warning: Bool, microphone: String?)
             case pasted
             case message(String, canSwitchMicrophone: Bool = false)
+
+            var phaseTag: Int {
+                switch self {
+                case .meter: 1
+                case .spinner(false): 2
+                case .spinner(true): 3
+                case .pasted: 4
+                case .message: 5
+                }
+            }
+
+            var isActiveDictation: Bool {
+                switch self {
+                case .meter, .spinner: true
+                case .pasted, .message: false
+                }
+            }
+
+            var rimMode: DictationAuroraRimView.Mode {
+                switch self {
+                case .meter(let level, let warning, _): .aurora(level: level, warning: warning)
+                case .pasted: .pasted
+                case .spinner, .message: .hidden
+                }
+            }
+
+            var isPolishing: Bool {
+                if case .spinner(let shimmer) = self { return shimmer }
+                return false
+            }
         }
+
         let symbol: String
         let accessibilityLabel: String
         let content: Content
@@ -107,6 +128,7 @@ final class DictationPanel: FloatingPanel {
         ignoresMouseEvents = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         hidesOnDeactivate = false
+        pill.wantsLayer = true
         progress.style = .spinning
         progress.controlSize = .small
         progress.isDisplayedWhenStopped = true
@@ -131,6 +153,7 @@ final class DictationPanel: FloatingPanel {
         // The pill's label already holds this text for VoiceOver.
         microphoneName.setAccessibilityElement(false)
         message.setAccessibilityElement(false)
+        checkmark.setAccessibilityElement(false)
         pill.addLayoutGuide(contentArea)
         NSLayoutConstraint.activate([
             shimmer.topAnchor.constraint(equalTo: pill.topAnchor),
@@ -169,7 +192,7 @@ final class DictationPanel: FloatingPanel {
         displayObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { if let self { self.show(self.presentation) } }
+            MainActor.assumeIsolated { self?.refreshDisplayOptions() }
         }
     }
 
@@ -187,17 +210,16 @@ final class DictationPanel: FloatingPanel {
         } else { startsListening = false }
         presentation = state
 
-        guard state.look != nil else {
+        guard let look = state.look else {
             dismiss(from: previous, to: state, wasVisible: wasVisible)
             return
         }
 
         cancelPendingDismiss()
         let reduced = reduceMotion()
-        let phaseChanged = previous.phaseKind != state.phaseKind
-        let outgoingSnapshot = (wasVisible && phaseChanged) ? pill.coveringPicture() : nil
+        let phaseChanged = previous.look?.content.phaseTag != look.content.phaseTag
         let oldWidth = frame.width
-        let targetWidth = render(state, reducedMotion: reduced)
+        let targetWidth = render(look, reducedMotion: reduced, animateEntry: phaseChanged || !wasVisible)
         let reposition = (!wasVisible || startsListening)
         let origin: NSPoint
         if reposition, let screen = screenFrame() {
@@ -218,8 +240,8 @@ final class DictationPanel: FloatingPanel {
             setFrame(targetFrame, display: false)
         }
 
-        if let outgoingSnapshot {
-            outgoingSnapshot.fadeAway(duration: reduced ? Motion.quick : 0.14)
+        if wasVisible && phaseChanged {
+            pill.layer?.animate("opacity", from: Float(0.35), duration: reduced ? Motion.quick : 0.16)
         }
 
         if !wasVisible {
@@ -230,57 +252,52 @@ final class DictationPanel: FloatingPanel {
                 setAlphaImmediately(0)
                 orderFrontRegardless()
                 fadeIn(duration: Animation.enterDuration, timingFunction: Motion.easeOut)
-                playSpringPop(fromScale: 0.90)
+                playSpringPop(fromScale: 0.90, size: targetFrame.size)
             }
         } else {
             orderFrontRegardless()
-            if case .pasted = state, phaseChanged, !reduced {
-                playSpringPop(fromScale: 0.92)
+            if case .pasted = look.content, phaseChanged, !reduced {
+                playSpringPop(fromScale: 0.92, size: targetFrame.size)
             }
         }
     }
 
-    @discardableResult
-    private func render(_ state: DictationPresentation, reducedMotion reduced: Bool) -> CGFloat {
-        guard let look = state.look else {
-            ignoresMouseEvents = true
-            progress.stopAnimation(nil)
-            auroraRim.setMode(.hidden, reducedMotion: reduced)
-            shimmer.setActive(false, reducedMotion: reduced)
-            return frame.width
+    private func refreshDisplayOptions() {
+        let reduced = reduceMotion()
+        guard let look = presentation.look else {
+            if isDismissing && reduced {
+                cancelPendingDismiss()
+                orderOut(nil)
+            }
+            return
         }
+        applyMaterial()
+        auroraRim.setMode(look.content.rimMode, reducedMotion: reduced)
+        shimmer.setActive(look.content.isPolishing, reducedMotion: reduced)
+        if case .meter(let level, let warning, _) = look.content {
+            meter.setLevel(level, warning: warning, reducedMotion: reduced, advancePhase: false)
+        }
+        if progress.isHidden || reduced { progress.stopAnimation(nil) }
+        else { progress.startAnimation(nil) }
+    }
+
+    private func render(_ look: Look, reducedMotion reduced: Bool, animateEntry: Bool) -> CGFloat {
         ignoresMouseEvents = !look.isInteractive
         stateSymbol = look.symbol
         mark.image = NSImage(systemSymbolName: look.symbol, accessibilityDescription: look.accessibilityLabel)
         mark.contentTintColor = look.symbolColor
         pill.setAccessibilityLabel(look.accessibilityLabel)
-        let width = lay(out: look.content, reducedMotion: reduced)
+        let width = lay(out: look.content, reducedMotion: reduced, animateEntry: animateEntry)
         if progress.isHidden || reduced { progress.stopAnimation(nil) }
         else { progress.startAnimation(nil) }
-        applyEffects(for: state, reducedMotion: reduced)
+        auroraRim.setMode(look.content.rimMode, reducedMotion: reduced)
+        shimmer.setActive(look.content.isPolishing, reducedMotion: reduced)
         applyMaterial()
         return width
     }
 
-    private func applyEffects(for state: DictationPresentation, reducedMotion reduced: Bool) {
-        switch state {
-        case .listening(let level, let warning, _):
-            auroraRim.setMode(.aurora(level: level, warning: warning), reducedMotion: reduced)
-            shimmer.setActive(false, reducedMotion: reduced)
-        case .polishing:
-            auroraRim.setMode(.hidden, reducedMotion: reduced)
-            shimmer.setActive(true, reducedMotion: reduced)
-        case .pasted:
-            auroraRim.setMode(.pasted, reducedMotion: reduced)
-            shimmer.setActive(false, reducedMotion: reduced)
-        default:
-            auroraRim.setMode(.hidden, reducedMotion: reduced)
-            shimmer.setActive(false, reducedMotion: reduced)
-        }
-    }
-
     /// Shows only the views of this content, sets their constraints, and returns the pill width.
-    private func lay(out content: Look.Content, reducedMotion reduced: Bool) -> CGFloat {
+    private func lay(out content: Look.Content, reducedMotion reduced: Bool, animateEntry: Bool) -> CGFloat {
         for view in [meter, progress, microphoneName, message, switchButton, checkmark] as [NSView] {
             view.isHidden = true
         }
@@ -307,7 +324,9 @@ final class DictationPanel: FloatingPanel {
         case .pasted:
             mark.isHidden = true
             checkmark.isHidden = false
-            checkmark.animateIn(reducedMotion: reduced)
+            if animateEntry || reduced {
+                checkmark.animateIn(reducedMotion: reduced)
+            }
             message.stringValue = "Pasted"
             message.isHidden = false
             return min(Layout.aroundContent + ceil(message.intrinsicContentSize.width), Layout.messageMaxWidth)
@@ -335,7 +354,7 @@ final class DictationPanel: FloatingPanel {
         auroraRim.setMode(.hidden, reducedMotion: reduced)
         shimmer.setActive(false, reducedMotion: reduced)
 
-        let isCancel = previous.isActiveDictation && next == .idle
+        let isCancel = (previous.look?.content.isActiveDictation == true) && next == .idle
         guard wasVisible, !reduced, next != .disabled else {
             cancelPendingDismiss()
             lastDismissWasCancel = isCancel
@@ -350,11 +369,8 @@ final class DictationPanel: FloatingPanel {
         let duration = isCancel ? Animation.cancelDismissDuration : Animation.noticeDismissDuration
 
         if isCancel, let hostLayer = contentView?.layer {
-            let shrunk = hostLayer.scaledAboutCenter(0.82, size: hostLayer.bounds.size)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            hostLayer.transform = shrunk.caTransform3DValue
-            CATransaction.commit()
+            let shrunk = hostLayer.scaledAboutCenter(0.82, size: frame.size)
+            Motion.withoutAnimation { hostLayer.transform = shrunk.caTransform3DValue }
             let scale = CABasicAnimation(keyPath: "transform")
             scale.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
             scale.toValue = shrunk
@@ -388,16 +404,13 @@ final class DictationPanel: FloatingPanel {
         guard let hostLayer = contentView?.layer else { return }
         hostLayer.removeAnimation(forKey: Animation.dismissKey)
         hostLayer.removeAnimation(forKey: Animation.popKey)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        hostLayer.transform = CATransform3DIdentity
-        CATransaction.commit()
+        Motion.withoutAnimation { hostLayer.transform = CATransform3DIdentity }
     }
 
-    private func playSpringPop(fromScale: CGFloat) {
+    private func playSpringPop(fromScale: CGFloat, size: CGSize) {
         guard let hostLayer = contentView?.layer else { return }
         let pop = CASpringAnimation(keyPath: "transform")
-        pop.fromValue = hostLayer.scaledAboutCenter(fromScale, size: hostLayer.bounds.size)
+        pop.fromValue = hostLayer.scaledAboutCenter(fromScale, size: size)
         pop.toValue = NSValue(caTransform3D: CATransform3DIdentity)
         pop.mass = 0.7
         pop.stiffness = 380
@@ -445,6 +458,7 @@ final class DictationPanel: FloatingPanel {
             background = glass
         }
         background.wantsLayer = true
+        background.autoresizingMask = [.width, .height]
         background.frame = NSRect(origin: .zero, size: frame.size)
         contentView = background
     }
@@ -462,26 +476,6 @@ final class DictationPanel: FloatingPanel {
 }
 
 private extension DictationPresentation {
-    var isActiveDictation: Bool {
-        switch self {
-        case .listening, .transcribing, .polishing: return true
-        default: return false
-        }
-    }
-
-    var phaseKind: DictationPanel.PhaseKind {
-        switch self {
-        case .disabled, .idle, .loading: return .hidden
-        case .listening: return .listening
-        case .transcribing: return .transcribing
-        case .polishing: return .polishing
-        case .pasted: return .pasted
-        case .downloadingModel, .preparingModel, .unpolished, .keyRejected, .focusChanged, .noSpeech,
-             .microphoneSwitched, .error:
-            return .notice
-        }
-    }
-
     /// Nil when the panel is hidden.
     var look: DictationPanel.Look? {
         switch self {
@@ -496,8 +490,8 @@ private extension DictationPresentation {
             return .init(symbol: warning ? "exclamationmark.triangle" : "mic.fill",
                          accessibilityLabel: warning ? "\(listening), ten seconds remaining" : listening,
                          content: .meter(level: level, warning: warning, microphone: microphone))
-        case .transcribing: return .init(symbol: "waveform", accessibilityLabel: "Transcribing dictation", content: .spinner)
-        case .polishing: return .init(symbol: "sparkles", accessibilityLabel: "Polishing dictation", content: .spinner)
+        case .transcribing: return .init(symbol: "waveform", accessibilityLabel: "Transcribing dictation", content: .spinner())
+        case .polishing: return .init(symbol: "sparkles", accessibilityLabel: "Polishing dictation", content: .spinner(shimmer: true))
         case .pasted:
             return .init(symbol: "checkmark.circle.fill", accessibilityLabel: "Dictation pasted",
                          content: .pasted, symbolColor: .systemGreen)
@@ -531,8 +525,11 @@ private extension DictationPresentation {
 extension DictationPanel {
     static func preview(_ state: DictationPresentation) -> NSViewController {
         let panel = DictationPanel(screenFrame: { nil }, reduceTransparency: { true }, reduceMotion: { false })
-        let width = panel.render(state, reducedMotion: false)
-        panel.setFrame(NSRect(x: 0, y: 0, width: width, height: panel.frame.height), display: false)
+        if let look = state.look {
+            let width = panel.render(look, reducedMotion: false, animateEntry: true)
+            panel.setFrame(NSRect(x: 0, y: 0, width: width, height: panel.frame.height), display: false)
+            panel.contentView?.layoutSubtreeIfNeeded()
+        }
         return AppKitPreview.host(contentOf: panel)
     }
 }

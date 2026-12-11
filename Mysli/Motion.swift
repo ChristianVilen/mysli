@@ -7,6 +7,21 @@ enum Motion {
     static let quick: CFTimeInterval = 0.15
     static let standard: CFTimeInterval = 0.24
     static var isReduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    static func withoutAnimation(_ change: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        change()
+        CATransaction.commit()
+    }
+
+    static func animate(duration: CFTimeInterval, _ change: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(duration <= 0)
+        if duration > 0 { CATransaction.setAnimationDuration(duration) }
+        change()
+        CATransaction.commit()
+    }
 }
 
 extension CALayer {

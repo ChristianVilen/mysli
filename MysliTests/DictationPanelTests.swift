@@ -235,6 +235,25 @@ final class DictationPanelTests: XCTestCase {
         XCTAssertFalse(panel.isVisible)
     }
 
+    func testDisplayOptionsNotificationUpdatesMotionWithoutRetriggeringDismiss() {
+        var reduced = false
+        let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true }, reduceMotion: { reduced })
+        defer { panel.close() }
+
+        panel.show(.listening(level: 0.5, warning: false, microphone: nil))
+        XCTAssertTrue(panel.auroraRim.isRotating)
+
+        reduced = true
+        NSWorkspace.shared.notificationCenter.post(
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: NSWorkspace.shared
+        )
+        XCTAssertFalse(panel.auroraRim.isRotating)
+        XCTAssertFalse(panel.meter.usesSpringAnimation)
+        XCTAssertTrue(panel.isVisible)
+    }
+
     private func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
 
     private func visibleText(_ panel: DictationPanel) -> [String] {

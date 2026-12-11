@@ -21,13 +21,10 @@ final class DictationAuroraRimView: NSView {
         static let pastedOpacity: Float = 0.88
     }
 
-    private let haloLayer = CALayer()
-    private let haloGradient = CAGradientLayer()
-    private let haloMask = CAShapeLayer()
+    private let glowLayer = CAShapeLayer()
     private let rimContainer = CALayer()
     private let gradientLayer = CAGradientLayer()
     private let rimMask = CAShapeLayer()
-    private var lastReducedMotion = false
 
     private(set) var mode: Mode = .hidden
     private(set) var rimLineWidth: CGFloat = Constants.minLineWidth
@@ -42,7 +39,17 @@ final class DictationAuroraRimView: NSView {
         wantsLayer = true
         layer?.masksToBounds = false
 
-        configureConicGradient(gradientLayer)
+        glowLayer.fillColor = nil
+        glowLayer.lineWidth = Constants.minLineWidth
+        glowLayer.opacity = 0
+        glowLayer.shadowOffset = .zero
+        glowLayer.shadowRadius = 6
+        glowLayer.shadowOpacity = 0.6
+
+        gradientLayer.type = .conic
+        gradientLayer.startPoint = CGPoint(x: 0.5, y: 0.5)
+        gradientLayer.endPoint = CGPoint(x: 0.5, y: 0)
+
         rimMask.fillColor = nil
         rimMask.strokeColor = NSColor.white.cgColor
         rimMask.lineWidth = Constants.minLineWidth
@@ -50,16 +57,7 @@ final class DictationAuroraRimView: NSView {
         rimContainer.opacity = 0
         rimContainer.addSublayer(gradientLayer)
 
-        configureConicGradient(haloGradient)
-        haloMask.fillColor = nil
-        haloMask.strokeColor = NSColor.white.cgColor
-        haloMask.lineWidth = Constants.minLineWidth * 2.2
-        haloLayer.mask = haloMask
-        haloLayer.opacity = 0
-        haloLayer.shadowOffset = .zero
-        haloLayer.addSublayer(haloGradient)
-
-        layer?.addSublayer(haloLayer)
+        layer?.addSublayer(glowLayer)
         layer?.addSublayer(rimContainer)
         applyColors(warning: false, pasted: false)
     }
@@ -86,18 +84,16 @@ final class DictationAuroraRimView: NSView {
     func setMode(_ newMode: Mode, reducedMotion: Bool) {
         let previous = mode
         mode = newMode
-        lastReducedMotion = reducedMotion
 
         switch newMode {
         case .hidden:
             rimOpacity = 0
             rimLineWidth = Constants.minLineWidth
             stopRotation()
-            CATransaction.begin()
-            CATransaction.setAnimationDuration(reducedMotion ? 0 : 0.14)
-            rimContainer.opacity = 0
-            haloLayer.opacity = 0
-            CATransaction.commit()
+            Motion.animate(duration: reducedMotion ? 0 : 0.14) {
+                rimContainer.opacity = 0
+                glowLayer.opacity = 0
+            }
 
         case .aurora(let rawLevel, let warning):
             let level = Self.clampedLevel(rawLevel)
@@ -115,13 +111,13 @@ final class DictationAuroraRimView: NSView {
                 applyColors(warning: warning, pasted: false)
             }
 
-            CATransaction.begin()
-            CATransaction.setAnimationDuration(reducedMotion ? 0 : 0.09)
-            rimMask.lineWidth = metrics.lineWidth
-            haloMask.lineWidth = metrics.lineWidth * 2.4
-            rimContainer.opacity = metrics.opacity
-            haloLayer.opacity = metrics.haloOpacity
-            CATransaction.commit()
+            Motion.animate(duration: reducedMotion ? 0 : 0.09) {
+                rimMask.lineWidth = metrics.lineWidth
+                glowLayer.lineWidth = metrics.lineWidth
+                glowLayer.shadowRadius = metrics.glowRadius
+                rimContainer.opacity = metrics.opacity
+                glowLayer.opacity = metrics.glowOpacity
+            }
             updatePaths()
 
             if reducedMotion {
@@ -135,13 +131,13 @@ final class DictationAuroraRimView: NSView {
             rimOpacity = Constants.pastedOpacity
             stopRotation()
             applyColors(warning: false, pasted: true)
-            CATransaction.begin()
-            CATransaction.setAnimationDuration(reducedMotion ? 0 : 0.16)
-            rimMask.lineWidth = Constants.pastedLineWidth
-            haloMask.lineWidth = Constants.pastedLineWidth * 2.4
-            rimContainer.opacity = Constants.pastedOpacity
-            haloLayer.opacity = 0.42
-            CATransaction.commit()
+            Motion.animate(duration: reducedMotion ? 0 : 0.16) {
+                rimMask.lineWidth = Constants.pastedLineWidth
+                glowLayer.lineWidth = Constants.pastedLineWidth
+                glowLayer.shadowRadius = 8
+                rimContainer.opacity = Constants.pastedOpacity
+                glowLayer.opacity = 0.52
+            }
             updatePaths()
         }
     }
@@ -150,52 +146,54 @@ final class DictationAuroraRimView: NSView {
         min(max(level, 0), 1)
     }
 
-    static func metrics(for level: Float) -> (lineWidth: CGFloat, opacity: Float, haloOpacity: Float) {
+    static func metrics(for level: Float) -> (lineWidth: CGFloat, opacity: Float, glowOpacity: Float, glowRadius: CGFloat) {
         let clamped = clampedLevel(level)
         let lineWidth = Constants.minLineWidth + (Constants.maxLineWidth - Constants.minLineWidth) * CGFloat(clamped)
         let opacity = Constants.minOpacity + (Constants.maxOpacity - Constants.minOpacity) * clamped
-        let haloOpacity: Float = 0.16 + 0.34 * clamped
-        return (lineWidth, opacity, haloOpacity)
-    }
-
-    private func configureConicGradient(_ gradient: CAGradientLayer) {
-        gradient.type = .conic
-        gradient.startPoint = CGPoint(x: 0.5, y: 0.5)
-        gradient.endPoint = CGPoint(x: 0.5, y: 0)
+        let glowOpacity: Float = 0.22 + 0.44 * clamped
+        let glowRadius: CGFloat = 4.5 + 5.5 * CGFloat(clamped)
+        return (lineWidth, opacity, glowOpacity, glowRadius)
     }
 
     private func applyColors(warning: Bool, pasted: Bool) {
         let colors: [CGColor]
+        let glowColor: CGColor
         if pasted {
+            let green = NSColor(srgbRed: 0.20, green: 0.85, blue: 0.48, alpha: 1).cgColor
             colors = [
-                NSColor(srgbRed: 0.20, green: 0.85, blue: 0.48, alpha: 1).cgColor,
+                green,
                 NSColor(srgbRed: 0.16, green: 0.78, blue: 0.62, alpha: 1).cgColor,
                 NSColor(srgbRed: 0.28, green: 0.90, blue: 0.54, alpha: 1).cgColor,
-                NSColor(srgbRed: 0.20, green: 0.85, blue: 0.48, alpha: 1).cgColor,
+                green,
             ]
+            glowColor = green
         } else if warning {
+            let amber = NSColor(srgbRed: 0.98, green: 0.64, blue: 0.14, alpha: 1).cgColor
             colors = [
-                NSColor(srgbRed: 0.98, green: 0.64, blue: 0.14, alpha: 1).cgColor,
+                amber,
                 NSColor(srgbRed: 0.98, green: 0.42, blue: 0.38, alpha: 1).cgColor,
                 NSColor(srgbRed: 0.99, green: 0.76, blue: 0.22, alpha: 1).cgColor,
                 NSColor(srgbRed: 0.96, green: 0.48, blue: 0.18, alpha: 1).cgColor,
-                NSColor(srgbRed: 0.98, green: 0.64, blue: 0.14, alpha: 1).cgColor,
+                amber,
             ]
+            glowColor = amber
         } else {
+            let cyan = NSColor(srgbRed: 0.16, green: 0.84, blue: 0.94, alpha: 1).cgColor
             colors = [
-                NSColor(srgbRed: 0.16, green: 0.84, blue: 0.94, alpha: 1).cgColor,
+                cyan,
                 NSColor(srgbRed: 0.28, green: 0.54, blue: 0.98, alpha: 1).cgColor,
                 NSColor(srgbRed: 0.60, green: 0.38, blue: 0.96, alpha: 1).cgColor,
                 NSColor(srgbRed: 0.92, green: 0.36, blue: 0.68, alpha: 1).cgColor,
                 NSColor(srgbRed: 0.22, green: 0.86, blue: 0.66, alpha: 1).cgColor,
-                NSColor(srgbRed: 0.16, green: 0.84, blue: 0.94, alpha: 1).cgColor,
+                cyan,
             ]
+            glowColor = NSColor(srgbRed: 0.32, green: 0.68, blue: 0.98, alpha: 1).cgColor
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        gradientLayer.colors = colors
-        haloGradient.colors = colors
-        CATransaction.commit()
+        Motion.withoutAnimation {
+            gradientLayer.colors = colors
+            glowLayer.strokeColor = glowColor
+            glowLayer.shadowColor = glowColor
+        }
     }
 
     private func startRotationIfNeeded() {
@@ -207,44 +205,35 @@ final class DictationAuroraRimView: NSView {
         spin.repeatCount = .infinity
         spin.timingFunction = CAMediaTimingFunction(name: .linear)
         gradientLayer.add(spin, forKey: Constants.rotationKey)
-        haloGradient.add(spin, forKey: Constants.rotationKey)
     }
 
     private func stopRotation() {
         gradientLayer.removeAnimation(forKey: Constants.rotationKey)
-        haloGradient.removeAnimation(forKey: Constants.rotationKey)
     }
 
     private func updateGeometry() {
         guard bounds.width > 0, bounds.height > 0 else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        rimContainer.frame = bounds
-        haloLayer.frame = bounds
-        // Square larger than the pill diagonal so rotating the conic gradient never clips corners.
-        let side = hypot(bounds.width, bounds.height)
-        let square = CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
-        gradientLayer.bounds = CGRect(origin: .zero, size: square.size)
-        gradientLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
-        haloGradient.bounds = CGRect(origin: .zero, size: square.size)
-        haloGradient.position = CGPoint(x: bounds.midX, y: bounds.midY)
-        CATransaction.commit()
+        Motion.withoutAnimation {
+            rimContainer.frame = bounds
+            glowLayer.frame = bounds
+            // Square larger than the pill diagonal so rotating the conic gradient never clips corners.
+            let side = hypot(bounds.width, bounds.height)
+            gradientLayer.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            gradientLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        }
         updatePaths()
     }
 
     private func updatePaths() {
         guard bounds.width > 0, bounds.height > 0 else { return }
-        let rimInset = rimMask.lineWidth / 2
-        let rimRect = bounds.insetBy(dx: rimInset, dy: rimInset)
-        let rimRadius = max(0, min(MeetingControlsPanel.Layout.cornerRadius - rimInset, rimRect.height / 2))
-        let haloInset = haloMask.lineWidth / 2
-        let haloRect = bounds.insetBy(dx: haloInset, dy: haloInset)
-        let haloRadius = max(0, min(MeetingControlsPanel.Layout.cornerRadius - haloInset, haloRect.height / 2))
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        rimMask.path = CGPath(roundedRect: rimRect, cornerWidth: rimRadius, cornerHeight: rimRadius, transform: nil)
-        haloMask.path = CGPath(roundedRect: haloRect, cornerWidth: haloRadius, cornerHeight: haloRadius, transform: nil)
-        CATransaction.commit()
+        let inset = rimMask.lineWidth / 2
+        let rect = bounds.insetBy(dx: inset, dy: inset)
+        let radius = max(0, min(MeetingControlsPanel.Layout.cornerRadius - inset, rect.height / 2))
+        let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        Motion.withoutAnimation {
+            rimMask.path = path
+            glowLayer.path = path
+        }
     }
 }
 
@@ -264,10 +253,7 @@ final class DictationWaveformView: NSView {
     private(set) var barHeights: [CGFloat] = Array(repeating: minBarHeight, count: barCount)
     private(set) var usesSpringAnimation = false
 
-    var doubleValue: Double {
-        get { Double(level) }
-        set { setLevel(Float(newValue), warning: warning, reducedMotion: false) }
-    }
+    var doubleValue: Double { Double(level) }
 
     override var intrinsicContentSize: NSSize {
         NSSize(width: NSView.noIntrinsicMetric, height: Self.maxBarHeight + 1)
@@ -303,7 +289,7 @@ final class DictationWaveformView: NSView {
         applyBarColors()
     }
 
-    func setLevel(_ rawLevel: Float, warning: Bool, reducedMotion: Bool) {
+    func setLevel(_ rawLevel: Float, warning: Bool, reducedMotion: Bool, advancePhase: Bool = true) {
         let clamped = DictationAuroraRimView.clampedLevel(rawLevel)
         let warningChanged = self.warning != warning
         self.level = clamped
@@ -311,7 +297,7 @@ final class DictationWaveformView: NSView {
         self.usesSpringAnimation = !reducedMotion
         if reducedMotion {
             phase = 0
-        } else {
+        } else if advancePhase {
             phase += 0.65
         }
         if warningChanged { applyBarColors() }
@@ -347,28 +333,27 @@ final class DictationWaveformView: NSView {
         let usedWidth = totalBarWidth + spacing * CGFloat(max(0, count - 1))
         let startX = (bounds.width - usedWidth) / 2
 
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for (index, bar) in bars.enumerated() {
-            let oldHeight = bar.bounds.height > 0 ? bar.bounds.height : Self.minBarHeight
-            let targetHeight = min(barHeights[index], bounds.height)
-            let x = startX + CGFloat(index) * (Self.barWidth + spacing) + Self.barWidth / 2
-            bar.position = CGPoint(x: x, y: bounds.midY)
-            bar.bounds = CGRect(x: 0, y: 0, width: Self.barWidth, height: targetHeight)
-            if animated, abs(targetHeight - oldHeight) > 0.2 {
-                let spring = CASpringAnimation(keyPath: "bounds.size.height")
-                spring.fromValue = oldHeight
-                spring.toValue = targetHeight
-                spring.mass = 0.55
-                spring.stiffness = 300
-                spring.damping = 18
-                spring.duration = spring.settlingDuration
-                bar.add(spring, forKey: Self.springKey)
-            } else if !animated {
-                bar.removeAnimation(forKey: Self.springKey)
+        Motion.withoutAnimation {
+            for (index, bar) in bars.enumerated() {
+                let oldHeight = bar.bounds.height > 0 ? bar.bounds.height : Self.minBarHeight
+                let targetHeight = min(barHeights[index], bounds.height)
+                let x = startX + CGFloat(index) * (Self.barWidth + spacing) + Self.barWidth / 2
+                bar.position = CGPoint(x: x, y: bounds.midY)
+                bar.bounds = CGRect(x: 0, y: 0, width: Self.barWidth, height: targetHeight)
+                if animated, abs(targetHeight - oldHeight) > 0.2 {
+                    let spring = CASpringAnimation(keyPath: "bounds.size.height")
+                    spring.fromValue = oldHeight
+                    spring.toValue = targetHeight
+                    spring.mass = 0.55
+                    spring.stiffness = 300
+                    spring.damping = 18
+                    spring.duration = spring.settlingDuration
+                    bar.add(spring, forKey: Self.springKey)
+                } else if !animated {
+                    bar.removeAnimation(forKey: Self.springKey)
+                }
             }
         }
-        CATransaction.commit()
     }
 
     private func applyBarColors() {
@@ -383,21 +368,20 @@ final class DictationWaveformView: NSView {
                 NSColor(srgbRed: 0.62, green: 0.42, blue: 0.96, alpha: 0.95),
             ]
         let maxIndex = max(1, bars.count - 1)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for (index, bar) in bars.enumerated() {
-            let t = CGFloat(index) / CGFloat(maxIndex)
-            let color: NSColor
-            if palette.count == 2 {
-                color = palette[0].blended(withFraction: t, of: palette[1]) ?? palette[0]
-            } else if t < 0.5 {
-                color = palette[0].blended(withFraction: t * 2, of: palette[1]) ?? palette[0]
-            } else {
-                color = palette[1].blended(withFraction: (t - 0.5) * 2, of: palette[2]) ?? palette[1]
+        Motion.withoutAnimation {
+            for (index, bar) in bars.enumerated() {
+                let t = CGFloat(index) / CGFloat(maxIndex)
+                let color: NSColor
+                if palette.count == 2 {
+                    color = palette[0].blended(withFraction: t, of: palette[1]) ?? palette[0]
+                } else if t < 0.5 {
+                    color = palette[0].blended(withFraction: t * 2, of: palette[1]) ?? palette[0]
+                } else {
+                    color = palette[1].blended(withFraction: (t - 0.5) * 2, of: palette[2]) ?? palette[1]
+                }
+                bar.backgroundColor = color.cgColor
             }
-            bar.backgroundColor = color.cgColor
         }
-        CATransaction.commit()
     }
 }
 
@@ -408,6 +392,7 @@ final class DictationShimmerView: NSView {
     private let shimmerLayer = CAGradientLayer()
     private var active = false
     private var reducedMotion = false
+    private var lastSweepWidth: CGFloat = 0
 
     var isShimmering: Bool {
         shimmerLayer.animation(forKey: Self.sweepKey) != nil
@@ -434,7 +419,7 @@ final class DictationShimmerView: NSView {
     override func layout() {
         super.layout()
         updateGeometry()
-        if active && !reducedMotion {
+        if active, !reducedMotion, !isShimmering || abs(bounds.width - lastSweepWidth) > 4 {
             restartSweep()
         }
     }
@@ -449,39 +434,32 @@ final class DictationShimmerView: NSView {
         self.reducedMotion = reducedMotion
         if !isActive {
             shimmerLayer.removeAnimation(forKey: Self.sweepKey)
-            CATransaction.begin()
-            CATransaction.setAnimationDuration(reducedMotion ? 0 : 0.14)
-            shimmerLayer.opacity = 0
-            CATransaction.commit()
+            lastSweepWidth = 0
+            Motion.animate(duration: reducedMotion ? 0 : 0.14) { shimmerLayer.opacity = 0 }
             return
         }
         updateGeometry()
         if reducedMotion {
             shimmerLayer.removeAnimation(forKey: Self.sweepKey)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            shimmerLayer.opacity = 0
-            CATransaction.commit()
+            lastSweepWidth = 0
+            Motion.withoutAnimation { shimmerLayer.opacity = 0 }
         } else {
-            CATransaction.begin()
-            CATransaction.setAnimationDuration(0.16)
-            shimmerLayer.opacity = 1
-            CATransaction.commit()
-            restartSweep()
+            Motion.animate(duration: 0.16) { shimmerLayer.opacity = 1 }
+            if !isShimmering { restartSweep() }
         }
     }
 
     private func updateGeometry() {
         guard bounds.width > 0, bounds.height > 0 else { return }
         let bandWidth = max(bounds.width * 0.9, 72)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        shimmerLayer.frame = CGRect(x: -bandWidth, y: 0, width: bandWidth, height: bounds.height)
-        CATransaction.commit()
+        Motion.withoutAnimation {
+            shimmerLayer.frame = CGRect(x: -bandWidth, y: 0, width: bandWidth, height: bounds.height)
+        }
     }
 
     private func restartSweep() {
         guard bounds.width > 0 else { return }
+        lastSweepWidth = bounds.width
         let bandWidth = max(bounds.width * 0.9, 72)
         let sweep = CABasicAnimation(keyPath: "transform.translation.x")
         sweep.fromValue = 0
@@ -496,16 +474,15 @@ final class DictationShimmerView: NSView {
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let edgeAlpha: CGFloat = isDark ? 0.14 : 0.22
         let coreAlpha: CGFloat = isDark ? 0.34 : 0.46
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        shimmerLayer.colors = [
-            NSColor.clear.cgColor,
-            NSColor(srgbRed: 0.72, green: 0.88, blue: 1.0, alpha: edgeAlpha).cgColor,
-            NSColor(srgbRed: 0.96, green: 0.94, blue: 1.0, alpha: coreAlpha).cgColor,
-            NSColor(srgbRed: 0.86, green: 0.76, blue: 1.0, alpha: edgeAlpha).cgColor,
-            NSColor.clear.cgColor,
-        ]
-        CATransaction.commit()
+        Motion.withoutAnimation {
+            shimmerLayer.colors = [
+                NSColor.clear.cgColor,
+                NSColor(srgbRed: 0.72, green: 0.88, blue: 1.0, alpha: edgeAlpha).cgColor,
+                NSColor(srgbRed: 0.96, green: 0.94, blue: 1.0, alpha: coreAlpha).cgColor,
+                NSColor(srgbRed: 0.86, green: 0.76, blue: 1.0, alpha: edgeAlpha).cgColor,
+                NSColor.clear.cgColor,
+            ]
+        }
     }
 }
 
@@ -555,10 +532,7 @@ final class DictationCheckmarkView: NSView {
         updatePath()
         shapeLayer.removeAnimation(forKey: Self.drawKey)
         shapeLayer.removeAnimation(forKey: Self.popKey)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        shapeLayer.strokeEnd = 1
-        CATransaction.commit()
+        Motion.withoutAnimation { shapeLayer.strokeEnd = 1 }
         guard !reducedMotion else { return }
 
         let draw = CABasicAnimation(keyPath: "strokeEnd")
@@ -586,19 +560,17 @@ final class DictationCheckmarkView: NSView {
         path.move(to: CGPoint(x: w * 0.16, y: h * 0.52))
         path.addLine(to: CGPoint(x: w * 0.40, y: h * 0.76))
         path.addLine(to: CGPoint(x: w * 0.84, y: h * 0.26))
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        shapeLayer.frame = bounds
-        shapeLayer.path = path
-        CATransaction.commit()
+        Motion.withoutAnimation {
+            shapeLayer.frame = bounds
+            shapeLayer.path = path
+        }
     }
 
     private func applyColor() {
         let color = NSColor.systemGreen.cgColor
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        shapeLayer.strokeColor = color
-        shapeLayer.shadowColor = color
-        CATransaction.commit()
+        Motion.withoutAnimation {
+            shapeLayer.strokeColor = color
+            shapeLayer.shadowColor = color
+        }
     }
 }
