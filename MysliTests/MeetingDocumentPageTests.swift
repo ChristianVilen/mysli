@@ -119,6 +119,23 @@ final class MeetingDocumentPageTests: XCTestCase {
         XCTAssertNil(page.correctionNote)
     }
 
+    func testALanguageTagAfterTheLabelIsTheLanguageOfTheLineAndNotItsLabelOrText() throws {
+        let markdown = Transcript.markdown([
+            TranscriptLine(speaker: .me, start: 1, text: "Hello everyone.", languageCode: "en"),
+            TranscriptLine(speaker: .them, start: 4, text: "Jatketaan suomeksi.", languageCode: "fi"),
+        ], title: title, duration: 60, by: whisper, after: [], rooms: .notDiarized, teams: .empty)
+
+        let page = TranscriptPage(markdown: markdown)
+
+        XCTAssertEqual(page.entries, [
+            .speech(TranscriptPage.Line(time: "00:00:01", speaker: "Me", text: "Hello everyone.", language: "EN")),
+            .speech(TranscriptPage.Line(time: "00:00:04", speaker: "Them", text: "Jatketaan suomeksi.", language: "FI")),
+        ])
+        guard case .speech(let me) = page.entries.first else { return XCTFail("No spoken line") }
+        XCTAssertTrue(me.isMicrophone)
+        XCTAssertEqual(Transcript.place(of: "jatketaan suomeksi", in: markdown), "Them at 00:00:04")
+    }
+
     private func speech(_ time: String, _ speaker: String, _ text: String) -> TranscriptPage.Entry {
         .speech(TranscriptPage.Line(time: time, speaker: speaker, text: text))
     }

@@ -339,9 +339,13 @@ enum Transcript {
         return summed
     }
 
-    static func spokenLine(_ line: Substring) -> (time: Substring, label: Substring, text: Substring)? {
-        guard let prefix = line.prefixMatch(of: #/\*\*\[(\d{2,}:\d{2}:\d{2})\] ([^*\n]+):\*\* /#) else { return nil }
-        return (prefix.1, prefix.2, line[prefix.range.upperBound...])
+    /// `language` is the tag that `markdown` writes after the label in a transcript with more than one
+    /// language, such as "FI". It is not part of `label` or `text`.
+    static func spokenLine(_ line: Substring)
+        -> (time: Substring, label: Substring, language: Substring?, text: Substring)? {
+        guard let prefix = line.prefixMatch(of: #/\*\*\[(\d{2,}:\d{2}:\d{2})\] ([^*\n]+):\*\* (?:\[([A-Z]{2,3})\] )?/#)
+        else { return nil }
+        return (prefix.1, prefix.2, prefix.3, line[prefix.range.upperBound...])
     }
 
     static func markdown(_ lines: [TranscriptLine], title: String, duration: TimeInterval,
@@ -374,8 +378,8 @@ enum Transcript {
         """
         let isMultilingual = Set(lines.compactMap(\.languageCode)).count > 1
         for line in lines {
-            let langTag = isMultilingual ? (line.languageCode.map { " [\($0.uppercased())]" } ?? "") : ""
-            text += "**[\(clock(line.start))] \(line.speaker.label)\(langTag):** \(line.text)\n\n"
+            let language = isMultilingual ? (line.languageCode.map { "[\($0.uppercased())] " } ?? "") : ""
+            text += "**[\(clock(line.start))] \(line.speaker.label):** \(language)\(line.text)\n\n"
         }
         if lines.isEmpty {
             text += noSpeechMessage + "\n\n"

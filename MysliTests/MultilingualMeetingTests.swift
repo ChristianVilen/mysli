@@ -111,12 +111,12 @@ final class MultilingualMeetingTests: XCTestCase {
 
         let md = Transcript.markdown(lines, title: "Sync", duration: 10, by: "Whisper",
                                      after: [], rooms: .notDiarized, teams: TeamsSpeakerEvidence.empty.scans)
-        XCTAssertTrue(md.contains("**[00:00:01] Me [EN]:** Hello everyone."))
-        XCTAssertTrue(md.contains("**[00:00:04] Me [FI]:** Jatketaan suomeksi."))
+        XCTAssertTrue(md.contains("**[00:00:01] Me:** [EN] Hello everyone."))
+        XCTAssertTrue(md.contains("**[00:00:04] Me:** [FI] Jatketaan suomeksi."))
         // Correction parser still recognizes multilingual lines.
         let list = KnownWordsList(markdown: "- suomeksi → **Suomeksi** ✓\n")
         let corrected = Transcript.corrected(md, by: list.corrector)
-        XCTAssertTrue(corrected.body.contains("**[00:00:04] Me [FI]:** Jatketaan Suomeksi."))
+        XCTAssertTrue(corrected.body.contains("**[00:00:04] Me:** [FI] Jatketaan Suomeksi."))
     }
 
     func testTranscriptOmitsLanguageTagsWhenSingleLanguage() {

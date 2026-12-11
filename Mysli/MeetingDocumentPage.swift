@@ -157,6 +157,8 @@ struct TranscriptPage: Equatable {
         /// The label as written, for example "Me", "Them", "Room 2", or "Maikki (Teams)".
         var speaker: String
         var text: String
+        /// The language tag of a line in a transcript with more than one language, for example "FI".
+        var language: String? = nil
 
         /// True for "Me" and "Room N": the microphone side.
         var isMicrophone: Bool { speaker.wholeMatch(of: /Me|Room \d+/) != nil }
@@ -233,7 +235,7 @@ struct TranscriptPage: Equatable {
         let text = line.trimmingCharacters(in: .whitespaces)
         guard let spoken = Transcript.spokenLine(text[...]) else { return nil }
         return Line(time: String(spoken.time), speaker: String(spoken.label),
-                    text: spoken.text.trimmingCharacters(in: .whitespaces))
+                    text: spoken.text.trimmingCharacters(in: .whitespaces), language: spoken.language.map(String.init))
     }
 
     private static func lines(_ text: Substring) -> [Substring] {

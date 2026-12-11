@@ -197,7 +197,7 @@ enum MeetingDocumentRenderer {
             .font: NSFont.monospacedDigitSystemFont(ofSize: transcriptSmall, weight: .medium),
             .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: heading,
         ])
-        text.append(NSAttributedString(string: line.speaker + "\n", attributes: [
+        text.append(NSAttributedString(string: line.speaker + (line.language.map { " · \($0)" } ?? "") + "\n", attributes: [
             .font: NSFont.systemFont(ofSize: transcriptSmall, weight: .semibold),
             .foregroundColor: line.isMicrophone ? Colors.me : Colors.them, .paragraphStyle: heading,
         ]))
