@@ -329,9 +329,9 @@ final class WindowTilingControllerTests: XCTestCase {
         )
         let screens = [lowerScreen, upperScreen]
         let mock = MockWindowControlling()
-        var events: [String] = []
-        let outline = MockTilingSnapOutlining { frame, _ in
-            events.append("flash:\(Int(frame.origin.y))")
+        var setFrameCountsAtFlash: [Int] = []
+        let outline = MockTilingSnapOutlining { _, _ in
+            setFrameCountsAtFlash.append(mock.setFrameCalls.count)
         }
         let controller = makeController(mock, screens: screens, snapOutline: outline)
 
@@ -345,17 +345,18 @@ final class WindowTilingControllerTests: XCTestCase {
         XCTAssertEqual(outline.flashCalls.count, 1)
         XCTAssertEqual(outline.flashCalls[0].targetFrame, lowerScreen.visibleFrame)
         XCTAssertEqual(outline.flashCalls[0].screens, screens)
-        XCTAssertEqual(events, ["flash:25"])
+        XCTAssertEqual(setFrameCountsAtFlash, [1])
 
-        // Restore flashes the saved frame.
+        // Restore flashes the saved frame after setFrame completes.
         mock.focusedWindowToReturn = focusedWindow(frame: lowerScreen.visibleFrame)
         mock.achievedFrameToReturn = original
         controller.tile(.maximize)
 
         XCTAssertEqual(outline.flashCalls.count, 2)
         XCTAssertEqual(outline.flashCalls[1].targetFrame, original)
+        XCTAssertEqual(setFrameCountsAtFlash, [1, 2])
 
-        // Vertical display hop flashes the upper display's top half.
+        // Vertical display hop flashes the upper display's top half after setFrame completes.
         let topHalfOfLower = TilingLayoutEngine.halfFrame(.up, of: lowerScreen.visibleFrame)
         let topHalfOfUpper = TilingLayoutEngine.halfFrame(.up, of: upperScreen.visibleFrame)
         mock.focusedWindowToReturn = focusedWindow(frame: topHalfOfLower)
@@ -364,6 +365,7 @@ final class WindowTilingControllerTests: XCTestCase {
 
         XCTAssertEqual(outline.flashCalls.count, 3)
         XCTAssertEqual(outline.flashCalls[2].targetFrame, topHalfOfUpper)
+        XCTAssertEqual(setFrameCountsAtFlash, [1, 2, 3])
     }
 
     func testFailedMoveAndNoOpCenterNeverFlashSnapOutline() {

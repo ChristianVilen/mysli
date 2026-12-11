@@ -31,7 +31,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var editorWindow: EditorWindow?
     private lazy var keepAwake = KeepAwakeController(keepDisplayAwake: settings.keepDisplayAwake,
                                                      rekku: RekkuAwakeMonitor())
-    private let windowTiling = WindowTilingController()
+    private lazy var windowTiling = WindowTilingController()
     private let clipboardHistory = ClipboardHistoryController()
     private lazy var clipboardPanel = ClipboardPanel(controller: clipboardHistory)
     private lazy var knownWords = KnownWordsFile(url: { [settings] in settings.knownWordsFile })

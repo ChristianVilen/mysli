@@ -14,7 +14,6 @@ struct TilingSnapOutlinePlacement: Equatable {
         in screens: [ScreenGeometry],
         inset: CGFloat = 4
     ) -> TilingSnapOutlinePlacement? {
-        guard targetFrame.width > 0, targetFrame.height > 0 else { return nil }
         guard let screenIndex = ScreenCoordinates.bestScreenIndex(
             for: targetFrame,
             screenFrames: screens.map(\.frame)
@@ -33,11 +32,6 @@ struct TilingSnapOutlinePlacement: Equatable {
         }
         return TilingSnapOutlinePlacement(frame: finalFrame.integral, screenIndex: screenIndex)
     }
-}
-
-struct TilingSnapOutlineAnimation: Equatable {
-    let duration: TimeInterval
-    let usesScaleBounce: Bool
 }
 
 @MainActor
@@ -71,10 +65,6 @@ final class TilingSnapOutlinePanel: FloatingPanel, TilingSnapOutlining {
     private let borderView = TilingSnapOutlineBorderView(cornerRadius: Layout.cornerRadius)
     private var solid: Bool?
     private var generation: UInt64 = 0
-
-    private(set) var lastPlacement: TilingSnapOutlinePlacement?
-    private(set) var lastAnimation: TilingSnapOutlineAnimation?
-    private(set) var isShowing = false
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -113,34 +103,25 @@ final class TilingSnapOutlinePanel: FloatingPanel, TilingSnapOutlining {
         generation &+= 1
         let token = generation
         let reduced = reduceMotion()
-        let animation = TilingSnapOutlineAnimation(
-            duration: reduced ? Layout.reducedMotionDuration : Layout.normalDuration,
-            usesScaleBounce: !reduced
-        )
-
-        lastPlacement = placement
-        lastAnimation = animation
+        let duration = reduced ? Layout.reducedMotionDuration : Layout.normalDuration
 
         applyMaterial()
         setFrame(placement.frame, display: false)
         contentView?.frame = NSRect(origin: .zero, size: placement.frame.size)
         borderView.frame = NSRect(origin: .zero, size: placement.frame.size)
 
-        contentView?.wantsLayer = true
         contentView?.layer?.removeMotion()
         setAlphaImmediately(reduced ? Layout.reducedMotionAlpha : Layout.initialAlpha)
         orderFrontRegardless()
-        isShowing = true
 
         if !reduced, let layer = contentView?.layer {
             let fromTransform = layer.scaledAboutCenter(Layout.initialScale, size: placement.frame.size)
             layer.transform = CATransform3DIdentity
-            layer.animate("transform", from: fromTransform, duration: animation.duration, timing: Motion.easeOut)
+            layer.animate("transform", from: fromTransform, duration: duration, timing: Motion.easeOut)
         }
 
-        runFade(self, animation.duration) { [weak self] in
+        runFade(self, duration) { [weak self] in
             guard let self, self.generation == token else { return }
-            self.isShowing = false
             self.orderOut(nil)
         }
     }
@@ -150,6 +131,7 @@ final class TilingSnapOutlinePanel: FloatingPanel, TilingSnapOutlining {
         guard solid != reduced else { return }
         solid = reduced
         borderView.drawsFallbackFill = reduced
+        (contentView as? NSGlassEffectView)?.contentView = nil
         borderView.removeFromSuperview()
 
         let root: NSView

@@ -96,31 +96,35 @@ final class TilingSnapOutlineTests: XCTestCase {
         let target = TilingLayoutEngine.halfFrame(.up, of: upper.visibleFrame)
 
         var reduced = false
+        var fadeDurations: [TimeInterval] = []
         var pendingCompletions: [@MainActor () -> Void] = []
         let panel = TilingSnapOutlinePanel(
             reduceMotion: { reduced },
             reduceTransparency: { false },
-            runFade: { _, _, completion in pendingCompletions.append(completion) }
+            runFade: { _, duration, completion in
+                fadeDurations.append(duration)
+                pendingCompletions.append(completion)
+            }
         )
 
         panel.flash(targetFrame: target, screens: [upper])
-        XCTAssertTrue(panel.isShowing)
-        XCTAssertEqual(panel.lastAnimation, TilingSnapOutlineAnimation(duration: 0.18, usesScaleBounce: true))
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(fadeDurations, [0.18])
         XCTAssertEqual(panel.frame, target.insetBy(dx: 4, dy: 4).integral)
         XCTAssertNotNil(panel.contentView?.layer?.animation(forKey: "motion.transform"))
         XCTAssertTrue(panel.contentView is NSGlassEffectView)
 
         pendingCompletions.removeFirst()()
-        XCTAssertFalse(panel.isShowing)
+        XCTAssertFalse(panel.isVisible)
 
         reduced = true
         panel.flash(targetFrame: target, screens: [upper])
-        XCTAssertTrue(panel.isShowing)
-        XCTAssertEqual(panel.lastAnimation, TilingSnapOutlineAnimation(duration: Motion.quick, usesScaleBounce: false))
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(fadeDurations, [0.18, Motion.quick])
         XCTAssertNil(panel.contentView?.layer?.animation(forKey: "motion.transform"))
 
         pendingCompletions.removeFirst()()
-        XCTAssertFalse(panel.isShowing)
+        XCTAssertFalse(panel.isVisible)
     }
 
     func testRapidRepeatFlashIgnoresStaleCompletionFromSupersededFlash() {
@@ -149,10 +153,10 @@ final class TilingSnapOutlineTests: XCTestCase {
 
         // First flash's completion arrives late and must not hide the active second flash.
         completions[0]()
-        XCTAssertTrue(panel.isShowing)
+        XCTAssertTrue(panel.isVisible)
 
         completions[1]()
-        XCTAssertFalse(panel.isShowing)
+        XCTAssertFalse(panel.isVisible)
     }
 
     func testReduceTransparencyUsesFallbackViewInsteadOfGlass() {
