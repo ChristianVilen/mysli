@@ -92,6 +92,7 @@ final class MeetingRecorder {
         let lock: FileLock
         let handle: ActiveRecording
         let liveTask: Task<Void, Never>?
+        let language: MeetingLanguage
         let isAutomaticLiveLanguage: Bool
         let liveLanguageOverride: OSAllocatedUnfairLock<String?>
         let speakers: TeamsSpeakerRecording?
@@ -192,6 +193,12 @@ final class MeetingRecorder {
     var recordedTime: TimeInterval? {
         guard case .active(let meeting) = state else { return nil }
         return meeting.state.clock.recordedTime(at: hostNow())
+    }
+
+    /// The meeting language at the start of the active recording. A change in Settings applies to the next one.
+    var activeLanguage: MeetingLanguage? {
+        guard case .active(let meeting) = state else { return nil }
+        return meeting.language
     }
 
     /// True when the active recording started in Automatic language mode and supports live override.
@@ -392,7 +399,8 @@ final class MeetingRecorder {
                     let early = earlyTranscript?(meeting, meetingLanguage)
                     early?.start()
                     state = .active(ActiveMeeting(session: session, folder: meeting, lock: lock, handle: handle,
-                                                  liveTask: liveTask, isAutomaticLiveLanguage: isAutoLive,
+                                                  liveTask: liveTask, language: meetingLanguage,
+                                                  isAutomaticLiveLanguage: isAutoLive,
                                                   liveLanguageOverride: liveOverride, speakers: speakers, early: early,
                                                   state: activeState))
                     return session.id
