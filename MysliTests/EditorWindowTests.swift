@@ -9,6 +9,7 @@ final class EditorWindowTests: XCTestCase {
     private var editor: EditorWindow!
     private var closeCount = 0
     private var shownSaveFailures: [String] = []
+    private var savedConfirmationFrames: [NSRect] = []
 
     /// 1000x800 visible: the 80% cap (800x640) stays above the editor's
     /// minimum content width, so the cap test and the minimum-width test
@@ -26,10 +27,14 @@ final class EditorWindowTests: XCTestCase {
         fileURL = URL(fileURLWithPath: "/tmp/mysli-test/shot.png")
         closeCount = 0
         shownSaveFailures = []
+        savedConfirmationFrames = []
         editor = EditorWindow(image: NSImage(size: NSSize(width: 20, height: 20)), fileURL: fileURL, store: store, screens: screens,
                               liveText: liveText,
                               showSaveFailure: { [unowned self] _, error in
                                   self.shownSaveFailures.append(error.localizedDescription)
+                              },
+                              showSavedConfirmation: { [unowned self] frame, _ in
+                                  self.savedConfirmationFrames.append(frame)
                               })
         editor.onClose = { [unowned self] in self.closeCount += 1 }
     }
@@ -41,12 +46,14 @@ final class EditorWindowTests: XCTestCase {
     }
 
     func testDoneSavesAnnotatedImageToItsOwnURL() {
+        let expectedFrame = editor.frame
         editor.doneTapped()
 
         XCTAssertEqual(store.annotatedCalls.count, 1)
         XCTAssertEqual(store.annotatedCalls[0].url, fileURL)
         XCTAssertTrue(store.deletedURLs.isEmpty)
         XCTAssertEqual(closeCount, 1)
+        XCTAssertEqual(savedConfirmationFrames, [expectedFrame])
     }
 
     func testDoneKeepsTheEditorOpenAndShowsTheReasonWhenTheSaveFails() {
@@ -56,6 +63,7 @@ final class EditorWindowTests: XCTestCase {
 
         XCTAssertEqual(closeCount, 0)
         XCTAssertEqual(shownSaveFailures, ["The disk is full."])
+        XCTAssertTrue(savedConfirmationFrames.isEmpty)
     }
 
     func testDeleteRemovesItsOwnFile() {
@@ -63,6 +71,7 @@ final class EditorWindowTests: XCTestCase {
 
         XCTAssertEqual(store.deletedURLs, [fileURL])
         XCTAssertTrue(store.annotatedCalls.isEmpty)
+        XCTAssertTrue(savedConfirmationFrames.isEmpty)
     }
 
     func testWindowSizeIsCappedByInjectedScreenVisibleFrame() {
@@ -89,7 +98,8 @@ final class EditorWindowTests: XCTestCase {
         // equal pixels: a 100x50 pt box must save a 100x50 px image.
         let cg = MockScreenCapture.makeImage(width: 200, height: 100)
         let image = NSImage(cgImage: cg, size: NSSize(width: 200, height: 100))
-        let cropping = EditorWindow(image: image, fileURL: fileURL, store: store, screens: screens, liveText: FakeEditorLiveText())
+        let cropping = EditorWindow(image: image, fileURL: fileURL, store: store, screens: screens, liveText: FakeEditorLiveText(),
+                                    showSavedConfirmation: { _, _ in })
         defer { cropping.close() }
 
         cropping.cropRect = CGRect(x: 0, y: 0, width: 100, height: 50)
@@ -127,7 +137,8 @@ final class EditorWindowTests: XCTestCase {
         context.fill(CGRect(x: 0, y: 0, width: 100, height: 80))
         let image = NSImage(cgImage: context.makeImage()!, size: NSSize(width: 100, height: 80))
 
-        let annotating = EditorWindow(image: image, fileURL: fileURL, store: store, screens: screens, liveText: FakeEditorLiveText())
+        let annotating = EditorWindow(image: image, fileURL: fileURL, store: store, screens: screens, liveText: FakeEditorLiveText(),
+                                      showSavedConfirmation: { _, _ in })
         defer { annotating.close() }
 
         annotating.activeTool = .rectangle

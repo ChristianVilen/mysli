@@ -541,8 +541,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupThumbnailStack() {
-        thumbnailStack.onEdit = { [weak self] result in
-            self?.openEditor(result: result)
+        thumbnailStack.onEdit = { [weak self] result, sourceFrame in
+            self?.openEditor(result: result, from: sourceFrame)
         }
         thumbnailStack.onAttachToMeeting = { [weak self] result in
             self?.attachScreenshotToActiveMeeting(result.image) ?? false
@@ -629,7 +629,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func openEditor(result: CaptureResult) {
+    private func openEditor(result: CaptureResult, from sourceFrame: NSRect? = nil) {
         NSApp.activate(ignoringOtherApps: true)
 
         let editor = EditorWindow(
@@ -654,7 +654,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             MemoryReclaim.schedule()
         }
 
-        editor.makeKeyAndOrderFront(nil)
+        editor.present(from: sourceFrame)
     }
 
     private func attachScreenshotToActiveMeeting(_ image: NSImage) -> Bool {

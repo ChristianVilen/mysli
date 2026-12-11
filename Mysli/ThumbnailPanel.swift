@@ -10,6 +10,11 @@ class ThumbnailPanel: FloatingPanel {
     }
     let attachButton: NSButton
     private var dismissTimer: Timer?
+    private weak var sheenContainerLayer: CALayer?
+
+    static let entranceScaleKey = "screenshot.entranceScale"
+    static let combineScaleKey = "screenshot.combineScale"
+    static let sheenSweepKey = "screenshot.combineSheen"
 
     static let thumbWidth: CGFloat = 200
     static let padding: CGFloat = 16
@@ -79,6 +84,7 @@ class ThumbnailPanel: FloatingPanel {
 
     private func setupPanel(image: NSImage, size: NSSize, imageSize: NSSize) {
         let container = NSView(frame: NSRect(origin: .zero, size: size))
+        container.wantsLayer = true
 
         var clickTargets: [NSView] = []
         if imageSize != size {
@@ -157,6 +163,73 @@ class ThumbnailPanel: FloatingPanel {
     func cancelDismissTimer() {
         dismissTimer?.invalidate()
         dismissTimer = nil
+    }
+
+    func animateEntrance(reducedMotion: Bool) {
+        if reducedMotion {
+            fadeIn(duration: ScreenshotMotion.flyInReducedDuration, timingFunction: Motion.easeOut)
+            return
+        }
+        fadeIn(duration: 0.14, timingFunction: Motion.easeOut)
+        guard let container = contentView, let layer = container.layer else { return }
+        layer.springScale(
+            from: 0.86,
+            size: container.bounds.size,
+            maxDuration: ScreenshotMotion.flyInDuration,
+            key: Self.entranceScaleKey
+        )
+    }
+
+    func playCombineSheen(reducedMotion: Bool) {
+        guard !reducedMotion, let container = contentView, let rootLayer = container.layer else { return }
+
+        rootLayer.springScale(
+            from: 0.94,
+            size: container.bounds.size,
+            stiffness: 380,
+            damping: 28,
+            maxDuration: ScreenshotMotion.combineSettleDuration,
+            key: Self.combineScaleKey
+        )
+
+        sheenContainerLayer?.removeFromSuperlayer()
+        let clipLayer = CALayer()
+        clipLayer.frame = container.bounds
+        clipLayer.cornerRadius = 8
+        clipLayer.masksToBounds = true
+
+        let sheenWidth = max(container.bounds.width * 0.65, 64)
+        let sheen = CAGradientLayer()
+        sheen.frame = CGRect(x: -sheenWidth, y: 0, width: sheenWidth, height: container.bounds.height)
+        sheen.colors = [
+            NSColor.white.withAlphaComponent(0).cgColor,
+            NSColor.white.withAlphaComponent(0.55).cgColor,
+            NSColor.white.withAlphaComponent(0).cgColor,
+        ]
+        sheen.locations = [0, 0.5, 1]
+        sheen.startPoint = CGPoint(x: 0, y: 0.25)
+        sheen.endPoint = CGPoint(x: 1, y: 0.75)
+        clipLayer.addSublayer(sheen)
+        rootLayer.addSublayer(clipLayer)
+        sheenContainerLayer = clipLayer
+
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak clipLayer] in
+            clipLayer?.removeFromSuperlayer()
+        }
+        let sweep = CABasicAnimation(keyPath: "transform.translation.x")
+        sweep.fromValue = 0
+        sweep.toValue = container.bounds.width + sheenWidth
+        sweep.duration = ScreenshotMotion.sheenDuration
+        sweep.timingFunction = Motion.easeInOut
+        sweep.fillMode = .forwards
+        sweep.isRemovedOnCompletion = false
+        sheen.add(sweep, forKey: Self.sheenSweepKey)
+        CATransaction.commit()
+    }
+
+    var hasActiveSheen: Bool {
+        sheenContainerLayer?.superlayer != nil
     }
 
     private static func makeAttachButton(in size: NSSize) -> NSButton {

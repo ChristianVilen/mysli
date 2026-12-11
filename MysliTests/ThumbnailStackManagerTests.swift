@@ -9,11 +9,11 @@ final class ThumbnailStackManagerTests: XCTestCase {
     override func setUp() {
         super.setUp()
         fakeStore = FakeImageStore()
-        sut = ThumbnailStackManager(store: fakeStore)
+        sut = ThumbnailStackManager(store: fakeStore, reduceMotion: { true })
     }
 
     override func tearDown() {
-        for entry in sut.entries { entry.panel.close() }
+        sut?.closeAll()
         sut = nil
         super.tearDown()
     }
@@ -142,12 +142,18 @@ final class ThumbnailStackManagerTests: XCTestCase {
     func testEditCallbackNotifiesOwnerAndRemovesPanel() {
         let result = makeResult(name: "edited.png")
         add(result)
+        let expectedFrame = sut.entries[0].panel.frame
         var edited: CaptureResult?
-        sut.onEdit = { edited = $0 }
+        var editedFrame: NSRect?
+        sut.onEdit = { capture, frame in
+            edited = capture
+            editedFrame = frame
+        }
 
         sut.entries[0].panel.onEdit?()
 
         XCTAssertEqual(edited?.fileURL, result.fileURL)
+        XCTAssertEqual(editedFrame, expectedFrame)
         XCTAssertTrue(sut.entries.isEmpty)
     }
 

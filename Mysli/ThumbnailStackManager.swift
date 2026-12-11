@@ -4,28 +4,32 @@ import Cocoa
 class ThumbnailStackManager {
     private(set) var entries: [(panel: ThumbnailPanel, result: CaptureResult)] = []
     private(set) var canAttachToMeeting = false
-    var onEdit: ((CaptureResult) -> Void)?
+    var onEdit: ((CaptureResult, NSRect) -> Void)?
     /// Returns `true` when the screenshot was attached and the thumbnail should be dismissed.
     var onAttachToMeeting: ((CaptureResult) -> Bool)?
     private let store: ImageStoring
     private let screens: Screens
     private let alertSaveFailure: @MainActor (Error) -> Void
+    private let reduceMotion: () -> Bool
     private var combineButtons: [CombineButton] = []
+    private var mergingPanels: [ThumbnailPanel] = []
     private var currentDuration: TimeInterval = 5.0
     private var currentVisibleFrame: CGRect?
     private static let maxCount = 5
 
     init(store: ImageStoring, screens: Screens = SystemScreens(),
-         alertSaveFailure: @escaping @MainActor (Error) -> Void = CaptureFlow.showSaveFailureAlert) {
+         alertSaveFailure: @escaping @MainActor (Error) -> Void = CaptureFlow.showSaveFailureAlert,
+         reduceMotion: @escaping () -> Bool = { Motion.isReduced }) {
         self.store = store
         self.screens = screens
         self.alertSaveFailure = alertSaveFailure
+        self.reduceMotion = reduceMotion
     }
 
     /// Window IDs of all active floating thumbnail panels and Combine buttons,
     /// used to exclude the stack from new ScreenCaptureKit captures without hiding it.
     var activeWindowIDs: Set<CGWindowID> {
-        let windows: [NSWindow] = entries.map(\.panel) + combineButtons
+        let windows: [NSWindow] = entries.map(\.panel) + combineButtons + mergingPanels
         return Set(windows.compactMap { window in
             guard window.windowNumber > 0 else { return nil }
             return CGWindowID(exactly: window.windowNumber)
@@ -61,8 +65,27 @@ class ThumbnailStackManager {
             panel.startDismissTimer(duration: duration)
         }
 
-        repositionAll(animated: false)
-        panel.orderFront(nil)
+        let reduced = reduceMotion()
+        let frames = repositionAll(animated: !reduced, excluding: panel)
+        let targetFrame = frames.first ?? panel.frame
+
+        if reduced {
+            panel.setFrame(targetFrame, display: true)
+            panel.alphaValue = 0
+            panel.orderFront(nil)
+            panel.animateEntrance(reducedMotion: true)
+        } else {
+            let startFrame = ScreenshotMotion.flyInStartFrame(for: targetFrame, in: screen.visibleFrame)
+            panel.setFrame(startFrame, display: false)
+            panel.alphaValue = 0
+            panel.orderFront(nil)
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = ScreenshotMotion.flyInDuration
+                ctx.timingFunction = ScreenshotMotion.springCurve
+                panel.animator().setFrame(targetFrame, display: true)
+            }
+            panel.animateEntrance(reducedMotion: false)
+        }
     }
 
     func remove(panel: ThumbnailPanel) {
@@ -82,7 +105,7 @@ class ThumbnailStackManager {
             MemoryReclaim.schedule()
         }
 
-        repositionAll(animated: true)
+        repositionAll(animated: !reduceMotion())
     }
 
     func combine(upperIndex: Int, lowerIndex: Int) {
@@ -105,10 +128,11 @@ class ThumbnailStackManager {
         }
         guard let combinedResult = stored else { return }
 
-        // Remove both source panels
-        for p in [olderEntry.panel, newerEntry.panel] {
+        let upperFrame = newerEntry.panel.frame
+        let lowerFrame = olderEntry.panel.frame
+        let sourcePanels = [olderEntry.panel, newerEntry.panel]
+        for p in sourcePanels {
             p.cancelDismissTimer()
-            p.close()
         }
         entries.removeAll(where: { e in e.panel === olderEntry.panel || e.panel === newerEntry.panel })
 
@@ -121,11 +145,67 @@ class ThumbnailStackManager {
             panel.startDismissTimer(duration: currentDuration)
         }
 
-        repositionAll(animated: true)
-        panel.orderFront(nil)
+        let reduced = reduceMotion()
+        let frames = repositionAll(animated: !reduced, excluding: panel)
+        let targetFrame = safeIndex < frames.count ? frames[safeIndex] : panel.frame
+        let visible = currentVisibleFrame ?? screens.mainOrPrimary?.visibleFrame ?? .zero
+
+        if reduced {
+            for p in sourcePanels { p.close() }
+            panel.setFrame(targetFrame, display: true)
+            panel.alphaValue = 0
+            panel.orderFront(nil)
+            panel.animateEntrance(reducedMotion: true)
+        } else {
+            animateSourcePanelsMerging(sourcePanels, upper: upperFrame, lower: lowerFrame, in: visible)
+
+            let mergeStart = ScreenshotMotion.combineMergeFrame(for: targetFrame, upper: upperFrame, lower: lowerFrame, in: visible)
+            panel.setFrame(mergeStart, display: false)
+            panel.alphaValue = 0
+            panel.orderFront(nil)
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = ScreenshotMotion.combineSettleDuration
+                ctx.timingFunction = ScreenshotMotion.springCurve
+                panel.animator().setFrame(targetFrame, display: true)
+            }
+            panel.fadeIn(duration: 0.16, timingFunction: Motion.easeOut)
+            panel.playCombineSheen(reducedMotion: false)
+        }
+    }
+
+    func closeAll() {
+        for entry in entries {
+            entry.panel.cancelDismissTimer()
+            entry.panel.close()
+        }
+        entries.removeAll()
+        for btn in combineButtons { btn.close() }
+        combineButtons.removeAll()
+        for panel in mergingPanels { panel.close() }
+        mergingPanels.removeAll()
     }
 
     // MARK: - Private
+
+    private func animateSourcePanelsMerging(_ panels: [ThumbnailPanel], upper: NSRect, lower: NSRect, in visibleFrame: CGRect) {
+        for p in panels {
+            p.ignoresMouseEvents = true
+            mergingPanels.append(p)
+            let mergeTarget = ScreenshotMotion.combineMergeFrame(for: p.frame, upper: upper, lower: lower, in: visibleFrame)
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = ScreenshotMotion.combineMergeDuration
+                ctx.timingFunction = Motion.easeInOut
+                p.animator().setFrame(mergeTarget, display: true)
+                p.animator().alphaValue = 0
+            }, completionHandler: { [weak self, weak p] in
+                Task { @MainActor in
+                    guard let p else { return }
+                    p.close()
+                    self?.mergingPanels.removeAll(where: { $0 === p })
+                }
+            })
+        }
+    }
 
     private func makePanel(image: NSImage) -> ThumbnailPanel {
         let visible = currentVisibleFrame ?? screens.mainOrPrimary?.visibleFrame ?? .zero
@@ -148,8 +228,9 @@ class ThumbnailStackManager {
         panel.onEdit = { [weak self, weak panel] in
             guard let self, let panel else { return }
             let result = self.entries.first(where: { $0.panel === panel })?.result
+            let sourceFrame = panel.frame
             self.remove(panel: panel)
-            if let result { self.onEdit?(result) }
+            if let result { self.onEdit?(result, sourceFrame) }
         }
 
         panel.onDelete = { [weak self, weak panel] in
@@ -170,8 +251,9 @@ class ThumbnailStackManager {
         return panel
     }
 
-    private func repositionAll(animated: Bool) {
-        guard let visible = currentVisibleFrame else { return }
+    @discardableResult
+    private func repositionAll(animated: Bool, excluding excludedPanel: ThumbnailPanel? = nil) -> [NSRect] {
+        guard let visible = currentVisibleFrame else { return [] }
 
         // Remove old combine buttons
         for btn in combineButtons { btn.close() }
@@ -179,6 +261,7 @@ class ThumbnailStackManager {
 
         let rightEdge = visible.maxX - ThumbnailPanel.padding
         var y = visible.minY + ThumbnailPanel.padding
+        var frames = Array(repeating: NSRect.zero, count: entries.count)
 
         // Stack from bottom: oldest (last) at bottom, newest (first) at top
         let reversed = Array(entries.enumerated()).reversed()
@@ -186,14 +269,18 @@ class ThumbnailStackManager {
         for (i, entry) in reversed {
             let size = entry.panel.frame.size
             let newFrame = NSRect(x: rightEdge - size.width, y: y, width: size.width, height: size.height)
+            frames[i] = newFrame
 
-            if animated {
-                NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.3
-                    entry.panel.animator().setFrame(newFrame, display: true)
+            if entry.panel !== excludedPanel {
+                if animated {
+                    NSAnimationContext.runAnimationGroup { ctx in
+                        ctx.duration = ScreenshotMotion.repositionDuration
+                        ctx.timingFunction = ScreenshotMotion.springCurve
+                        entry.panel.animator().setFrame(newFrame, display: true)
+                    }
+                } else {
+                    entry.panel.setFrame(newFrame, display: true)
                 }
-            } else {
-                entry.panel.setFrame(newFrame, display: true)
             }
 
             y += size.height
@@ -218,10 +305,18 @@ class ThumbnailStackManager {
                     self?.combine(upperIndex: upper, lowerIndex: lower)
                 }
                 combineButtons.append(btn)
-                btn.orderFront(nil)
+                if animated {
+                    btn.alphaValue = 0
+                    btn.orderFront(nil)
+                    btn.fadeIn(duration: 0.16, timingFunction: Motion.easeOut)
+                } else {
+                    btn.orderFront(nil)
+                }
             }
 
             y += ThumbnailPanel.gap
         }
+
+        return frames
     }
 }
