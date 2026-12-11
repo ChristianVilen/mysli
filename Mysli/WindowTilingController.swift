@@ -13,6 +13,7 @@ final class WindowTilingController {
     private let windowList: WindowListProvider
     private let engine: TilingLayoutEngine
     private let screens: Screens
+    private let snapOutline: TilingSnapOutlining
 
     private var savedFrames: [WindowHandle: TilingRestoreState] = [:]
 
@@ -23,13 +24,15 @@ final class WindowTilingController {
         stageManager: StageManagerDetecting = StageManagerDetector(),
         windowList: WindowListProvider = CGWindowListProvider(),
         engine: TilingLayoutEngine = TilingLayoutEngine(),
-        screens: Screens = SystemScreens()
+        screens: Screens = SystemScreens(),
+        snapOutline: TilingSnapOutlining = TilingSnapOutlinePanel()
     ) {
         self.windowControl = windowControl
         self.stageManager = stageManager
         self.windowList = windowList
         self.engine = engine
         self.screens = screens
+        self.snapOutline = snapOutline
     }
 
     func tile(_ action: TilingAction) {
@@ -57,15 +60,18 @@ final class WindowTilingController {
         case .move(let target, let savePrevious):
             // Only record state when the move actually landed; otherwise a
             // later restore could snap the window to a frame it never left.
-            if let achievedFrame = move(focused, to: target), savePrevious {
+            guard let achievedFrame = move(focused, to: target) else { return }
+            if savePrevious {
                 savedFrames[handle] = TilingRestoreState(previousFrame: focused.frame, achievedFrame: achievedFrame)
             }
+            snapOutline.flash(targetFrame: target, screens: screens)
         case .restore(let saved):
             // Only drop the saved entry once the restore actually landed, so
             // a failed restore can be retried instead of starting over as a
             // fresh maximize.
             guard move(focused, to: saved) != nil else { return }
             savedFrames.removeValue(forKey: handle)
+            snapOutline.flash(targetFrame: saved, screens: screens)
         }
     }
 
