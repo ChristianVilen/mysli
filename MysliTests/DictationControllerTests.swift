@@ -264,7 +264,7 @@ final class DictationControllerTests: XCTestCase {
     func testNoSpeechNamesTheMicrophoneUntilItExpiresAndSkipsContextPolishAndPaste() async {
         let f = DictationFixture()
         f.speech.session.result = .noSpeech
-        f.recorder.next.microphoneName = "Desk Mic"
+        f.recorder.next.microphone = DictationTestMicrophones.desk
         await f.enable()
         f.controller.receive(.pressed)
         XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false, microphone: "Desk Mic"))
@@ -602,9 +602,17 @@ final class DictationControllerTests: XCTestCase {
         f.hold()
         await f.waitFor(.noSpeech(microphone: "Jabra Headset", canSwitchMicrophone: true))
 
-        let choice = DictationMicrophoneOption(title: builtIn.name, device: builtIn, isSelected: false, isAvailable: true)
-        f.controller.switchMicrophone(to: choice)
+        f.controller.pauseNoticeExpiry()
+        f.controller.switchMicrophone(to: builtIn)
+        f.controller.resumeNoticeExpiry()
         XCTAssertEqual(f.selectedMicrophones, [builtIn])
+        XCTAssertEqual(f.controller.presentation, .microphoneSwitched("MacBook Pro Microphone"))
+        f.clock.advance(to: f.clock.now + 2)
+        XCTAssertEqual(f.controller.presentation, .idle)
+
+        f.microphones.devices = DictationInputDevices(all: [builtIn, jabra], systemDefault: builtIn)
+        f.controller.switchMicrophone(to: nil)
+        XCTAssertEqual(f.selectedMicrophones, [builtIn, nil])
         XCTAssertEqual(f.controller.presentation, .microphoneSwitched("MacBook Pro Microphone"))
         f.clock.advance(to: f.clock.now + 2)
         XCTAssertEqual(f.controller.presentation, .idle)

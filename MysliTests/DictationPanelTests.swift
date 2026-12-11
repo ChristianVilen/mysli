@@ -76,8 +76,8 @@ final class DictationPanelTests: XCTestCase {
         let devices = DictationInputDevices(all: [builtIn, jabra], systemDefault: jabra)
         var pickUID: String? = builtIn.uid
         var menuOpens = 0
-        var menuCloses: [Bool] = []
-        var selected: [DictationMicrophoneOption] = []
+        var menuCloses = 0
+        var selected: [DictationInputDevice?] = []
 
         let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
                                    reduceTransparency: { true }, reduceMotion: { true },
@@ -89,11 +89,11 @@ final class DictationPanelTests: XCTestCase {
                                        menu.performActionForItem(at: index)
                                    })
         defer { panel.close() }
-        panel.microphoneMenuItems = {
-            DictationMicrophoneOption.menuItems(selected: nil, devices: devices)
+        panel.microphoneMenuItems = { target, action in
+            DictationMicrophoneOption.menuItems(selected: nil, devices: devices, target: target, action: action)
         }
         panel.onMicrophoneMenuWillOpen = { menuOpens += 1 }
-        panel.onMicrophoneMenuDidClose = { menuCloses.append($0) }
+        panel.onMicrophoneMenuDidClose = { menuCloses += 1 }
         panel.onSelectMicrophone = { selected.append($0) }
 
         panel.show(.noSpeech(microphone: "Jabra Headset", canSwitchMicrophone: false))
@@ -109,14 +109,14 @@ final class DictationPanelTests: XCTestCase {
 
         panel.switchButton.performClick(nil)
         XCTAssertEqual(menuOpens, 1)
-        XCTAssertEqual(selected.map(\.device), [builtIn])
-        XCTAssertEqual(menuCloses, [true])
+        XCTAssertEqual(selected, [builtIn])
+        XCTAssertEqual(menuCloses, 1)
 
         pickUID = nil
         panel.switchButton.performClick(nil)
         XCTAssertEqual(menuOpens, 2)
         XCTAssertEqual(selected.count, 1)
-        XCTAssertEqual(menuCloses, [true, false])
+        XCTAssertEqual(menuCloses, 2)
 
         panel.show(.microphoneSwitched("MacBook Pro Microphone"))
         XCTAssertTrue(panel.ignoresMouseEvents)

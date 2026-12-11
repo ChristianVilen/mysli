@@ -72,10 +72,6 @@ final class DictationTestCapture: DictationCapture {
     var sealed = false
     var cancelled = false
     var microphone: DictationInputDevice?
-    var microphoneName: String? {
-        get { microphone?.name }
-        set { microphone = newValue.map { DictationInputDevice(uid: $0, name: $0) } }
-    }
     var gate: DictationTestGate<DictationAudio>?
     func seal() { sealed = true }
     func cancel() { cancelled = true }

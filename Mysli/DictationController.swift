@@ -104,8 +104,8 @@ final class DictationController {
     }
 
     init(keys: any DictationKeyInput, recorder: any DictationCapturing,
-         microphones: any DictationMicrophoneListing = FixedMicrophones(),
-         selectMicrophone: @escaping (DictationInputDevice?) -> Void = { _ in },
+         microphones: any DictationMicrophoneListing,
+         selectMicrophone: @escaping (DictationInputDevice?) -> Void,
          speech: any DictationSpeechPreparing, polisher: any DictationPolishing,
          paster: any DictationPasting, targeting: any DictationTargeting, now: @escaping () -> Double,
          schedule: @escaping DictationSchedule,
@@ -441,6 +441,11 @@ final class DictationController {
         publish()
     }
 
+    private enum NoticeDuration {
+        static let brief: Double = 2
+        static let switchable: Double = 6
+    }
+
     func pauseNoticeExpiry() {
         guard case .ready(_, .notice(let notice)) = state else { return }
         notice.cancelExpiry?()
@@ -449,15 +454,15 @@ final class DictationController {
 
     func resumeNoticeExpiry() {
         guard case .ready(_, .notice(let notice)) = state, notice.cancelExpiry == nil else { return }
-        scheduleExpiry(for: notice, duration: 2)
+        scheduleExpiry(for: notice, duration: NoticeDuration.brief)
     }
 
-    func switchMicrophone(to option: DictationMicrophoneOption) {
-        selectMicrophone(option.device)
+    func switchMicrophone(to device: DictationInputDevice?) {
+        selectMicrophone(device)
         Log.dictation.info("Dictation microphone switched from no-speech notice")
         guard case .ready(let ready, let phase) = state else { return }
         if case .notice(let notice) = phase { notice.cancelExpiry?() }
-        let label = option.device?.name ?? option.title
+        let label = device?.name ?? microphones.inputDevices().systemDefault?.name ?? "System Default"
         showNotice(.microphoneSwitched(label), ready: ready)
     }
 
@@ -503,7 +508,7 @@ final class DictationController {
     private func showStartupError() {
         let notice = Notice(.error)
         state = .failed(notice)
-        notice.cancelExpiry = schedule(2) { [weak self, weak notice] in
+        notice.cancelExpiry = schedule(NoticeDuration.brief) { [weak self, weak notice] in
             guard let self, let notice, case .failed(let current) = self.state,
                   current === notice else { return }
             self.state = .disabled
@@ -515,11 +520,11 @@ final class DictationController {
     private func showNoSpeech(capture: any DictationCapture, ready: Ready) {
         let canSwitch = microphones.inputDevices().hasAlternative(to: capture.microphone)
         showNotice(.noSpeech(microphone: capture.microphoneName, canSwitchMicrophone: canSwitch),
-                   ready: ready, duration: canSwitch ? 6 : 2)
+                   ready: ready, duration: canSwitch ? NoticeDuration.switchable : NoticeDuration.brief)
     }
 
     private func showNotice(_ presentation: DictationPresentation, ready: Ready,
-                            cancelling work: Work? = nil, duration: Double = 2) {
+                            cancelling work: Work? = nil, duration: Double = NoticeDuration.brief) {
         let notice = Notice(presentation)
         state = .ready(ready, .notice(notice))
         work?.cancel()

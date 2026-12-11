@@ -369,18 +369,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupDictation() {
-        dictationPanel.microphoneMenuItems = { [settings, microphones] in
+        dictationPanel.microphoneMenuItems = { [settings, microphones] target, action in
             DictationMicrophoneOption.menuItems(selected: settings.dictationMicrophone,
-                                                devices: microphones.inputDevices())
+                                                devices: microphones.inputDevices(),
+                                                target: target, action: action)
         }
         dictationPanel.onMicrophoneMenuWillOpen = { [weak self] in
             self?.dictation.pauseNoticeExpiry()
         }
-        dictationPanel.onMicrophoneMenuDidClose = { [weak self] picked in
-            if !picked { self?.dictation.resumeNoticeExpiry() }
+        dictationPanel.onMicrophoneMenuDidClose = { [weak self] in
+            self?.dictation.resumeNoticeExpiry()
         }
-        dictationPanel.onSelectMicrophone = { [weak self] option in
-            self?.dictation.switchMicrophone(to: option)
+        dictationPanel.onSelectMicrophone = { [weak self] device in
+            self?.dictation.switchMicrophone(to: device)
         }
         dictation.onChange = { [weak self] in
             guard let self else { return }

@@ -76,11 +76,8 @@ final class DictationMenuSection: NSObject, MenuSection, NSMenuItemValidation {
         guard let choices = microphone.submenu else { return }
         choices.removeAllItems()
         for item in DictationMicrophoneOption.menuItems(selected: settings.dictationMicrophone,
-                                                        devices: microphones.inputDevices()) {
-            if item.isEnabled && !item.isSeparatorItem {
-                item.target = self
-                item.action = #selector(chooseMicrophone)
-            }
+                                                        devices: microphones.inputDevices(),
+                                                        target: self, action: #selector(chooseMicrophone)) {
             choices.addItem(item)
         }
     }
@@ -95,12 +92,14 @@ final class DictationMenuSection: NSObject, MenuSection, NSMenuItemValidation {
 /// The microphone choices as menu items, for the menu bar submenu and the Settings pop-up.
 extension DictationMicrophoneOption {
     @MainActor
-    static func menuItems(selected: DictationInputDevice?, devices: DictationInputDevices) -> [NSMenuItem] {
+    static func menuItems(selected: DictationInputDevice?, devices: DictationInputDevices,
+                          target: AnyObject? = nil, action: Selector? = nil) -> [NSMenuItem] {
         let items = list(selected: selected, devices: devices).map { option in
-            let item = NSMenuItem(title: option.title, action: nil, keyEquivalent: "")
+            let item = NSMenuItem(title: option.title, action: option.isAvailable ? action : nil, keyEquivalent: "")
             item.representedObject = option
             item.state = option.isSelected ? .on : .off
             item.isEnabled = option.isAvailable
+            if option.isAvailable { item.target = target }
             return item
         }
         return items.count > 1 ? [items[0], .separator()] + items.dropFirst() : items

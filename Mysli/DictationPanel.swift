@@ -54,13 +54,12 @@ final class DictationPanel: FloatingPanel {
     private var solid: Bool?
     private var presentation = DictationPresentation.disabled
     private var displayObserver: NSObjectProtocol?
-    private var didSelectMicrophone = false
     private(set) var stateSymbol = ""
 
-    var microphoneMenuItems: () -> [NSMenuItem] = { [] }
+    var microphoneMenuItems: (AnyObject, Selector) -> [NSMenuItem] = { _, _ in [] }
     var onMicrophoneMenuWillOpen: (() -> Void)?
-    var onMicrophoneMenuDidClose: ((Bool) -> Void)?
-    var onSelectMicrophone: ((DictationMicrophoneOption) -> Void)?
+    var onMicrophoneMenuDidClose: (() -> Void)?
+    var onSelectMicrophone: ((DictationInputDevice?) -> Void)?
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -217,28 +216,22 @@ final class DictationPanel: FloatingPanel {
     private func buildMicrophoneMenu() -> NSMenu {
         let menu = NSMenu(title: "Microphone")
         menu.autoenablesItems = false
-        for item in microphoneMenuItems() {
-            if item.isEnabled && !item.isSeparatorItem {
-                item.target = self
-                item.action = #selector(chooseMicrophone(_:))
-            }
+        for item in microphoneMenuItems(self, #selector(chooseMicrophone(_:))) {
             menu.addItem(item)
         }
         return menu
     }
 
     @objc private func switchClicked() {
-        didSelectMicrophone = false
         onMicrophoneMenuWillOpen?()
         let menu = buildMicrophoneMenu()
         presentMenu(menu, switchButton)
-        onMicrophoneMenuDidClose?(didSelectMicrophone)
+        onMicrophoneMenuDidClose?()
     }
 
     @objc private func chooseMicrophone(_ item: NSMenuItem) {
         guard let option = DictationMicrophoneOption(menuItem: item) else { return }
-        didSelectMicrophone = true
-        onSelectMicrophone?(option)
+        onSelectMicrophone?(option.device)
     }
 
     private func applyMaterial() {
