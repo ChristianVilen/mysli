@@ -163,6 +163,46 @@ final class MeetingTypedNotesSession {
         setAttachment(name, on: id, present: true)
     }
 
+    /// Saves `screenshot` into `attachments/` and adds a timestamped image row to `notes.md`.
+    func appendScreenshot(_ screenshot: MeetingScreenshot, removeOnSaveFailure: Bool = false) throws {
+        guard lock != nil else { throw MeetingStepError("Reopen the note before adding a screenshot.") }
+        let store = MeetingScreenshotStore(meeting: meeting)
+        let name = try store.write(screenshot)
+        imageProblem = nil
+        if let last = entries.last, pendingEntries.contains(last.id),
+           last.text.isEmpty, last.attachments.isEmpty {
+            setAttachment(name, on: last.id, present: true)
+        } else {
+            applyAppendEntry(MeetingNoteEntry(time: noteTime(), attachments: [name]))
+        }
+        if let saveError {
+            if removeOnSaveFailure { store.remove(named: name) }
+            throw MeetingStepError(saveError)
+        }
+    }
+
+    private func applyAppendEntry(_ entry: MeetingNoteEntry) {
+        if entries.count == 1, pendingEntries.contains(entries[0].id),
+           entries[0].text.isEmpty, entries[0].attachments.isEmpty {
+            pendingEntries.remove(entries[0].id)
+            entries.removeAll()
+        }
+        entries.append(entry)
+        saveEntries()
+        undoManager.registerUndo(withTarget: self) { session in
+            session.removeAppendedEntry(entry)
+        }
+    }
+
+    private func removeAppendedEntry(_ entry: MeetingNoteEntry) {
+        entries.removeAll { $0.id == entry.id }
+        addPlaceholderIfEmpty()
+        saveEntries()
+        undoManager.registerUndo(withTarget: self) { session in
+            session.applyAppendEntry(entry)
+        }
+    }
+
     struct ImageProblem: Equatable {
         let entryID: UUID
         let message: String
@@ -182,7 +222,7 @@ final class MeetingTypedNotesSession {
 
     /// Only Mysli's own text shows. A system description can quote the path or the name of a
     /// dropped file, which can name a client or a person, and the notes can be on a shared screen.
-    private static func imageProblemMessage(_ error: Error) -> String {
+    static func imageProblemMessage(_ error: Error) -> String {
         if let error = error as? MeetingStepError { return error.localizedDescription }
         guard let code = posixCode(of: error as NSError) else { return "This image could not be added." }
         return "This image could not be added: \(String(cString: strerror(code)))."
@@ -260,6 +300,13 @@ final class MeetingTypedNotesSession {
         lock?.release()
         lock = nil
         return true
+    }
+
+    /// Releases the lock even when a transient attach failed to save, so an unopened session
+    /// never stays behind as an invisible unsaved draft.
+    func discardAndClose() {
+        lock?.release()
+        lock = nil
     }
 
     var summaryMessage: String {

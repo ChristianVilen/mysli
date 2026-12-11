@@ -151,6 +151,48 @@ final class ThumbnailStackManagerTests: XCTestCase {
         XCTAssertTrue(sut.entries.isEmpty)
     }
 
+    func testAttachToMeetingButtonFollowsRecordingState() {
+        add(makeResult(name: "first.png"))
+        XCTAssertTrue(sut.entries[0].panel.attachButton.isHidden)
+
+        sut.setCanAttachToMeeting(true)
+        XCTAssertFalse(sut.entries[0].panel.attachButton.isHidden)
+
+        add(makeResult(name: "second.png"))
+        XCTAssertFalse(sut.entries[0].panel.attachButton.isHidden)
+
+        let combined = makeResult(name: "combined.png")
+        fakeStore.combinedResultToReturn = combined
+        sut.combine(upperIndex: 0, lowerIndex: 1)
+        XCTAssertFalse(sut.entries[0].panel.attachButton.isHidden)
+
+        sut.setCanAttachToMeeting(false)
+        XCTAssertTrue(sut.entries[0].panel.attachButton.isHidden)
+    }
+
+    func testAttachToMeetingCallbackRemovesPanelOnlyWhenAccepted() {
+        let result = makeResult(name: "slide.png")
+        sut.setCanAttachToMeeting(true)
+        add(result)
+
+        var attached: [URL] = []
+        sut.onAttachToMeeting = { capture in
+            attached.append(capture.fileURL)
+            return false
+        }
+        sut.entries[0].panel.attachToMeeting()
+        XCTAssertEqual(attached, [result.fileURL])
+        XCTAssertEqual(sut.entries.count, 1, "failed attach keeps the thumbnail visible")
+
+        sut.onAttachToMeeting = { capture in
+            attached.append(capture.fileURL)
+            return true
+        }
+        sut.entries[0].panel.attachToMeeting()
+        XCTAssertEqual(attached, [result.fileURL, result.fileURL])
+        XCTAssertTrue(sut.entries.isEmpty)
+    }
+
     // MARK: - activeWindowIDs
 
     func testActiveWindowIDsTracksPanelsAndCombineButtons() {

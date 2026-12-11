@@ -5,17 +5,40 @@ class EditorWindow: NSPanel, NSWindowDelegate {
     /// (tools 12–196, colors 206–298, Undo 312–346, trash 352–386, Done 406–478)
     /// keeps a clear space before Done.
     static let minimumContentWidth: CGFloat = 490
+    /// Minimum width when Attach to Meeting is visible beside Done.
+    static let minimumContentWidthWithAttach: CGFloat = 640
+    private static let toolbarHeight: CGFloat = 44
+    private static let deleteMaxX: CGFloat = 386
+    private static let toolbarGap: CGFloat = 20
+    private static let buttonGap: CGFloat = 8
+    private static let doneWidth: CGFloat = 72
+    private static let trailingMargin: CGFloat = 12
+
+    private static func minimumWidth(canAttach: Bool, attachWidth: CGFloat) -> CGFloat {
+        guard canAttach else { return minimumContentWidth }
+        let needed = deleteMaxX + toolbarGap + attachWidth + buttonGap + doneWidth + trailingMargin
+        return max(minimumContentWidthWithAttach, needed)
+    }
 
     var onClose: (() -> Void)?
+    var canAttachToMeeting: Bool {
+        didSet { updateAttachButtonLayout() }
+    }
     let drawingView: DrawingView
+    private(set) var attachButton: NSButton
     private let cropOverlay: CropOverlayView
     private let liveText: any EditorLiveText
     private let toolControl: NSSegmentedControl
     private let colorButtons: [AnnotationColor: ColorSwatchButton]
     private let undoButton: NSButton
+    private let doneButton: NSButton
+    private let toolbarView: NSView
+    private let imageDisplaySize: NSSize
     private let fileURL: URL
     private let store: ImageStoring
+    private let onAttachToMeeting: (@MainActor (NSImage) throws -> Bool)?
     private let showSaveFailure: @MainActor (NSWindow, Error) -> Void
+    private let showAttachFailure: @MainActor (NSWindow, Error) -> Void
 
     var activeTool: EditorTool = .draw {
         didSet {
@@ -60,12 +83,18 @@ class EditorWindow: NSPanel, NSWindowDelegate {
 
     init(image: NSImage, fileURL: URL, store: ImageStoring, screens: Screens = SystemScreens(),
          liveText: any EditorLiveText,
-         showSaveFailure: @escaping @MainActor (NSWindow, Error) -> Void = EditorWindow.showSaveFailureSheet) {
+         canAttachToMeeting: Bool = false,
+         onAttachToMeeting: (@MainActor (NSImage) throws -> Bool)? = nil,
+         showSaveFailure: @escaping @MainActor (NSWindow, Error) -> Void = EditorWindow.showSaveFailureSheet,
+         showAttachFailure: @escaping @MainActor (NSWindow, Error) -> Void = EditorWindow.showAttachFailureSheet) {
         drawingView = DrawingView(image: image)
         self.liveText = liveText
+        self.canAttachToMeeting = canAttachToMeeting
         self.fileURL = fileURL
         self.store = store
+        self.onAttachToMeeting = onAttachToMeeting
         self.showSaveFailure = showSaveFailure
+        self.showAttachFailure = showAttachFailure
 
         // Size to fit image, capped at 80% of screen (uncapped without screens)
         var w = image.size.width
@@ -82,8 +111,20 @@ class EditorWindow: NSPanel, NSWindowDelegate {
             }
         }
 
-        let toolbarHeight: CGFloat = 44
-        let contentWidth = max(w, Self.minimumContentWidth)
+        let attachButton = NSButton(title: "Attach to Meeting", target: nil, action: nil)
+        attachButton.bezelStyle = .rounded
+        attachButton.image = NSImage(systemSymbolName: "paperclip", accessibilityDescription: nil)
+        attachButton.imagePosition = .imageLeading
+        attachButton.toolTip = "Attach to Meeting"
+        attachButton.setAccessibilityLabel("Attach to Meeting")
+        attachButton.isHidden = !canAttachToMeeting
+        let attachWidth = max(140, ceil(attachButton.fittingSize.width))
+        self.attachButton = attachButton
+
+        let toolbarHeight = Self.toolbarHeight
+        let minWidth = Self.minimumWidth(canAttach: canAttachToMeeting, attachWidth: attachWidth)
+        let contentWidth = max(w, minWidth)
+        imageDisplaySize = NSSize(width: w, height: h)
         let imageFrame = NSRect(x: (contentWidth - w) / 2, y: toolbarHeight, width: w, height: h)
         cropOverlay = CropOverlayView(frame: imageFrame, imagePixelSize: drawingView.imagePixelSize)
         let contentRect = NSRect(x: 0, y: 0, width: contentWidth, height: h + toolbarHeight)
@@ -124,6 +165,14 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         undoButton.isEnabled = false
         self.undoButton = undoButton
 
+        let doneButton = NSButton(title: "Done", target: nil, action: nil)
+        doneButton.bezelStyle = .rounded
+        doneButton.keyEquivalent = "\r"
+        self.doneButton = doneButton
+
+        attachButton.frame.size = NSSize(width: attachWidth, height: 28)
+        toolbarView = NSView(frame: NSRect(x: 0, y: 0, width: contentWidth, height: toolbarHeight))
+
         super.init(contentRect: contentRect, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         title = "Edit Screenshot"
         isReleasedWhenClosed = false
@@ -135,7 +184,9 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         }
 
         let container = NSView(frame: NSRect(origin: .zero, size: contentRect.size))
-        container.addSubview(makeToolbar(contentWidth: contentWidth, height: toolbarHeight))
+        configureToolbar()
+        positionTrailingButtons(inWidth: contentWidth)
+        container.addSubview(toolbarView)
 
         drawingView.frame = imageFrame
         container.addSubview(drawingView)
@@ -150,24 +201,22 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         center()
     }
 
-    private func makeToolbar(contentWidth: CGFloat, height: CGFloat) -> NSView {
-        let toolbar = NSView(frame: NSRect(x: 0, y: 0, width: contentWidth, height: height))
-
+    private func configureToolbar() {
         toolControl.target = self
         toolControl.action = #selector(toolChanged(_:))
-        toolbar.addSubview(toolControl)
+        toolbarView.addSubview(toolControl)
 
         for color in AnnotationColor.allCases {
             if let button = colorButtons[color] {
                 button.target = self
                 button.action = #selector(colorTapped(_:))
-                toolbar.addSubview(button)
+                toolbarView.addSubview(button)
             }
         }
 
         undoButton.target = self
         undoButton.action = #selector(undo(_:))
-        toolbar.addSubview(undoButton)
+        toolbarView.addSubview(undoButton)
 
         let deleteButton = NSButton(frame: NSRect(x: 352, y: 8, width: 34, height: 28))
         deleteButton.bezelStyle = .rounded
@@ -175,15 +224,39 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         deleteButton.toolTip = "Delete"
         deleteButton.target = self
         deleteButton.action = #selector(deleteTapped)
-        toolbar.addSubview(deleteButton)
+        toolbarView.addSubview(deleteButton)
 
-        let doneButton = NSButton(title: "Done", target: self, action: #selector(doneTapped))
-        doneButton.bezelStyle = .rounded
-        doneButton.keyEquivalent = "\r"
-        doneButton.frame = NSRect(x: contentWidth - 84, y: 8, width: 72, height: 28)
-        toolbar.addSubview(doneButton)
+        attachButton.target = self
+        attachButton.action = #selector(attachToMeetingTapped)
+        toolbarView.addSubview(attachButton)
 
-        return toolbar
+        doneButton.target = self
+        doneButton.action = #selector(doneTapped)
+        toolbarView.addSubview(doneButton)
+    }
+
+    private func positionTrailingButtons(inWidth contentWidth: CGFloat) {
+        let doneX = contentWidth - Self.trailingMargin - Self.doneWidth
+        doneButton.frame = NSRect(x: doneX, y: 8, width: Self.doneWidth, height: 28)
+        let attachWidth = attachButton.frame.width
+        attachButton.frame = NSRect(x: doneX - Self.buttonGap - attachWidth, y: 8, width: attachWidth, height: 28)
+    }
+
+    private func updateAttachButtonLayout() {
+        attachButton.isHidden = !canAttachToMeeting
+        let minWidth = Self.minimumWidth(canAttach: canAttachToMeeting, attachWidth: attachButton.frame.width)
+        let targetWidth = max(imageDisplaySize.width, minWidth)
+        let targetHeight = imageDisplaySize.height + Self.toolbarHeight
+        if let container = contentView, container.frame.width != targetWidth {
+            setContentSize(NSSize(width: targetWidth, height: targetHeight))
+            toolbarView.frame = NSRect(x: 0, y: 0, width: targetWidth, height: Self.toolbarHeight)
+            let imageFrame = NSRect(x: (targetWidth - imageDisplaySize.width) / 2, y: Self.toolbarHeight,
+                                    width: imageDisplaySize.width, height: imageDisplaySize.height)
+            drawingView.frame = imageFrame
+            cropOverlay.frame = imageFrame
+            liveText.overlayView.frame = imageFrame
+        }
+        positionTrailingButtons(inWidth: contentView?.frame.width ?? targetWidth)
     }
 
     @objc private func toolChanged(_ sender: NSSegmentedControl) {
@@ -219,11 +292,31 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         close()
     }
 
+    @objc func attachToMeetingTapped() {
+        guard canAttachToMeeting, let onAttachToMeeting else { return }
+        do {
+            guard try onAttachToMeeting(drawingView.compositeImage(croppedTo: cropRect)) else { return }
+        } catch {
+            Log.meeting.error("Edited screenshot not attached to meeting (code \((error as NSError).code)): \(error.localizedDescription)")
+            showAttachFailure(self, error)
+            return
+        }
+        close()
+    }
+
     static func showSaveFailureSheet(on window: NSWindow, error: Error) {
         let alert = NSAlert()
         alert.messageText = "Edits Not Saved"
         alert.informativeText = error is NoImageData ? error.localizedDescription
             : "\(error.localizedDescription) The edited screenshot is on the clipboard."
+        alert.addButton(withTitle: "OK")
+        alert.beginSheetModal(for: window)
+    }
+
+    static func showAttachFailureSheet(on window: NSWindow, error: Error) {
+        let alert = NSAlert()
+        alert.messageText = "Could Not Attach Screenshot"
+        alert.informativeText = MeetingTypedNotesSession.imageProblemMessage(error)
         alert.addButton(withTitle: "OK")
         alert.beginSheetModal(for: window)
     }

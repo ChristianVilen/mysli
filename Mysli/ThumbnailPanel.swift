@@ -4,6 +4,11 @@ class ThumbnailPanel: FloatingPanel {
     var onEdit: (() -> Void)?
     var onDismiss: (() -> Void)?
     var onDelete: (() -> Void)?
+    var onAttachToMeeting: (() -> Void)?
+    var showsAttachToMeeting: Bool {
+        didSet { attachButton.isHidden = !showsAttachToMeeting }
+    }
+    let attachButton: NSButton
     private var dismissTimer: Timer?
 
     static let thumbWidth: CGFloat = 200
@@ -60,8 +65,14 @@ class ThumbnailPanel: FloatingPanel {
         return thumb
     }
 
+    private static let cornerButtonSize: CGFloat = 20
+    private static let buttonSymbolConfig = NSImage.SymbolConfiguration(pointSize: cornerButtonSize - 4, weight: .regular)
+        .applying(.init(paletteColors: [.white, NSColor.black.withAlphaComponent(0.55)]))
+
     /// Frame-based init for use by ThumbnailStackManager
-    init(image: NSImage, frame: NSRect, imageSize: NSSize) {
+    init(image: NSImage, frame: NSRect, imageSize: NSSize, showsAttachToMeeting: Bool = false) {
+        self.showsAttachToMeeting = showsAttachToMeeting
+        self.attachButton = Self.makeAttachButton(in: frame.size)
         super.init(contentRect: frame)
         setupPanel(image: image, size: frame.size, imageSize: imageSize)
     }
@@ -96,11 +107,10 @@ class ThumbnailPanel: FloatingPanel {
         container.addSubview(imageView)
         clickTargets.append(imageView)
 
-        let closeSize: CGFloat = 20
+        let closeSize = Self.cornerButtonSize
         // White glyph on a dark translucent circle so the buttons stay visible
         // over light screenshot content.
-        let symbolConfig = NSImage.SymbolConfiguration(pointSize: closeSize - 4, weight: .regular)
-            .applying(.init(paletteColors: [.white, NSColor.black.withAlphaComponent(0.55)]))
+        let symbolConfig = Self.buttonSymbolConfig
 
         let closeButton = NSButton(frame: NSRect(x: 4, y: size.height - closeSize - 4, width: closeSize, height: closeSize))
         closeButton.bezelStyle = .circular
@@ -122,6 +132,13 @@ class ThumbnailPanel: FloatingPanel {
         deleteButton.action = #selector(deleteThumbnail)
         container.addSubview(deleteButton)
 
+        attachButton.target = self
+        attachButton.action = #selector(attachToMeeting)
+        attachButton.toolTip = "Attach to Meeting"
+        attachButton.setAccessibilityLabel("Attach to Meeting")
+        attachButton.isHidden = !showsAttachToMeeting
+        container.addSubview(attachButton)
+
         contentView = container
 
         // Not on the container: a recognizer there also sees clicks on the close and delete buttons.
@@ -142,11 +159,30 @@ class ThumbnailPanel: FloatingPanel {
         dismissTimer = nil
     }
 
+    private static func makeAttachButton(in size: NSSize) -> NSButton {
+        let pillMinWidth: CGFloat = 140
+        if size.width >= pillMinWidth {
+            let pillHeight: CGFloat = 22
+            let pillWidth = min(size.width - 12, 134)
+            let frame = NSRect(x: (size.width - pillWidth) / 2, y: 6, width: pillWidth, height: pillHeight)
+            return AttachPillButton(frame: frame)
+        }
+        let icon = NSImage(systemSymbolName: "paperclip.circle.fill", accessibilityDescription: "Attach to Meeting")
+        let button = HoverButton(
+            frame: NSRect(x: size.width - cornerButtonSize - 4, y: 4, width: cornerButtonSize, height: cornerButtonSize),
+            resting: icon?.withSymbolConfiguration(buttonSymbolConfig),
+            hover: icon?.withSymbolConfiguration(buttonSymbolConfig.applying(.init(paletteColors: [.white, .controlAccentColor]))))
+        button.bezelStyle = .circular
+        button.isBordered = false
+        return button
+    }
+
     // Notify only — ThumbnailStackManager.remove(panel:) owns timer cancellation,
     // closing, and removal from the stack.
     @objc private func thumbnailClicked() { onEdit?() }
     @objc private func dismissThumbnail() { onDismiss?() }
     @objc private func deleteThumbnail() { onDelete?() }
+    @objc func attachToMeeting() { onAttachToMeeting?() }
 }
 
 /// Shows `hoverImage` while the pointer is over the button, and `restingImage` otherwise.
@@ -173,5 +209,54 @@ private final class HoverButton: NSButton {
 
     override func mouseExited(with event: NSEvent) {
         image = restingImage
+    }
+}
+
+/// Translucent pill button shown on the bottom edge of a thumbnail while a meeting is active.
+private final class AttachPillButton: NSButton {
+    private var isHovered = false {
+        didSet { needsDisplay = true }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isBordered = false
+        imagePosition = .imageLeading
+        imageHugsTitle = true
+        let symbolConfig = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+            .applying(.init(paletteColors: [.white]))
+        image = NSImage(systemSymbolName: "paperclip", accessibilityDescription: nil)?
+            .withSymbolConfiguration(symbolConfig)
+        attributedTitle = NSAttributedString(
+            string: "Attach to Meeting",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                .foregroundColor: NSColor.white,
+            ]
+        )
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let fill = isHovered ? NSColor.controlAccentColor.withAlphaComponent(0.92) : NSColor.black.withAlphaComponent(0.68)
+        fill.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+        super.draw(dirtyRect)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        isHovered = false
     }
 }

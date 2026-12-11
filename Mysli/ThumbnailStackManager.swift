@@ -3,7 +3,10 @@ import Cocoa
 @MainActor
 class ThumbnailStackManager {
     private(set) var entries: [(panel: ThumbnailPanel, result: CaptureResult)] = []
+    private(set) var canAttachToMeeting = false
     var onEdit: ((CaptureResult) -> Void)?
+    /// Returns `true` when the screenshot was attached and the thumbnail should be dismissed.
+    var onAttachToMeeting: ((CaptureResult) -> Bool)?
     private let store: ImageStoring
     private let screens: Screens
     private let alertSaveFailure: @MainActor (Error) -> Void
@@ -27,6 +30,14 @@ class ThumbnailStackManager {
             guard window.windowNumber > 0 else { return nil }
             return CGWindowID(exactly: window.windowNumber)
         })
+    }
+
+    func setCanAttachToMeeting(_ canAttach: Bool) {
+        guard canAttachToMeeting != canAttach else { return }
+        canAttachToMeeting = canAttach
+        for entry in entries {
+            entry.panel.showsAttachToMeeting = canAttach
+        }
     }
 
     func add(image: NSImage, result: CaptureResult, screen: ScreenGeometry, duration: TimeInterval) {
@@ -127,7 +138,8 @@ class ThumbnailStackManager {
             height: size.height
         )
 
-        let panel = ThumbnailPanel(image: image, frame: frame, imageSize: layout.image)
+        let panel = ThumbnailPanel(image: image, frame: frame, imageSize: layout.image,
+                                   showsAttachToMeeting: canAttachToMeeting)
 
         panel.onDismiss = { [weak self, weak panel] in
             guard let self, let panel else { return }
@@ -145,6 +157,14 @@ class ThumbnailStackManager {
             let result = self.entries.first(where: { $0.panel === panel })?.result
             self.remove(panel: panel)
             if let result { self.store.delete(at: result.fileURL) }
+        }
+
+        panel.onAttachToMeeting = { [weak self, weak panel] in
+            guard let self, let panel,
+                  let result = self.entries.first(where: { $0.panel === panel })?.result else { return }
+            if self.onAttachToMeeting?(result) == true {
+                self.remove(panel: panel)
+            }
         }
 
         return panel

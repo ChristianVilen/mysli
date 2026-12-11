@@ -188,6 +188,79 @@ final class EditorWindowTests: XCTestCase {
         XCTAssertFalse(window.firstResponder === unsupported.overlayView)
     }
 
+    func testAttachToMeetingButtonVisibilityAndLayoutFollowState() {
+        XCTAssertTrue(editor.attachButton.isHidden)
+        XCTAssertEqual(editor.contentView?.frame.width, EditorWindow.minimumContentWidth)
+
+        editor.canAttachToMeeting = true
+        XCTAssertFalse(editor.attachButton.isHidden)
+        XCTAssertGreaterThanOrEqual(editor.contentView?.frame.width ?? 0, EditorWindow.minimumContentWidthWithAttach)
+        XCTAssertGreaterThan(editor.attachButton.frame.minX, 386, "Attach to Meeting must stay clear of Delete")
+
+        editor.canAttachToMeeting = false
+        XCTAssertTrue(editor.attachButton.isHidden)
+        XCTAssertEqual(editor.contentView?.frame.width, EditorWindow.minimumContentWidth)
+    }
+
+    func testAttachToMeetingSendsAnnotatedCroppedImageWithoutOverwritingFile() throws {
+        let context = CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 200, height: 100))
+        let image = NSImage(cgImage: context.makeImage()!, size: NSSize(width: 200, height: 100))
+
+        var attached: NSImage?
+        var closed = 0
+        let window = EditorWindow(image: image, fileURL: fileURL, store: store, screens: screens,
+                                  liveText: FakeEditorLiveText(), canAttachToMeeting: true,
+                                  onAttachToMeeting: { attached = $0; return true })
+        window.onClose = { closed += 1 }
+        defer { window.close() }
+
+        window.activeTool = .rectangle
+        window.selectedColor = .blue
+        window.drawingView.beginDrag(at: CGPoint(x: 10, y: 10))
+        window.drawingView.drag(to: CGPoint(x: 50, y: 50))
+        window.drawingView.endDrag()
+        window.cropRect = CGRect(x: 0, y: 0, width: 100, height: 60)
+
+        window.attachToMeetingTapped()
+
+        let cg = try XCTUnwrap(attached?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        XCTAssertEqual(cg.width, 100)
+        XCTAssertEqual(cg.height, 60)
+        let rep = NSBitmapImageRep(cgImage: cg)
+        // Top edge of rectangle at view y=50 inside bottom 60pt crop -> top-down pixel (30, 10)
+        let pixel = try XCTUnwrap(rep.colorAt(x: 30, y: 10)?.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(pixel.blueComponent, 0.8)
+        XCTAssertLessThan(pixel.redComponent, 0.25)
+        XCTAssertTrue(store.annotatedCalls.isEmpty)
+        XCTAssertEqual(closed, 1)
+    }
+
+    func testAttachToMeetingFailureKeepsEditorOpenAndShowsReason() {
+        var shownFailures: [String] = []
+        var closed = 0
+        let window = EditorWindow(
+            image: NSImage(size: NSSize(width: 100, height: 100)),
+            fileURL: fileURL,
+            store: store,
+            screens: screens,
+            liveText: FakeEditorLiveText(),
+            canAttachToMeeting: true,
+            onAttachToMeeting: { _ in throw MeetingStepError("Disk full") },
+            showAttachFailure: { _, error in shownFailures.append(error.localizedDescription) }
+        )
+        window.onClose = { closed += 1 }
+        defer { window.close() }
+
+        window.attachToMeetingTapped()
+
+        XCTAssertEqual(shownFailures, ["Disk full"])
+        XCTAssertEqual(closed, 0)
+    }
+
     #if DEBUG
     /// Writes one PNG per editor state, in light and dark, when MYSLI_EDITOR_SNAPSHOTS names a folder:
     ///

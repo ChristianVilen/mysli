@@ -64,6 +64,7 @@ A thumbnail then appears in the bottom-right corner for 5 seconds. **Show thumbn
 - Pick **Crop** and drag a box. Drag its handles to resize it, or drag inside it to move it.
 - Pick **Select Text** to drag-select text in the screenshot with on-device Live Text and copy it with `Command+C`, or use the Live Text button in the corner to copy all text. Switching back to a drawing or crop tool pauses text selection.
 - **Done** saves the result over the file and updates the clipboard.
+- While a meeting is recording or paused, **Attach to Meeting** appears on the thumbnail and in the editor toolbar. Clicking it saves the screenshot (or the current edited and cropped image in the editor) into the active meeting's `attachments` folder and adds a timestamped row to `notes.md`.
 - The trash button, on the thumbnail or in the editor, deletes the file and its clipboard entry.
 
 Up to five thumbnails stay in a stack. Click **Combine** between two adjacent thumbnails to join those screenshots into one image. Active thumbnails and **Combine** buttons are excluded from new screenshots, so back-to-back captures never include the corner stack.
@@ -148,7 +149,7 @@ A small panel floats near the top-right corner of the screen. It has the recorde
 While recording or paused, opening the notes also shows the live transcript above them. Other people can see both when you share that screen. To open the notes, click the notes button in the panel or choose **Write Meeting Notes…** in the menu.
 
 - Each row gets its timestamp when you first write in it. Return starts a new row, and Shift+Return adds a line inside the row.
-- Paste or drop a screenshot into a row to attach it. Mysli saves the image in the `attachments` folder of the meeting and links it from `notes.md`. If Mysli cannot add the image, the reason shows below the row.
+- Paste or drop a screenshot into a row to attach it, or click **Attach to Meeting** on a screenshot thumbnail or in the screenshot editor while recording or paused. Mysli saves the image in the `attachments` folder of the meeting and links it from `notes.md`. If Mysli cannot add the image, the reason shows below the row.
 - Each edit saves to `notes.md` in the meeting folder. Notes hold up to 64 KiB of text.
 - You can write while the recording is paused and after Stop. Notes that you add after Stop say **After recording**.
 - **Recent Meeting Notes** in the menu reopens the last five meetings and any unsaved drafts. The meeting that records now opens in the panel. Every other meeting opens in the [meeting window](#read-a-meeting), with **Notes** selected.

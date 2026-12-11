@@ -133,6 +133,12 @@ final class CaptureFlow {
         alert.informativeText = error is NoImageData ? error.localizedDescription
             : "\(error.localizedDescription) The screenshot is on the clipboard."
         alert.addButton(withTitle: "OK")
+        runModalAlert(alert)
+    }
+
+    /// Shows an app-modal alert while blocking new screenshot capture overlays from
+    /// covering the modal session.
+    static func runModalAlert(_ alert: NSAlert) {
         NSApp.activate()
         isShowingSaveFailureAlert = true
         defer { isShowingSaveFailureAlert = false }

@@ -290,6 +290,29 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         return true
     }
 
+    /// Saves `image` into the active (recording or paused) meeting's `attachments/` folder
+    /// and adds a timestamped image row to its `notes.md`. Returns `false` when idle or starting.
+    @discardableResult
+    func attachScreenshotToActiveMeeting(_ image: NSImage) throws -> Bool {
+        guard recorder.phase.isCapturing, let meeting = recorder.activeMeeting else { return false }
+        let screenshot = try MeetingScreenshot.encode(image)
+        let wasOpen = notesSessions[meeting] != nil
+        let session = try typedNotes(for: meeting)
+        do {
+            try session.appendScreenshot(screenshot, removeOnSaveFailure: !wasOpen)
+        } catch {
+            if !wasOpen {
+                session.discardAndClose()
+                notesSessions.removeValue(forKey: meeting)
+            }
+            throw error
+        }
+        if !wasOpen {
+            _ = closeTypedNotes(for: meeting)
+        }
+        return true
+    }
+
     func openCurrentTypedNotes() {
         if let meeting = recorder.activeMeeting { onOpenTypedNotes?(meeting) }
     }
