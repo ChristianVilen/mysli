@@ -281,7 +281,7 @@ enum DictationPresentation: Equatable {
     case listening(level: Float, warning: Bool, microphone: String?)
     case noSpeech(microphone: String?, canSwitchMicrophone: Bool = false)
     case microphoneSwitched(String)
-    case transcribing, polishing, unpolished, error
+    case transcribing, polishing, pasted, unpolished, error
     case keyRejected(LLMProvider)
     /// The app or the field that had focus at key release lost it, so nothing was pasted.
     case focusChanged

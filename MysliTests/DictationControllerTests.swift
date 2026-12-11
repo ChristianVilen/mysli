@@ -9,10 +9,12 @@ final class DictationControllerTests: XCTestCase {
         f.finalText = PasteText("\n")!
         await f.enable()
         f.hold()
-        await f.waitFor(.idle)
+        await f.waitFor(.pasted)
         XCTAssertEqual(f.paste.texts.map(\.value), ["\n"])
         XCTAssertTrue(f.polisher.requests.isEmpty)
         XCTAssertEqual(f.controller.lastDictation?.heardText, "as heard")
+        f.clock.advance(to: f.clock.now + 0.75)
+        XCTAssertEqual(f.controller.presentation, .idle)
         f.controller.shutdown()
     }
 
@@ -97,7 +99,7 @@ final class DictationControllerTests: XCTestCase {
         let f = DictationFixture()
         await f.enable()
         f.hold()
-        await f.waitFor(.idle)
+        await f.waitFor(.pasted)
         let last = f.controller.lastDictation
         f.noContent = true
         f.speech.session.result = .text("um.")
@@ -184,7 +186,7 @@ final class DictationControllerTests: XCTestCase {
         await cancelled.value()
         f.speech.session.result = .text("kept")
         f.hold()
-        await f.waitFor(.idle)
+        await f.waitFor(.pasted)
         XCTAssertEqual(f.polisher.requests.count, 1)
         XCTAssertEqual(f.controller.lastDictation?.heardText, "kept")
         f.controller.shutdown()
@@ -200,7 +202,7 @@ final class DictationControllerTests: XCTestCase {
         f.clock.now = 0
         f.hold()
         XCTAssertTrue(f.recorder.captures[1].sealed)
-        await f.waitFor(.idle)
+        await f.waitFor(.pasted)
         XCTAssertEqual(f.paste.texts.map(\.value), ["polished"])
         XCTAssertEqual(f.controller.lastDictation?.heardText, "as heard")
         XCTAssertEqual(f.speech.session.audioSamples, [0.25])
@@ -220,7 +222,7 @@ final class DictationControllerTests: XCTestCase {
         f.clock.advance(to: 120)
         f.controller.receive(.released)
         f.controller.receive(.pressed)
-        await f.waitFor(.idle)
+        await f.waitFor(.pasted)
         XCTAssertEqual(f.recorder.captures.count, 1)
         XCTAssertEqual(f.paste.texts.map(\.value), ["polished"])
         XCTAssertFalse(f.keys.cancellable)
@@ -240,7 +242,7 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertEqual(f.controller.presentation, .idle)
         gate.resume(.init(samples: [1], evidence: .init(voicedSeconds: 1, peak: 1)))
         f.hold()
-        await f.waitFor(.idle)
+        await f.waitFor(.pasted)
         XCTAssertEqual(f.paste.texts.map(\.value), ["polished"])
         f.controller.shutdown()
     }
@@ -328,7 +330,7 @@ final class DictationControllerTests: XCTestCase {
                 f.polisher.gate = nil
                 if disable { await f.enable() }
                 f.hold()
-                await f.waitFor(.idle)
+                await f.waitFor(.pasted)
                 XCTAssertEqual(f.paste.texts.map(\.value), ["polished"])
                 XCTAssertEqual(f.controller.lastDictation?.heardText, "as heard")
                 f.controller.shutdown()
@@ -377,7 +379,7 @@ final class DictationControllerTests: XCTestCase {
             f.targeting.field = current
             polishGate.resume(.polished(PasteText("polished")!))
             await f.waitUntilDone()
-            XCTAssertEqual(f.controller.presentation, pastes ? .idle : .focusChanged)
+            XCTAssertEqual(f.controller.presentation, pastes ? .pasted : .focusChanged)
             XCTAssertEqual(f.paste.texts.count, pastes ? 1 : 0)
             XCTAssertEqual(f.targeting.fieldReads, released == nil ? [] : [1])
             f.controller.shutdown()
@@ -389,7 +391,7 @@ final class DictationControllerTests: XCTestCase {
             let f = DictationFixture()
             await f.enable()
             f.hold()
-            await f.waitFor(.idle)
+            await f.waitFor(.pasted)
             let last = f.controller.lastDictation
             let gate = DictationTestGate<Void>()
             f.textGate = gate
@@ -441,7 +443,7 @@ final class DictationControllerTests: XCTestCase {
         let stale = DictationTestSession()
         gate.resume(stale)
         f.hold()
-        await f.waitFor(.idle)
+        await f.waitFor(.pasted)
         XCTAssertTrue(stale.released)
         XCTAssertFalse(f.speech.session.released)
         XCTAssertEqual(f.paste.texts.map(\.value), ["polished"])
@@ -501,7 +503,7 @@ final class DictationControllerTests: XCTestCase {
         await f.enable()
         f.paste.fails = false
         f.controller.pasteLastAgain()
-        await f.waitFor(.idle)
+        await f.waitFor(.pasted)
         XCTAssertEqual(f.paste.texts.map(\.value), ["polished", "polished"])
         XCTAssertEqual(f.preparedHeard, ["as heard"])
         f.controller.shutdown()
@@ -529,7 +531,7 @@ final class DictationControllerTests: XCTestCase {
         gate.resume(())
         await f.paste.whenIdle()
         f.controller.pasteLastAgain()
-        await f.waitFor(.idle)
+        await f.waitFor(.pasted)
         XCTAssertEqual(f.paste.texts.map(\.value), ["polished", "polished"])
         f.controller.shutdown()
     }

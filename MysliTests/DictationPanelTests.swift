@@ -23,7 +23,7 @@ final class DictationPanelTests: XCTestCase {
 
     func testPanelNeverTakesFocusAndPlacesWithinChosenScreen() {
         let panel = DictationPanel(screenFrame: { NSRect(x: 900, y: 40, width: 1200, height: 800) },
-                                   reduceTransparency: { true })
+                                   reduceTransparency: { true }, reduceMotion: { true })
         defer { panel.close() }
         panel.show(.listening(level: 0.6, warning: false, microphone: nil))
         XCTAssertFalse(panel.canBecomeKey)
@@ -39,7 +39,7 @@ final class DictationPanelTests: XCTestCase {
 
     func testNoticesDifferByShapeAndEachShowsAMessage() {
         let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
-                                   reduceTransparency: { true })
+                                   reduceTransparency: { true }, reduceMotion: { true })
         defer { panel.close() }
         var symbols: Set<String> = []
         for notice in [DictationPresentation.unpolished, .error, .noSpeech(microphone: nil)] {
@@ -128,6 +128,132 @@ final class DictationPanelTests: XCTestCase {
         XCTAssertLessThan(panel.frame.width, wideWidth)
     }
 
+    func testAuroraRimReactsToMicrophoneLevelAndHonorsReduceMotion() {
+        var reduced = false
+        let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true }, reduceMotion: { reduced })
+        defer { panel.close() }
+
+        panel.show(.listening(level: 0.1, warning: false, microphone: nil))
+        XCTAssertEqual(panel.auroraRim.mode, .aurora(level: 0.1, warning: false))
+        XCTAssertTrue(panel.auroraRim.isRotating)
+        let quietOpacity = panel.auroraRim.rimOpacity
+        let quietWidth = panel.auroraRim.rimLineWidth
+
+        panel.show(.listening(level: 0.9, warning: false, microphone: nil))
+        XCTAssertGreaterThan(panel.auroraRim.rimOpacity, quietOpacity)
+        XCTAssertGreaterThan(panel.auroraRim.rimLineWidth, quietWidth)
+        XCTAssertTrue(panel.auroraRim.isRotating)
+
+        reduced = true
+        panel.show(.listening(level: 0.9, warning: true, microphone: nil))
+        XCTAssertEqual(panel.auroraRim.mode, .aurora(level: 0.9, warning: true))
+        XCTAssertFalse(panel.auroraRim.isRotating)
+
+        panel.show(.unpolished)
+        XCTAssertEqual(panel.auroraRim.mode, .hidden)
+        XCTAssertFalse(panel.auroraRim.isRotating)
+    }
+
+    func testWaveformBarsInterpolateWithSpringAndRespectReduceMotion() {
+        let quiet = DictationWaveformView.barHeights(for: 0.0, phase: 0, barCount: 9, minHeight: 3.5, maxHeight: 17)
+        let loud = DictationWaveformView.barHeights(for: 0.9, phase: 0, barCount: 9, minHeight: 3.5, maxHeight: 17)
+        XCTAssertEqual(quiet.count, 9)
+        XCTAssertGreaterThan(loud[4], quiet[4])
+        XCTAssertGreaterThan(loud[4], loud[0])
+        XCTAssertEqual(loud[0], loud[8], accuracy: 0.001)
+
+        var reduced = false
+        let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true }, reduceMotion: { reduced })
+        defer { panel.close() }
+        panel.show(.listening(level: 0.7, warning: false, microphone: nil))
+        XCTAssertTrue(panel.meter.usesSpringAnimation)
+        XCTAssertEqual(panel.meter.doubleValue, 0.7, accuracy: 0.001)
+
+        reduced = true
+        panel.show(.listening(level: 0.7, warning: false, microphone: nil))
+        XCTAssertFalse(panel.meter.usesSpringAnimation)
+    }
+
+    func testPolishingShimmerAndPastedCheckmarkHonorReduceMotion() {
+        var reduced = false
+        let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true }, reduceMotion: { reduced })
+        defer { panel.close() }
+
+        panel.show(.polishing)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertTrue(panel.shimmer.isShimmering)
+        XCTAssertEqual(panel.auroraRim.mode, .hidden)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+
+        reduced = true
+        panel.show(.polishing)
+        XCTAssertFalse(panel.shimmer.isShimmering)
+
+        reduced = false
+        panel.show(.pasted)
+        XCTAssertFalse(panel.shimmer.isShimmering)
+        XCTAssertFalse(panel.checkmark.isHidden)
+        XCTAssertTrue(panel.checkmark.hasDrawAnimation)
+        XCTAssertEqual(panel.auroraRim.mode, .pasted)
+        XCTAssertTrue(visibleText(panel).contains("Pasted"))
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertFalse(panel.canBecomeKey)
+
+        reduced = true
+        panel.show(.pasted)
+        XCTAssertFalse(panel.checkmark.isHidden)
+        XCTAssertFalse(panel.checkmark.hasDrawAnimation)
+    }
+
+    func testCancelDismissesWithShrinkAndFadeAndAllowsImmediateReShow() {
+        let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true }, reduceMotion: { false })
+        defer { panel.close() }
+
+        panel.show(.listening(level: 0.4, warning: false, microphone: nil))
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertFalse(panel.isDismissing)
+
+        panel.show(.idle)
+        XCTAssertTrue(panel.isDismissing)
+        XCTAssertTrue(panel.lastDismissWasCancel)
+        XCTAssertEqual(panel.auroraRim.mode, .hidden)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+
+        // Pressing dictation again mid-dismiss cancels the fade and restores the pill immediately.
+        panel.show(.listening(level: 0.5, warning: false, microphone: nil))
+        XCTAssertFalse(panel.isDismissing)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(panel.auroraRim.mode, .aurora(level: 0.5, warning: false))
+
+        // Disabled always hides immediately without lingering.
+        panel.show(.disabled)
+        XCTAssertFalse(panel.isDismissing)
+        XCTAssertFalse(panel.isVisible)
+    }
+
+    func testDisplayOptionsNotificationUpdatesMotionWithoutRetriggeringDismiss() {
+        var reduced = false
+        let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true }, reduceMotion: { reduced })
+        defer { panel.close() }
+
+        panel.show(.listening(level: 0.5, warning: false, microphone: nil))
+        XCTAssertTrue(panel.auroraRim.isRotating)
+
+        reduced = true
+        NSWorkspace.shared.notificationCenter.post(
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: NSWorkspace.shared
+        )
+        XCTAssertFalse(panel.auroraRim.isRotating)
+        XCTAssertFalse(panel.meter.usesSpringAnimation)
+        XCTAssertTrue(panel.isVisible)
+    }
+
     private func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
 
     private func visibleText(_ panel: DictationPanel) -> [String] {
@@ -147,7 +273,7 @@ final class DictationPanelTests: XCTestCase {
             defer { panel.close() }
             for (name, state) in [("listen", DictationPresentation.listening(level: 0.6, warning: false, microphone: "MacBook Pro Microphone")),
                                   ("limit", .listening(level: 0.8, warning: true, microphone: "MacBook Pro Microphone")),
-                                  ("progress", .polishing), ("fallback", .unpolished),
+                                  ("progress", .polishing), ("pasted", .pasted), ("fallback", .unpolished),
                                   ("quiet", .noSpeech(microphone: "MacBook Pro Microphone")), ("error", .error)] {
                 panel.show(state)
                 for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
