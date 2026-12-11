@@ -33,7 +33,8 @@ final class AISettingsView: NSStackView {
     }
 
     private var showsSummaryModel: Bool { settings.summaryTool.provider != nil }
-    private var showsDictationModel: Bool { settings.dictationPolishTool.provider != nil }
+    private var showsDictationModel: Bool { polishTool.provider != nil }
+    private var polishTool: DictationPolishTool { settings.dictationPolishToolInEffect(keys: apiKeys) }
 
     init(settings: Settings, apiKeys: APIKeys, shellPaths: ShellToolPaths, place: Place,
          openURL: @escaping (URL) -> Void) {
@@ -86,9 +87,6 @@ final class AISettingsView: NSStackView {
     /// last answer of the login shell, because it runs at each update of the page and a shell takes time.
     func refresh() {
         summaryTool.select(summaryTool.itemArray.first { $0.representedObject as? SummaryTool == settings.summaryTool })
-        dictationPolishTool.select(dictationPolishTool.itemArray.first {
-            $0.representedObject as? DictationPolishTool == settings.dictationPolishTool
-        })
         for (cli, status, detail) in cliRows {
             let path = cli.installedPath()
             status.stringValue = path == nil ? "Not installed" : "Installed"
@@ -111,9 +109,9 @@ final class AISettingsView: NSStackView {
         return "\(tool.title) with \(settings.summaryModel(for: provider).title)"
     }
 
-    /// The dictation polish tool in words, with its model when it has one.
-    static func polishToolInWords(_ settings: Settings) -> String {
-        let tool = settings.dictationPolishTool
+    /// The dictation polish tool in effect in words, with its model when it has one.
+    static func polishToolInWords(_ settings: Settings, keys: APIKeys) -> String {
+        let tool = settings.dictationPolishToolInEffect(keys: keys)
         guard let provider = tool.provider else { return tool.title }
         return "\(tool.title) with \(settings.dictationModel(for: provider).title)"
     }
@@ -171,12 +169,15 @@ final class AISettingsView: NSStackView {
         }
     }
 
+    /// Selects the polish tool too: without a stored choice, the Anthropic key decides it.
     private func refreshKeyDependents() {
         let hasKey: (LLMProvider) -> Bool = apiKeys.saved.contains
         let keyRejected: (LLMProvider) -> Bool = { [apiKeys] in apiKeys.keyState(for: $0) == .rejected }
         let later = place == .setup ? " You can continue now and set this up later in \(SettingsPage.ai.settingsPath)." : ""
+        let tool = polishTool
+        dictationPolishTool.select(dictationPolishTool.itemArray.first { $0.representedObject as? DictationPolishTool == tool })
         summaryToolMissing.show(MissingToolNote.summary(for: settings.summaryTool, hasKey: hasKey).map { $0 + later })
-        dictationToolMissing.show(MissingToolNote.dictation(for: settings.dictationPolishTool, hasKey: hasKey,
+        dictationToolMissing.show(MissingToolNote.dictation(for: tool, hasKey: hasKey,
                                                             keyRejected: keyRejected).map { $0 + later })
         summaryModel.removeAllItems()
         if let provider = settings.summaryTool.provider {
@@ -185,7 +186,7 @@ final class AISettingsView: NSStackView {
             summaryModel.selectItem(at: choices.firstIndex(of: settings.summaryModel(for: provider)) ?? -1)
         }
         dictationModel.removeAllItems()
-        if let provider = settings.dictationPolishTool.provider {
+        if let provider = tool.provider {
             let choices = LLMModel.dictationChoices(for: provider)
             dictationModel.addItems(withTitles: choices.map(\.title))
             dictationModel.selectItem(at: choices.firstIndex(of: settings.dictationModel(for: provider)) ?? -1)
@@ -217,7 +218,7 @@ final class AISettingsView: NSStackView {
     }
 
     @objc private func dictationModelChanged() {
-        guard let provider = settings.dictationPolishTool.provider else { return }
+        guard let provider = polishTool.provider else { return }
         let choices = LLMModel.dictationChoices(for: provider)
         guard choices.indices.contains(dictationModel.indexOfSelectedItem) else { return }
         settings.setDictationModel(choices[dictationModel.indexOfSelectedItem])

@@ -120,12 +120,26 @@ enum DictationPolishTool: String, CaseIterable, Sendable {
         }
     }
 
+    /// A stored choice always wins, also when a key is saved or removed. Without one: the Claude API when
+    /// an Anthropic key is saved, else Claude Code (decided by the user, 2026-12-11).
+    static func inEffect(chosen: DictationPolishTool?, hasAnthropicKey: Bool) -> DictationPolishTool {
+        chosen ?? (hasAnthropicKey ? .claudeAPI : .claudeCode)
+    }
+
     func isReady(hasKey: (LLMProvider) -> Bool,
                  home: URL = FileManager.default.homeDirectoryForCurrentUser,
                  isExecutable: (String) -> Bool = SummaryCLI.isExecutable) -> Bool {
         if let provider { return hasKey(provider) }
         if let cli { return cli.installedPath(home: home, isExecutable: isExecutable) != nil }
         return true
+    }
+}
+
+extension Settings {
+    /// Reads the key state that `APIKeys` holds in memory, never the Keychain.
+    @MainActor
+    func dictationPolishToolInEffect(keys: APIKeys) -> DictationPolishTool {
+        .inEffect(chosen: dictationPolishTool, hasAnthropicKey: keys.saved.contains(.anthropic))
     }
 }
 

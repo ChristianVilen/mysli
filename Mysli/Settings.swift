@@ -105,13 +105,11 @@ final class Settings {
         set { defaults.set(newValue.rawValue, forKey: "dictationLanguage") }
     }
 
-    var dictationPolishTool: DictationPolishTool {
-        get { defaults.string(forKey: "dictationPolishTool").flatMap(DictationPolishTool.init(rawValue:)) ?? .claudeCode }
-        set { defaults.set(newValue.rawValue, forKey: "dictationPolishTool") }
-    }
-
-    var hasStoredDictationPolishTool: Bool {
-        defaults.string(forKey: "dictationPolishTool").flatMap(DictationPolishTool.init(rawValue:)) != nil
+    /// The polish tool that the user chose, or nil before a choice. `DictationPolishTool.inEffect` gives the
+    /// tool that dictation uses.
+    var dictationPolishTool: DictationPolishTool? {
+        get { defaults.string(forKey: "dictationPolishTool").flatMap(DictationPolishTool.init(rawValue:)) }
+        set { defaults.set(newValue?.rawValue, forKey: "dictationPolishTool") }
     }
 
     /// The dictation microphone that the user chose. Nil means the macOS default input. The name is the one

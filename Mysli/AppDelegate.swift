@@ -40,13 +40,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var dictationKeys = SystemDictationKeyInput(manager: hotkeyManager, mode: settings.dictationKeyMode)
     private lazy var dictationContext = DictationContext(knownWords: knownWords,
         nearbyText: { [settings] in settings.dictationNearbyText },
-        polishTool: { [settings] in settings.dictationPolishTool })
+        polishTool: { [dictationPolishLauncher] in dictationPolishLauncher.tool })
     private lazy var dictationPasteboard = DictationPasteboard(schedule: { DictationTimer.schedule($0, $1) },
         adoptOwnWrite: { [clipboardHistory] in clipboardHistory.adoptOwnWrite($0) })
     private lazy var microphones = CoreAudioMicrophones()
     private lazy var dictationPolishLauncher = DictationPolishLauncher(
         keys: apiKeys, transport: httpTransport,
-        tool: { [settings] in settings.dictationPolishTool },
+        chosenTool: { [settings] in settings.dictationPolishTool },
         anthropicModel: { [settings] in settings.dictationAnthropicModel },
         geminiModel: { [settings] in settings.dictationGeminiModel },
         launchProcess: { try await DictationClaudeProcess.launch() })

@@ -102,41 +102,49 @@ final class DictationLocalOnlyChild: DictationClaudeChild {
     }
 }
 
-/// Launches each dictation child for the explicitly selected `DictationPolishTool`.
-/// A failed API request never falls back to a CLI, and saving an API key never switches the tool.
+/// Launches each dictation child for the `DictationPolishTool` in effect. A failed API request never
+/// falls back to a CLI. Without a stored choice the Anthropic key decides the tool, so saving or removing
+/// that key replaces the idle child.
 @MainActor
 final class DictationPolishLauncher {
     var onPathChange: (@MainActor () -> Void)?
     private let keys: APIKeys
     private let anthropic: AnthropicClient
     private let gemini: GeminiClient
-    private let tool: () -> DictationPolishTool
+    private let chosenTool: () -> DictationPolishTool?
     private let anthropicModel: () -> AnthropicModel
     private let geminiModel: () -> GeminiModel
     private let launchProcess: () async throws -> any DictationClaudeChild
     private var currentTool: DictationPolishTool?
 
-    init(keys: APIKeys, transport: HTTPTransport, tool: @escaping () -> DictationPolishTool,
+    init(keys: APIKeys, transport: HTTPTransport, chosenTool: @escaping () -> DictationPolishTool?,
          anthropicModel: @escaping () -> AnthropicModel, geminiModel: @escaping () -> GeminiModel,
          launchProcess: @escaping () async throws -> any DictationClaudeChild) {
         self.keys = keys
         anthropic = AnthropicClient(transport: transport)
         gemini = GeminiClient(transport: transport)
-        self.tool = tool
+        self.chosenTool = chosenTool
         self.anthropicModel = anthropicModel
         self.geminiModel = geminiModel
         self.launchProcess = launchProcess
+        keys.addObserver { [weak self] in self?.toolChanged() }
+    }
+
+    /// Until the first read of the keys ends, this is the tool for no saved key.
+    var tool: DictationPolishTool {
+        .inEffect(chosen: chosenTool(), hasAnthropicKey: keys.saved.contains(.anthropic))
     }
 
     func launch() async throws -> any DictationClaudeChild {
-        let selected = tool()
+        let chosen = chosenTool()
+        // Without a stored choice, the first read of the keys decides the tool.
+        if chosen == nil || chosen?.provider != nil { await keys.load() }
+        let selected = tool
         currentTool = selected
         switch selected {
         case .claudeAPI:
-            await keys.load()
             return DictationAPIChild(client: anthropic, model: anthropicModel, keys: keys)
         case .geminiAPI:
-            await keys.load()
             return DictationAPIChild(client: gemini, model: geminiModel, keys: keys)
         case .claudeCode:
             return try await launchProcess()
@@ -145,8 +153,9 @@ final class DictationPolishLauncher {
         }
     }
 
+    /// Call it after a change of the stored choice. A change of the keys calls it by itself.
     func toolChanged() {
-        let selected = tool()
+        let selected = tool
         let changed = currentTool != nil && currentTool != selected
         currentTool = selected
         if changed { onPathChange?() }

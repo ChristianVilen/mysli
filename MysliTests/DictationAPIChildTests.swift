@@ -219,12 +219,12 @@ final class DictationPolishLauncherTests: XCTestCase {
 
     private var transport: FakeHTTPTransport!
     private var keys: APIKeys!
-    private var selectedTool = DictationPolishTool.claudeCode
+    private var selectedTool: DictationPolishTool? = .claudeCode
     private var launcher: DictationPolishLauncher!
     private var processLaunches = 0
     private var pathChanges = 0
 
-    private func makeLauncher(_ saved: [LLMProvider: String], tool: DictationPolishTool) {
+    private func makeLauncher(_ saved: [LLMProvider: String], tool: DictationPolishTool?) {
         transport = FakeHTTPTransport()
         keys = APIKeys(store: InMemoryAPIKeyStore(saved), check: { _, _ in })
         selectedTool = tool
@@ -232,7 +232,7 @@ final class DictationPolishLauncherTests: XCTestCase {
         pathChanges = 0
         launcher = DictationPolishLauncher(
             keys: keys, transport: transport,
-            tool: { [unowned self] in selectedTool },
+            chosenTool: { [unowned self] in selectedTool },
             anthropicModel: { .haiku },
             geminiModel: { .flashLite },
             launchProcess: { [unowned self] in
@@ -279,6 +279,21 @@ final class DictationPolishLauncherTests: XCTestCase {
 
         selectedTool = .localOnly
         launcher.toolChanged()
+        XCTAssertEqual(pathChanges, 2)
+    }
+
+    func testWithoutAStoredChoiceTheAnthropicKeyPicksTheChildAndItsChangeReplacesTheIdleChild() async throws {
+        makeLauncher([.anthropic: "sk-test"], tool: nil)
+        let api = try await launcher.launch()
+        XCTAssertEqual((api as? DictationAPIChild)?.provider, .anthropic)
+        XCTAssertEqual(processLaunches, 0)
+
+        try await keys.remove(for: .anthropic)
+        XCTAssertEqual(pathChanges, 1)
+        let cli = try await launcher.launch()
+        XCTAssertTrue(cli is ProcessChild)
+
+        _ = await keys.save("sk-new", for: .anthropic)
         XCTAssertEqual(pathChanges, 2)
     }
 }

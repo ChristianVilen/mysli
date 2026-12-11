@@ -21,7 +21,6 @@ final class OnboardingAIStep: NSStackView {
     let summaryModelGroup: SettingsGlass
     var summaryCLIGroup: SettingsGlass { summaryCLICard.view }
     let dictationSection = SettingsLayout.stack(spacing: 12)
-    let dictationChooseHint = SettingsNote("Choose an option above to see what it needs. You can also continue and set this up later in Settings.")
     let dictationModelGroup: SettingsGlass
     var dictationCLIGroup: SettingsGlass { dictationCLICard.view }
     /// Runs after a user choice or after a change of API keys or CLI paths.
@@ -51,9 +50,7 @@ final class OnboardingAIStep: NSStackView {
         Self.summaryOptions.contains(settings.summaryTool) ? settings.summaryTool : nil
     }
 
-    private var effectiveDictationChoice: DictationPolishTool? {
-        settings.hasStoredDictationPolishTool ? settings.dictationPolishTool : nil
-    }
+    private var dictationTool: DictationPolishTool { settings.dictationPolishToolInEffect(keys: apiKeys) }
 
     private var showsSeparateDictation: Bool {
         guard hasDictation else { return false }
@@ -75,7 +72,7 @@ final class OnboardingAIStep: NSStackView {
         }
         if showsSeparateDictation {
             result += Self.dictationOptions.compactMap { dictationOptionButtons[$0] }
-            if effectiveDictationChoice?.provider != nil {
+            if dictationTool.provider != nil {
                 result += dictationAPIKeys.controls
                 result.append(dictationModel)
             }
@@ -229,7 +226,6 @@ final class OnboardingAIStep: NSStackView {
         for view in [
             dictationSectionTitle,
             SettingsLayout.group(rows),
-            dictationChooseHint,
             dictationAPIKeys,
             dictationModelGroup,
             dictationCLIGroup
@@ -304,13 +300,12 @@ final class OnboardingAIStep: NSStackView {
         let showSection = showsSeparateDictation
         dictationSection.isHidden = !showSection
         dictationSectionTitle.isHidden = !hasMeetings
-        let choice = effectiveDictationChoice
+        let choice = dictationTool
         for option in Self.dictationOptions {
             dictationOptionButtons[option]?.state = option == choice ? .on : .off
         }
-        dictationChooseHint.isHidden = hasMeetings || choice != nil
 
-        if showSection, let provider = choice?.provider {
+        if showSection, let provider = choice.provider {
             dictationAPIKeys.setVisibleProviders([provider])
             dictationAPIKeys.isHidden = false
             populateDictationModel(dictationModel, for: provider)
@@ -378,7 +373,7 @@ final class OnboardingAIStep: NSStackView {
     @objc private func dictationModelChanged(_ sender: NSPopUpButton) {
         let provider: LLMProvider? = sender === summaryDictationModel
             ? selectedSummaryTool?.provider
-            : effectiveDictationChoice?.provider
+            : dictationTool.provider
         guard let provider else { return }
         let choices = LLMModel.dictationChoices(for: provider)
         guard choices.indices.contains(sender.indexOfSelectedItem) else { return }

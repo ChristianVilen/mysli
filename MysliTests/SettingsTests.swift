@@ -87,20 +87,25 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(sut.summaryModel(for: .google), .google(.hydrogen), "a model of another provider")
     }
 
-    func testDictationPolishToolDefaultsAndUnknownValuesDoNotWriteAndChoicesPersist() {
-        XCTAssertEqual(sut.dictationPolishTool, .claudeCode)
-        XCTAssertFalse(sut.hasStoredDictationPolishTool)
+    func testDictationPolishToolIsNoChoiceUntilOneIsStoredAndUnknownValuesDoNotWriteAndChoicesPersist() {
+        XCTAssertNil(sut.dictationPolishTool)
         XCTAssertNil(defaults.object(forKey: "dictationPolishTool"))
         defaults.set("future", forKey: "dictationPolishTool")
-        XCTAssertEqual(sut.dictationPolishTool, .claudeCode)
-        XCTAssertFalse(sut.hasStoredDictationPolishTool)
+        XCTAssertNil(sut.dictationPolishTool)
         XCTAssertEqual(defaults.string(forKey: "dictationPolishTool"), "future")
         for tool in DictationPolishTool.allCases {
             sut.dictationPolishTool = tool
             XCTAssertEqual(defaults.string(forKey: "dictationPolishTool"), tool.rawValue)
-            let reloaded = Settings(defaults: defaults, loginItem: loginItem)
-            XCTAssertEqual(reloaded.dictationPolishTool, tool)
-            XCTAssertTrue(reloaded.hasStoredDictationPolishTool)
+            XCTAssertEqual(Settings(defaults: defaults, loginItem: loginItem).dictationPolishTool, tool)
+        }
+    }
+
+    func testThePolishToolInEffectIsTheStoredChoiceElseClaudeAPIWithAnAnthropicKeyElseClaudeCode() {
+        XCTAssertEqual(DictationPolishTool.inEffect(chosen: nil, hasAnthropicKey: true), .claudeAPI)
+        XCTAssertEqual(DictationPolishTool.inEffect(chosen: nil, hasAnthropicKey: false), .claudeCode)
+        for tool in DictationPolishTool.allCases {
+            XCTAssertEqual(DictationPolishTool.inEffect(chosen: tool, hasAnthropicKey: true), tool)
+            XCTAssertEqual(DictationPolishTool.inEffect(chosen: tool, hasAnthropicKey: false), tool)
         }
     }
 

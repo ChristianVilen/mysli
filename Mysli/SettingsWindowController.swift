@@ -388,10 +388,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         let hasKey: (LLMProvider) -> Bool = apiKeys.saved.contains
         let keyRejected: (LLMProvider) -> Bool = { [apiKeys] in apiKeys.keyState(for: $0) == .rejected }
         summaryToolMissing.show(MissingToolNote.summary(for: settings.summaryTool, hasKey: hasKey))
-        dictationToolMissing.show(MissingToolNote.dictation(for: settings.dictationPolishTool, hasKey: hasKey,
-                                                            keyRejected: keyRejected))
+        dictationToolMissing.show(MissingToolNote.dictation(for: settings.dictationPolishToolInEffect(keys: apiKeys),
+                                                            hasKey: hasKey, keyRejected: keyRejected))
         for (label, text) in [(summaryToolInWords, AISettingsView.summaryToolInWords(settings)),
-                              (polishToolInWords, AISettingsView.polishToolInWords(settings))] {
+                              (polishToolInWords, AISettingsView.polishToolInWords(settings, keys: apiKeys))] {
             label.stringValue = text
             label.toolTip = text
             label.setAccessibilityValue(text)

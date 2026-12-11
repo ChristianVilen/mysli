@@ -340,7 +340,7 @@ Choose **Polish tool** on the **AI** page of Settings:
 - **Claude Code (`claude`)** in `/opt/homebrew/bin`, `/usr/local/bin`, or `~/.local/bin`, or in any folder on the PATH of your login shell, logged in once in Terminal. Mysli runs Claude Code with Haiku.
 - **Local only** cleans text on your Mac and sends nothing to any AI provider.
 
-Saving or removing an API key does not switch the selected polish tool. If the selected tool is missing its key or CLI, Mysli pastes the text that it cleaned on your Mac, and the menu and Settings show a warning.
+Until you choose a polish tool, Mysli uses **Claude API** when a Claude API key is saved, and **Claude Code** when no Claude API key is saved. After you choose a polish tool, saving or removing an API key does not switch it. If the polish tool is missing its key or CLI, Mysli pastes the text that it cleaned on your Mac, and the menu and Settings show a warning.
 
 If the selected API provider does not accept your key, Mysli pastes the text that it cleaned on your Mac, and the pill says "Claude API did not accept the key" or "Gemini API did not accept the key". The menu and Settings show a warning until a polish works or you save the key again.
 
@@ -383,7 +383,7 @@ Meetings and dictation share one Whisper model, which stays loaded while dictati
 
 ### What dictation sends
 
-When **Polish tool** is **Local only**, nothing leaves your Mac. Otherwise, the selected polish tool (**Claude API** to Anthropic, **Gemini API** to Google, or **Claude Code** to Anthropic) gets:
+When **Polish tool** is **Local only**, nothing leaves your Mac. Otherwise, the polish tool in use (**Claude API** to Anthropic, **Gemini API** to Google, or **Claude Code** to Anthropic) gets:
 
 - the text that Mysli cleaned on your Mac, with English spoken formatting already converted when dictating in English
 - every correct spelling from the known-words list, without its notes, dates, or ✓ marks
@@ -410,7 +410,7 @@ The **AI** page holds one key for the Claude API and one key for the Gemini API.
    - If the key works, Mysli saves it.
    - If the provider does not accept the key, Mysli does not save it.
    - If Mysli cannot reach the provider, it saves the key and tells you that the key has no check.
-4. Select **Claude API** or **Gemini API** under **Summary tool** (for meeting summaries) or **Polish tool** (for dictation) on the same page. Saving a key never switches the selected tool by itself.
+4. Select **Claude API** or **Gemini API** under **Summary tool** (for meeting summaries) or **Polish tool** (for dictation) on the same page. Saving a key never switches a tool that you selected. Until you choose a polish tool, a saved Claude API key makes dictation use the Claude API.
 
 Mysli keeps each key in the macOS Keychain, sends it only to its provider, and never shows it again. Mysli reads each key one time and keeps it in memory until it quits. **Remove** deletes the key. After an update of Mysli, macOS can ask you to allow access to the key. If macOS does not let Mysli read a key, the page shows **Key not readable**. Open the Mysli window again to try again.
 

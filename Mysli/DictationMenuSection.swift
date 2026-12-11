@@ -53,7 +53,8 @@ final class DictationMenuSection: NSObject, MenuSection, NSMenuItemValidation {
     @objc private func pasteAgain() { controller.pasteLastAgain() }
 
     private func showPolishNote() {
-        let tool = settings.dictationPolishTool
+        let tool = DictationPolishTool.inEffect(chosen: settings.dictationPolishTool,
+                                                hasAnthropicKey: keyState(.anthropic) != .missing)
         let lines: [String]
         if let provider = tool.provider {
             lines = switch keyState(provider) {

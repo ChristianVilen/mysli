@@ -6,3 +6,4 @@ SettingsWindowControllerTests/testEachPageCyclesTheKeyboardThroughNavigationAndI
 SettingsWindowControllerTests/testEveryPageUsesOneMysliWindowWithoutChangingPreferences() Shows all ten pages of the Mysli window to build each page and verify no preferences are written.
 SettingsWindowControllerTests/testSearchFindsKeyboardSetupAndItsInstructionsWithoutOpeningSystemSettings() Opens the Mysli window three times, and each time searches it and moves to another page. Measures 0.10 to 0.12 s.
 AppLaunchModeTests/testPreviewOpensItsSettingsWindowAndWritesOnlyIsolatedPreferencesWithInertLogin() Builds the preview app with its menu and the Mysli window. Measures 0.09 to 0.11 s.
+OnboardingWindowTests/testAIStepInDictationOnlyModeAndSwitchingToolsOnBack() Opens the setup window, walks to the AI step two times, and clicks through the dictation choices. Measures 0.11 s alone and up to 0.29 s in a full run.

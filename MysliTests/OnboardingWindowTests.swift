@@ -244,7 +244,8 @@ final class OnboardingWindowTests: XCTestCase {
         let (view, aiStep) = try openAIStep(tools: [.dictation])
         XCTAssertTrue(aiStep.summarySection.isHidden)
         XCTAssertFalse(aiStep.dictationSection.isHidden)
-        XCTAssertFalse(aiStep.dictationChooseHint.isHidden)
+        XCTAssertEqual(aiStep.dictationOptionButtons[.claudeCode]?.state, .on, "the tool in effect without a key")
+        XCTAssertFalse(aiStep.dictationCLIGroup.isHidden)
         XCTAssertNil(defaults.object(forKey: "dictationPolishTool"))
 
         try XCTUnwrap(aiStep.dictationOptionButtons[.claudeAPI]).performClick(nil)

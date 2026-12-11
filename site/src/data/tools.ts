@@ -90,7 +90,8 @@ export const tools: Tool[] = [
 			"Hold a key and say what you mean. Your Mac writes it down, Claude tidies the words, and they land where you were typing.",
 		shortcut: "Hold Fn, or hold Control Option D",
 		keys: [["fn"], ["⌃", "⌥", "D"]],
-		limit: "English only. Local transcription. The polish needs Claude Code or a Claude API key.",
+		limit:
+			"Local transcription. The polish needs Claude Code, a Claude API key, or a Gemini API key.",
 		color: "#8b72b6",
 	},
 ];
