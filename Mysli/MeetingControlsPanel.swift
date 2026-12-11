@@ -99,6 +99,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
     init(recorder: MeetingRecorder, settings: Settings, screens: Screens = SystemScreens(),
          liveTranslator: any LiveTranslating = AppleLiveTranslator(),
+         liveRemoteWorker: LiveRemoteWhisperWorker? = nil,
          announce: @escaping (String, NSAccessibilityPriorityLevel) -> Void = MeetingControlsPanel.postAnnouncement,
          displayOptions: @escaping () -> (reduceMotion: Bool, reduceTransparency: Bool) = MeetingControlsPanel.systemDisplayOptions,
          mouseLocation: @escaping () -> CGPoint = { NSEvent.mouseLocation },
@@ -107,7 +108,8 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         self.settings = settings
         self.screens = screens
         self.liveTranslation = LiveTranslationController(translator: liveTranslator,
-                                                         targetLanguage: settings.liveTranslationTarget)
+                                                         targetLanguage: settings.liveTranslationTarget,
+                                                         remoteWorker: liveRemoteWorker)
         self.announce = announce
         self.displayOptions = displayOptions
         self.constrainFrame = constrainFrame
@@ -220,6 +222,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         let rawPreview = content(for: status).showsTranscript ? recorder.livePreview : nil
         let preview = liveTranslation.apply(preview: rawPreview,
                                             fallbackSource: settings.meetingLanguage.locale?.language,
+                                            remoteAudioURL: recorder.activeMeeting?.audioURL(.system),
                                             isRecording: isRecording)
         let isAppearing = !isVisible
         draw(status: status, recordedTime: controls?.recordedTime, preview: preview, isAppearing: isAppearing)

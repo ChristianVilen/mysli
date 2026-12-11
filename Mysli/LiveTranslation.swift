@@ -133,7 +133,16 @@ final class LiveTranslationController {
         case skipped
     }
 
+    private struct RemoteEntry: Equatable {
+        let start: TimeInterval
+        let end: TimeInterval
+        let sourceLanguageName: String
+        let originalText: String
+        let translatedText: String
+    }
+
     private let translator: any LiveTranslating
+    private let remoteWorker: LiveRemoteWhisperWorker?
     private(set) var targetLanguage: Locale.Language?
     private(set) var supportedLanguages: [Locale.Language] = []
     private(set) var status: LiveTranslationStatus
@@ -142,6 +151,8 @@ final class LiveTranslationController {
     /// re-run language detection or retry failed/unchanged rows.
     private var outcomes: [RowKey: RowOutcome] = [:]
     private var translatedCount = 0
+    private var remoteEntries: [RemoteEntry] = []
+    private var remoteTasks: [UUID: Task<Void, Never>] = [:]
     private var tasks: [RowKey: Task<Void, Never>] = [:]
     private var pairAvailability: [LanguagePair: LiveTranslationAvailability] = [:]
     private var languagesTask: Task<Void, Never>?
@@ -149,15 +160,22 @@ final class LiveTranslationController {
 
     var onChange: (() -> Void)?
 
-    init(translator: any LiveTranslating, targetLanguage: Locale.Language? = nil) {
+    init(translator: any LiveTranslating, targetLanguage: Locale.Language? = nil,
+         remoteWorker: LiveRemoteWhisperWorker? = nil) {
         self.translator = translator
+        self.remoteWorker = remoteWorker
         self.targetLanguage = targetLanguage
         self.status = targetLanguage == nil ? .off : .ready
+        remoteWorker?.onUtterance = { [weak self] utterance in
+            self?.handleRemoteUtterance(utterance)
+        }
     }
 
     isolated deinit {
+        remoteWorker?.stop()
         languagesTask?.cancel()
         for task in tasks.values { task.cancel() }
+        for task in remoteTasks.values { task.cancel() }
     }
 
     func loadSupportedLanguagesIfNeeded() {
@@ -179,7 +197,8 @@ final class LiveTranslationController {
 
     /// Reconciles live translation with the current panel state and decorates visible rows.
     /// Never calls `onChange` synchronously so callers drawing from `reload()` do not re-enter.
-    func apply(preview: LivePreview?, fallbackSource: Locale.Language?, isRecording: Bool) -> LivePreview? {
+    func apply(preview: LivePreview?, fallbackSource: Locale.Language?,
+               remoteAudioURL: URL? = nil, isRecording: Bool) -> LivePreview? {
         guard isRecording else {
             reset()
             return nil
@@ -189,12 +208,22 @@ final class LiveTranslationController {
             return nil
         }
         loadSupportedLanguagesIfNeeded()
+        if let target = targetLanguage, let remoteAudioURL {
+            remoteWorker?.start(audioURL: remoteAudioURL, targetIsEnglish: Self.baseLanguageCode(target) == "en")
+        } else {
+            remoteWorker?.stop()
+        }
         enqueueTranslations(for: preview.rows, fallbackSource: fallbackSource)
-        return LivePreview(status: preview.status, rows: decorated(preview.rows), behind: preview.behind)
+        let rows = decorated(preview.rows)
+        let effectiveStatus: LiveTranscript.Status = (!remoteEntries.isEmpty && preview.status != .live) ? .live : preview.status
+        return LivePreview(status: effectiveStatus, rows: rows, behind: preview.behind)
     }
 
     /// Cancels in-flight translation tasks without discarding cached translations for the active meeting.
     func cancelInFlight() {
+        remoteWorker?.stop()
+        for task in remoteTasks.values { task.cancel() }
+        remoteTasks.removeAll()
         guard !tasks.isEmpty else { return }
         for task in tasks.values { task.cancel() }
         tasks.removeAll()
@@ -202,12 +231,16 @@ final class LiveTranslationController {
 
     /// Clears all in-memory translations and cancels tasks and sessions. Called at Stop or new meeting.
     func reset() {
-        let hadWork = !tasks.isEmpty || !outcomes.isEmpty || !pairAvailability.isEmpty
+        remoteWorker?.stop()
+        let hadWork = !tasks.isEmpty || !outcomes.isEmpty || !pairAvailability.isEmpty || !remoteEntries.isEmpty || !remoteTasks.isEmpty
         if hadWork {
             generation += 1
             for task in tasks.values { task.cancel() }
             tasks.removeAll()
+            for task in remoteTasks.values { task.cancel() }
+            remoteTasks.removeAll()
             outcomes.removeAll()
+            remoteEntries.removeAll()
             translatedCount = 0
             pairAvailability.removeAll()
             translator.resetSessions()
@@ -253,13 +286,100 @@ final class LiveTranslationController {
     }
 
     func decorated(_ rows: [LiveRow]) -> [LiveRow] {
-        guard targetLanguage != nil, translatedCount > 0 else { return rows }
-        return rows.map { row in
-            guard case .speech(let speaker, let text, let isFinal) = row.content,
-                  isFinal, speaker.track == .system,
-                  case .translated(let translated) = outcomes[RowKey(at: row.at, text: text)] else { return row }
-            return LiveRow(at: row.at, content: row.content, translation: translated)
+        guard targetLanguage != nil else { return rows }
+        var result: [LiveRow]
+        if translatedCount > 0 {
+            result = rows.map { row in
+                guard case .speech(let speaker, let text, let isFinal) = row.content,
+                      isFinal, speaker.track == .system,
+                      case .translated(let translated) = outcomes[RowKey(at: row.at, text: text)] else { return row }
+                return LiveRow(at: row.at, content: row.content, translation: translated)
+            }
+        } else {
+            result = rows
         }
+        guard !remoteEntries.isEmpty else { return result }
+        // Replace overlapping Apple remote rows (which become English phonetic gibberish when speakers
+        // switch to another language such as Korean) with the Whisper native-script + translated rows.
+        result.removeAll { row in
+            guard case .speech(let speaker, _, _) = row.content, speaker.track == .system else { return false }
+            return remoteEntries.contains { row.at >= $0.start - 0.75 && row.at <= $0.end + 0.75 }
+        }
+        for entry in remoteEntries {
+            result.append(LiveRow(at: entry.start,
+                                  content: .speech(MeetingTrack.system.speaker, text: entry.originalText, isFinal: true),
+                                  translation: "\(entry.sourceLanguageName) → \(entry.translatedText)"))
+        }
+        return result.sorted { $0.at < $1.at }
+    }
+
+    private enum AppleTranslateResult {
+        case translated(String)
+        case unchanged
+        case unavailable(LiveTranslationAvailability)
+        case failed
+        case cancelled
+    }
+
+    private func handleRemoteUtterance(_ utterance: LiveRemoteUtterance) {
+        guard let target = targetLanguage else { return }
+        let targetCode = Self.baseLanguageCode(target)
+        let sourceCode = utterance.languageCode.lowercased()
+        guard sourceCode != targetCode else { return }
+
+        let source = Locale.Language(identifier: sourceCode)
+        let sourceName = Self.displayName(for: source)
+        let pair = LanguagePair(source: source.minimalIdentifier, target: target.minimalIdentifier)
+        let runGeneration = generation
+        let taskID = UUID()
+
+        remoteTasks[taskID] = Task { [weak self, translator] in
+            guard let self else { return }
+            defer {
+                if self.generation == runGeneration { self.remoteTasks.removeValue(forKey: taskID) }
+            }
+            let outcome = await self.translateWithApple(text: utterance.text, source: source, target: target,
+                                                        pair: pair, generation: runGeneration, using: translator)
+            switch outcome {
+            case .cancelled:
+                return
+            case .translated(let translated):
+                self.appendRemoteEntry(RemoteEntry(start: utterance.start, end: utterance.end,
+                                                   sourceLanguageName: sourceName,
+                                                   originalText: utterance.text,
+                                                   translatedText: translated))
+                return
+            case .unchanged:
+                return
+            case .unavailable(let availability):
+                // Lazily run Whisper's direct English fallback only when Apple's pack is unavailable.
+                if targetCode == "en", let fallback = await utterance.translateToEnglishFallback?(),
+                   !Task.isCancelled, self.generation == runGeneration {
+                    self.appendRemoteEntry(RemoteEntry(start: utterance.start, end: utterance.end,
+                                                       sourceLanguageName: sourceName,
+                                                       originalText: utterance.text,
+                                                       translatedText: fallback))
+                    return
+                }
+                self.updateStatus(Self.unavailableStatus(availability, source: source))
+            case .failed:
+                if targetCode == "en", let fallback = await utterance.translateToEnglishFallback?(),
+                   !Task.isCancelled, self.generation == runGeneration {
+                    self.appendRemoteEntry(RemoteEntry(start: utterance.start, end: utterance.end,
+                                                       sourceLanguageName: sourceName,
+                                                       originalText: utterance.text,
+                                                       translatedText: fallback))
+                    return
+                }
+                self.updateStatus(.failed)
+            }
+        }
+    }
+
+    private func appendRemoteEntry(_ entry: RemoteEntry) {
+        remoteEntries.append(entry)
+        if status != .ready { status = .ready }
+        onChange?()
     }
 
     private func translateRow(key: RowKey, text: String, source: Locale.Language, target: Locale.Language,
@@ -268,46 +388,60 @@ final class LiveTranslationController {
         defer {
             if generation == runGeneration { tasks.removeValue(forKey: key) }
         }
+        switch await translateWithApple(text: text, source: source, target: target,
+                                        pair: pair, generation: runGeneration, using: translator) {
+        case .cancelled:
+            return
+        case .translated(let translated):
+            outcomes[key] = .translated(translated)
+            translatedCount += 1
+            if status != .ready { status = .ready }
+            onChange?()
+        case .unchanged:
+            outcomes[key] = .skipped
+        case .unavailable(let availability):
+            outcomes[key] = .skipped
+            updateStatus(Self.unavailableStatus(availability, source: source))
+        case .failed:
+            outcomes[key] = .skipped
+            updateStatus(.failed)
+        }
+    }
 
+    private func translateWithApple(text: String, source: Locale.Language, target: Locale.Language,
+                                    pair: LanguagePair, generation runGeneration: Int,
+                                    using translator: any LiveTranslating) async -> AppleTranslateResult {
         let availability: LiveTranslationAvailability
         if let cached = pairAvailability[pair] {
             availability = cached
         } else {
             availability = await translator.availability(from: source, to: target)
-            guard !Task.isCancelled, generation == runGeneration else { return }
+            guard !Task.isCancelled, generation == runGeneration else { return .cancelled }
             pairAvailability[pair] = availability
         }
 
         guard availability == .installed else {
-            outcomes[key] = .skipped
             Log.meeting.notice("Live translation unavailable for \(pair.source, privacy: .public) -> \(pair.target, privacy: .public): \(Self.availabilityLabel(availability), privacy: .public).")
-            updateStatus(Self.unavailableStatus(availability, source: source))
-            return
+            return .unavailable(availability)
         }
 
         do {
             let translated = try await translator.translate(text, from: source, to: target)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !Task.isCancelled, generation == runGeneration else { return }
+            guard !Task.isCancelled, generation == runGeneration else { return .cancelled }
             if !translated.isEmpty, translated.caseInsensitiveCompare(text) != .orderedSame {
-                outcomes[key] = .translated(translated)
-                translatedCount += 1
-                if status != .ready { status = .ready }
-                onChange?()
-            } else {
-                outcomes[key] = .skipped
+                return .translated(translated)
             }
+            return .unchanged
         } catch LiveTranslationError.notInstalled {
-            guard !Task.isCancelled, generation == runGeneration else { return }
-            outcomes[key] = .skipped
+            guard !Task.isCancelled, generation == runGeneration else { return .cancelled }
             pairAvailability[pair] = .needsDownload
             Log.meeting.notice("Live translation pack not installed for \(pair.source, privacy: .public) -> \(pair.target, privacy: .public).")
-            updateStatus(Self.unavailableStatus(.needsDownload, source: source))
+            return .unavailable(.needsDownload)
         } catch {
-            guard !Task.isCancelled, generation == runGeneration else { return }
-            outcomes[key] = .skipped
+            guard !Task.isCancelled, generation == runGeneration else { return .cancelled }
             Log.meeting.notice("Live translation failed for \(pair.source, privacy: .public) -> \(pair.target, privacy: .public) (code \((error as NSError).code)): \(error.localizedDescription)")
-            updateStatus(.failed)
+            return .failed
         }
     }
 

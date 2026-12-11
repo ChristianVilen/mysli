@@ -229,4 +229,141 @@ final class LiveTranslationTests: XCTestCase {
         let rendered = TranscriptText.render(after).text.string
         XCTAssertTrue(rendered.contains("잠깐만요.\n→ One moment.\n\n"))
     }
+
+    func testRollingWhisperWorkerReplacesGibberishAndFallsBackToWhisperEnglishWhenPackMissing() async {
+        final class FakeRemoteSession: LiveRemoteSession {
+            var transcription: LiveRemoteTranscription?
+            var fallbackText: String?
+            var transcribeCalls = 0
+            var fallbackCalls = 0
+            func transcribe(samples: [Float]) async throws -> LiveRemoteTranscription? {
+                transcribeCalls += 1
+                return transcription
+            }
+            func translateToEnglish(samples: [Float]) async throws -> String? {
+                fallbackCalls += 1
+                return fallbackText
+            }
+        }
+
+        final class FakeRemoteRecognizer: LiveRemoteRecognizing {
+            let session: FakeRemoteSession
+            var loadCalls = 0
+            init(session: FakeRemoteSession) { self.session = session }
+            func isAvailable() async -> Bool { true }
+            func loadSession() async throws -> any LiveRemoteSession {
+                loadCalls += 1
+                return session
+            }
+        }
+
+        let fakeSession = FakeRemoteSession()
+        fakeSession.transcription = LiveRemoteTranscription(text: "내일 오전 열 시에 다시 이야기합시다.", languageCode: "ko")
+        fakeSession.fallbackText = "Let's talk again tomorrow at 10 AM."
+        let fakeRecognizer = FakeRemoteRecognizer(session: fakeSession)
+
+        var ticks = 0
+        let worker = LiveRemoteWhisperWorker(
+            recognizer: fakeRecognizer,
+            frameCount: { _ in 5 * LiveRemoteWhisperWorker.sampleRate },
+            readSamples: { _, _ in [Float](repeating: 0.25, count: 1600) },
+            wait: {
+                ticks += 1
+                if ticks > 1 { throw CancellationError() }
+                await Task.yield()
+            }
+        )
+
+        // Apple Translation pack is missing (.needsDownload), so controller must fall back lazily to Whisper's English translation.
+        let translator = FakeLiveTranslator()
+        translator.availabilities["ko->en"] = .needsDownload
+        let controller = LiveTranslationController(
+            translator: translator,
+            targetLanguage: Locale.Language(identifier: "en"),
+            remoteWorker: worker
+        )
+        let gibberish = LiveRow(at: 1.5, content: .speech(MeetingTrack.system.speaker, text: "nail ocean yell see", isFinal: true))
+        let localLine = LiveRow(at: 0.2, content: .speech(MeetingTrack.microphone.speaker, text: "Sounds good", isFinal: true))
+        let preview = LivePreview(status: .live, rows: [localLine, gibberish], behind: nil)
+        let dummyURL = URL(fileURLWithPath: "/tmp/them.caf")
+
+        let updated = expectation(description: "remote utterance translated")
+        var fulfilled = false
+        controller.onChange = {
+            if !fulfilled, controller.decorated(preview.rows).contains(where: { $0.translation != nil }) {
+                fulfilled = true
+                updated.fulfill()
+            }
+        }
+
+        _ = controller.apply(preview: preview, fallbackSource: Locale.Language(identifier: "en"),
+                             remoteAudioURL: dummyURL, isRecording: true)
+        await fulfillment(of: [updated], timeout: 1.0)
+
+        let result = controller.apply(preview: preview, fallbackSource: Locale.Language(identifier: "en"),
+                                      remoteAudioURL: dummyURL, isRecording: true)
+        XCTAssertEqual(result?.rows.count, 2, "Overlapping Apple gibberish row should be replaced")
+        XCTAssertEqual(result?.rows[0].translation, "Korean → Let's talk again tomorrow at 10 AM.")
+        XCTAssertEqual(result?.rows[1], localLine)
+        XCTAssertEqual(fakeRecognizer.loadCalls, 1)
+        XCTAssertEqual(fakeSession.transcribeCalls, 1)
+        XCTAssertEqual(fakeSession.fallbackCalls, 1)
+    }
+
+    func testRollingWhisperWorkerSkipsWhisperFallbackWhenApplePackIsInstalled() async {
+        final class FakeRemoteSession: LiveRemoteSession {
+            var fallbackCalls = 0
+            func transcribe(samples: [Float]) async throws -> LiveRemoteTranscription? {
+                LiveRemoteTranscription(text: "안녕하세요", languageCode: "ko")
+            }
+            func translateToEnglish(samples: [Float]) async throws -> String? {
+                fallbackCalls += 1
+                return "Whisper fallback"
+            }
+        }
+        final class FakeRemoteRecognizer: LiveRemoteRecognizing {
+            let session: FakeRemoteSession
+            init(session: FakeRemoteSession) { self.session = session }
+            func isAvailable() async -> Bool { true }
+            func loadSession() async throws -> any LiveRemoteSession { session }
+        }
+
+        let fakeSession = FakeRemoteSession()
+        var ticks = 0
+        let worker = LiveRemoteWhisperWorker(
+            recognizer: FakeRemoteRecognizer(session: fakeSession),
+            frameCount: { _ in 5 * LiveRemoteWhisperWorker.sampleRate },
+            readSamples: { _, _ in [Float](repeating: 0.25, count: 1600) },
+            wait: {
+                ticks += 1
+                if ticks > 1 { throw CancellationError() }
+                await Task.yield()
+            }
+        )
+
+        let translator = FakeLiveTranslator()
+        translator.availabilities["ko->en"] = .installed
+        translator.translations["안녕하세요"] = "Hello"
+        let controller = LiveTranslationController(
+            translator: translator,
+            targetLanguage: Locale.Language(identifier: "en"),
+            remoteWorker: worker
+        )
+        let preview = LivePreview(status: .live, rows: [], behind: nil)
+        let updated = expectation(description: "translated via Apple without Whisper fallback")
+        var fulfilled = false
+        controller.onChange = {
+            if !fulfilled, controller.decorated([]).contains(where: { $0.translation != nil }) {
+                fulfilled = true
+                updated.fulfill()
+            }
+        }
+
+        _ = controller.apply(preview: preview, fallbackSource: Locale.Language(identifier: "en"),
+                             remoteAudioURL: URL(fileURLWithPath: "/tmp/them.caf"), isRecording: true)
+        await fulfillment(of: [updated], timeout: 1.0)
+
+        XCTAssertEqual(controller.decorated([]).first?.translation, "Korean → Hello")
+        XCTAssertEqual(fakeSession.fallbackCalls, 0, "Whisper fallback must not run when Apple pack succeeds")
+    }
 }

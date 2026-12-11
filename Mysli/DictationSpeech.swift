@@ -51,7 +51,9 @@ final class DictationSpeech: DictationSpeechPreparing {
                 Log.dictation.notice("No speech: Whisper found no words in \(audio.seconds) s of audio")
                 return .noSpeech
             }
-            return .text(transcription.text, languageCode: selected.whisperCode ?? transcription.languageCode)
+            let detected = selected.whisperCode ?? transcription.languageCode
+            Log.dictation.info("Transcribed dictation: \(audio.seconds, privacy: .public) s, selected=\(selected.rawValue, privacy: .public), detected=\(detected ?? "unknown", privacy: .public)")
+            return .text(transcription.text, languageCode: detected)
         }
 
         func release() { retained = nil }

@@ -30,7 +30,19 @@ struct SampleTranscription: Equatable, Sendable {
 
 protocol SampleTranscriptionSession {
     /// `languageCode` is a Whisper language code (such as `"en"` or `"fi"`), or `nil` for auto-detection.
-    func transcribe(samples: [Float], languageCode: String?) async throws -> SampleTranscription
+    func transcribe(samples: [Float], languageCode: String?, priority: Bool) async throws -> SampleTranscription
+    /// Translates `samples` directly to English on-device when supported by the backend.
+    func translateToEnglish(samples: [Float]) async throws -> SampleTranscription
+}
+
+extension SampleTranscriptionSession {
+    func transcribe(samples: [Float], languageCode: String?) async throws -> SampleTranscription {
+        try await transcribe(samples: samples, languageCode: languageCode, priority: true)
+    }
+
+    func translateToEnglish(samples: [Float]) async throws -> SampleTranscription {
+        SampleTranscription(text: "", languageCode: nil)
+    }
 }
 
 /// No download: a recording never downloads a model.

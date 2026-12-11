@@ -218,4 +218,18 @@ final class DictationTextTests: XCTestCase {
         XCTAssertNil(DictationText.accept("I like red xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.", baseline: baseline))
         XCTAssertNil(DictationText.accept("I.", baseline: PasteText("I abcdefghijklmnopqrstuvwxyz.")!))
     }
+
+    func testFilteredPrecedingTextDropsCrossLanguagePrefixAndKeepsSameLanguage() {
+        let finnishPrefix = "Hei, tämä on suomenkielinen viesti ennen kursoria."
+        let englishPrefix = "Hello, this is an English sentence before the cursor."
+        XCTAssertNil(DictationContext.filteredPrecedingText(finnishPrefix, for: "Please send the release notes today.", languageCode: "en"))
+        XCTAssertEqual(DictationContext.filteredPrecedingText(englishPrefix, for: "Please send the release notes today.", languageCode: "en"),
+                       englishPrefix)
+        XCTAssertNil(DictationContext.filteredPrecedingText(englishPrefix, for: "Lähetä muistiinpanot tänään.", languageCode: "fi"))
+    }
+
+    func testGuardRejectsCrossLanguageTranslationDrift() {
+        let englishBaseline = PasteText("Please check the server logs before tomorrow morning.")!
+        XCTAssertNil(DictationText.accept("Tarkista palvelimen lokit ennen huomista aamua.", baseline: englishBaseline, isEnglish: true))
+    }
 }

@@ -138,10 +138,19 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
         }
 
         @concurrent
-        func transcribe(samples: [Float], languageCode: String?) async throws -> SampleTranscription {
+        func transcribe(samples: [Float], languageCode: String?, priority: Bool) async throws -> SampleTranscription {
             try Task.checkCancellation()
             guard !samples.isEmpty else { return SampleTranscription(text: "", languageCode: languageCode) }
-            let result = try await lease.model.transcribe(samples: samples, languageCode: languageCode)
+            let result = try await lease.model.transcribe(samples: samples, languageCode: languageCode, priority: priority)
+            try Task.checkCancellation()
+            return SampleTranscription(text: result.segments.map(\.text).joined(), languageCode: result.languageCode)
+        }
+
+        @concurrent
+        func translateToEnglish(samples: [Float]) async throws -> SampleTranscription {
+            try Task.checkCancellation()
+            guard !samples.isEmpty else { return SampleTranscription(text: "", languageCode: nil) }
+            let result = try await lease.model.translateToEnglish(samples: samples)
             try Task.checkCancellation()
             return SampleTranscription(text: result.segments.map(\.text).joined(), languageCode: result.languageCode)
         }
@@ -211,7 +220,18 @@ protocol WhisperModel {
     /// `frames` of a 16 kHz mono file, in the chunks that Whisper decoded one by one. Chunk ends
     /// are frames of the file, and segment times are absolute in it. `languageCode` is `nil` for auto-detect.
     func transcribe(_ audio: URL, frames: Range<Int64>, languageCode: String?) async throws -> [WhisperChunk]
-    func transcribe(samples: [Float], languageCode: String?) async throws -> WhisperSampleResult
+    func transcribe(samples: [Float], languageCode: String?, priority: Bool) async throws -> WhisperSampleResult
+    func translateToEnglish(samples: [Float]) async throws -> WhisperSampleResult
+}
+
+extension WhisperModel {
+    func transcribe(samples: [Float], languageCode: String?) async throws -> WhisperSampleResult {
+        try await transcribe(samples: samples, languageCode: languageCode, priority: true)
+    }
+
+    func translateToEnglish(samples: [Float]) async throws -> WhisperSampleResult {
+        WhisperSampleResult(segments: [], languageCode: nil)
+    }
 }
 
 struct WhisperSampleResult {
@@ -273,8 +293,8 @@ struct WhisperKitLibrary: WhisperKitClient {
     // threshold, as in the CLI: the library's default (-1.5) ends a segment on
     // a weak first token and retries it with random sampling, which dropped
     // sentences and changed the text between runs.
-    static func decodingOptions(languageCode: String?) -> DecodingOptions {
-        DecodingOptions(language: languageCode, usePrefillPrompt: true, detectLanguage: languageCode == nil,
+    static func decodingOptions(languageCode: String?, task: DecodingTask = .transcribe) -> DecodingOptions {
+        DecodingOptions(task: task, language: languageCode, usePrefillPrompt: true, detectLanguage: languageCode == nil,
                         skipSpecialTokens: true, firstTokenLogProbThreshold: nil, concurrentWorkerCount: 4,
                         chunkingStrategy: .vad)
     }
@@ -292,7 +312,7 @@ struct WhisperKitLibrary: WhisperKitClient {
         @concurrent
         func transcribe(_ audio: URL, frames: Range<Int64>, languageCode: String?) async throws -> [WhisperChunk] {
             try Task.checkCancellation()
-            let samples = try Self.samples(of: audio, frames: frames)
+            let samples = try AudioTrackWriter.readSamples(from: audio, frames: frames)
             let offset = Int(frames.lowerBound)
             return try await decodeChunks(samples, languageCode: languageCode, priority: false).map { chunk in
                 WhisperChunk(end: frames.lowerBound + chunk.end, segments: chunk.segments.map {
@@ -302,44 +322,18 @@ struct WhisperKitLibrary: WhisperKitClient {
         }
 
         @concurrent
-        func transcribe(samples: [Float], languageCode: String?) async throws -> WhisperSampleResult {
-            try await decode(samples, languageCode: languageCode, priority: true)
-        }
-
-        /// The samples that `AudioProcessor.loadAudioAsFloatArray` gives for a 16 kHz mono file, read
-        /// by frame. Not `AudioProcessor.loadAudio(fromPath:…
-        /// startTime:endTime:)`: it takes seconds and truncates seconds × 16 000, which puts some
-        /// frames one short (193 of the 40 000 frames on a 0.1 s grid up to 4000 s), and a part must
-        /// start at its exact frame. `AudioTrackWriter.frameCount(at:)` says why this works while
-        /// the recording still writes the file.
-        private static func samples(of audio: URL, frames: Range<Int64>) throws -> [Float] {
-            let file = try AVAudioFile(forReading: audio, commonFormat: .pcmFormatFloat32, interleaved: false)
-            guard file.fileFormat.sampleRate == Double(WhisperKit.sampleRate), file.fileFormat.channelCount == 1,
-                  frames.lowerBound >= 0, frames.upperBound <= file.length else {
-                throw MeetingStepError("The audio file does not hold frames \(frames) at 16 kHz.")
-            }
-            let wanted = frames.count
-            guard wanted > 0 else { return [] }
-            let chunk = AVAudioFrameCount(WhisperKit.sampleRate * 60)
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: chunk) else {
-                throw MeetingStepError("Mysli could not make an audio buffer.")
-            }
-            var samples: [Float] = []
-            samples.reserveCapacity(wanted)
-            file.framePosition = frames.lowerBound
-            while samples.count < wanted {
-                try file.read(into: buffer, frameCount: min(chunk, AVAudioFrameCount(wanted - samples.count)))
-                guard buffer.frameLength > 0, let channel = buffer.floatChannelData?[0] else { break }
-                samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
-            }
-            guard samples.count == wanted else {
-                throw MeetingStepError("The audio file ended after \(samples.count) of \(wanted) frames.")
-            }
-            return samples
+        func transcribe(samples: [Float], languageCode: String?, priority: Bool) async throws -> WhisperSampleResult {
+            try await decode(samples, languageCode: languageCode, task: .transcribe, priority: priority)
         }
 
         @concurrent
-        private func decode(_ samples: [Float], languageCode: String?, priority: Bool) async throws -> WhisperSampleResult {
+        func translateToEnglish(samples: [Float]) async throws -> WhisperSampleResult {
+            try await decode(samples, languageCode: nil, task: .translate, priority: false)
+        }
+
+        @concurrent
+        private func decode(_ samples: [Float], languageCode: String?, task: DecodingTask = .transcribe,
+                            priority: Bool) async throws -> WhisperSampleResult {
             try Task.checkCancellation()
             guard !samples.isEmpty else { return WhisperSampleResult(segments: [], languageCode: languageCode) }
             guard samples.count <= windowSamples else {
@@ -347,7 +341,7 @@ struct WhisperKitLibrary: WhisperKitClient {
                 let detected = languageCode ?? chunks.compactMap(\.language).first(where: { !$0.isEmpty })
                 return WhisperSampleResult(segments: chunks.flatMap(\.segments), languageCode: detected)
             }
-            let options = WhisperKitLibrary.decodingOptions(languageCode: languageCode)
+            let options = WhisperKitLibrary.decodingOptions(languageCode: languageCode, task: task)
             let results = try await inference.run(priority: priority) {
                 try await whisperKit.transcribe(audioArray: samples, decodeOptions: options)
             }

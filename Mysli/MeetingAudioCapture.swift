@@ -265,6 +265,33 @@ final class AudioTrackWriter {
         try AVAudioFile(forReading: url).length
     }
 
+    /// Reads exact 16 kHz mono PCM float frames from a recording track file, validating format and bounds.
+    nonisolated static func readSamples(from url: URL, frames: Range<Int64>) throws -> [Float] {
+        let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+        guard file.fileFormat.sampleRate == fileFormat.sampleRate, file.fileFormat.channelCount == 1,
+              frames.lowerBound >= 0, frames.upperBound <= file.length else {
+            throw MeetingStepError("The audio file does not hold frames \(frames) at 16 kHz.")
+        }
+        let wanted = Int(frames.upperBound - frames.lowerBound)
+        guard wanted > 0 else { return [] }
+        let chunk = AVAudioFrameCount(Int(fileFormat.sampleRate) * 60)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: chunk) else {
+            throw MeetingStepError("Could not make an audio buffer.")
+        }
+        file.framePosition = frames.lowerBound
+        var samples: [Float] = []
+        samples.reserveCapacity(wanted)
+        while samples.count < wanted {
+            try file.read(into: buffer, frameCount: min(chunk, AVAudioFrameCount(wanted - samples.count)))
+            guard buffer.frameLength > 0, let channel = buffer.floatChannelData?[0] else { break }
+            samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+        }
+        guard samples.count == wanted else {
+            throw MeetingStepError("The audio file ended after \(samples.count) of \(wanted) frames.")
+        }
+        return samples
+    }
+
     /// Writes the frames of `sampleBuffer` that `clock` keeps, each at its file position, and
     /// pads gaps with silence, so each resume leaves the clock's gap. Returns each converted
     /// buffer it wrote; a buffer inside a pause returns none.

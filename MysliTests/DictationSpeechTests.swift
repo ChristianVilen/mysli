@@ -75,7 +75,7 @@ private final class SampleSpeechFake: SampleTranscriptionSession {
     var inputs: [[Float]] = []
     var requestedLanguages: [String?] = []
     var gate: DictationTestGate<String>?
-    func transcribe(samples: [Float], languageCode: String?) async throws -> SampleTranscription {
+    func transcribe(samples: [Float], languageCode: String?, priority: Bool) async throws -> SampleTranscription {
         inputs.append(samples)
         requestedLanguages.append(languageCode)
         let spoken = if let gate { await gate.value() } else { text }

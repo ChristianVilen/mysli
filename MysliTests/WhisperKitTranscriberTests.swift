@@ -380,7 +380,7 @@ private actor ControlledWhisperClient: WhisperKitClient {
         func transcribe(_ audio: URL, frames: Range<Int64>, languageCode: String?) async throws -> [WhisperChunk] {
             [WhisperChunk(end: frames.upperBound, segments: [TranscriptionSegment(start: 0, end: 0.5, text: "Shared speech")])]
         }
-        func transcribe(samples: [Float], languageCode: String?) async throws -> WhisperSampleResult {
+        func transcribe(samples: [Float], languageCode: String?, priority: Bool) async throws -> WhisperSampleResult {
             WhisperSampleResult(segments: [TranscriptionSegment(start: 0, end: 0.5, text: "Shared speech")],
                                 languageCode: languageCode ?? "en")
         }
@@ -440,7 +440,7 @@ private final class FakeWhisperKitClient: WhisperKitClient {
     private struct Model: WhisperModel {
         let client: FakeWhisperKitClient
 
-        func transcribe(samples: [Float], languageCode: String?) async throws -> WhisperSampleResult {
+        func transcribe(samples: [Float], languageCode: String?, priority: Bool) async throws -> WhisperSampleResult {
             client.sampleInputs.append(samples)
             return WhisperSampleResult(segments: client.segments, languageCode: languageCode ?? "en")
         }

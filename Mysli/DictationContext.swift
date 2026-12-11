@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import NaturalLanguage
 
 protocol DictationContextNode {
     var role: String? { get }
@@ -90,9 +91,31 @@ struct DictationContext {
         var seen = Set<String>()
         let spellings = (list.words.map(\.right) + list.correctAsHeard.map(\.text))
             .filter { seen.insert($0).inserted }
+        let preceding = Self.filteredPrecedingText(target.precedingText, for: local.value, languageCode: languageCode)
         return .polish(DictationPolishRequest(localText: local, correctSpellings: spellings,
-                                             appName: target.app?.name ?? "", precedingText: target.precedingText,
+                                             appName: target.app?.name ?? "", precedingText: preceding,
                                              isEnglish: isEnglish))
+    }
+
+    /// Drops cursor prefix context when its detected language clearly differs from the dictated text,
+    /// so surrounding text in another language cannot pull the polish model into translating.
+    static func filteredPrecedingText(_ preceding: String?, for localText: String, languageCode: String?) -> String? {
+        guard let preceding, !preceding.isEmpty else { return nil }
+        guard let prefixLanguage = confidentLanguage(of: preceding, minimumConfidence: 0.70) else { return preceding }
+        let dictatedLanguage = languageCode?.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init)
+            ?? confidentLanguage(of: localText, minimumConfidence: 0.70)
+        guard let dictatedLanguage, !dictatedLanguage.isEmpty else { return preceding }
+        return prefixLanguage == dictatedLanguage ? preceding : nil
+    }
+
+    private static func confidentLanguage(of text: String, minimumConfidence: Double) -> String? {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        let hypotheses = recognizer.languageHypotheses(withMaximum: 1)
+        guard let (language, confidence) = hypotheses.first,
+              language != .undetermined,
+              confidence >= minimumConfidence else { return nil }
+        return language.rawValue.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init)
     }
 
     static func precedingText(in node: any DictationContextNode) -> String? {

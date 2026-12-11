@@ -112,7 +112,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         summaryEngines: { [settings] in settings.summaryTool.engines(model: settings.summaryModel(for:)) },
         summaryStyle: { [settings] in settings.summaryStyle }
     )
-    private lazy var meetingControlsPanel = MeetingControlsPanel(recorder: meetingRecorder, settings: settings)
+    private lazy var meetingControlsPanel = MeetingControlsPanel(
+        recorder: meetingRecorder, settings: settings,
+        liveRemoteWorker: LiveRemoteWhisperWorker(recognizer: WhisperLiveRemoteRecognizer(transcriber: whisperTranscriber)))
     private lazy var notesHosting = MeetingNotesHosting(panel: meetingControlsPanel, recorder: meetingRecorder,
                                                         notes: meetingNotes,
                                                         showInViewer: { [weak self] in self?.viewMeeting($0, pane: .notes) })
