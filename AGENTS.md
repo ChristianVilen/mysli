@@ -75,7 +75,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 - `MeetingNotesController` owns the `onChange` and `onEnded` callbacks of the recorder. Only `MeetingNotesHosting` moves a notes view between the panel and the meeting viewer.
 - The meeting viewer opens only after a user action, never by itself, because macOS cannot hide it from screen sharing (decided by the user, 2026-12-08). A refresh never shows it. It never shows the live transcript or the early transcripts.
 - Typed notes write to `MeetingRecorder.activeMeeting` and stay bound to that folder. Never take the folder from the current Settings.
-- Screenshots enter the notes only by paste or drop. The summary tool never gets the images.
+- Screenshots enter the notes only by paste, drop, or Attach to Meeting while recording or paused. The summary tool never gets the images.
 - Turn calendar reminders on and off only through `calendarReminders.setEnabled(_:)`, never with a defaults write. `docs/calendar-recording-reminders.md` gives the details.
 
 ## Meeting processing

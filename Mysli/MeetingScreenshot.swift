@@ -26,15 +26,31 @@ struct MeetingScreenshot {
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             throw MeetingStepError("Choose an image under 20 MB, 16,000 pixels per side, and 40 million pixels.")
         }
-        let png = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil) else {
-            throw MeetingStepError("Could not convert the screenshot to PNG.")
+        return try encode(cgImage: image, within: limits)
+    }
+
+    static func encode(_ image: NSImage, within limits: Limits = Limits()) throws -> Self {
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              (1...limits.pixelsPerSide).contains(cgImage.width),
+              (1...limits.pixelsPerSide).contains(cgImage.height),
+              cgImage.width * cgImage.height <= limits.pixels else {
+            throw MeetingStepError("Choose an image under 20 MB, 16,000 pixels per side, and 40 million pixels.")
         }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination), png.length <= limits.bytes else {
-            throw MeetingStepError("The converted screenshot must be under 20 MB.")
+        return try encode(cgImage: cgImage, within: limits)
+    }
+
+    private static func encode(cgImage: CGImage, within limits: Limits) throws -> Self {
+        try autoreleasepool {
+            let png = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil) else {
+                throw MeetingStepError("Could not convert the screenshot to PNG.")
+            }
+            CGImageDestinationAddImage(destination, cgImage, nil)
+            guard CGImageDestinationFinalize(destination), png.length <= limits.bytes else {
+                throw MeetingStepError("The converted screenshot must be under 20 MB.")
+            }
+            return Self(png: png as Data)
         }
-        return Self(png: png as Data)
     }
 
     static func read(from url: URL) throws -> Self {

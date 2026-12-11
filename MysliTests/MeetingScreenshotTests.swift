@@ -17,6 +17,21 @@ final class MeetingScreenshotTests: XCTestCase {
         XCTAssertThrowsError(try MeetingScreenshot.decode(png, within: .init(pixels: 80 * 40 - 1)))
     }
 
+    func testEncodeNSImageProducesPNGAndEnforcesLimits() throws {
+        let cg = MockScreenCapture.makeImage(width: 60, height: 30)
+        let nsImage = NSImage(cgImage: cg, size: NSSize(width: 60, height: 30))
+        let encoded = try MeetingScreenshot.encode(nsImage)
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(encoded.png as CFData, nil))
+        XCTAssertEqual(CGImageSourceGetType(source) as String?, UTType.png.identifier)
+        XCTAssertEqual(CGImageSourceCreateImageAtIndex(source, 0, nil)?.width, 60)
+        XCTAssertEqual(CGImageSourceCreateImageAtIndex(source, 0, nil)?.height, 30)
+
+        XCTAssertThrowsError(try MeetingScreenshot.encode(nsImage, within: .init(pixelsPerSide: 50)))
+        XCTAssertThrowsError(try MeetingScreenshot.encode(nsImage, within: .init(pixels: 60 * 30 - 1)))
+        XCTAssertThrowsError(try MeetingScreenshot.encode(nsImage, within: .init(bytes: encoded.png.count - 1)))
+        XCTAssertThrowsError(try MeetingScreenshot.encode(NSImage(size: .zero)))
+    }
+
     func testStoreRoundTripRejectsUnsafeNamesAndSymlinks() throws {
         let root = try makeTemporaryDirectory()
         let meeting = try MeetingFolder.create(in: root, startingAt: Date())

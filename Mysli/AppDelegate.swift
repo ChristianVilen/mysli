@@ -544,6 +544,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         thumbnailStack.onEdit = { [weak self] result in
             self?.openEditor(result: result)
         }
+        thumbnailStack.onAttachToMeeting = { [weak self] result in
+            self?.attachScreenshotToActiveMeeting(result.image) ?? false
+        }
     }
 
     private func setupKeepAwake() {
@@ -564,6 +567,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.calendarReminders?.recorderDidChange()
             self?.notesHosting.activeMeetingChanged()
             self?.meetingViewer?.refresh()
+            let canAttach = self?.meetingRecorder.phase.isCapturing ?? false
+            self?.thumbnailStack.setCanAttachToMeeting(canAttach)
+            self?.editorWindow?.canAttachToMeeting = canAttach
         }
         meetingRecorder.onShowPermissions = { [weak self] in self?.settingsWindow.show(.permissions) }
         meetingNotes.onCheckWords = { [weak self] in self?.wordReviewWindow.show($0) }
@@ -626,8 +632,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func openEditor(result: CaptureResult) {
         NSApp.activate(ignoringOtherApps: true)
 
-        let editor = EditorWindow(image: result.image, fileURL: result.fileURL, store: imageStore,
-                                  liveText: VisionKitLiveText())
+        let editor = EditorWindow(
+            image: result.image,
+            fileURL: result.fileURL,
+            store: imageStore,
+            liveText: VisionKitLiveText(),
+            canAttachToMeeting: meetingRecorder.phase.isCapturing,
+            onAttachToMeeting: { [weak self] image in
+                guard let self else { return false }
+                return try self.meetingNotes.attachScreenshotToActiveMeeting(image)
+            }
+        )
         editorWindow = editor
 
         // Release the image when this editor closes, without clearing a newer editor.
@@ -640,6 +655,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         editor.makeKeyAndOrderFront(nil)
+    }
+
+    private func attachScreenshotToActiveMeeting(_ image: NSImage) -> Bool {
+        do {
+            return try meetingNotes.attachScreenshotToActiveMeeting(image)
+        } catch {
+            Log.meeting.error("Could not attach screenshot to meeting (code \((error as NSError).code)): \(error.localizedDescription)")
+            let alert = NSAlert()
+            alert.messageText = "Could Not Attach Screenshot"
+            alert.informativeText = error.localizedDescription
+            alert.addButton(withTitle: "OK")
+            NSApp.activate()
+            alert.runModal()
+            return false
+        }
     }
 
     private func updateStatus() {

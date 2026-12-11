@@ -4,6 +4,11 @@ class ThumbnailPanel: FloatingPanel {
     var onEdit: (() -> Void)?
     var onDismiss: (() -> Void)?
     var onDelete: (() -> Void)?
+    var onAttachToMeeting: (() -> Void)?
+    var showsAttachToMeeting: Bool {
+        didSet { attachButton?.isHidden = !showsAttachToMeeting }
+    }
+    private(set) var attachButton: NSButton!
     private var dismissTimer: Timer?
 
     static let thumbWidth: CGFloat = 200
@@ -61,7 +66,8 @@ class ThumbnailPanel: FloatingPanel {
     }
 
     /// Frame-based init for use by ThumbnailStackManager
-    init(image: NSImage, frame: NSRect, imageSize: NSSize) {
+    init(image: NSImage, frame: NSRect, imageSize: NSSize, showsAttachToMeeting: Bool = false) {
+        self.showsAttachToMeeting = showsAttachToMeeting
         super.init(contentRect: frame)
         setupPanel(image: image, size: frame.size, imageSize: imageSize)
     }
@@ -122,6 +128,15 @@ class ThumbnailPanel: FloatingPanel {
         deleteButton.action = #selector(deleteThumbnail)
         container.addSubview(deleteButton)
 
+        let attach = makeAttachButton(in: size, symbolConfig: symbolConfig, buttonSize: closeSize)
+        attach.target = self
+        attach.action = #selector(attachToMeeting)
+        attach.toolTip = "Attach to Meeting"
+        attach.setAccessibilityLabel("Attach to Meeting")
+        attach.isHidden = !showsAttachToMeeting
+        container.addSubview(attach)
+        attachButton = attach
+
         contentView = container
 
         // Not on the container: a recognizer there also sees clicks on the close and delete buttons.
@@ -142,11 +157,30 @@ class ThumbnailPanel: FloatingPanel {
         dismissTimer = nil
     }
 
+    private func makeAttachButton(in size: NSSize, symbolConfig: NSImage.SymbolConfiguration, buttonSize: CGFloat) -> NSButton {
+        let pillMinWidth: CGFloat = 140
+        if size.width >= pillMinWidth {
+            let pillHeight: CGFloat = 22
+            let pillWidth = min(size.width - 12, 134)
+            let frame = NSRect(x: (size.width - pillWidth) / 2, y: 6, width: pillWidth, height: pillHeight)
+            return AttachPillButton(frame: frame)
+        }
+        let icon = NSImage(systemSymbolName: "paperclip.circle.fill", accessibilityDescription: "Attach to Meeting")
+        let button = HoverButton(
+            frame: NSRect(x: size.width - buttonSize - 4, y: 4, width: buttonSize, height: buttonSize),
+            resting: icon?.withSymbolConfiguration(symbolConfig),
+            hover: icon?.withSymbolConfiguration(symbolConfig.applying(.init(paletteColors: [.white, .controlAccentColor]))))
+        button.bezelStyle = .circular
+        button.isBordered = false
+        return button
+    }
+
     // Notify only — ThumbnailStackManager.remove(panel:) owns timer cancellation,
     // closing, and removal from the stack.
     @objc private func thumbnailClicked() { onEdit?() }
     @objc private func dismissThumbnail() { onDismiss?() }
     @objc private func deleteThumbnail() { onDelete?() }
+    @objc func attachToMeeting() { onAttachToMeeting?() }
 }
 
 /// Shows `hoverImage` while the pointer is over the button, and `restingImage` otherwise.
@@ -173,5 +207,49 @@ private final class HoverButton: NSButton {
 
     override func mouseExited(with event: NSEvent) {
         image = restingImage
+    }
+}
+
+/// Translucent pill button shown on the bottom edge of a thumbnail while a meeting is active.
+private final class AttachPillButton: NSButton {
+    private var isHovered = false {
+        didSet { needsDisplay = true }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isBordered = false
+        imagePosition = .imageLeading
+        imageHugsTitle = true
+        let symbolConfig = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+            .applying(.init(paletteColors: [.white]))
+        image = NSImage(systemSymbolName: "paperclip", accessibilityDescription: nil)?
+            .withSymbolConfiguration(symbolConfig)
+        attributedTitle = NSAttributedString(
+            string: "Attach to Meeting",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                .foregroundColor: NSColor.white,
+            ]
+        )
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let fill = isHovered ? NSColor.controlAccentColor.withAlphaComponent(0.92) : NSColor.black.withAlphaComponent(0.68)
+        fill.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+        super.draw(dirtyRect)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
     }
 }
