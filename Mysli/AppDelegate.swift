@@ -54,10 +54,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         dictationPolishLauncher.onPathChange = { [weak polisher] in polisher?.replaceIdleChild() }
         return polisher
     }()
-    private lazy var dictation = DictationController(
+    private lazy var dictation: DictationController = DictationController(
         keys: dictationKeys,
         recorder: DictationMicrophone(microphones: microphones,
                                       selectedMicrophone: { [settings] in settings.dictationMicrophone }),
+        microphones: microphones,
+        selectMicrophone: { [weak self] device in
+            guard let self else { return }
+            self.settings.dictationMicrophone = device
+            self.settingsWindow.refresh()
+        },
         speech: DictationSpeech(transcriber: whisperTranscriber,
                                 language: { [settings] in settings.dictationLanguage }),
         polisher: dictationPolisher, paster: dictationPasteboard, targeting: dictationContext,
@@ -363,6 +369,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupDictation() {
+        dictationPanel.microphoneMenuItems = { [settings, microphones] in
+            DictationMicrophoneOption.menuItems(selected: settings.dictationMicrophone,
+                                                devices: microphones.inputDevices())
+        }
+        dictationPanel.onMicrophoneMenuWillOpen = { [weak self] in
+            self?.dictation.pauseNoticeExpiry()
+        }
+        dictationPanel.onMicrophoneMenuDidClose = { [weak self] picked in
+            if !picked { self?.dictation.resumeNoticeExpiry() }
+        }
+        dictationPanel.onSelectMicrophone = { [weak self] option in
+            self?.dictation.switchMicrophone(to: option)
+        }
         dictation.onChange = { [weak self] in
             guard let self else { return }
             dictationPanel.show(dictation.presentation)

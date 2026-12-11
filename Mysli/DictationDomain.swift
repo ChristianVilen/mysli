@@ -223,6 +223,8 @@ enum DictationCaptureFailure: Error { case permission, device, conversion }
 
 @MainActor
 protocol DictationCapture: AnyObject {
+    /// The microphone that this capture opens. Nil when the Mac has no input device.
+    var microphone: DictationInputDevice? { get }
     /// The name of the microphone that this capture opens. Nil when the Mac has no input device.
     var microphoneName: String? { get }
     /// Closes sample admission synchronously, including while startup is pending.
@@ -230,6 +232,10 @@ protocol DictationCapture: AnyObject {
     /// Discards audio and prevents pending startup from reopening admission.
     func cancel()
     func audio() async throws -> DictationAudio
+}
+
+extension DictationCapture {
+    var microphoneName: String? { microphone?.name }
 }
 
 @MainActor
@@ -275,7 +281,8 @@ enum DictationPresentation: Equatable {
     case downloadingModel, preparingModel
     case disabled, idle
     case listening(level: Float, warning: Bool, microphone: String?)
-    case noSpeech(microphone: String?)
+    case noSpeech(microphone: String?, canSwitchMicrophone: Bool = false)
+    case microphoneSwitched(String)
     case transcribing, polishing, unpolished, error
     case keyRejected(LLMProvider)
     /// The app or the field that had focus at key release lost it, so nothing was pasted.

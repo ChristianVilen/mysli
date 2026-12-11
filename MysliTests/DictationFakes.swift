@@ -71,7 +71,11 @@ enum DictationTestError: Error { case failed }
 final class DictationTestCapture: DictationCapture {
     var sealed = false
     var cancelled = false
-    var microphoneName: String?
+    var microphone: DictationInputDevice?
+    var microphoneName: String? {
+        get { microphone?.name }
+        set { microphone = newValue.map { DictationInputDevice(uid: $0, name: $0) } }
+    }
     var gate: DictationTestGate<DictationAudio>?
     func seal() { sealed = true }
     func cancel() { cancelled = true }
@@ -203,17 +207,24 @@ final class DictationFixture {
     let clock = DictationTestClock()
     let keys = DictationTestKeys()
     let recorder = DictationTestRecorder()
+    let microphones = DictationTestMicrophones()
     let speech = DictationTestSpeech()
     let polisher = DictationTestPolisher()
     let paste = DictationTestPaste()
     let targeting = DictationTestTargeting()
     var pasteOverride: (any DictationPasting)?
+    var selectedMicrophones: [DictationInputDevice?] = []
     var preparedHeard: [String] = []
     var textGate: DictationTestGate<Void>?
     var noContent = false
     var finalText: PasteText?
+    init() {
+        microphones.devices = DictationInputDevices(all: [], systemDefault: nil)
+    }
     lazy var controller = DictationController(
-        keys: keys, recorder: recorder, speech: speech, polisher: polisher, paster: pasteOverride ?? paste,
+        keys: keys, recorder: recorder, microphones: microphones,
+        selectMicrophone: { self.selectedMicrophones.append($0) },
+        speech: speech, polisher: polisher, paster: pasteOverride ?? paste,
         targeting: targeting, now: { self.clock.now }, schedule: clock.schedule,
         prepareText: { heard, _, target in
             self.preparedHeard.append(heard)
