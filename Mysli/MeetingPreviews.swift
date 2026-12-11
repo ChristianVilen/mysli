@@ -26,6 +26,10 @@ import SwiftUI
     MeetingPreviews.controls(.recording, recordedTime: 784, transcript: MeetingPreviews.transcript)
 }
 
+#Preview("Live transcript · Translated", traits: .fixedLayout(width: 380, height: 322)) {
+    MeetingPreviews.controls(.recording, recordedTime: 784, transcript: MeetingPreviews.translatedTranscript)
+}
+
 #Preview("Live transcript · Unavailable", traits: .fixedLayout(width: 380, height: 322)) {
     MeetingPreviews.controls(.recording, recordedTime: 784, transcript: LivePreview(
         status: .unavailable("The speech model for this language is missing."),
@@ -72,6 +76,14 @@ private enum MeetingPreviews {
         LiveRow(at: 771, content: .speech(.them, text: "Then Maikki will send the checklist…", isFinal: false)),
     ], behind: 6)
 
+    static let translatedTranscript = LivePreview(status: .live, rows: [
+        LiveRow(at: 749, content: .speech(.me, text: "Can we check the release schedule?", isFinal: true)),
+        LiveRow(at: 755, content: .speech(.them, text: "잠깐만요, 일정 먼저 확인해 볼게요.", isFinal: true),
+                translation: "Wait a moment, let me check the schedule first."),
+        LiveRow(at: 762, content: .speech(.them, text: "금요일 오후에 배포할 수 있을 것 같아요.", isFinal: true),
+                translation: "I think we can release on Friday afternoon."),
+    ], behind: nil)
+
     static func controls(_ status: MeetingControls.Status, recordedTime: TimeInterval? = nil,
                          transcript: LivePreview? = nil, reduceTransparency: Bool = false,
                          notes: (MeetingTypedNotesView, MeetingPreviewDirectory)? = nil) -> NSViewController {
@@ -88,7 +100,8 @@ private enum MeetingPreviews {
             alertStartFailure: { _, _ in false }, closeSavedNoticeLater: { _ in })
         let panel = MeetingControlsPanel(
             recorder: recorder, settings: Settings(defaults: defaults.values, loginItem: PreviewLoginItem()),
-            screens: PreviewScreens(all: [ScreenGeometry(frame: screenFrame, visibleFrame: screenFrame)]), announce: { _, _ in },
+            screens: PreviewScreens(all: [ScreenGeometry(frame: screenFrame, visibleFrame: screenFrame)]),
+            liveTranslator: FixedLiveTranslator.sample, announce: { _, _ in },
             displayOptions: { (true, reduceTransparency) }, mouseLocation: { .zero })
         let view = panel.previewContent(status: status, recordedTime: recordedTime, transcript: transcript, notes: notes?.0)
         var owners: [AnyObject] = [panel, defaults]

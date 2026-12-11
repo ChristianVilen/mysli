@@ -17,10 +17,16 @@ final class MeetingTranscriptDrawer: NSView {
     private let header = NSStackView()
     private let behindChip = MeetingPanelFill(color: Colors.button, radius: 6)
     private let behindLabel = NSTextField.makeLabel(size: 11, weight: .semibold, digits: true)
+    private lazy var translatePopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     private lazy var hideButton = NSButton(title: "", target: self, action: #selector(hideClicked))
+    private let topStack = NSStackView()
     private let messageTitle = NSTextField.makeLabel(size: 13, weight: .semibold)
     private let messageBody = NSTextField.makeWrappingLabel(size: 12.5, color: .secondaryLabelColor)
     private let messageStack = NSStackView()
+    private let translationNotice = NSTextField.makeWrappingLabel(size: 11.5, color: .secondaryLabelColor)
+    private var supportedTranslationTags: [String] = []
+    private var selectedTranslationTag: String?
+    private var translationLanguagesTask: Task<Void, Never>?
     private let transcriptView = NSTextView()
     private let scrollView = NSScrollView()
     private let transcriptFade = MeetingTranscriptFade()
@@ -33,6 +39,7 @@ final class MeetingTranscriptDrawer: NSView {
     private var scrollAtBodyTop: NSLayoutConstraint!
 
     var onHide: (() -> Void)?
+    var onTranslationTargetChanged: ((Locale.Language?) -> Void)?
     var onResizeBegan: (() -> Void)? {
         get { grip.onBegan }
         set { grip.onBegan = newValue }
@@ -72,9 +79,68 @@ final class MeetingTranscriptDrawer: NSView {
         messageStack.isHidden = message == nil
         messageTitle.stringValue = message?.title ?? ""
         messageBody.stringValue = message?.body ?? ""
+        updateScrollTopConstraint()
+    }
+
+    func loadTranslationLanguagesIfNeeded(using translator: any LiveTranslating) {
+        guard translationLanguagesTask == nil else { return }
+        translationLanguagesTask = Task { [weak self, translator] in
+            let found = await translator.supportedLanguages()
+            guard let self else { return }
+            supportedTranslationTags = Array(Set(found.map(\.minimalIdentifier)))
+            rebuildTranslationMenu()
+        }
+    }
+
+    func showTranslation(target: Locale.Language?, status: LiveTranslationStatus) {
+        let tag = target?.minimalIdentifier
+        if tag != selectedTranslationTag || translatePopUp.numberOfItems == 0 {
+            selectedTranslationTag = tag
+            rebuildTranslationMenu()
+        }
+        let notice = MeetingPanelCopy.translationNotice(for: status)
+        translationNotice.isHidden = notice == nil
+        translationNotice.stringValue = notice ?? ""
+        updateScrollTopConstraint()
+    }
+
+    private func updateScrollTopConstraint() {
+        let hasBanner = !messageStack.isHidden || !translationNotice.isHidden
+        topStack.isHidden = !hasBanner
         scrollAtBodyTop.isActive = false
         scrollBelowMessage.isActive = false
-        (message == nil ? scrollAtBodyTop : scrollBelowMessage).isActive = true
+        (hasBanner ? scrollBelowMessage : scrollAtBodyTop).isActive = true
+    }
+
+    private func rebuildTranslationMenu() {
+        var tags = Set(supportedTranslationTags)
+        if let selectedTranslationTag { tags.insert(selectedTranslationTag) }
+        let choices = tags
+            .map { tag -> (tag: String, name: String) in
+                (tag, LiveTranslationController.displayName(for: Locale.Language(identifier: tag)))
+            }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+
+        translatePopUp.removeAllItems()
+        let offItem = NSMenuItem(title: selectedTranslationTag == nil ? MeetingPanelCopy.translateOffTitle : "Off",
+                                 action: nil, keyEquivalent: "")
+        offItem.representedObject = nil
+        translatePopUp.menu?.addItem(offItem)
+        if !choices.isEmpty {
+            translatePopUp.menu?.addItem(.separator())
+            for choice in choices {
+                let item = NSMenuItem(title: MeetingPanelCopy.translateTargetTitle(choice.name),
+                                      action: nil, keyEquivalent: "")
+                item.representedObject = choice.tag
+                translatePopUp.menu?.addItem(item)
+            }
+        }
+        if let selectedTranslationTag,
+           let match = translatePopUp.itemArray.first(where: { ($0.representedObject as? String) == selectedTranslationTag }) {
+            translatePopUp.select(match)
+        } else {
+            translatePopUp.select(offItem)
+        }
     }
 
     func showBehind(_ behind: TimeInterval?) {
@@ -205,6 +271,12 @@ final class MeetingTranscriptDrawer: NSView {
 
     @objc private func hideClicked() { onHide?() }
     @objc private func returnToLiveClicked() { returnToLive() }
+    @objc private func translationTargetChosen() {
+        let tag = translatePopUp.selectedItem?.representedObject as? String
+        selectedTranslationTag = tag
+        rebuildTranslationMenu()
+        onTranslationTargetChanged?(tag.map(Locale.Language.init(identifier:)))
+    }
 
     private func build() {
         let title = NSTextField.makeLabel(size: 12, weight: .semibold)
@@ -224,6 +296,15 @@ final class MeetingTranscriptDrawer: NSView {
             behindLabel.bottomAnchor.constraint(equalTo: behindChip.bottomAnchor, constant: -3),
         ])
 
+        translatePopUp.controlSize = .small
+        translatePopUp.isBordered = false
+        translatePopUp.font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
+        translatePopUp.target = self
+        translatePopUp.action = #selector(translationTargetChosen)
+        translatePopUp.setAccessibilityLabel(MeetingPanelCopy.translateLabel)
+        translatePopUp.toolTip = MeetingPanelCopy.translateTooltip
+        rebuildTranslationMenu()
+
         hideButton.isBordered = false
         hideButton.attributedTitle = NSAttributedString(string: MeetingPanelCopy.hideButton.title ?? "", attributes: [
             .font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
@@ -233,7 +314,7 @@ final class MeetingTranscriptDrawer: NSView {
         hideButton.toolTip = MeetingPanelCopy.hideButton.tooltip
 
         header.setViews([title, draft], in: .leading)
-        header.setViews([behindChip, hideButton], in: .trailing)
+        header.setViews([behindChip, translatePopUp, hideButton], in: .trailing)
         header.orientation = .horizontal
         header.spacing = 8
         header.detachesHiddenViews = true
@@ -244,6 +325,17 @@ final class MeetingTranscriptDrawer: NSView {
         messageStack.alignment = .leading
         messageStack.spacing = 6
         messageBody.preferredMaxLayoutWidth = Layout.openWidth - 2 * Layout.messageInset
+        messageStack.isHidden = true
+
+        translationNotice.preferredMaxLayoutWidth = Layout.openWidth - 2 * Layout.messageInset
+        translationNotice.isHidden = true
+
+        topStack.setViews([messageStack, translationNotice], in: .top)
+        topStack.orientation = .vertical
+        topStack.alignment = .leading
+        topStack.spacing = 8
+        topStack.detachesHiddenViews = true
+        topStack.isHidden = true
 
         transcriptView.isEditable = false
         transcriptView.isSelectable = true
@@ -275,7 +367,7 @@ final class MeetingTranscriptDrawer: NSView {
         addSubview(background)
         let body = NSLayoutGuide()
         addLayoutGuide(body)
-        for view in [pillEdge, header, messageStack, scrollView, transcriptFade, returnToLiveButton, grip] as [NSView] {
+        for view in [pillEdge, header, topStack, scrollView, transcriptFade, returnToLiveButton, grip] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -293,9 +385,9 @@ final class MeetingTranscriptDrawer: NSView {
             header.heightAnchor.constraint(equalToConstant: Layout.headerHeight),
             body.leadingAnchor.constraint(equalTo: leadingAnchor),
             body.trailingAnchor.constraint(equalTo: trailingAnchor),
-            messageStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Layout.messageInset),
-            messageStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Layout.messageInset),
-            messageStack.topAnchor.constraint(equalTo: body.topAnchor, constant: 14),
+            topStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Layout.messageInset),
+            topStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Layout.messageInset),
+            topStack.topAnchor.constraint(equalTo: body.topAnchor, constant: 14),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: body.bottomAnchor),
@@ -310,7 +402,7 @@ final class MeetingTranscriptDrawer: NSView {
             grip.heightAnchor.constraint(equalToConstant: Layout.gripHeight),
         ])
         scrollAtBodyTop = scrollView.topAnchor.constraint(equalTo: body.topAnchor)
-        scrollBelowMessage = scrollView.topAnchor.constraint(equalTo: messageStack.bottomAnchor, constant: 8)
+        scrollBelowMessage = scrollView.topAnchor.constraint(equalTo: topStack.bottomAnchor, constant: 8)
         belowPillConstraints = [
             pillEdge.topAnchor.constraint(equalTo: topAnchor),
             header.topAnchor.constraint(equalTo: topAnchor),

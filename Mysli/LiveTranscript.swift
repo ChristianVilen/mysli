@@ -32,6 +32,14 @@ struct LiveRow: Equatable {
     /// Audio-file position, the same timeline as the saved transcript and note rows.
     let at: TimeInterval
     let content: Content
+    /// Optional on-device translation for this row, kept in memory only.
+    let translation: String?
+
+    init(at: TimeInterval, content: Content, translation: String? = nil) {
+        self.at = at
+        self.content = content
+        self.translation = translation
+    }
 
     fileprivate static func final(_ speech: Transcript.Speech, using evidence: TeamsSpeakerEvidence) -> LiveRow {
         LiveRow(at: speech.segment.start, content: .speech(speech.speaker(using: evidence),

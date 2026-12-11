@@ -30,10 +30,12 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
     private let recorder: MeetingRecorder
     var onWriteNotes: (() -> Void)?
-    /// Written only when a user drag or resize ends, or by Restore Default Position, so a launch
-    /// or the panel's own move never rewrites the saved place.
+    /// Written only when a user drag, resize, or translation choice ends, or by Restore Default
+    /// Position, so a launch or the panel's own move never rewrites the saved preferences.
     private let settings: Settings
     private let screens: Screens
+    private let liveTranslator: any LiveTranslating
+    private let liveTranslation: LiveTranslationController
     private let announce: (String, NSAccessibilityPriorityLevel) -> Void
     private let displayOptions: () -> (reduceMotion: Bool, reduceTransparency: Bool)
     private let constrainFrame: ((NSRect) -> NSRect)?
@@ -97,6 +99,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     }
 
     init(recorder: MeetingRecorder, settings: Settings, screens: Screens = SystemScreens(),
+         liveTranslator: any LiveTranslating = AppleLiveTranslator(),
          announce: @escaping (String, NSAccessibilityPriorityLevel) -> Void = MeetingControlsPanel.postAnnouncement,
          displayOptions: @escaping () -> (reduceMotion: Bool, reduceTransparency: Bool) = MeetingControlsPanel.systemDisplayOptions,
          mouseLocation: @escaping () -> CGPoint = { NSEvent.mouseLocation },
@@ -104,6 +107,9 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         self.recorder = recorder
         self.settings = settings
         self.screens = screens
+        self.liveTranslator = liveTranslator
+        self.liveTranslation = LiveTranslationController(translator: liveTranslator,
+                                                         targetLanguage: settings.liveTranslationTarget)
         self.announce = announce
         self.displayOptions = displayOptions
         self.constrainFrame = constrainFrame
@@ -118,7 +124,13 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         autorecalculatesKeyViewLoop = true
 
         buildPill()
+        liveTranslation.onChange = { [weak self] in self?.reload() }
         drawer.onHide = { [weak self] in self?.recorder.dismissControls() }
+        drawer.onTranslationTargetChanged = { [weak self] target in
+            guard let self else { return }
+            self.settings.liveTranslationTarget = target
+            self.liveTranslation.setTargetLanguage(target)
+        }
         drawer.onResizeBegan = { [weak self] in self?.resizeBegan() }
         drawer.onResizeMoved = { [weak self] in self?.resizeMoved(by: $0) }
         drawer.onResizeEnded = { [weak self] in self?.resizeEnded() }
@@ -190,16 +202,38 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         if let activeSession = recorder.activeSessionID, activeSession != sessionID {
             sessionID = activeSession
             presentation = .compact
+            liveTranslation.reset()
         }
         let controls = recorder.controls
         if let announcement = MeetingPanelCopy.announcement(from: announcedStatus, to: controls?.status) {
             announce(announcement.text, announcement.priority)
         }
         announcedStatus = controls?.status
-        if controls == nil, recorder.activeSessionID != nil { return disappear() }
+        if controls == nil, recorder.activeSessionID != nil {
+            liveTranslation.cancelInFlight()
+            return disappear()
+        }
         // After the saved notice ends, open notes keep the saved look.
-        guard let status = controls?.status ?? (notesView == nil ? nil : .saved) else { return disappear() }
-        let preview = content(for: status).showsTranscript ? recorder.livePreview : nil
+        guard let status = controls?.status ?? (notesView == nil ? nil : .saved) else {
+            liveTranslation.reset()
+            return disappear()
+        }
+        let isRecording = status == .recording || status == .paused
+        if !isRecording { liveTranslation.reset() }
+        let showsTranscript = content(for: status).showsTranscript
+        let preview: LivePreview?
+        if showsTranscript {
+            drawer.loadTranslationLanguagesIfNeeded(using: liveTranslator)
+            if let raw = recorder.livePreview {
+                liveTranslation.update(rows: raw.rows, fallbackSource: settings.meetingLocale.language, isActive: true)
+                preview = LivePreview(status: raw.status, rows: liveTranslation.decorated(raw.rows), behind: raw.behind)
+            } else {
+                preview = nil
+            }
+        } else {
+            liveTranslation.cancelInFlight()
+            preview = nil
+        }
         let isAppearing = !isVisible
         draw(status: status, recordedTime: controls?.recordedTime, preview: preview, isAppearing: isAppearing)
         if isAppearing { appear() }
@@ -212,6 +246,9 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         let wasOpen = !drawer.isHidden
         renderTime(recordedTime)
         drawer.showBehind(preview?.behind)
+        if shape.content.showsTranscript {
+            drawer.showTranslation(target: liveTranslation.targetLanguage, status: liveTranslation.status)
+        }
         if isAppearing || shape != drawnShape {
             drawnShape = shape
             render(shape)

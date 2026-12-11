@@ -195,6 +195,7 @@ Click the transcript button in the panel to open a drawer with a rough live draf
 - Other people see the panel when you share your screen, so the drawer starts closed in every meeting.
 - Scrolling back or selecting text stops the automatic scroll. **Return to live** starts it again.
 - The drawer tells you when the draft is 4 seconds or more behind the call.
+- Choose a target language in **Translate** at the top of the drawer to show on-device translations inline below remote speech in other languages. Mysli uses Apple's installed translation packs on your Mac, never downloads packs or makes cloud calls during a recording, and never saves live translations to disk.
 
 The live draft uses Apple speech recognition, and only for a language whose Apple model is already on your Mac. Mysli never downloads a model for it. Languages that Apple does not support, such as Finnish, get no live draft. The recording and the full transcript are not affected.
 
