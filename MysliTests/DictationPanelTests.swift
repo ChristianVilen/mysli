@@ -156,10 +156,12 @@ final class DictationPanelTests: XCTestCase {
     }
 
     func testWaveformBarsInterpolateWithSpringAndRespectReduceMotion() {
-        let quiet = DictationWaveformView.barHeights(for: 0.0, phase: 0, barCount: 9, minHeight: 3.5, maxHeight: 17)
-        let loud = DictationWaveformView.barHeights(for: 0.9, phase: 0, barCount: 9, minHeight: 3.5, maxHeight: 17)
+        let quiet = DictationWaveformView.barHeights(for: 0.0, phase: 0, barCount: 9, minHeight: 4.5, maxHeight: 20)
+        let conversational = DictationWaveformView.barHeights(for: 0.15, phase: 0, barCount: 9, minHeight: 4.5, maxHeight: 20)
+        let loud = DictationWaveformView.barHeights(for: 0.9, phase: 0, barCount: 9, minHeight: 4.5, maxHeight: 20)
         XCTAssertEqual(quiet.count, 9)
-        XCTAssertGreaterThan(loud[4], quiet[4])
+        XCTAssertGreaterThan(conversational[4] - quiet[4], 4.5, "normal speech should visibly lift the center bar")
+        XCTAssertGreaterThan(loud[4], conversational[4])
         XCTAssertGreaterThan(loud[4], loud[0])
         XCTAssertEqual(loud[0], loud[8], accuracy: 0.001)
 

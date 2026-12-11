@@ -4,18 +4,19 @@ import ApplicationServices
 @MainActor
 final class DictationPanel: FloatingPanel {
     private enum Layout {
+        static let haloInset: CGFloat = 24
+        static let pillHeight: CGFloat = 46
+        static let cornerRadius: CGFloat = 23
         static let inset: CGFloat = 16
         static let markSize: CGFloat = 18
         static let gap: CGFloat = 10
+        static let meterToNameGap: CGFloat = 12
         /// The pill width without the content after the mark.
         static let aroundContent = inset + markSize + gap + inset
         static let spinnerWidth: CGFloat = 96
-        static let meterWidth: ClosedRange<CGFloat> = 154...280
+        static let meterWidth: ClosedRange<CGFloat> = 136...340
         static let messageMaxWidth: CGFloat = 380
         static let actionMessageMaxWidth: CGFloat = 460
-        /// With a microphone name, the meter moves up and the name sits below it.
-        static let meterLift: CGFloat = 7
-        static let nameDrop: CGFloat = 8
     }
 
     private enum Animation {
@@ -80,7 +81,7 @@ final class DictationPanel: FloatingPanel {
     }
 
     let meter = DictationWaveformView()
-    let auroraRim = DictationAuroraRimView()
+    let auroraRim = DictationAuroraRimView(pillInset: Layout.haloInset, cornerRadius: Layout.cornerRadius)
     let shimmer = DictationShimmerView()
     let checkmark = DictationCheckmarkView()
     lazy var switchButton = MeetingPanelButton(target: self, action: #selector(switchClicked))
@@ -90,7 +91,6 @@ final class DictationPanel: FloatingPanel {
     private let message = NSTextField.makeLabel(size: 13)
     private let pill = NSView()
     private let contentArea = NSLayoutGuide()
-    private lazy var meterCenter = meter.centerYAnchor.constraint(equalTo: pill.centerYAnchor)
     private lazy var messageTrailingContent = message.trailingAnchor.constraint(lessThanOrEqualTo: contentArea.trailingAnchor)
     private lazy var messageTrailingAction = message.trailingAnchor.constraint(lessThanOrEqualTo: switchButton.leadingAnchor, constant: -Layout.gap)
     private let screenFrame: @MainActor () -> NSRect?
@@ -123,8 +123,10 @@ final class DictationPanel: FloatingPanel {
         self.reduceTransparency = reduceTransparency
         self.reduceMotion = reduceMotion
         self.presentMenu = presentMenu
-        super.init(contentRect: NSRect(x: 0, y: 0, width: Layout.meterWidth.lowerBound,
-                                       height: MeetingControlsPanel.Layout.pillHeight))
+        super.init(contentRect: NSRect(x: 0, y: 0, width: Layout.meterWidth.lowerBound + Layout.haloInset * 2,
+                                       height: Layout.pillHeight + Layout.haloInset * 2))
+        // WindowServer traces the blurred Aurora halo's faint alpha edge into a dark rim if window shadow is on.
+        hasShadow = false
         ignoresMouseEvents = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         hidesOnDeactivate = false
@@ -146,7 +148,7 @@ final class DictationPanel: FloatingPanel {
         switchButton.toolTip = "Choose a different microphone for dictation"
         switchButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         switchButton.setContentHuggingPriority(.required, for: .horizontal)
-        for view in [shimmer, mark, checkmark, meter, progress, microphoneName, message, switchButton, auroraRim] as [NSView] {
+        for view in [shimmer, mark, checkmark, meter, progress, microphoneName, message, switchButton] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             pill.addSubview(view)
         }
@@ -160,10 +162,6 @@ final class DictationPanel: FloatingPanel {
             shimmer.bottomAnchor.constraint(equalTo: pill.bottomAnchor),
             shimmer.leadingAnchor.constraint(equalTo: pill.leadingAnchor),
             shimmer.trailingAnchor.constraint(equalTo: pill.trailingAnchor),
-            auroraRim.topAnchor.constraint(equalTo: pill.topAnchor),
-            auroraRim.bottomAnchor.constraint(equalTo: pill.bottomAnchor),
-            auroraRim.leadingAnchor.constraint(equalTo: pill.leadingAnchor),
-            auroraRim.trailingAnchor.constraint(equalTo: pill.trailingAnchor),
             mark.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: Layout.inset),
             mark.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
             mark.widthAnchor.constraint(equalToConstant: Layout.markSize),
@@ -175,11 +173,11 @@ final class DictationPanel: FloatingPanel {
             contentArea.leadingAnchor.constraint(equalTo: mark.trailingAnchor, constant: Layout.gap),
             contentArea.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -Layout.inset),
             meter.leadingAnchor.constraint(equalTo: contentArea.leadingAnchor),
-            meter.trailingAnchor.constraint(equalTo: contentArea.trailingAnchor),
-            meterCenter,
-            microphoneName.leadingAnchor.constraint(equalTo: contentArea.leadingAnchor),
+            meter.widthAnchor.constraint(equalToConstant: DictationWaveformView.clusterWidth),
+            meter.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
+            microphoneName.leadingAnchor.constraint(equalTo: meter.trailingAnchor, constant: Layout.meterToNameGap),
             microphoneName.trailingAnchor.constraint(lessThanOrEqualTo: contentArea.trailingAnchor),
-            microphoneName.centerYAnchor.constraint(equalTo: pill.centerYAnchor, constant: Layout.nameDrop),
+            microphoneName.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
             message.leadingAnchor.constraint(equalTo: contentArea.leadingAnchor),
             messageTrailingContent,
             message.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
@@ -219,7 +217,7 @@ final class DictationPanel: FloatingPanel {
         let reduced = reduceMotion()
         let phaseChanged = previous.look?.content.phaseTag != look.content.phaseTag
         let oldWidth = frame.width
-        let targetWidth = render(look, reducedMotion: reduced, animateEntry: phaseChanged || !wasVisible)
+        let targetWidth = render(look, reducedMotion: reduced, animateEntry: phaseChanged || !wasVisible) + Layout.haloInset * 2
         let reposition = (!wasVisible || startsListening)
         let origin: NSPoint
         if reposition, let screen = screenFrame() {
@@ -305,7 +303,6 @@ final class DictationPanel: FloatingPanel {
         // A hidden label still sets a minimum window width from its text, so it must hold none.
         microphoneName.stringValue = ""
         message.stringValue = ""
-        meterCenter.constant = 0
         messageTrailingAction.isActive = false
         messageTrailingContent.isActive = true
         switch content {
@@ -318,8 +315,8 @@ final class DictationPanel: FloatingPanel {
             guard let name else { return Layout.meterWidth.lowerBound }
             microphoneName.stringValue = name
             microphoneName.isHidden = false
-            meterCenter.constant = -Layout.meterLift
-            let width = Layout.aroundContent + ceil(microphoneName.intrinsicContentSize.width)
+            let width = Layout.aroundContent + DictationWaveformView.clusterWidth + Layout.meterToNameGap
+                + ceil(microphoneName.intrinsicContentSize.width)
             return min(max(width, Layout.meterWidth.lowerBound), Layout.meterWidth.upperBound)
         case .pasted:
             mark.isHidden = true
@@ -445,22 +442,42 @@ final class DictationPanel: FloatingPanel {
         guard solid != reduced else { return }
         solid = reduced
         pill.removeFromSuperview()
+        auroraRim.removeFromSuperview()
+
+        let root = NSView(frame: NSRect(origin: .zero, size: frame.size))
+        root.wantsLayer = true
+        root.layer?.masksToBounds = false
+        root.autoresizingMask = [.width, .height]
+
         let background: NSView
         if reduced {
             background = MeetingPanelFill(color: MeetingControlsPanel.Colors.solid,
-                                          radius: MeetingControlsPanel.Layout.cornerRadius)
+                                          radius: Layout.cornerRadius)
             SettingsLayout.fill(pill, in: background)
         } else {
             let glass = NSGlassEffectView()
             glass.style = .regular
-            glass.cornerRadius = MeetingControlsPanel.Layout.cornerRadius
+            glass.cornerRadius = Layout.cornerRadius
             glass.contentView = pill
             background = glass
         }
         background.wantsLayer = true
-        background.autoresizingMask = [.width, .height]
-        background.frame = NSRect(origin: .zero, size: frame.size)
-        contentView = background
+        background.translatesAutoresizingMaskIntoConstraints = false
+        auroraRim.translatesAutoresizingMaskIntoConstraints = false
+        // Place the blurred Aurora halo behind the glass pill so it glows outward without clipping.
+        root.addSubview(auroraRim)
+        root.addSubview(background)
+        NSLayoutConstraint.activate([
+            auroraRim.topAnchor.constraint(equalTo: root.topAnchor),
+            auroraRim.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            auroraRim.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            auroraRim.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            background.topAnchor.constraint(equalTo: root.topAnchor, constant: Layout.haloInset),
+            background.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -Layout.haloInset),
+            background.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: Layout.haloInset),
+            background.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -Layout.haloInset),
+        ])
+        contentView = root
     }
 
     static func focusedScreenFrame() -> NSRect? {
@@ -487,9 +504,13 @@ private extension DictationPresentation {
             return .init(symbol: "hourglass", accessibilityLabel: "Preparing dictation", content: .message("Preparing dictation…"))
         case .listening(let level, let warning, let microphone):
             let listening = microphone.map { "Dictation listening on \($0)" } ?? "Dictation listening"
+            let tint: NSColor = warning
+                ? .systemOrange
+                : (level > 0.05 ? NSColor(srgbRed: 0.36, green: 0.89, blue: 0.78, alpha: 1) : .secondaryLabelColor)
             return .init(symbol: warning ? "exclamationmark.triangle" : "mic.fill",
                          accessibilityLabel: warning ? "\(listening), ten seconds remaining" : listening,
-                         content: .meter(level: level, warning: warning, microphone: microphone))
+                         content: .meter(level: level, warning: warning, microphone: microphone),
+                         symbolColor: tint)
         case .transcribing: return .init(symbol: "waveform", accessibilityLabel: "Transcribing dictation", content: .spinner())
         case .polishing: return .init(symbol: "sparkles", accessibilityLabel: "Polishing dictation", content: .spinner(shimmer: true))
         case .pasted:
@@ -523,10 +544,10 @@ private extension DictationPresentation {
 
 #if DEBUG
 extension DictationPanel {
-    static func preview(_ state: DictationPresentation) -> NSViewController {
-        let panel = DictationPanel(screenFrame: { nil }, reduceTransparency: { true }, reduceMotion: { false })
+    static func preview(_ state: DictationPresentation, reduceTransparency: Bool = false) -> NSViewController {
+        let panel = DictationPanel(screenFrame: { nil }, reduceTransparency: { reduceTransparency }, reduceMotion: { false })
         if let look = state.look {
-            let width = panel.render(look, reducedMotion: false, animateEntry: true)
+            let width = panel.render(look, reducedMotion: false, animateEntry: true) + Layout.haloInset * 2
             panel.setFrame(NSRect(x: 0, y: 0, width: width, height: panel.frame.height), display: false)
             panel.contentView?.layoutSubtreeIfNeeded()
         }

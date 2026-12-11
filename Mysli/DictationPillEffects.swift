@@ -1,4 +1,5 @@
 import Cocoa
+import CoreImage
 
 /// Rotating, voice-reactive Aurora gradient rim glow around the dictation pill,
 /// plus a green confirmation glow for `.pasted`.
@@ -12,19 +13,30 @@ final class DictationAuroraRimView: NSView {
 
     private enum Constants {
         static let rotationKey = "aurora.rotation"
-        static let rotationDuration: CFTimeInterval = 4.0
-        static let minLineWidth: CGFloat = 1.75
-        static let maxLineWidth: CGFloat = 3.25
-        static let minOpacity: Float = 0.45
+        static let rotationDuration: CFTimeInterval = 3.8
+        static let minLineWidth: CGFloat = 1.8
+        static let maxLineWidth: CGFloat = 2.6
+        static let minHaloStroke: CGFloat = 7.0
+        static let maxHaloStroke: CGFloat = 13.0
+        static let minOpacity: Float = 0.65
         static let maxOpacity: Float = 0.98
         static let pastedLineWidth: CGFloat = 2.2
-        static let pastedOpacity: Float = 0.88
+        static let pastedHaloStroke: CGFloat = 10.0
+        static let pastedOpacity: Float = 0.92
     }
 
-    private let glowLayer = CAShapeLayer()
+    // Unmasked blur container so CIGaussianBlur feathers freely outward without being clipped by a mask.
+    private let haloBlurContainer = CALayer()
+    private let haloMaskedLayer = CALayer()
+    private let haloGradientLayer = CAGradientLayer()
+    private let haloMask = CAShapeLayer()
+
     private let rimContainer = CALayer()
     private let gradientLayer = CAGradientLayer()
     private let rimMask = CAShapeLayer()
+    private let pillInset: CGFloat
+    private let cornerRadius: CGFloat
+    private var currentHaloStroke: CGFloat = Constants.minHaloStroke
 
     private(set) var mode: Mode = .hidden
     private(set) var rimLineWidth: CGFloat = Constants.minLineWidth
@@ -34,21 +46,36 @@ final class DictationAuroraRimView: NSView {
         gradientLayer.animation(forKey: Constants.rotationKey) != nil
     }
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
+    init(pillInset: CGFloat = 0, cornerRadius: CGFloat = MeetingControlsPanel.Layout.cornerRadius) {
+        self.pillInset = pillInset
+        self.cornerRadius = cornerRadius
+        super.init(frame: .zero)
         wantsLayer = true
+        layerUsesCoreImageFilters = true
         layer?.masksToBounds = false
 
-        glowLayer.fillColor = nil
-        glowLayer.lineWidth = Constants.minLineWidth
-        glowLayer.opacity = 0
-        glowLayer.shadowOffset = .zero
-        glowLayer.shadowRadius = 6
-        glowLayer.shadowOpacity = 0.6
+        // Option A: Crisp 2pt Aurora rim on the glass edge + soft outward Gaussian bloom from a hollow outer ring
+        // (keeping the glass interior clean and untinted).
+        for grad in [haloGradientLayer, gradientLayer] {
+            grad.type = .conic
+            grad.startPoint = CGPoint(x: 0.5, y: 0.5)
+            grad.endPoint = CGPoint(x: 0.5, y: 0)
+        }
 
-        gradientLayer.type = .conic
-        gradientLayer.startPoint = CGPoint(x: 0.5, y: 0.5)
-        gradientLayer.endPoint = CGPoint(x: 0.5, y: 0)
+        haloMask.fillColor = nil
+        haloMask.strokeColor = NSColor.white.cgColor
+        haloMask.lineWidth = Constants.minHaloStroke
+
+        haloMaskedLayer.mask = haloMask
+        haloMaskedLayer.masksToBounds = false
+        haloMaskedLayer.addSublayer(haloGradientLayer)
+
+        haloBlurContainer.opacity = 0
+        haloBlurContainer.masksToBounds = false
+        if let blur = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: 13.0]) {
+            haloBlurContainer.filters = [blur]
+        }
+        haloBlurContainer.addSublayer(haloMaskedLayer)
 
         rimMask.fillColor = nil
         rimMask.strokeColor = NSColor.white.cgColor
@@ -57,7 +84,7 @@ final class DictationAuroraRimView: NSView {
         rimContainer.opacity = 0
         rimContainer.addSublayer(gradientLayer)
 
-        layer?.addSublayer(glowLayer)
+        layer?.addSublayer(haloBlurContainer)
         layer?.addSublayer(rimContainer)
         applyColors(warning: false, pasted: false)
     }
@@ -92,7 +119,7 @@ final class DictationAuroraRimView: NSView {
             stopRotation()
             Motion.animate(duration: reducedMotion ? 0 : 0.14) {
                 rimContainer.opacity = 0
-                glowLayer.opacity = 0
+                haloBlurContainer.opacity = 0
             }
 
         case .aurora(let rawLevel, let warning):
@@ -111,12 +138,12 @@ final class DictationAuroraRimView: NSView {
                 applyColors(warning: warning, pasted: false)
             }
 
+            currentHaloStroke = metrics.haloStroke
             Motion.animate(duration: reducedMotion ? 0 : 0.09) {
                 rimMask.lineWidth = metrics.lineWidth
-                glowLayer.lineWidth = metrics.lineWidth
-                glowLayer.shadowRadius = metrics.glowRadius
+                haloMask.lineWidth = metrics.haloStroke
                 rimContainer.opacity = metrics.opacity
-                glowLayer.opacity = metrics.glowOpacity
+                haloBlurContainer.opacity = metrics.haloOpacity
             }
             updatePaths()
 
@@ -129,14 +156,14 @@ final class DictationAuroraRimView: NSView {
         case .pasted:
             rimLineWidth = Constants.pastedLineWidth
             rimOpacity = Constants.pastedOpacity
+            currentHaloStroke = Constants.pastedHaloStroke
             stopRotation()
             applyColors(warning: false, pasted: true)
             Motion.animate(duration: reducedMotion ? 0 : 0.16) {
                 rimMask.lineWidth = Constants.pastedLineWidth
-                glowLayer.lineWidth = Constants.pastedLineWidth
-                glowLayer.shadowRadius = 8
+                haloMask.lineWidth = Constants.pastedHaloStroke
                 rimContainer.opacity = Constants.pastedOpacity
-                glowLayer.opacity = 0.52
+                haloBlurContainer.opacity = 0.85
             }
             updatePaths()
         }
@@ -146,53 +173,53 @@ final class DictationAuroraRimView: NSView {
         min(max(level, 0), 1)
     }
 
-    static func metrics(for level: Float) -> (lineWidth: CGFloat, opacity: Float, glowOpacity: Float, glowRadius: CGFloat) {
+    static func perceptualLevel(_ level: Float) -> Float {
         let clamped = clampedLevel(level)
-        let lineWidth = Constants.minLineWidth + (Constants.maxLineWidth - Constants.minLineWidth) * CGFloat(clamped)
-        let opacity = Constants.minOpacity + (Constants.maxOpacity - Constants.minOpacity) * clamped
-        let glowOpacity: Float = 0.22 + 0.44 * clamped
-        let glowRadius: CGFloat = 4.5 + 5.5 * CGFloat(clamped)
-        return (lineWidth, opacity, glowOpacity, glowRadius)
+        return clamped > 0.005 ? pow(clamped, 0.45) : 0
+    }
+
+    static func metrics(for level: Float) -> (lineWidth: CGFloat, opacity: Float, haloOpacity: Float, haloStroke: CGFloat) {
+        let boosted = perceptualLevel(level)
+        let lineWidth = Constants.minLineWidth + (Constants.maxLineWidth - Constants.minLineWidth) * CGFloat(boosted)
+        let opacity = Constants.minOpacity + (Constants.maxOpacity - Constants.minOpacity) * boosted
+        let haloOpacity: Float = 0.45 + 0.55 * boosted
+        let haloStroke = Constants.minHaloStroke + (Constants.maxHaloStroke - Constants.minHaloStroke) * CGFloat(boosted)
+        return (lineWidth, opacity, haloOpacity, haloStroke)
     }
 
     private func applyColors(warning: Bool, pasted: Bool) {
         let colors: [CGColor]
-        let glowColor: CGColor
         if pasted {
-            let green = NSColor(srgbRed: 0.20, green: 0.85, blue: 0.48, alpha: 1).cgColor
+            let green = NSColor(srgbRed: 0.22, green: 0.90, blue: 0.61, alpha: 1).cgColor
             colors = [
                 green,
-                NSColor(srgbRed: 0.16, green: 0.78, blue: 0.62, alpha: 1).cgColor,
-                NSColor(srgbRed: 0.28, green: 0.90, blue: 0.54, alpha: 1).cgColor,
+                NSColor(srgbRed: 0.17, green: 0.78, blue: 0.66, alpha: 1).cgColor,
+                NSColor(srgbRed: 0.30, green: 0.94, blue: 0.64, alpha: 1).cgColor,
                 green,
             ]
-            glowColor = green
         } else if warning {
-            let amber = NSColor(srgbRed: 0.98, green: 0.64, blue: 0.14, alpha: 1).cgColor
+            let amber = NSColor(srgbRed: 1.0, green: 0.64, blue: 0.20, alpha: 1).cgColor
             colors = [
                 amber,
-                NSColor(srgbRed: 0.98, green: 0.42, blue: 0.38, alpha: 1).cgColor,
-                NSColor(srgbRed: 0.99, green: 0.76, blue: 0.22, alpha: 1).cgColor,
-                NSColor(srgbRed: 0.96, green: 0.48, blue: 0.18, alpha: 1).cgColor,
+                NSColor(srgbRed: 1.0, green: 0.38, blue: 0.42, alpha: 1).cgColor,
+                NSColor(srgbRed: 1.0, green: 0.78, blue: 0.26, alpha: 1).cgColor,
+                NSColor(srgbRed: 0.98, green: 0.46, blue: 0.22, alpha: 1).cgColor,
                 amber,
             ]
-            glowColor = amber
         } else {
-            let cyan = NSColor(srgbRed: 0.16, green: 0.84, blue: 0.94, alpha: 1).cgColor
+            // Option A Aurora palette: #ff6b8b -> #ffa45b -> #7b8cff -> #5de4c7 -> #ff6b8b
+            let pink = NSColor(srgbRed: 1.0, green: 0.42, blue: 0.55, alpha: 1).cgColor
             colors = [
-                cyan,
-                NSColor(srgbRed: 0.28, green: 0.54, blue: 0.98, alpha: 1).cgColor,
-                NSColor(srgbRed: 0.60, green: 0.38, blue: 0.96, alpha: 1).cgColor,
-                NSColor(srgbRed: 0.92, green: 0.36, blue: 0.68, alpha: 1).cgColor,
-                NSColor(srgbRed: 0.22, green: 0.86, blue: 0.66, alpha: 1).cgColor,
-                cyan,
+                pink,
+                NSColor(srgbRed: 1.0, green: 0.64, blue: 0.36, alpha: 1).cgColor,
+                NSColor(srgbRed: 0.48, green: 0.55, blue: 1.0, alpha: 1).cgColor,
+                NSColor(srgbRed: 0.36, green: 0.89, blue: 0.78, alpha: 1).cgColor,
+                pink,
             ]
-            glowColor = NSColor(srgbRed: 0.32, green: 0.68, blue: 0.98, alpha: 1).cgColor
         }
         Motion.withoutAnimation {
             gradientLayer.colors = colors
-            glowLayer.strokeColor = glowColor
-            glowLayer.shadowColor = glowColor
+            haloGradientLayer.colors = colors
         }
     }
 
@@ -205,34 +232,48 @@ final class DictationAuroraRimView: NSView {
         spin.repeatCount = .infinity
         spin.timingFunction = CAMediaTimingFunction(name: .linear)
         gradientLayer.add(spin, forKey: Constants.rotationKey)
+        haloGradientLayer.add(spin, forKey: Constants.rotationKey)
     }
 
     private func stopRotation() {
         gradientLayer.removeAnimation(forKey: Constants.rotationKey)
+        haloGradientLayer.removeAnimation(forKey: Constants.rotationKey)
     }
 
     private func updateGeometry() {
         guard bounds.width > 0, bounds.height > 0 else { return }
         Motion.withoutAnimation {
             rimContainer.frame = bounds
-            glowLayer.frame = bounds
+            haloBlurContainer.frame = bounds
+            haloMaskedLayer.frame = bounds
             // Square larger than the pill diagonal so rotating the conic gradient never clips corners.
             let side = hypot(bounds.width, bounds.height)
-            gradientLayer.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-            gradientLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            let gradientBounds = CGRect(x: 0, y: 0, width: side, height: side)
+            let center = CGPoint(x: bounds.midX, y: bounds.midY)
+            for grad in [gradientLayer, haloGradientLayer] {
+                grad.bounds = gradientBounds
+                grad.position = center
+            }
         }
         updatePaths()
     }
 
     private func updatePaths() {
         guard bounds.width > 0, bounds.height > 0 else { return }
-        let inset = rimMask.lineWidth / 2
-        let rect = bounds.insetBy(dx: inset, dy: inset)
-        let radius = max(0, min(MeetingControlsPanel.Layout.cornerRadius - inset, rect.height / 2))
-        let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        let pillRect = bounds.insetBy(dx: pillInset, dy: pillInset)
+        guard pillRect.width > 0, pillRect.height > 0 else { return }
+        let rimRect = pillRect.insetBy(dx: -0.5, dy: -0.5)
+        let rimRadius = max(0, min(cornerRadius + 0.5, rimRect.height / 2))
+        let rimPath = CGPath(roundedRect: rimRect, cornerWidth: rimRadius, cornerHeight: rimRadius, transform: nil)
+
+        // Hollow ring centered just outside the pill edge so blur radiates outward without tinting the glass interior.
+        let haloOutset = currentHaloStroke * 0.35
+        let haloRect = pillRect.insetBy(dx: -haloOutset, dy: -haloOutset)
+        let haloRadius = max(0, min(cornerRadius + haloOutset, haloRect.height / 2))
+        let haloPath = CGPath(roundedRect: haloRect, cornerWidth: haloRadius, cornerHeight: haloRadius, transform: nil)
         Motion.withoutAnimation {
-            rimMask.path = path
-            glowLayer.path = path
+            rimMask.path = rimPath
+            haloMask.path = haloPath
         }
     }
 }
@@ -241,9 +282,11 @@ final class DictationAuroraRimView: NSView {
 @MainActor
 final class DictationWaveformView: NSView {
     static let barCount = 9
-    static let minBarHeight: CGFloat = 3.5
-    static let maxBarHeight: CGFloat = 17.0
-    private static let barWidth: CGFloat = 3.0
+    static let minBarHeight: CGFloat = 4.0
+    static let maxBarHeight: CGFloat = 24.0
+    private static let barWidth: CGFloat = 3.5
+    private static let barSpacing: CGFloat = 4.0
+    static let clusterWidth: CGFloat = CGFloat(barCount) * barWidth + CGFloat(barCount - 1) * barSpacing
     private static let springKey = "waveform.height"
 
     private var bars: [CALayer] = []
@@ -256,7 +299,7 @@ final class DictationWaveformView: NSView {
     var doubleValue: Double { Double(level) }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: Self.maxBarHeight + 1)
+        NSSize(width: Self.clusterWidth, height: Self.maxBarHeight)
     }
 
     override init(frame frameRect: NSRect) {
@@ -312,15 +355,15 @@ final class DictationWaveformView: NSView {
     static func barHeights(for rawLevel: Float, phase: Double, barCount: Int,
                            minHeight: CGFloat, maxHeight: CGFloat) -> [CGFloat] {
         guard barCount > 0 else { return [] }
-        let clamped = CGFloat(DictationAuroraRimView.clampedLevel(rawLevel))
+        let boosted = CGFloat(DictationAuroraRimView.perceptualLevel(rawLevel))
         let center = Double(barCount - 1) / 2.0
         return (0..<barCount).map { index in
             let distance = center > 0 ? abs(Double(index) - center) / center : 0
             // Center bars are taller; outer bars taper gently like a speech envelope.
-            let envelope = 1.0 - 0.52 * distance * distance
-            let ripple = phase == 0 ? 1.0 : (0.78 + 0.22 * sin(phase + Double(index) * 0.95))
+            let envelope = 1.0 - 0.45 * distance * distance
+            let ripple = phase == 0 ? 1.0 : (0.72 + 0.28 * sin(phase + Double(index) * 0.95))
             let idleLift = CGFloat(0.6 * envelope)
-            let active = (maxHeight - minHeight) * clamped * CGFloat(envelope * ripple)
+            let active = (maxHeight - minHeight) * boosted * CGFloat(envelope * ripple)
             return min(maxHeight, max(minHeight, minHeight + idleLift + active))
         }
     }
@@ -329,7 +372,8 @@ final class DictationWaveformView: NSView {
         guard bounds.width > 0, bounds.height > 0 else { return }
         let count = bars.count
         let totalBarWidth = CGFloat(count) * Self.barWidth
-        let spacing = count > 1 ? max(2, (bounds.width - totalBarWidth) / CGFloat(count - 1)) : 0
+        let maxFitSpacing = count > 1 ? max(2, (bounds.width - totalBarWidth) / CGFloat(count - 1)) : 0
+        let spacing = min(Self.barSpacing, maxFitSpacing)
         let usedWidth = totalBarWidth + spacing * CGFloat(max(0, count - 1))
         let startX = (bounds.width - usedWidth) / 2
 
@@ -357,16 +401,23 @@ final class DictationWaveformView: NSView {
     }
 
     private func applyBarColors() {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let palette: [NSColor] = warning
             ? [
-                NSColor(srgbRed: 0.98, green: 0.64, blue: 0.16, alpha: 0.95),
-                NSColor(srgbRed: 0.98, green: 0.48, blue: 0.24, alpha: 0.95),
+                NSColor(srgbRed: 1.0, green: 0.72, blue: 0.24, alpha: 0.98),
+                NSColor(srgbRed: 1.0, green: 0.48, blue: 0.26, alpha: 0.98),
             ]
-            : [
-                NSColor(srgbRed: 0.16, green: 0.78, blue: 0.92, alpha: 0.95),
-                NSColor(srgbRed: 0.36, green: 0.56, blue: 0.98, alpha: 0.95),
-                NSColor(srgbRed: 0.62, green: 0.42, blue: 0.96, alpha: 0.95),
-            ]
+            : (isDark
+                ? [
+                    NSColor(srgbRed: 0.75, green: 0.96, blue: 1.0, alpha: 0.98),
+                    NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0),
+                    NSColor(srgbRed: 0.80, green: 0.92, blue: 1.0, alpha: 0.98),
+                ]
+                : [
+                    NSColor(srgbRed: 0.20, green: 0.48, blue: 0.96, alpha: 0.95),
+                    NSColor(srgbRed: 0.45, green: 0.34, blue: 0.94, alpha: 0.95),
+                    NSColor(srgbRed: 0.20, green: 0.48, blue: 0.96, alpha: 0.95),
+                ])
         let maxIndex = max(1, bars.count - 1)
         Motion.withoutAnimation {
             for (index, bar) in bars.enumerated() {
