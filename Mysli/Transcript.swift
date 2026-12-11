@@ -4,6 +4,14 @@ struct TranscriptSegment: Equatable {
     let start: TimeInterval
     let end: TimeInterval
     let text: String
+    let languageCode: String?
+
+    init(start: TimeInterval, end: TimeInterval, text: String, languageCode: String? = nil) {
+        self.start = start
+        self.end = end
+        self.text = text
+        self.languageCode = languageCode
+    }
 }
 
 struct TrackTranscript: Equatable {
@@ -15,6 +23,14 @@ struct TranscriptLine: Equatable {
     let speaker: Speaker
     let start: TimeInterval
     let text: String
+    let languageCode: String?
+
+    init(speaker: Speaker, start: TimeInterval, text: String, languageCode: String? = nil) {
+        self.speaker = speaker
+        self.start = start
+        self.text = text
+        self.languageCode = languageCode
+    }
 }
 
 struct CorrectedTranscript: Equatable, Sendable {
@@ -92,10 +108,15 @@ enum Transcript {
             let segment = item.segment
             let speaker = item.speaker
             let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let last = lines.last, last.speaker == speaker, segment.start - lastEnd < joinGap {
-                lines[lines.count - 1] = TranscriptLine(speaker: speaker, start: last.start, text: last.text + " " + text)
+            if let last = lines.last, last.speaker == speaker,
+               last.languageCode == segment.languageCode,
+               segment.start - lastEnd < joinGap {
+                lines[lines.count - 1] = TranscriptLine(speaker: speaker, start: last.start,
+                                                        text: last.text + " " + text,
+                                                        languageCode: last.languageCode)
             } else {
-                lines.append(TranscriptLine(speaker: speaker, start: segment.start, text: text))
+                lines.append(TranscriptLine(speaker: speaker, start: segment.start,
+                                            text: text, languageCode: segment.languageCode))
             }
             lastEnd = segment.end
         }
@@ -351,8 +372,10 @@ enum Transcript {
 
 
         """
+        let isMultilingual = Set(lines.compactMap(\.languageCode)).count > 1
         for line in lines {
-            text += "**[\(clock(line.start))] \(line.speaker.label):** \(line.text)\n\n"
+            let langTag = isMultilingual ? (line.languageCode.map { " [\($0.uppercased())]" } ?? "") : ""
+            text += "**[\(clock(line.start))] \(line.speaker.label)\(langTag):** \(line.text)\n\n"
         }
         if lines.isEmpty {
             text += noSpeechMessage + "\n\n"

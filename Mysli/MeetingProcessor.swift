@@ -61,18 +61,23 @@ struct MeetingProcessor {
 
     /// Asks no new questions and leaves both review files alone.
     func updateNotes(_ meeting: MeetingFolder, engines: [SummaryEngine], style: SummaryStyle = .automatic,
+                     summaryLanguage: SummaryLanguage = .matchTranscript,
                      summaryInput: (String) -> Void = { _ in }) async -> NotesUpdateOutcome {
-        await update(meeting, source: .correctedTranscript, engines: engines, style: style, summaryInput: summaryInput)
+        await update(meeting, source: .correctedTranscript, engines: engines, style: style,
+                     summaryLanguage: summaryLanguage, summaryInput: summaryInput)
     }
 
     func updateSummary(_ meeting: MeetingFolder, engines: [SummaryEngine], style: SummaryStyle = .automatic,
+                       summaryLanguage: SummaryLanguage = .matchTranscript,
                        summaryInput: (String) -> Void = { _ in }) async -> NotesUpdateOutcome {
-        await update(meeting, source: .savedTranscript, engines: engines, style: style, summaryInput: summaryInput)
+        await update(meeting, source: .savedTranscript, engines: engines, style: style,
+                     summaryLanguage: summaryLanguage, summaryInput: summaryInput)
     }
 
     private enum SummarySource { case correctedTranscript, savedTranscript }
 
     private func update(_ meeting: MeetingFolder, source: SummarySource, engines: [SummaryEngine], style: SummaryStyle,
+                        summaryLanguage: SummaryLanguage,
                         summaryInput: (String) -> Void) async -> NotesUpdateOutcome {
         let lock: FileLock
         do {
@@ -97,7 +102,8 @@ struct MeetingProcessor {
                 list = knownWords()
             }
             let result = try await summarizeContent(content, in: meeting, list: list, typedNotes: typedNotes,
-                                                    engines: engines, style: style, summaryInput: summaryInput)
+                                                    engines: engines, style: style, summaryLanguage: summaryLanguage,
+                                                    summaryInput: summaryInput)
             switch result {
             case .written(let notes, _, _, _):
                 try meeting.write(SummaryDocument.markdown(title: meeting.title, body: notes), to: .summary)
@@ -114,6 +120,7 @@ struct MeetingProcessor {
 
     func process(_ meeting: MeetingFolder, speakers: TeamsSpeakerEvidence = .empty, engines: [SummaryEngine],
                  style: SummaryStyle = .automatic,
+                 summaryLanguage: SummaryLanguage = .matchTranscript,
                  summaryInput: (String) -> Void = { _ in },
                  progress: (MeetingProgress) -> Void) async -> MeetingOutcome {
         let lock: FileLock
@@ -146,7 +153,8 @@ struct MeetingProcessor {
                     case .transcribe:
                         try await transcribe(meeting, speakers: speakers, progress: progress)
                     case .summarize:
-                        switch try await summarize(meeting, engines: engines, style: style, summaryInput: summaryInput) {
+                        switch try await summarize(meeting, engines: engines, style: style,
+                                                   summaryLanguage: summaryLanguage, summaryInput: summaryInput) {
                         case .written: break
                         case .noSpeech: return .noSpeech
                         case .failed(let failures):
@@ -290,6 +298,7 @@ struct MeetingProcessor {
     private enum SummaryCompletion { case written, noSpeech, failed([SummaryFailure]) }
 
     private func summarize(_ meeting: MeetingFolder, engines: [SummaryEngine], style: SummaryStyle,
+                           summaryLanguage: SummaryLanguage,
                            summaryInput: (String) -> Void) async throws -> SummaryCompletion {
         // Here, not right after writing transcript.md: this step runs only once transcript.md exists,
         // so it also cleans up after a crash between the two writes.
@@ -315,7 +324,8 @@ struct MeetingProcessor {
             Log.meeting.error("Could not move meeting audio to the Trash (code \((error as NSError).code)): \(error.localizedDescription)")
         }
         let result = try await summarizeContent(content, in: meeting, list: list, typedNotes: typedNotes,
-                                                engines: engines, style: style, summaryInput: summaryInput)
+                                                engines: engines, style: style, summaryLanguage: summaryLanguage,
+                                                summaryInput: summaryInput)
         switch result {
         case .written(let notes, let suspects, _, _):
             let candidates = await offMainActor { SoundAlikeWords.candidates(in: content, knownWords: list) }
@@ -359,13 +369,15 @@ struct MeetingProcessor {
 
     private func summarizeContent(_ content: String, in meeting: MeetingFolder, list: KnownWordsList,
                                   typedNotes: TypedNotes, engines: [SummaryEngine], style: SummaryStyle,
+                                  summaryLanguage: SummaryLanguage,
                                   summaryInput: (String) -> Void) async throws -> SummaryResult {
         // The saved text, not `forTool`: the notes editor compares this snapshot with its own text.
         summaryInput(typedNotes.saved)
         let summaryStart = now()
         let relevant = await offMainActor { list.relevant(to: content) }
         let result = await summarizer.summarize(transcript: content, knownWords: relevant, engines: engines,
-                                                typedNotes: typedNotes.forTool, style: style)
+                                                typedNotes: typedNotes.forTool, style: style,
+                                                summaryLanguage: summaryLanguage)
         Log.meeting.notice("Step time: summary tool answered after \(seconds(since: summaryStart)) s")
         try Task.checkCancellation()
         switch result {

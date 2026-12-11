@@ -31,6 +31,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     /// Read when a job starts, so a change in Settings applies from the next job.
     private let summaryEngines: () -> [SummaryEngine]
     private let summaryStyle: () -> SummaryStyle
+    private let summaryLanguage: () -> SummaryLanguage
     private let wordsToCheck: (MeetingFolder) -> Int
     private let listMeetings: MeetingListingRunner
     private let notifier: Notifying
@@ -83,6 +84,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
          listMeetings: @escaping MeetingListingRunner,
          summaryEngines: @escaping () -> [SummaryEngine],
          summaryStyle: @escaping () -> SummaryStyle = { .automatic },
+         summaryLanguage: @escaping () -> SummaryLanguage = { .matchTranscript },
          notifier: Notifying = SystemNotifier.shared,
          openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
          meterInterval: TimeInterval = 0.1) {
@@ -91,6 +93,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         self.processor = processor
         self.summaryEngines = summaryEngines
         self.summaryStyle = summaryStyle
+        self.summaryLanguage = summaryLanguage
         self.wordsToCheck = wordsToCheck
         self.listMeetings = listMeetings
         self.notifier = notifier
@@ -423,6 +426,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
             let job = queue.removeFirst()
             let engines = summaryEngines()
             let defaultStyle = summaryStyle()
+            let language = summaryLanguage()
             current = (job, "Processing", nil)
             refreshNotesSessions()
             onMeetingsChanged?()
@@ -434,7 +438,8 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
             case .process(let recording):
                 let meeting = recording.folder
                 let outcome = await processor.process(meeting, speakers: recording.speakers, engines: engines,
-                                                       style: defaultStyle, summaryInput: summaryInput) { [weak self] progress in
+                                                       style: defaultStyle, summaryLanguage: language,
+                                                       summaryInput: summaryInput) { [weak self] progress in
                     self?.current?.activity = progress.title
                     self?.updateMenu()
                 }
@@ -458,7 +463,8 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
             case .updateNotes(let meeting):
                 current?.activity = "Updating notes"
                 updateMenu()
-                let outcome = await processor.updateNotes(meeting, engines: engines, style: defaultStyle, summaryInput: summaryInput)
+                let outcome = await processor.updateNotes(meeting, engines: engines, style: defaultStyle,
+                                                          summaryLanguage: language, summaryInput: summaryInput)
                 let snapshot = current?.snapshot
                 current = nil
                 finishSummaryUpdate(outcome, for: meeting, snapshot: snapshot)
@@ -467,7 +473,8 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
                 current?.activity = "Updating summary"
                 updateMenu()
                 let outcome = await processor.updateSummary(meeting, engines: engines,
-                                                            style: overrideStyle ?? defaultStyle, summaryInput: summaryInput)
+                                                            style: overrideStyle ?? defaultStyle,
+                                                            summaryLanguage: language, summaryInput: summaryInput)
                 let snapshot = current?.snapshot
                 current = nil
                 finishSummaryUpdate(outcome, for: meeting, snapshot: snapshot)

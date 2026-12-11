@@ -20,7 +20,15 @@ struct LiveRemoteTranscription: Equatable, Sendable {
 /// Whisper model stays loaded in memory instead of reloading on every rolling chunk.
 protocol LiveRemoteSession: AnyObject {
     func transcribe(samples: [Float]) async throws -> LiveRemoteTranscription?
+    func transcribeLive(samples: [Float], languageCode: String?) async throws -> SampleTranscription?
     func translateToEnglish(samples: [Float]) async throws -> String?
+}
+
+extension LiveRemoteSession {
+    func transcribeLive(samples: [Float], languageCode: String?) async throws -> SampleTranscription? {
+        guard let result = try await transcribe(samples: samples) else { return nil }
+        return SampleTranscription(text: result.text, languageCode: result.languageCode)
+    }
 }
 
 protocol LiveRemoteRecognizing {
@@ -56,6 +64,23 @@ struct WhisperLiveRemoteRecognizer: LiveRemoteRecognizing {
         }
 
         @concurrent
+        func transcribeLive(samples: [Float], languageCode: String?) async throws -> SampleTranscription? {
+            guard !samples.isEmpty else { return nil }
+            let heard = try await session.transcribe(samples: samples, languageCode: languageCode, priority: false)
+            try Task.checkCancellation()
+            let text = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text.rangeOfCharacter(from: .alphanumerics) != nil else { return nil }
+            let normalizedCode = heard.languageCode?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+                .split(whereSeparator: { $0 == "-" || $0 == "_" })
+                .first
+                .map(String.init)
+            let code = (normalizedCode?.isEmpty == false) ? normalizedCode : languageCode
+            return SampleTranscription(text: text, languageCode: code)
+        }
+
+        @concurrent
         func translateToEnglish(samples: [Float]) async throws -> String? {
             guard !samples.isEmpty else { return nil }
             let translated = try await session.translateToEnglish(samples: samples)
@@ -78,7 +103,7 @@ struct WhisperLiveRemoteRecognizer: LiveRemoteRecognizing {
 
     @concurrent
     func loadSession() async throws -> any LiveRemoteSession {
-        RetainedSession(session: try await transcriber.loadSamples(for: .automatic))
+        RetainedSession(session: try await transcriber.loadMeetingSamples(for: .automatic))
     }
 }
 

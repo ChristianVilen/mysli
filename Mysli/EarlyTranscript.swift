@@ -26,6 +26,7 @@ extension EarlyTranscript {
             let start: Double
             let end: Double
             let text: String
+            let language: String?
         }
 
         let version: Int
@@ -42,7 +43,7 @@ extension EarlyTranscript {
         encoder.outputFormatting = .sortedKeys
         return try encoder.encode(File(
             version: Self.version, transcriber: source.transcriber, language: source.language, coveredFrames: covered,
-            segments: segments.map { File.Segment(start: $0.start, end: $0.end, text: $0.text) }))
+            segments: segments.map { File.Segment(start: $0.start, end: $0.end, text: $0.text, language: $0.languageCode) }))
     }
 
     /// Nil for a file of another version or one that does not decode.
@@ -50,7 +51,7 @@ extension EarlyTranscript {
         guard let file = try? JSONDecoder().decode(File.self, from: json), file.version == Self.version else { return nil }
         self.init(source: EarlyTranscriptSource(transcriber: file.transcriber, language: file.language),
                   covered: file.coveredFrames,
-                  segments: file.segments.map { TranscriptSegment(start: $0.start, end: $0.end, text: $0.text) })
+                  segments: file.segments.map { TranscriptSegment(start: $0.start, end: $0.end, text: $0.text, languageCode: $0.language) })
     }
 }
 

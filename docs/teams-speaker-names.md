@@ -1,4 +1,4 @@
-# Teams speaker names (experimental)
+# Teams speaker names
 
 **Teams speaker names** on the Meetings page of Settings starts off. When it is on, Mysli reads speaker indicators and participant labels from the Teams desktop app through Accessibility while you record. A final remote line can show `Aino (Teams)` in the live transcript and in the transcript after Stop.
 

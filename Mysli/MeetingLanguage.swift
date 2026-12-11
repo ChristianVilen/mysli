@@ -7,10 +7,17 @@ enum WhisperLanguages {
         let title: String
     }
 
-    /// Every language Whisper supports, sorted by English display name.
+    /// Curated language codes shown in UI pickers.
+    /// Whisper still accepts all supported codes via Automatic detection or saved preferences.
+    static let pickerCodes: Set<String> = [
+        "de", "el", "en", "es", "fi", "fr", "hu", "ko", "nl", "sv",
+    ]
+
+    /// Curated languages shown in UI pickers, sorted by English display name.
     static let choices: [Choice] = {
         let locale = Locale(identifier: "en")
         return WhisperKitTranscriber.supportedLanguageCodes
+            .filter { pickerCodes.contains($0) }
             .map { Choice(code: $0, title: displayName(for: $0, in: locale)) }
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }()

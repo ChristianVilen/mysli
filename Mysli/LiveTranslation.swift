@@ -260,7 +260,8 @@ final class LiveTranslationController {
             let key = RowKey(at: row.at, text: text)
             guard outcomes[key] == nil, tasks[key] == nil else { continue }
 
-            guard let source = translator.detectLanguage(of: text) ?? fallbackSource else {
+            guard let source = row.languageCode.map(Locale.Language.init(identifier:))
+                    ?? translator.detectLanguage(of: text) ?? fallbackSource else {
                 outcomes[key] = .skipped
                 continue
             }
@@ -293,7 +294,7 @@ final class LiveTranslationController {
                 guard case .speech(let speaker, let text, let isFinal) = row.content,
                       isFinal, speaker.track == .system,
                       case .translated(let translated) = outcomes[RowKey(at: row.at, text: text)] else { return row }
-                return LiveRow(at: row.at, content: row.content, translation: translated)
+                return LiveRow(at: row.at, content: row.content, translation: translated, languageCode: row.languageCode)
             }
         } else {
             result = rows

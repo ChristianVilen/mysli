@@ -282,6 +282,30 @@ final class MeetingRecorderTests: XCTestCase {
         XCTAssertTrue(reason.contains("Whisper"))
     }
 
+    func testAutomaticLanguageRoutesToAutomaticLiveTranscriberWhenProvided() async {
+        let autoLive = FakeAutomaticLiveTranscriber()
+        let recorder = MeetingRecorder(
+            permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+                                            microphoneAccess: { .granted }),
+            root: { self.root }, language: { .automatic }, capture: capture,
+            liveTranscriber: liveTranscriber, automaticLiveTranscriber: autoLive,
+            notifier: FakeNotifier(), sleepPreventer: FakeSleepPreventer())
+
+        await recorder.toggleRecording()
+        XCTAssertTrue(liveTranscriber.starts.isEmpty)
+        XCTAssertEqual(autoLive.starts, 1)
+
+        autoLive.send(.started)
+        autoLive.send(.result(LiveResult(track: .microphone, start: 1, end: 2, text: "Moro",
+                                         isFinal: true, finalizedThrough: 2)))
+        await waitUntil { recorder.livePreview?.rows.isEmpty == false }
+
+        XCTAssertEqual(recorder.livePreview, LivePreview(
+            status: .live, rows: [LiveRow(at: 1, content: .speech(.me, text: "Moro", isFinal: true))],
+            behind: nil))
+        recorder.shutDown()
+    }
+
     func testLiveTextReachesThePreview() async {
         await sut.toggleRecording()
         XCTAssertEqual(sut.livePreview, LivePreview(status: .preparing, rows: [], behind: nil))
@@ -621,5 +645,22 @@ private final class DelayedCapture: FakeMeetingAudioCapture {
         let handle = try await super.start(into: meeting, clock: clock, onInterrupted: onInterrupted)
         if recordings.count == 1 { await withCheckedContinuation { release = $0 } }
         return handle
+    }
+}
+
+private final class FakeAutomaticLiveTranscriber: AutomaticLiveTranscribing {
+    private(set) var starts = 0
+    private var continuation: AsyncStream<LiveUpdate>.Continuation?
+
+    func updates(audio: [MeetingTrack: AsyncStream<WrittenAudio>],
+                 languageOverride: @escaping @Sendable () -> String?) -> AsyncStream<LiveUpdate> {
+        starts += 1
+        let (stream, continuation) = AsyncStream.makeStream(of: LiveUpdate.self)
+        self.continuation = continuation
+        return stream
+    }
+
+    func send(_ update: LiveUpdate) {
+        continuation?.yield(update)
     }
 }

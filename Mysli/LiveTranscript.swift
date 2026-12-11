@@ -34,16 +34,20 @@ struct LiveRow: Equatable {
     let content: Content
     /// Optional on-device translation for this row, kept in memory only.
     let translation: String?
+    /// Detected Whisper language code for this row in Automatic mode, kept in memory only.
+    let languageCode: String?
 
-    init(at: TimeInterval, content: Content, translation: String? = nil) {
+    init(at: TimeInterval, content: Content, translation: String? = nil, languageCode: String? = nil) {
         self.at = at
         self.content = content
         self.translation = translation
+        self.languageCode = languageCode
     }
 
     fileprivate static func final(_ speech: Transcript.Speech, using evidence: TeamsSpeakerEvidence) -> LiveRow {
         LiveRow(at: speech.segment.start, content: .speech(speech.speaker(using: evidence),
-                                                          text: speech.segment.text, isFinal: true))
+                                                          text: speech.segment.text, isFinal: true),
+                languageCode: speech.segment.languageCode)
     }
 }
 
@@ -53,6 +57,11 @@ struct LivePreview: Equatable {
     /// How far the newest text lags the recording, when at least
     /// `LiveTranscript.behindThreshold`. Nil when it keeps up.
     let behind: TimeInterval?
+
+    /// Most recent detected language code among final rows, if any.
+    var latestDetectedLanguage: String? {
+        rows.reversed().compactMap(\.languageCode).first
+    }
 }
 
 /// In memory only, never on disk.
@@ -144,7 +153,7 @@ struct LiveTranscript: Equatable {
             let text = phrase.text.trimmingCharacters(in: .whitespacesAndNewlines)
             // For sound without words, Apple can send "..." and never send a final for it.
             guard text.rangeOfCharacter(from: .alphanumerics) != nil else { return nil }
-            return TranscriptSegment(start: phrase.start, end: phrase.end, text: text)
+            return TranscriptSegment(start: phrase.start, end: phrase.end, text: text, languageCode: phrase.languageCode)
         }
         let oldTail = tails[track]
         if result.isFinal {
@@ -199,7 +208,8 @@ struct LiveTranscript: Equatable {
             guard let tail = tails[track], !tail.isSettled else { continue }
             for phrase in tail.phrases {
                 let row = LiveRow(at: phrase.start,
-                                  content: .speech(track.speaker, text: phrase.text, isFinal: false))
+                                  content: .speech(track.speaker, text: phrase.text, isFinal: false),
+                                  languageCode: phrase.languageCode)
                 drafts.append(row)
             }
         }

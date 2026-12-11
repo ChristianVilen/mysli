@@ -1,4 +1,5 @@
 import Cocoa
+import os
 
 enum RecorderPhase: Equatable {
     case idle
@@ -91,6 +92,8 @@ final class MeetingRecorder {
         let lock: FileLock
         let handle: ActiveRecording
         let liveTask: Task<Void, Never>?
+        let isAutomaticLiveLanguage: Bool
+        let liveLanguageOverride: OSAllocatedUnfairLock<String?>
         let speakers: TeamsSpeakerRecording?
         let early: EarlyTranscriptWorker?
         var state: State
@@ -109,6 +112,7 @@ final class MeetingRecorder {
     private let language: () -> MeetingLanguage
     private let capture: MeetingAudioCapturing
     private let liveTranscriber: LiveTranscribing
+    private let automaticLiveTranscriber: (any AutomaticLiveTranscribing)?
     private let teamsSpeakerNamesEnabled: () -> Bool
     private let teamsSpeakerObserver: any TeamsSpeakerObserving
     private let notifier: Notifying
@@ -190,6 +194,31 @@ final class MeetingRecorder {
         return meeting.state.clock.recordedTime(at: hostNow())
     }
 
+    /// True when the active recording started in Automatic language mode and supports live override.
+    var isAutomaticLiveLanguage: Bool {
+        guard case .active(let meeting) = state else { return false }
+        return meeting.isAutomaticLiveLanguage
+    }
+
+    /// Current live-only language override (Whisper code such as `"fi"`), or `nil` for Automatic.
+    var liveLanguageOverride: String? {
+        guard case .active(let meeting) = state else { return nil }
+        return meeting.liveLanguageOverride.withLock { $0 }
+    }
+
+    /// Pins or clears the live transcript language for the active recording only.
+    func setLiveLanguageOverride(_ code: String?) {
+        guard case .active(let meeting) = state, meeting.isAutomaticLiveLanguage else { return }
+        let normalized = code?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let next = (normalized?.isEmpty == false) ? normalized : nil
+        let changed = meeting.liveLanguageOverride.withLock { current -> Bool in
+            guard current != next else { return false }
+            current = next
+            return true
+        }
+        if changed { onControlsChange?() }
+    }
+
     /// Built only when a caller needs it. Available even when the controls are hidden.
     var livePreview: LivePreview? {
         guard case .active(let meeting) = state else { return nil }
@@ -229,6 +258,7 @@ final class MeetingRecorder {
          language: @escaping () -> MeetingLanguage = { .default },
          capture: MeetingAudioCapturing = ScreenCaptureMeetingAudio(),
          liveTranscriber: LiveTranscribing = AppleLiveTranscriber(),
+         automaticLiveTranscriber: (any AutomaticLiveTranscribing)? = nil,
          teamsSpeakerNamesEnabled: @escaping () -> Bool = { false },
          teamsSpeakerObserver: any TeamsSpeakerObserving = TeamsSpeakerObserver(),
          notifier: Notifying = SystemNotifier.shared,
@@ -244,6 +274,7 @@ final class MeetingRecorder {
         self.language = language
         self.capture = capture
         self.liveTranscriber = liveTranscriber
+        self.automaticLiveTranscriber = automaticLiveTranscriber
         self.teamsSpeakerNamesEnabled = teamsSpeakerNamesEnabled
         self.teamsSpeakerObserver = teamsSpeakerObserver
         self.notifier = notifier
@@ -332,13 +363,27 @@ final class MeetingRecorder {
                     let meetingLanguage = language()
                     var activeState = ActiveMeeting.State(clock: clock)
                     let liveTask: Task<Void, Never>?
+                    let liveOverride = OSAllocatedUnfairLock<String?>(initialState: nil)
+                    let isAutoLive: Bool
                     switch meetingLanguage {
                     case .automatic:
-                        liveTask = nil
-                        activeState.live.apply(
-                            .unavailable("Live transcript is not available with Automatic. The full transcript still uses Whisper."),
-                            now: hostNow(), clock: clock)
+                        isAutoLive = automaticLiveTranscriber != nil
+                        if let automaticLiveTranscriber {
+                            let updates = automaticLiveTranscriber.updates(
+                                audio: handle.writtenAudio,
+                                languageOverride: { [liveOverride] in liveOverride.withLock { $0 } }
+                            )
+                            liveTask = Task { [weak self] in
+                                for await update in updates { self?.applyLive(update, to: meeting) }
+                            }
+                        } else {
+                            liveTask = nil
+                            activeState.live.apply(
+                                .unavailable("Live transcript is not available with Automatic. The full transcript still uses Whisper."),
+                                now: hostNow(), clock: clock)
+                        }
                     case .locale(let meetingLocale):
+                        isAutoLive = false
                         let updates = liveTranscriber.updates(locale: meetingLocale, audio: handle.writtenAudio)
                         liveTask = Task { [weak self] in
                             for await update in updates { self?.applyLive(update, to: meeting) }
@@ -347,7 +392,8 @@ final class MeetingRecorder {
                     let early = earlyTranscript?(meeting, meetingLanguage)
                     early?.start()
                     state = .active(ActiveMeeting(session: session, folder: meeting, lock: lock, handle: handle,
-                                                  liveTask: liveTask, speakers: speakers, early: early,
+                                                  liveTask: liveTask, isAutomaticLiveLanguage: isAutoLive,
+                                                  liveLanguageOverride: liveOverride, speakers: speakers, early: early,
                                                   state: activeState))
                     return session.id
                 }

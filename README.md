@@ -201,7 +201,7 @@ Click the transcript button in the panel to open a drawer with a rough live draf
 - The drawer tells you when the draft is 4 seconds or more behind the call.
 - Choose a target language in **Translate** at the top of the drawer to show on-device translations inline below remote speech in other languages. Mysli uses Apple's installed translation packs on your Mac (plus rolling on-device Whisper language detection on the remote track when the Whisper model is already installed, falling back to Whisper's English translation if an Apple pack is missing), never downloads packs or models or makes cloud calls during a recording, and never saves live translations to disk.
 
-The live draft uses Apple speech recognition, and only for a language whose Apple model is already on your Mac. Mysli never downloads a model for it. Languages that Apple does not support, such as Finnish, get no live draft. The recording and the full transcript are not affected.
+For a fixed language, the live draft uses Apple speech recognition when that Apple model is already on your Mac. For **Automatic**, the live draft uses Whisper in pause-split chunks when the Whisper model is already downloaded, shows the detected language on each line, and lets you pin a live language for the current recording in the drawer header. Mysli never downloads a model for the live draft. The recording and the full transcript are not affected.
 
 ### Transcript and summary
 
@@ -213,7 +213,7 @@ The **Summary tool** setting on the AI page selects the AI tool. **Automatic**, 
 
 With **Claude API** or **Gemini API**, Mysli sends one request to that provider with your key. **Summary model** selects the model: Sonnet 5.5 is the default for Claude, and Gemini 4 Hydrogen is the default for Gemini. If the request fails, the meeting shows the reason and you can retry. Mysli does not try a different tool.
 
-The **Summary style** setting on the Meetings page chooses the default format for `summary.md`. **Automatic** (the default) adapts the section structure to the type of call and omits sections that do not apply. Built-in templates (**Standard**, **Brief / Slack**, **1:1**, and **Talk / Notes**) give a fixed structure. All styles keep the same evidence, action-owner, and word-review rules.
+The **Summary style** setting on the Meetings page chooses the default format for `summary.md`. **Automatic** (the default) adapts the section structure to the type of call and omits sections that do not apply. Built-in templates (**Standard**, **Brief / Slack**, **1:1**, and **Talk / Notes**) give a fixed structure. All styles keep the same evidence, action-owner, and word-review rules. **Summary language** chooses whether notes match the transcript or are always written in a fixed language (noting when parts were spoken in another language and translated). When **Language** is **Automatic**, **Preferred languages** lets you list the languages you use most in priority order while still detecting other clearly spoken languages.
 
 In the transcript, "Them" is everyone else on the call, taken from the sound that your Mac plays. Your microphone hears you and anyone in your room:
 
@@ -232,7 +232,7 @@ Mysli keeps audio on your Mac. Before it asks for a summary, it moves the audio 
 
 The summary tool gets:
 
-- the transcript, including any Teams speaker names, without its notes on the transcriber
+- the transcript, including any Teams speaker names and multilingual language tags, without its notes on the transcriber
 - your saved notes: the time and the text of each row, and the file names of its screenshots, but never the images
 - each known word that occurs in the transcript, as its forms only
 - the whole [meeting context file](#give-the-summary-background), if you set one
@@ -253,7 +253,7 @@ To keep new meetings in another folder, click **Choose…** beside **Meetings fo
 
 Mysli transcribes US English by default. To change the language, choose **Automatic** or any Whisper-supported language in **Language** on the Meetings page of Settings. A change applies to the next transcript.
 
-When you choose **Automatic** or a language without an Apple speech model on your Mac (such as Finnish), Settings shows an inline note: live transcript is not available during the call, and the full transcript after Stop still uses Whisper. The summary uses the language of the transcript.
+When you choose **Automatic**, live transcript uses the already-downloaded Whisper model in rolling drafts (updating every ~2 s while you speak and finalizing on pauses, auto-detecting the spoken language on both tracks without downloading anything during the call). When you choose a fixed language without an Apple speech model on your Mac (such as Finnish), Settings shows an inline note: live transcript is not available during the call, and the full transcript after Stop still uses Whisper. The summary uses the language of the transcript.
 
 ### Fix names and terms
 
@@ -303,7 +303,7 @@ Mysli tells the summary tool to use the file as background and take decisions an
 
 The first use asks for Calendar and notification access. See the [integration contract and limits](docs/calendar-recording-reminders.md).
 
-### Name Teams speakers (experimental)
+### Name Teams speakers
 
 **Teams speaker names** in Settings starts off. When it is on, Mysli reads speaker indicators and participant labels from the Teams desktop app through Accessibility while you record. A final remote line can show `Aino (Teams)` in the live transcript and in the transcript after Stop. Draft remote rows show "Them".
 
