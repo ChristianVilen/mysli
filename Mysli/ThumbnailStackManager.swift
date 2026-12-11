@@ -148,6 +148,7 @@ class ThumbnailStackManager {
         let reduced = reduceMotion()
         let frames = repositionAll(animated: !reduced, excluding: panel)
         let targetFrame = safeIndex < frames.count ? frames[safeIndex] : panel.frame
+        let visible = currentVisibleFrame ?? screens.mainOrPrimary?.visibleFrame ?? .zero
 
         if reduced {
             for p in sourcePanels { p.close() }
@@ -156,9 +157,9 @@ class ThumbnailStackManager {
             panel.orderFront(nil)
             panel.animateEntrance(reducedMotion: true)
         } else {
-            animateSourcePanelsMerging(sourcePanels, upper: upperFrame, lower: lowerFrame)
+            animateSourcePanelsMerging(sourcePanels, upper: upperFrame, lower: lowerFrame, in: visible)
 
-            let mergeStart = ScreenshotMotion.combineMergeFrame(for: targetFrame, upper: upperFrame, lower: lowerFrame)
+            let mergeStart = ScreenshotMotion.combineMergeFrame(for: targetFrame, upper: upperFrame, lower: lowerFrame, in: visible)
             panel.setFrame(mergeStart, display: false)
             panel.alphaValue = 0
             panel.orderFront(nil)
@@ -172,13 +173,25 @@ class ThumbnailStackManager {
         }
     }
 
+    func closeAll() {
+        for entry in entries {
+            entry.panel.cancelDismissTimer()
+            entry.panel.close()
+        }
+        entries.removeAll()
+        for btn in combineButtons { btn.close() }
+        combineButtons.removeAll()
+        for panel in mergingPanels { panel.close() }
+        mergingPanels.removeAll()
+    }
+
     // MARK: - Private
 
-    private func animateSourcePanelsMerging(_ panels: [ThumbnailPanel], upper: NSRect, lower: NSRect) {
+    private func animateSourcePanelsMerging(_ panels: [ThumbnailPanel], upper: NSRect, lower: NSRect, in visibleFrame: CGRect) {
         for p in panels {
             p.ignoresMouseEvents = true
             mergingPanels.append(p)
-            let mergeTarget = ScreenshotMotion.combineMergeFrame(for: p.frame, upper: upper, lower: lower)
+            let mergeTarget = ScreenshotMotion.combineMergeFrame(for: p.frame, upper: upper, lower: lower, in: visibleFrame)
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = ScreenshotMotion.combineMergeDuration
                 ctx.timingFunction = Motion.easeInOut

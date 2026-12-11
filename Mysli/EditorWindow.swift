@@ -39,7 +39,7 @@ class EditorWindow: NSPanel, NSWindowDelegate {
     private let onAttachToMeeting: (@MainActor (NSImage) throws -> Bool)?
     private let showSaveFailure: @MainActor (NSWindow, Error) -> Void
     private let showAttachFailure: @MainActor (NSWindow, Error) -> Void
-    private let showSavedConfirmation: @MainActor (NSRect) -> Void
+    private let showSavedConfirmation: @MainActor (NSRect, CGRect?) -> Void
 
     static let openScaleKey = "screenshot.editorOpenScale"
 
@@ -90,7 +90,7 @@ class EditorWindow: NSPanel, NSWindowDelegate {
          onAttachToMeeting: (@MainActor (NSImage) throws -> Bool)? = nil,
          showSaveFailure: @escaping @MainActor (NSWindow, Error) -> Void = EditorWindow.showSaveFailureSheet,
          showAttachFailure: @escaping @MainActor (NSWindow, Error) -> Void = EditorWindow.showAttachFailureSheet,
-         showSavedConfirmation: @escaping @MainActor (NSRect) -> Void = { SavedConfirmationBadge.show(centeredIn: $0) }) {
+         showSavedConfirmation: @escaping @MainActor (NSRect, CGRect?) -> Void = { SavedConfirmationBadge.show(centeredIn: $0, visibleFrame: $1) }) {
         drawingView = DrawingView(image: image)
         self.liveText = liveText
         self.canAttachToMeeting = canAttachToMeeting
@@ -315,16 +315,14 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         }
 
         if let container = contentView, let layer = container.layer {
-            let startTransform = layer.scaledAboutCenter(0.92, size: container.bounds.size)
-            let spring = ScreenshotMotion.makeSpring(
-                keyPath: "transform",
-                from: startTransform,
-                to: NSValue(caTransform3D: CATransform3DIdentity),
+            layer.springScale(
+                from: 0.92,
+                size: container.bounds.size,
                 stiffness: 360,
                 damping: 28,
-                maxDuration: ScreenshotMotion.editorOpenDuration
+                maxDuration: ScreenshotMotion.editorOpenDuration,
+                key: Self.openScaleKey
             )
-            layer.add(spring, forKey: Self.openScaleKey)
         }
     }
 
@@ -337,8 +335,9 @@ class EditorWindow: NSPanel, NSWindowDelegate {
             return
         }
         let anchorFrame = frame
+        let visibleFrame = screen?.visibleFrame
         close()
-        showSavedConfirmation(anchorFrame)
+        showSavedConfirmation(anchorFrame, visibleFrame)
     }
 
     @objc func attachToMeetingTapped() {

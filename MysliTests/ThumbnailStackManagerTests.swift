@@ -13,7 +13,7 @@ final class ThumbnailStackManagerTests: XCTestCase {
     }
 
     override func tearDown() {
-        for entry in sut.entries { entry.panel.close() }
+        sut?.closeAll()
         sut = nil
         super.tearDown()
     }

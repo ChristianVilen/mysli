@@ -47,19 +47,20 @@ enum ScreenshotMotion {
     /// Starting frame for a new thumbnail flying into the bottom-right stack.
     /// Offset inward toward the screen center and clamped inside `visibleFrame`.
     static func flyInStartFrame(for targetFrame: NSRect, in visibleFrame: CGRect) -> NSRect {
-        let offset = targetFrame.offsetBy(dx: -56, dy: 34)
-        return clamp(offset, inside: visibleFrame)
+        clamp(targetFrame.offsetBy(dx: -56, dy: 34), inside: visibleFrame)
     }
 
-    /// Midpoint frame where two adjacent thumbnails slide together during Combine.
-    static func combineMergeFrame(for panelFrame: NSRect, upper: NSRect, lower: NSRect) -> NSRect {
+    /// Midpoint frame where two adjacent thumbnails slide together during Combine,
+    /// clamped inside `visibleFrame` so a tall combined card never starts off-screen.
+    static func combineMergeFrame(for panelFrame: NSRect, upper: NSRect, lower: NSRect, in visibleFrame: CGRect) -> NSRect {
         let midY = (upper.midY + lower.midY) / 2
-        return NSRect(
+        let centered = NSRect(
             x: panelFrame.origin.x,
             y: (midY - panelFrame.height / 2).rounded(),
             width: panelFrame.width,
             height: panelFrame.height
         )
+        return clamp(centered, inside: visibleFrame)
     }
 
     /// Starting origin for `EditorWindow` when opening from a thumbnail.
@@ -83,7 +84,7 @@ enum ScreenshotMotion {
         )
     }
 
-    private static func clamp(_ rect: NSRect, inside bounds: CGRect) -> NSRect {
+    static func clamp(_ rect: NSRect, inside bounds: CGRect) -> NSRect {
         guard bounds.width > 0, bounds.height > 0 else { return rect }
         let minX = bounds.minX
         let maxX = max(minX, bounds.maxX - rect.width)
@@ -95,5 +96,27 @@ enum ScreenshotMotion {
             width: rect.width,
             height: rect.height
         )
+    }
+}
+
+extension CALayer {
+    /// Spring-animates `transform` from a centered `scale` back to identity.
+    func springScale(
+        from scale: CGFloat,
+        size: CGSize,
+        stiffness: CGFloat = 340,
+        damping: CGFloat = 26,
+        maxDuration: CFTimeInterval = 0.30,
+        key: String
+    ) {
+        let spring = ScreenshotMotion.makeSpring(
+            keyPath: "transform",
+            from: scaledAboutCenter(scale, size: size),
+            to: NSValue(caTransform3D: CATransform3DIdentity),
+            stiffness: stiffness,
+            damping: damping,
+            maxDuration: maxDuration
+        )
+        add(spring, forKey: key)
     }
 }

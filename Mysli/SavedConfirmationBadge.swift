@@ -10,23 +10,22 @@ final class SavedConfirmationBadge: FloatingPanel {
     private static weak var activeBadge: SavedConfirmationBadge?
 
     private let reduceMotion: () -> Bool
-    private let reduceTransparency: () -> Bool
     private var dismissTimer: Timer?
     private var isClosing = false
 
-    let label: NSTextField
-    let iconView: NSImageView
-
     static func show(
         centeredIn anchorFrame: NSRect,
-        visibleFrame: CGRect? = NSScreen.main?.visibleFrame,
+        visibleFrame: CGRect? = nil,
         reduceMotion: @escaping () -> Bool = { Motion.isReduced },
         reduceTransparency: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
     ) {
         activeBadge?.dismissImmediately()
+        let resolvedVisibleFrame = visibleFrame
+            ?? NSScreen.screens.first(where: { $0.frame.contains(NSPoint(x: anchorFrame.midX, y: anchorFrame.midY)) })?.visibleFrame
+            ?? NSScreen.main?.visibleFrame
         let badge = SavedConfirmationBadge(
             anchorFrame: anchorFrame,
-            visibleFrame: visibleFrame,
+            visibleFrame: resolvedVisibleFrame,
             reduceMotion: reduceMotion,
             reduceTransparency: reduceTransparency
         )
@@ -40,17 +39,9 @@ final class SavedConfirmationBadge: FloatingPanel {
             x: (anchorFrame.midX - size.width / 2).rounded(),
             y: (anchorFrame.midY - size.height / 2).rounded()
         )
-        var rect = NSRect(origin: origin, size: size)
-        if let visible = visibleFrame, visible.width > 0, visible.height > 0 {
-            let margin: CGFloat = 16
-            let minX = visible.minX + margin
-            let maxX = max(minX, visible.maxX - margin - size.width)
-            let minY = visible.minY + margin
-            let maxY = max(minY, visible.maxY - margin - size.height)
-            rect.origin.x = min(max(rect.origin.x, minX), maxX)
-            rect.origin.y = min(max(rect.origin.y, minY), maxY)
-        }
-        return rect
+        let rect = NSRect(origin: origin, size: size)
+        guard let visible = visibleFrame, visible.width > 0, visible.height > 0 else { return rect }
+        return ScreenshotMotion.clamp(rect, inside: visible.insetBy(dx: 16, dy: 16))
     }
 
     init(
@@ -60,7 +51,6 @@ final class SavedConfirmationBadge: FloatingPanel {
         reduceTransparency: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
     ) {
         self.reduceMotion = reduceMotion
-        self.reduceTransparency = reduceTransparency
 
         let symbolConfig = NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
             .applying(.init(hierarchicalColor: .systemGreen))
@@ -68,13 +58,11 @@ final class SavedConfirmationBadge: FloatingPanel {
         iconView.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)?
             .withSymbolConfiguration(symbolConfig)
         iconView.setContentHuggingPriority(.required, for: .horizontal)
-        self.iconView = iconView
 
         let label = NSTextField(labelWithString: Self.message)
         label.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         label.textColor = .labelColor
         label.lineBreakMode = .byClipping
-        self.label = label
 
         let stack = NSStackView(views: [iconView, label])
         stack.orientation = .horizontal
@@ -121,16 +109,14 @@ final class SavedConfirmationBadge: FloatingPanel {
         }
 
         if let container = contentView, let layer = container.layer {
-            let startTransform = layer.scaledAboutCenter(0.88, size: container.bounds.size)
-            let spring = ScreenshotMotion.makeSpring(
-                keyPath: "transform",
-                from: startTransform,
-                to: NSValue(caTransform3D: CATransform3DIdentity),
+            layer.springScale(
+                from: 0.88,
+                size: container.bounds.size,
                 stiffness: 380,
                 damping: 26,
-                maxDuration: ScreenshotMotion.savedBadgeEnterDuration
+                maxDuration: ScreenshotMotion.savedBadgeEnterDuration,
+                key: Self.enterScaleKey
             )
-            layer.add(spring, forKey: Self.enterScaleKey)
         }
     }
 

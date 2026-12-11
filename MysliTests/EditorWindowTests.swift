@@ -33,7 +33,7 @@ final class EditorWindowTests: XCTestCase {
                               showSaveFailure: { [unowned self] _, error in
                                   self.shownSaveFailures.append(error.localizedDescription)
                               },
-                              showSavedConfirmation: { [unowned self] frame in
+                              showSavedConfirmation: { [unowned self] frame, _ in
                                   self.savedConfirmationFrames.append(frame)
                               })
         editor.onClose = { [unowned self] in self.closeCount += 1 }
@@ -99,7 +99,7 @@ final class EditorWindowTests: XCTestCase {
         let cg = MockScreenCapture.makeImage(width: 200, height: 100)
         let image = NSImage(cgImage: cg, size: NSSize(width: 200, height: 100))
         let cropping = EditorWindow(image: image, fileURL: fileURL, store: store, screens: screens, liveText: FakeEditorLiveText(),
-                                    showSavedConfirmation: { _ in })
+                                    showSavedConfirmation: { _, _ in })
         defer { cropping.close() }
 
         cropping.cropRect = CGRect(x: 0, y: 0, width: 100, height: 50)
@@ -138,7 +138,7 @@ final class EditorWindowTests: XCTestCase {
         let image = NSImage(cgImage: context.makeImage()!, size: NSSize(width: 100, height: 80))
 
         let annotating = EditorWindow(image: image, fileURL: fileURL, store: store, screens: screens, liveText: FakeEditorLiveText(),
-                                      showSavedConfirmation: { _ in })
+                                      showSavedConfirmation: { _, _ in })
         defer { annotating.close() }
 
         annotating.activeTool = .rectangle

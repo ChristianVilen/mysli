@@ -38,6 +38,8 @@ class FlashView: NSWindow {
 
 /// Renders a subtle full-screen veil with a luminous screen-edge shutter frame.
 final class ShutterFlashContentView: NSView {
+    static let edgeScaleKey = "shutter.edgeScale"
+
     let veilLayer = CALayer()
     let edgeLayer = CAShapeLayer()
 
@@ -46,11 +48,9 @@ final class ShutterFlashContentView: NSView {
         wantsLayer = true
         guard let root = layer else { return }
 
-        veilLayer.frame = bounds
         veilLayer.backgroundColor = NSColor.white.withAlphaComponent(FlashView.veilOpacity).cgColor
         root.addSublayer(veilLayer)
 
-        edgeLayer.frame = bounds
         edgeLayer.fillColor = nil
         edgeLayer.strokeColor = NSColor.white.withAlphaComponent(FlashView.edgeStrokeOpacity).cgColor
         edgeLayer.lineWidth = FlashView.edgeLineWidth
@@ -58,25 +58,35 @@ final class ShutterFlashContentView: NSView {
         edgeLayer.shadowRadius = 22
         edgeLayer.shadowOpacity = 0.85
         edgeLayer.shadowOffset = .zero
-        let inset = FlashView.edgeLineWidth / 2
-        edgeLayer.path = CGPath(rect: bounds.insetBy(dx: inset, dy: inset), transform: nil)
         root.addSublayer(edgeLayer)
+
+        updateLayerGeometry()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    override func layout() {
+        super.layout()
+        updateLayerGeometry()
+    }
+
     func animateShutter(reducedMotion: Bool, duration: CFTimeInterval) {
         guard !reducedMotion else { return }
-        let startScale = edgeLayer.scaledAboutCenter(1.012, size: bounds.size)
-        let spring = ScreenshotMotion.makeSpring(
-            keyPath: "transform",
-            from: startScale,
-            to: NSValue(caTransform3D: CATransform3DIdentity),
+        edgeLayer.springScale(
+            from: 1.012,
+            size: bounds.size,
             stiffness: 420,
             damping: 30,
-            maxDuration: duration
+            maxDuration: duration,
+            key: Self.edgeScaleKey
         )
-        edgeLayer.add(spring, forKey: "shutter.edgeScale")
+    }
+
+    private func updateLayerGeometry() {
+        veilLayer.frame = bounds
+        edgeLayer.frame = bounds
+        let inset = FlashView.edgeLineWidth / 2
+        edgeLayer.path = CGPath(rect: bounds.insetBy(dx: inset, dy: inset), transform: nil)
     }
 }
 

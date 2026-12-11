@@ -30,14 +30,18 @@ final class ScreenshotMotionTests: XCTestCase {
         XCTAssertTrue(tiny.contains(clamped))
     }
 
-    func testCombineMergeFrameCentersBetweenAdjacentPanels() {
+    func testCombineMergeFrameCentersBetweenAdjacentPanelsAndClamps() {
         let lower = NSRect(x: 1224, y: 41, width: 200, height: 100)
         let upper = NSRect(x: 1224, y: 177, width: 200, height: 100)
-        let merged = ScreenshotMotion.combineMergeFrame(for: lower, upper: upper, lower: lower)
+        let merged = ScreenshotMotion.combineMergeFrame(for: lower, upper: upper, lower: lower, in: screen.visibleFrame)
 
         XCTAssertEqual(merged.origin.x, lower.origin.x)
         XCTAssertEqual(merged.size, lower.size)
         XCTAssertEqual(merged.midY, (upper.midY + lower.midY) / 2, accuracy: 1)
+
+        let tallCombined = NSRect(x: 1224, y: 41, width: 200, height: 300)
+        let clamped = ScreenshotMotion.combineMergeFrame(for: tallCombined, upper: upper, lower: lower, in: screen.visibleFrame)
+        XCTAssertTrue(screen.visibleFrame.contains(clamped))
     }
 
     func testEditorOpenStartOriginShiftsTowardSourceAndCapsDistance() {
@@ -59,11 +63,11 @@ final class ScreenshotMotionTests: XCTestCase {
     func testShutterFlashEdgeScaleRespectsReduceMotion() {
         let full = ShutterFlashContentView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         full.animateShutter(reducedMotion: false, duration: ScreenshotMotion.shutterDuration)
-        XCTAssertNotNil(full.edgeLayer.animation(forKey: "shutter.edgeScale"))
+        XCTAssertNotNil(full.edgeLayer.animation(forKey: ShutterFlashContentView.edgeScaleKey))
 
         let reduced = ShutterFlashContentView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         reduced.animateShutter(reducedMotion: true, duration: ScreenshotMotion.shutterReducedDuration)
-        XCTAssertNil(reduced.edgeLayer.animation(forKey: "shutter.edgeScale"))
+        XCTAssertNil(reduced.edgeLayer.animation(forKey: ShutterFlashContentView.edgeScaleKey))
     }
 
     // MARK: - Thumbnail fly-in & Combine sheen
@@ -71,7 +75,7 @@ final class ScreenshotMotionTests: XCTestCase {
     func testThumbnailEntranceAndCombineSheenInNormalMotion() {
         let store = FakeImageStore()
         let stack = ThumbnailStackManager(store: store, reduceMotion: { false })
-        defer { for entry in stack.entries { entry.panel.close() } }
+        defer { stack.closeAll() }
 
         let first = makeResult(name: "first.png")
         let second = makeResult(name: "second.png")
@@ -85,12 +89,15 @@ final class ScreenshotMotionTests: XCTestCase {
         XCTAssertEqual(stack.entries.count, 1)
         XCTAssertTrue(stack.entries[0].panel.hasActiveSheen)
         XCTAssertNotNil(stack.entries[0].panel.contentView?.layer?.animation(forKey: ThumbnailPanel.combineScaleKey))
+
+        stack.closeAll()
+        XCTAssertTrue(stack.activeWindowIDs.isEmpty)
     }
 
     func testThumbnailEntranceAndCombineSheenInReducedMotion() {
         let store = FakeImageStore()
         let stack = ThumbnailStackManager(store: store, reduceMotion: { true })
-        defer { for entry in stack.entries { entry.panel.close() } }
+        defer { stack.closeAll() }
 
         let first = makeResult(name: "first.png")
         let second = makeResult(name: "second.png")
@@ -115,13 +122,13 @@ final class ScreenshotMotionTests: XCTestCase {
         let thumbFrame = NSRect(x: 1224, y: 41, width: 200, height: 120)
 
         let full = EditorWindow(image: image, fileURL: url, store: store, screens: screens,
-                                liveText: InertLiveText(), showSavedConfirmation: { _ in })
+                                liveText: InertLiveText(), showSavedConfirmation: { _, _ in })
         defer { full.close() }
         full.present(from: thumbFrame, reducedMotion: false)
         XCTAssertNotNil(full.contentView?.layer?.animation(forKey: EditorWindow.openScaleKey))
 
         let reduced = EditorWindow(image: image, fileURL: url, store: store, screens: screens,
-                                   liveText: InertLiveText(), showSavedConfirmation: { _ in })
+                                   liveText: InertLiveText(), showSavedConfirmation: { _, _ in })
         defer { reduced.close() }
         let centeredOrigin = reduced.frame.origin
         reduced.present(from: thumbFrame, reducedMotion: true)
@@ -136,6 +143,14 @@ final class ScreenshotMotionTests: XCTestCase {
         let centered = SavedConfirmationBadge.frame(for: NSSize(width: 160, height: 38), anchoredTo: anchor, in: screen.visibleFrame)
         XCTAssertEqual(centered.midX, anchor.midX, accuracy: 1)
         XCTAssertEqual(centered.midY, anchor.midY, accuracy: 1)
+
+        let secondaryVisible = CGRect(x: 1440, y: 0, width: 1920, height: 1055)
+        let secondaryAnchor = NSRect(x: 1900, y: 300, width: 500, height: 400)
+        let onSecondary = SavedConfirmationBadge.frame(for: NSSize(width: 160, height: 38),
+                                                       anchoredTo: secondaryAnchor,
+                                                       in: secondaryVisible)
+        XCTAssertTrue(secondaryVisible.contains(onSecondary))
+        XCTAssertEqual(onSecondary.midX, secondaryAnchor.midX, accuracy: 1)
 
         let clamped = SavedConfirmationBadge.frame(for: NSSize(width: 160, height: 38),
                                                    anchoredTo: NSRect(x: -500, y: -500, width: 100, height: 100),

@@ -172,29 +172,25 @@ class ThumbnailPanel: FloatingPanel {
         }
         fadeIn(duration: 0.14, timingFunction: Motion.easeOut)
         guard let container = contentView, let layer = container.layer else { return }
-        let startTransform = layer.scaledAboutCenter(0.86, size: container.bounds.size)
-        let spring = ScreenshotMotion.makeSpring(
-            keyPath: "transform",
-            from: startTransform,
-            to: NSValue(caTransform3D: CATransform3DIdentity),
-            maxDuration: ScreenshotMotion.flyInDuration
+        layer.springScale(
+            from: 0.86,
+            size: container.bounds.size,
+            maxDuration: ScreenshotMotion.flyInDuration,
+            key: Self.entranceScaleKey
         )
-        layer.add(spring, forKey: Self.entranceScaleKey)
     }
 
     func playCombineSheen(reducedMotion: Bool) {
         guard !reducedMotion, let container = contentView, let rootLayer = container.layer else { return }
 
-        let startTransform = rootLayer.scaledAboutCenter(0.94, size: container.bounds.size)
-        let settle = ScreenshotMotion.makeSpring(
-            keyPath: "transform",
-            from: startTransform,
-            to: NSValue(caTransform3D: CATransform3DIdentity),
+        rootLayer.springScale(
+            from: 0.94,
+            size: container.bounds.size,
             stiffness: 380,
             damping: 28,
-            maxDuration: ScreenshotMotion.combineSettleDuration
+            maxDuration: ScreenshotMotion.combineSettleDuration,
+            key: Self.combineScaleKey
         )
-        rootLayer.add(settle, forKey: Self.combineScaleKey)
 
         sheenContainerLayer?.removeFromSuperlayer()
         let clipLayer = CALayer()
