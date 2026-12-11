@@ -102,7 +102,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                     locale: { [settings] in settings.meetingLocale }),
         wordsToCheck: { [knownWords] in WordReview.openQuestionCount(of: $0, knownWords: knownWords.read()) },
         listMeetings: MeetingListing.backgroundRunner(knownWords: { [knownWords] in knownWords.read() }),
-        summaryEngines: { [settings] in settings.summaryTool.engines(model: settings.summaryModel(for:)) }
+        summaryEngines: { [settings] in settings.summaryTool.engines(model: settings.summaryModel(for:)) },
+        summaryStyle: { [settings] in settings.summaryStyle }
     )
     private lazy var meetingControlsPanel = MeetingControlsPanel(recorder: meetingRecorder, settings: settings)
     private lazy var notesHosting = MeetingNotesHosting(panel: meetingControlsPanel, recorder: meetingRecorder,
@@ -573,7 +574,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             knownWords: { [knownWords] in knownWords.read() },
             checkWords: { [weak self] in self?.wordReviewWindow.show($0) },
             canUpdateSummary: { [weak self] in self?.meetingNotes.canUpdateSummary($0) ?? false },
-            updateSummary: { [weak self] in self?.meetingNotes.updateSummary($0) },
+            updateSummary: { [weak self] meeting, style in self?.meetingNotes.updateSummary(meeting, style: style) },
             updateNotes: { [weak self] in self?.meetingNotes.updateNotes($0) },
             canRetry: { [weak self] in self?.meetingNotes.canRetry($0) ?? false },
             retry: { [weak self] in self?.meetingNotes.retry($0) },

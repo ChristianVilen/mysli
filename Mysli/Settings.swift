@@ -171,6 +171,11 @@ final class Settings {
         set { defaults.set(newValue.rawValue, forKey: "summaryTool") }
     }
 
+    var summaryStyle: SummaryStyle {
+        get { defaults.string(forKey: "summaryStyle").flatMap(SummaryStyle.init(rawValue:)) ?? .automatic }
+        set { defaults.set(newValue.rawValue, forKey: "summaryStyle") }
+    }
+
     /// A stored model that is not one of the provider's summary choices reads as its default.
     func summaryModel(for provider: LLMProvider) -> LLMModel {
         let id = defaults.string(forKey: Self.summaryModelKey(provider))

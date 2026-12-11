@@ -20,6 +20,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     let teamsSpeakerNames = NSSwitch()
     let calendarReminderTime = CalendarReminderTimePopUp()
     let calendarReminderEvents = NSPopUpButton()
+    let summaryStyle = NSPopUpButton()
     let thumbnailDuration = NSPopUpButton()
     let meetingLanguage: MeetingLanguagePopUp
     let chooseMeetingsFolder = NSButton(title: "Choose…", target: nil, action: nil)
@@ -357,6 +358,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         }
         thumbnailDuration.select(thumbnailDuration.itemArray.first { $0.representedObject as? Double == duration })
         meetingLanguage.refresh()
+        summaryStyle.select(summaryStyle.itemArray.first { $0.representedObject as? SummaryStyle == settings.summaryStyle })
         ai.made?.refresh()
         speech.made?.render()
         showAIChoices()
@@ -396,7 +398,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             (keepScreenOn, #selector(keepScreenOnChanged)), (calendarReminders, #selector(calendarChanged)), (teamsSpeakerNames, #selector(teamsChanged)),
             (calendarReminderEvents, #selector(calendarReminderEventsChanged)),
             (chooseMeetingsFolder, #selector(folderClicked)), (chooseBackground, #selector(contextClicked)),
-            (clearBackground, #selector(clearClicked)), (thumbnailDuration, #selector(durationChanged)),
+            (clearBackground, #selector(clearClicked)), (summaryStyle, #selector(summaryStyleChanged)),
+            (thumbnailDuration, #selector(durationChanged)),
             (restartSetup, #selector(showSetupAgain)), (changeSummaryTool, #selector(openAIPage)),
             (changePolishTool, #selector(openAIPage)),
             (dictationEnabled, #selector(dictationChanged)), (dictationNearbyText, #selector(nearbyTextChanged)),
@@ -428,6 +431,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         for (title, needsLink) in [("All events", false), ("Only events with a video meeting link", true)] {
             calendarReminderEvents.addItem(withTitle: title)
             calendarReminderEvents.lastItem?.representedObject = needsLink
+        }
+        summaryStyle.setAccessibilityLabel("Summary style")
+        for style in SummaryStyle.allCases {
+            summaryStyle.addItem(withTitle: style.title)
+            summaryStyle.lastItem?.representedObject = style
         }
         chooseMeetingsFolder.setAccessibilityLabel("Choose meetings folder")
         chooseBackground.setAccessibilityLabel("Choose background file")
@@ -510,6 +518,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         let remindMe = row(.meetings, "Remind me", control: calendarReminderTime, keywords: ["calendar reminder time minutes before start"])
         let remindFor = row(.meetings, "Remind for", detail: "A video meeting link is a Teams, Google Meet, or Zoom link in the event notes, location, or URL.",
                             control: calendarReminderEvents, keywords: ["calendar reminders filter events teams zoom google meet video link"])
+        let style = row(.meetings, "Summary style",
+                        detail: "Adapts sections to the call, or choose a fixed template. Applies to the next summary.",
+                        control: summaryStyle,
+                        keywords: ["template format automatic adaptive standard brief slack 1:1 talk notes"])
         let background = pathRow(.meetings, "Background file", path: backgroundPath, buttons: [chooseBackground, clearBackground],
                                  keywords: ["context summary information"])
         destinations += pages.registerToolPage(.meetings) { [unowned self] in [
@@ -519,6 +531,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             SettingsLayout.group([column([reminders.value, calendarStatus]), remindMe.value, remindFor.value]),
             SettingsLayout.sectionTitle("Summary"),
             SettingsLayout.group([
+                style.value,
                 background.value,
                 // Not a search result: search leads to the pop-up on the AI page.
                 SettingsLayout.row("Summary tool", value: summaryToolInWords, control: changeSummaryTool)
@@ -657,7 +670,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         case .windows: [windowTiling]
         case .keepAwake: [keepAwakeEnabled, keepScreenOn]
         case .meetings: [meetingsEnabled, chooseMeetingsFolder, meetingLanguage, teamsSpeakerNames, calendarReminders,
-                         calendarReminderTime, calendarReminderEvents, chooseBackground, clearBackground, changeSummaryTool]
+                         calendarReminderTime, calendarReminderEvents, summaryStyle, chooseBackground, clearBackground, changeSummaryTool]
         case .dictation: [dictationEnabled, changePolishTool, dictationKey, dictationLanguage, dictationMicrophone, dictationNearbyText, dictationKeyboard]
         case .ai: aiPage.controls + speechModelRow.controls
         case .permissions: permissionsPage.controls
@@ -813,6 +826,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
 
     @objc private func teamsChanged() {
         settings.teamsSpeakerNamesEnabled = teamsSpeakerNames.state == .on
+    }
+
+    @objc private func summaryStyleChanged() {
+        guard let style = summaryStyle.selectedItem?.representedObject as? SummaryStyle else { return }
+        settings.summaryStyle = style
     }
 
     @objc private func durationChanged() {

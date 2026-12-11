@@ -124,7 +124,7 @@ final class MeetingViewerNavigationTests: XCTestCase {
             knownWords: { .empty },
             checkWords: { _ in },
             canUpdateSummary: { _ in false },
-            updateSummary: { _ in },
+            updateSummary: { _, _ in },
             updateNotes: { _ in },
             canRetry: { _ in false },
             retry: { _ in },
@@ -206,7 +206,7 @@ final class MeetingViewerNavigationTests: XCTestCase {
             knownWords: { .empty },
             checkWords: { _ in },
             canUpdateSummary: { _ in false },
-            updateSummary: { _ in },
+            updateSummary: { _, _ in },
             updateNotes: { _ in },
             canRetry: { _ in false },
             retry: { _ in },
@@ -260,5 +260,65 @@ final class MeetingViewerNavigationTests: XCTestCase {
         XCTAssertTrue(window.tryToPerform(action, with: find))
         XCTAssertTrue(controller.detail.isSummaryFindBarVisible)
         XCTAssertFalse(controller.detail.isNotesFindBarVisible)
+    }
+
+    @MainActor
+    func testMoreMenuUpdateSummaryAndStyleOverridePassExpectedStyleAndRespectAvailability() async throws {
+        let root = try makeTemporaryDirectory()
+        let meeting = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 9, 10, 0))
+        try meeting.write("# Standup\n\n00:00:05 Me: Ship Friday.\n", to: .transcript)
+        try meeting.write("# Standup\n\n## Summary\nShip Friday.\n", to: .summary)
+
+        var canUpdate = false
+        var calls: [(MeetingFolder, SummaryStyle?)] = []
+        let services = MeetingViewerServices(
+            meetingsFolder: { root },
+            recordingMeeting: { nil },
+            hasJob: { _ in false },
+            wordsToCheck: { _ in 0 },
+            knownWords: { .empty },
+            checkWords: { _ in },
+            canUpdateSummary: { _ in canUpdate },
+            updateSummary: { calls.append(($0, $1)) },
+            updateNotes: { _ in },
+            canRetry: { _ in false },
+            retry: { _ in },
+            notesView: { _ in nil },
+            leftNotes: { _ in }
+        )
+
+        let controller = MeetingViewerWindowController(services: services, present: { _ in })
+        let window = try XCTUnwrap(controller.window)
+        defer {
+            controller.content.leave()
+            controller.close()
+        }
+
+        let moreItem = try XCTUnwrap(window.toolbar?.items.compactMap { $0 as? NSMenuToolbarItem }.first)
+        let updateSummary = try XCTUnwrap(moreItem.menu.items.first { $0.title == "Update Summary" })
+        let updateAs = try XCTUnwrap(moreItem.menu.items.first { $0.title == "Update Summary As" })
+        let styleItems = try XCTUnwrap(updateAs.submenu?.items)
+        XCTAssertEqual(styleItems.map(\.title), SummaryStyle.allCases.map(\.title))
+
+        await controller.detail.show(meeting, pane: .transcript)?.value
+        XCTAssertFalse(updateSummary.isEnabled)
+        XCTAssertFalse(updateAs.isEnabled)
+        XCTAssertTrue(styleItems.allSatisfy { !$0.isEnabled })
+
+        canUpdate = true
+        await controller.detail.reload()?.value
+        XCTAssertTrue(updateSummary.isEnabled)
+        XCTAssertTrue(updateAs.isEnabled)
+        XCTAssertTrue(styleItems.allSatisfy(\.isEnabled))
+
+        _ = (updateSummary.target as? NSObject)?.perform(updateSummary.action, with: updateSummary)
+        let briefItem = try XCTUnwrap(styleItems.first { $0.title == SummaryStyle.brief.title })
+        _ = (briefItem.target as? NSObject)?.perform(briefItem.action, with: briefItem)
+
+        XCTAssertEqual(calls.count, 2)
+        XCTAssertEqual(calls[0].0, meeting)
+        XCTAssertNil(calls[0].1)
+        XCTAssertEqual(calls[1].0, meeting)
+        XCTAssertEqual(calls[1].1, .brief)
     }
 }
