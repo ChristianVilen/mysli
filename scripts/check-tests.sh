@@ -27,16 +27,16 @@ fi
 [ -n "$result" ] || { echo "No test result found. Run the tests, or pass a .xcresult path." >&2; exit 2; }
 
 tests=$(xcrun xcresulttool get test-results tests --path "$result") || { echo "Cannot read $result." >&2; exit 2; }
-# Every test that ran, slowest first, as "Class/testName() seconds".
+# Every test that ran, slowest first, as "Class/testName()\tseconds".
 durations=$(jq -r '
     [.. | objects | select(.nodeType == "Test Case" and .result != "Skipped")]
-    | sort_by(-.durationInSeconds)[] | "\(.nodeIdentifier) \(.durationInSeconds * 1000 | round / 1000)"' <<< "$tests")
+    | sort_by(-.durationInSeconds)[] | "\(.nodeIdentifier)\t\(.durationInSeconds * 1000 | round / 1000)"' <<< "$tests")
 [ -n "$durations" ] || { echo "$result has no test that ran." >&2; exit 2; }
-slow=$(awk -v limit="$limit" '$2 > limit' <<< "$durations")
+slow=$(awk -F'\t' -v limit="$limit" '($2 + 0) > limit' <<< "$durations")
 
-while read -r test seconds; do
+while IFS=$'\t' read -r test seconds; do
     [ -n "$test" ] || continue
-    if ! grep -q "^$test[[:space:]]" "$allowed"; then
+    if ! grep -Fq "$test" "$allowed"; then
         echo "Slow test without a reason in $allowed: $test ($seconds s)"
         failed=1
     fi
@@ -45,7 +45,7 @@ done <<< "$slow"
 # An entry for a test that now meets the 0.1 s goal only makes the list longer.
 while read -r test _; do
     case "$test" in ''|'#'*) continue ;; esac
-    seconds=$(awk -v t="$test" '$1 == t { print $2 }' <<< "$durations")
+    seconds=$(awk -F'\t' -v t="$test" '$1 == t { print $2 }' <<< "$durations")
     if [ -z "$seconds" ] || awk -v s="$seconds" 'BEGIN { exit !(s < 0.1) }'; then
         echo "No longer slow, remove it from $allowed: $test"
     fi

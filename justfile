@@ -10,9 +10,9 @@ build:
 build-release:
     scripts/build-release.sh
 
-# Run all tests and check timing + repo rules
+# Run all tests in parallel and check timing + repo rules
 test:
-    xcodebuild -project Mysli.xcodeproj -scheme Mysli test
+    xcodebuild -project Mysli.xcodeproj -scheme Mysli -parallel-testing-enabled YES -maximum-parallel-testing-workers 4 test
     scripts/check-tests.sh
 
 # Run unit tests only
@@ -30,6 +30,14 @@ check-rules:
 # Render opt-in UI snapshots, e.g. `just snapshots panel /tmp/panel` (or `scripts/snapshots.sh --list`)
 snapshots surface out:
     scripts/snapshots.sh {{surface}} {{out}}
+
+# Run opt-in real-model Whisper live verification using temporary speech fixtures
+test-real:
+    scripts/test-real.sh
+
+# Render core UI snapshots into one HTML contact sheet for visual verification
+verify-ui out="/tmp/mysli-verify":
+    scripts/verify-ui.sh {{out}} --open
 
 # Lint, format-check, and build the marketing site
 site-check:

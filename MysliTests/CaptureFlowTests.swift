@@ -1,4 +1,6 @@
-import XCTest
+import AppKit
+import Foundation
+import Testing
 @testable import Mysli
 
 @MainActor
@@ -56,144 +58,145 @@ final class FakeThumbnails: ThumbnailPresenting {
 }
 
 @MainActor
-final class CaptureFlowTests: XCTestCase {
+struct CaptureFlowTests {
     private let screen = ScreenGeometry(frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
                                         visibleFrame: CGRect(x: 0, y: 25, width: 1440, height: 875))
-    private var selection: FakeSelection!
-    private var capture: FakeCapture!
-    private var thumbnails: FakeThumbnails!
-    private var flashedScreens: [ScreenGeometry] = []
-    private var saveFailureAlerts: [String] = []
-    private var flow: CaptureFlow!
     private let diskFull = NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "The disk is full."])
-
-    override func setUp() {
-        super.setUp()
-        selection = FakeSelection()
-        capture = FakeCapture()
-        capture.result = CaptureResult(image: NSImage(), fileURL: URL(fileURLWithPath: "/tmp/mysli-test.png"))
-        thumbnails = FakeThumbnails()
-        flashedScreens = []
-        saveFailureAlerts = []
-        flow = CaptureFlow(
-            selection: selection,
-            capture: capture,
-            thumbnails: thumbnails,
-            thumbnailDuration: { 5.0 },
-            flash: { self.flashedScreens.append($0) },
-            alertSaveFailure: { self.saveFailureAlerts.append($0.localizedDescription) },
-            settleDelay: 0
-        )
-    }
 
     private var mouseOnScreen: CGPoint {
         CGPoint(x: screen.frame.midX, y: screen.frame.midY)
     }
 
-    // MARK: - Interactive
-
-    func testRectSelectionCapturesRectAndShowsThumbnailOnItsScreen() async {
-        selection.result = .rect(CGRect(x: 1, y: 2, width: 300, height: 200), on: screen)
-        await flow.start(.interactive, layout: [screen], mouseLocation: mouseOnScreen)
-        XCTAssertEqual(capture.calls, ["rect"])
-        XCTAssertEqual(thumbnails.added.count, 1)
-        XCTAssertEqual(thumbnails.added.first?.screen, screen)
-        XCTAssertEqual(thumbnails.added.first?.duration, 5.0)
-        XCTAssertTrue(flashedScreens.isEmpty, "interactive capture must not flash")
+    private func makeFixture() -> (selection: FakeSelection, capture: FakeCapture, thumbnails: FakeThumbnails,
+                                   flashed: Box<[ScreenGeometry]>, alerts: Box<[String]>, flow: CaptureFlow) {
+        let selection = FakeSelection()
+        let capture = FakeCapture()
+        capture.result = CaptureResult(image: NSImage(), fileURL: URL(fileURLWithPath: "/tmp/mysli-test.png"))
+        let thumbnails = FakeThumbnails()
+        let flashed = Box<[ScreenGeometry]>([])
+        let alerts = Box<[String]>([])
+        let flow = CaptureFlow(
+            selection: selection,
+            capture: capture,
+            thumbnails: thumbnails,
+            thumbnailDuration: { 5.0 },
+            flash: { flashed.value.append($0) },
+            alertSaveFailure: { alerts.value.append($0.localizedDescription) },
+            settleDelay: 0
+        )
+        return (selection, capture, thumbnails, flashed, alerts, flow)
     }
 
-    func testWindowSelectionCapturesThatWindow() async {
-        selection.result = .window(42, on: screen)
-        await flow.start(.interactive, layout: [screen], mouseLocation: mouseOnScreen)
-        XCTAssertEqual(capture.calls, ["window:42"])
-        XCTAssertEqual(thumbnails.added.count, 1)
-        XCTAssertEqual(thumbnails.added.first?.screen, screen)
-        XCTAssertTrue(flashedScreens.isEmpty, "interactive capture must not flash")
+    @Test func `Rect selection captures rect and shows thumbnail on its screen`() async {
+        let f = makeFixture()
+        f.selection.result = .rect(CGRect(x: 1, y: 2, width: 300, height: 200), on: screen)
+        await f.flow.start(.interactive, layout: [screen], mouseLocation: mouseOnScreen)
+        #expect(f.capture.calls == ["rect"])
+        #expect(f.thumbnails.added.count == 1)
+        #expect(f.thumbnails.added.first?.screen == screen)
+        #expect(f.thumbnails.added.first?.duration == 5.0)
+        #expect(f.flashed.value.isEmpty)
     }
 
-    func testCancelledSelectionCapturesNothing() async {
-        selection.result = .cancelled
-        await flow.start(.interactive, layout: [screen], mouseLocation: mouseOnScreen)
-        XCTAssertEqual(selection.runCount, 1)
-        XCTAssertTrue(capture.calls.isEmpty)
-        XCTAssertTrue(thumbnails.added.isEmpty)
+    @Test func `Window selection captures that window`() async {
+        let f = makeFixture()
+        f.selection.result = .window(42, on: screen)
+        await f.flow.start(.interactive, layout: [screen], mouseLocation: mouseOnScreen)
+        #expect(f.capture.calls == ["window:42"])
+        #expect(f.thumbnails.added.count == 1)
+        #expect(f.thumbnails.added.first?.screen == screen)
+        #expect(f.flashed.value.isEmpty)
     }
 
-    func testFailedCaptureShowsNoThumbnail() async {
-        selection.result = .rect(CGRect(x: 0, y: 0, width: 10, height: 10), on: screen)
-        capture.result = nil
-        await flow.start(.interactive, layout: [screen], mouseLocation: mouseOnScreen)
-        XCTAssertEqual(capture.calls, ["rect"])
-        XCTAssertTrue(thumbnails.added.isEmpty)
+    @Test func `Cancelled selection captures nothing`() async {
+        let f = makeFixture()
+        f.selection.result = .cancelled
+        await f.flow.start(.interactive, layout: [screen], mouseLocation: mouseOnScreen)
+        #expect(f.selection.runCount == 1)
+        #expect(f.capture.calls.isEmpty)
+        #expect(f.thumbnails.added.isEmpty)
     }
 
-    func testFailedSaveAlertsWithTheReasonAndShowsNoThumbnail() async {
-        selection.result = .window(42, on: screen)
-        capture.saveError = diskFull
-        await flow.start(.interactive, layout: [screen], mouseLocation: mouseOnScreen)
-        XCTAssertEqual(saveFailureAlerts, ["The disk is full."])
-        XCTAssertTrue(thumbnails.added.isEmpty)
+    @Test func `Failed capture shows no thumbnail`() async {
+        let f = makeFixture()
+        f.selection.result = .rect(CGRect(x: 0, y: 0, width: 10, height: 10), on: screen)
+        f.capture.result = nil
+        await f.flow.start(.interactive, layout: [screen], mouseLocation: mouseOnScreen)
+        #expect(f.capture.calls == ["rect"])
+        #expect(f.thumbnails.added.isEmpty)
     }
 
-    // MARK: - Fullscreen
-
-    func testFullScreenCapturesScreenUnderMouseAndFlashes() async {
-        await flow.start(.fullScreen, layout: [screen], mouseLocation: mouseOnScreen)
-        XCTAssertEqual(capture.calls, ["fullscreen"])
-        XCTAssertEqual(flashedScreens, [screen])
-        XCTAssertEqual(thumbnails.added.count, 1)
-        XCTAssertEqual(thumbnails.added.first?.screen, screen)
-        XCTAssertEqual(selection.runCount, 0, "fullscreen must not run a selection session")
+    @Test func `Failed save alerts with the reason and shows no thumbnail`() async {
+        let f = makeFixture()
+        f.selection.result = .window(42, on: screen)
+        f.capture.saveError = diskFull
+        await f.flow.start(.interactive, layout: [screen], mouseLocation: mouseOnScreen)
+        #expect(f.alerts.value == ["The disk is full."])
+        #expect(f.thumbnails.added.isEmpty)
     }
 
-    func testFullScreenFallsBackToFirstScreenWhenMouseIsNowhere() async {
-        await flow.start(.fullScreen, layout: [screen], mouseLocation: CGPoint(x: -100000, y: -100000))
-        XCTAssertEqual(capture.calls, ["fullscreen"])
-        XCTAssertEqual(thumbnails.added.first?.screen, screen)
+    @Test func `Full screen captures screen under mouse and flashes`() async {
+        let f = makeFixture()
+        await f.flow.start(.fullScreen, layout: [screen], mouseLocation: mouseOnScreen)
+        #expect(f.capture.calls == ["fullscreen"])
+        #expect(f.flashed.value == [screen])
+        #expect(f.thumbnails.added.count == 1)
+        #expect(f.thumbnails.added.first?.screen == screen)
+        #expect(f.selection.runCount == 0)
     }
 
-    func testFullScreenWithNoScreensCapturesNothing() async {
-        await flow.start(.fullScreen, layout: [], mouseLocation: .zero)
-        XCTAssertTrue(capture.calls.isEmpty)
-        XCTAssertTrue(flashedScreens.isEmpty)
-        XCTAssertTrue(thumbnails.added.isEmpty)
+    @Test func `Full screen falls back to first screen when mouse is nowhere`() async {
+        let f = makeFixture()
+        await f.flow.start(.fullScreen, layout: [screen], mouseLocation: CGPoint(x: -100000, y: -100000))
+        #expect(f.capture.calls == ["fullscreen"])
+        #expect(f.thumbnails.added.first?.screen == screen)
     }
 
-    func testFullScreenFailedCaptureNeitherFlashesNorShowsThumbnail() async {
-        capture.result = nil
-        await flow.start(.fullScreen, layout: [screen], mouseLocation: mouseOnScreen)
-        XCTAssertTrue(flashedScreens.isEmpty)
-        XCTAssertTrue(thumbnails.added.isEmpty)
+    @Test func `Full screen with no screens captures nothing`() async {
+        let f = makeFixture()
+        await f.flow.start(.fullScreen, layout: [], mouseLocation: .zero)
+        #expect(f.capture.calls.isEmpty)
+        #expect(f.flashed.value.isEmpty)
+        #expect(f.thumbnails.added.isEmpty)
     }
 
-    func testFullScreenFailedSaveAlertsWithoutFlashOrThumbnail() async {
-        capture.saveError = diskFull
-        await flow.start(.fullScreen, layout: [screen], mouseLocation: mouseOnScreen)
-        XCTAssertEqual(saveFailureAlerts, ["The disk is full."])
-        XCTAssertTrue(flashedScreens.isEmpty)
-        XCTAssertTrue(thumbnails.added.isEmpty)
+    @Test func `Full screen failed capture neither flashes nor shows thumbnail`() async {
+        let f = makeFixture()
+        f.capture.result = nil
+        await f.flow.start(.fullScreen, layout: [screen], mouseLocation: mouseOnScreen)
+        #expect(f.flashed.value.isEmpty)
+        #expect(f.thumbnails.added.isEmpty)
     }
 
-    // MARK: - Excluding active thumbnails
+    @Test func `Full screen failed save alerts without flash or thumbnail`() async {
+        let f = makeFixture()
+        f.capture.saveError = diskFull
+        await f.flow.start(.fullScreen, layout: [screen], mouseLocation: mouseOnScreen)
+        #expect(f.alerts.value == ["The disk is full."])
+        #expect(f.flashed.value.isEmpty)
+        #expect(f.thumbnails.added.isEmpty)
+    }
 
-    func testRectSelectionExcludesActiveThumbnailWindowsAtCaptureTime() async {
-        thumbnails.activeWindowIDs = [101, 202]
-        selection.result = .rect(CGRect(x: 1, y: 2, width: 300, height: 200), on: screen)
-        selection.onRun = { [thumbnails] in
-            // Simulate a thumbnail expiring while the user was selecting.
-            thumbnails?.activeWindowIDs = [202]
+    @Test func `Rect selection excludes active thumbnail windows at capture time`() async {
+        let f = makeFixture()
+        f.thumbnails.activeWindowIDs = [101, 202]
+        f.selection.result = .rect(CGRect(x: 1, y: 2, width: 300, height: 200), on: screen)
+        f.selection.onRun = { [thumbnails = f.thumbnails] in
+            thumbnails.activeWindowIDs = [202]
         }
-
-        await flow.start(.interactive, layout: [screen], mouseLocation: mouseOnScreen)
-
-        XCTAssertEqual(capture.lastExcludedWindowIDs, [202])
+        await f.flow.start(.interactive, layout: [screen], mouseLocation: mouseOnScreen)
+        #expect(f.capture.lastExcludedWindowIDs == [202])
     }
 
-    func testFullScreenExcludesActiveThumbnailWindows() async {
-        thumbnails.activeWindowIDs = [303, 404]
+    @Test func `Full screen excludes active thumbnail windows`() async {
+        let f = makeFixture()
+        f.thumbnails.activeWindowIDs = [303, 404]
+        await f.flow.start(.fullScreen, layout: [screen], mouseLocation: mouseOnScreen)
+        #expect(f.capture.lastExcludedWindowIDs == [303, 404])
+    }
 
-        await flow.start(.fullScreen, layout: [screen], mouseLocation: mouseOnScreen)
-
-        XCTAssertEqual(capture.lastExcludedWindowIDs, [303, 404])
+    private final class Box<T> {
+        var value: T
+        init(_ value: T) { self.value = value }
     }
 }
