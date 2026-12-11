@@ -104,6 +104,10 @@ final class ClipboardHistoryController {
     /// Fired when the panel should close: after Esc in list mode, or right
     /// before a paste hands focus back to the previously active app.
     var onPanelShouldClose: (@MainActor () -> Void)?
+    /// Fired right before `onPanelShouldClose` when closing for a paste, so
+    /// the panel can trigger a non-blocking tactile pulse without delaying
+    /// focus hand-off or the synthetic Cmd+V.
+    var onWillPaste: (@MainActor () -> Void)?
 
     init(
         reader: PasteboardReading = SystemPasteboard(),
@@ -323,6 +327,7 @@ final class ClipboardHistoryController {
     /// the top without touching what it's made of.
     private func paste(_ item: ClipboardItem, withFormatting: Bool) {
         resetToListMode()
+        onWillPaste?()
         onPanelShouldClose?()
         lastSeenChangeCount = writer.write(item, withFormatting: withFormatting)
 

@@ -332,11 +332,14 @@ final class ClipboardHistoryControllerTests: XCTestCase {
 
     func testEscInListFiresPanelShouldClose() {
         var closed = false
+        var willPaste = false
         controller.onPanelShouldClose = { closed = true }
+        controller.onWillPaste = { willPaste = true }
 
         controller.escPressed()
 
         XCTAssertTrue(closed)
+        XCTAssertFalse(willPaste)
     }
 
     func testPasteClosesThenWritesThenSendsKeystrokeAfterDelay() {
@@ -352,6 +355,7 @@ final class ClipboardHistoryControllerTests: XCTestCase {
                 capturedWork = work
             }
         )
+        localController.onWillPaste = { events.append("willPaste") }
         localController.onPanelShouldClose = { events.append("close") }
         localController.enable()
         let item = text("hello")
@@ -360,7 +364,7 @@ final class ClipboardHistoryControllerTests: XCTestCase {
 
         localController.enterPressed()
 
-        XCTAssertEqual(events, ["close", "write", "delay"])
+        XCTAssertEqual(events, ["willPaste", "close", "write", "delay"])
         XCTAssertEqual(keystrokeSender.sendCount, 0, "the keystroke must wait for the captured work to run")
 
         capturedWork?()

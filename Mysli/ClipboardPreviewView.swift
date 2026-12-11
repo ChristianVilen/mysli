@@ -75,6 +75,8 @@ struct ClipboardPreviewContent: Equatable {
 /// compact metadata footer. Never accepts first responder so typing, arrows,
 /// Return, and Escape stay with the panel's search field.
 final class ClipboardPreviewView: NSView {
+    private let reduceMotion: () -> Bool
+    private let bodyContainer = NSView()
     private let textScrollView = NSTextView.scrollableTextView()
     private let textView: NSTextView
     private let imageView = NSImageView()
@@ -82,10 +84,13 @@ final class ClipboardPreviewView: NSView {
     private let metadataLabel = NSTextField(labelWithString: "")
 
     private var displayedHash: String?
+    private var outgoingSnapshot: CALayer?
 
-    override init(frame frameRect: NSRect) {
+    init(frame frameRect: NSRect = .zero, reduceMotion: @escaping () -> Bool = { Motion.isReduced }) {
+        self.reduceMotion = reduceMotion
         textView = textScrollView.documentView as! NSTextView
         super.init(frame: frameRect)
+        wantsLayer = true
         buildSubviews()
         clear()
     }
@@ -97,16 +102,18 @@ final class ClipboardPreviewView: NSView {
     var displayedImage: NSImage? { imageView.isHidden ? nil : imageView.image }
     var metadataText: String? { metadataLabel.isHidden ? nil : metadataLabel.stringValue }
     var isShowingContent: Bool { !metadataLabel.isHidden }
+    var bodyAnimationKeys: [String] { bodyContainer.layer?.animationKeys() ?? [] }
 
     /// Displays `item` (or clears the pane when nil). When the same item is
     /// already shown, refreshes only metadata (and any newly ready image)
     /// without reallocating the text body or resetting scroll position.
-    func show(item: ClipboardItem?, image: NSImage?, now: Date) {
+    func show(item: ClipboardItem?, image: NSImage?, now: Date, animated: Bool = true) {
         guard let item else {
             clear()
             return
         }
 
+        let hadContent = displayedHash != nil
         let isSameItem = displayedHash == item.contentHash
         displayedHash = item.contentHash
 
@@ -121,8 +128,15 @@ final class ClipboardPreviewView: NSView {
             return
         }
 
+        let shouldTransition = animated && hadContent
+        cancelBodyTransition()
+        let outgoing = shouldTransition && bodyContainer.bounds.width > 0 && bodyContainer.bounds.height > 0
+            ? bodyContainer.coveringPicture()
+            : nil
+
         switch ClipboardPreviewContent.body(for: item) {
         case .text(let text):
+            imageView.layer?.removeMotion()
             imageView.image = nil
             imageView.isHidden = true
             textScrollView.isHidden = false
@@ -135,20 +149,30 @@ final class ClipboardPreviewView: NSView {
             imageView.isHidden = false
             imageView.image = image
         }
+
+        if shouldTransition {
+            animateBodyTransition(outgoing: outgoing)
+        }
     }
 
     /// Supplies a freshly decoded image for the currently displayed image item.
     func setImage(_ image: NSImage, forItemHash hash: String) {
         guard displayedHash == hash, !imageView.isHidden else { return }
+        let wasEmpty = imageView.image == nil
         imageView.image = image
+        if wasEmpty {
+            imageView.layer?.animate("opacity", from: 0, duration: Metrics.previewReducedCrossfadeDuration)
+        }
     }
 
     /// Drops any retained preview text and image (called when the panel hides
     /// or has no selection).
     func clear() {
+        cancelBodyTransition()
         displayedHash = nil
         textView.string = ""
         textScrollView.isHidden = true
+        imageView.layer?.removeMotion()
         imageView.image = nil
         imageView.isHidden = true
         metadataLabel.stringValue = ""
@@ -156,7 +180,32 @@ final class ClipboardPreviewView: NSView {
         metadataSeparator.isHidden = true
     }
 
+    private func animateBodyTransition(outgoing: CALayer?) {
+        let reduced = reduceMotion()
+        let duration = reduced ? Metrics.previewReducedCrossfadeDuration : Metrics.previewCrossfadeDuration
+
+        if let outgoing {
+            outgoingSnapshot = outgoing
+            outgoing.fadeAway(duration: duration)
+        }
+
+        guard let layer = bodyContainer.layer else { return }
+        layer.animate("opacity", from: 0, duration: duration)
+        if !reduced {
+            layer.animate("transform.translation.y", from: -Metrics.previewVerticalNudge, duration: duration)
+        }
+    }
+
+    private func cancelBodyTransition() {
+        outgoingSnapshot?.removeFromSuperlayer()
+        outgoingSnapshot = nil
+        bodyContainer.layer?.removeMotion()
+    }
+
     private func buildSubviews() {
+        bodyContainer.wantsLayer = true
+        bodyContainer.translatesAutoresizingMaskIntoConstraints = false
+
         textView.isEditable = false
         textView.isSelectable = false
         textView.isRichText = false
@@ -177,6 +226,7 @@ final class ClipboardPreviewView: NSView {
         textScrollView.contentView.drawsBackground = false
         textScrollView.translatesAutoresizingMaskIntoConstraints = false
 
+        imageView.wantsLayer = true
         imageView.imageScaling = .scaleProportionallyDown
         imageView.imageAlignment = .alignCenter
         imageView.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -197,20 +247,28 @@ final class ClipboardPreviewView: NSView {
         metadataLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         metadataLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        for view in [textScrollView, imageView, metadataSeparator, metadataLabel] {
+        bodyContainer.addSubview(textScrollView)
+        bodyContainer.addSubview(imageView)
+
+        for view in [bodyContainer, metadataSeparator, metadataLabel] {
             addSubview(view)
         }
 
         NSLayoutConstraint.activate([
-            textScrollView.topAnchor.constraint(equalTo: topAnchor, constant: Metrics.previewTopInset),
-            textScrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.previewInset),
-            textScrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.previewInset),
-            textScrollView.bottomAnchor.constraint(equalTo: metadataSeparator.topAnchor, constant: -Metrics.previewMetadataGap),
+            bodyContainer.topAnchor.constraint(equalTo: topAnchor, constant: Metrics.previewTopInset),
+            bodyContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.previewInset),
+            bodyContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.previewInset),
+            bodyContainer.bottomAnchor.constraint(equalTo: metadataSeparator.topAnchor, constant: -Metrics.previewMetadataGap),
 
-            imageView.topAnchor.constraint(equalTo: topAnchor, constant: Metrics.previewTopInset),
-            imageView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.previewInset),
-            imageView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.previewInset),
-            imageView.bottomAnchor.constraint(equalTo: metadataSeparator.topAnchor, constant: -Metrics.previewMetadataGap),
+            textScrollView.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
+            textScrollView.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
+            textScrollView.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
+            textScrollView.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
+
+            imageView.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
+            imageView.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
+            imageView.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
 
             metadataSeparator.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.previewInset),
             metadataSeparator.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.previewInset),

@@ -65,12 +65,101 @@ enum Metrics {
     /// height — high enough to read at a glance, low enough not to crowd
     /// the menu bar.
     static let topFraction: CGFloat = 0.25
-    static let fadeDuration: TimeInterval = 0.12
+    static let entranceScale: CGFloat = 0.97
+    static let entranceDuration: CFTimeInterval = 0.20
+    static let entranceBounce: CGFloat = 0.08
+    static let entranceFadeDuration: TimeInterval = 0.16
+    static let selectionSpringDuration: CFTimeInterval = 0.18
+    static let selectionSpringBounce: CGFloat = 0.08
+    static let previewCrossfadeDuration: CFTimeInterval = 0.18
+    static let previewReducedCrossfadeDuration: CFTimeInterval = 0.12
+    static let previewVerticalNudge: CGFloat = 3.5
+    static let pastePulseScale: CGFloat = 1.035
+    static let pastePulseDuration: CFTimeInterval = 0.12
 }
 
-/// Draws the selection as an inset rounded bar rather than the full-width
-/// system band: on glass a bar that runs edge to edge fights the panel's
-/// own rounding.
+/// Sliding matched-geometry selection pill drawn behind the table rows so
+/// arrow-key and pointer moves glide smoothly instead of snapping.
+final class ClipboardSelectionHighlightView: NSView {
+    static let slidePositionKey = "clipboard.selection.position"
+    static let slideBoundsKey = "clipboard.selection.bounds"
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.selectedContentBackgroundColor.cgColor
+        }
+        layer?.cornerRadius = Metrics.selectionRadius
+    }
+
+    func move(toRowRect rowRect: NSRect, animated: Bool, reduceMotion: Bool) {
+        let target = rowRect.insetBy(dx: Metrics.selectionInset, dy: Metrics.selectionVerticalInset)
+        let shouldAnimate = animated && !reduceMotion && !isHidden && frame != .zero && frame != target
+        guard shouldAnimate, let layer else {
+            cancelSlideAnimation()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            frame = target
+            isHidden = false
+            CATransaction.commit()
+            return
+        }
+
+        let fromPosition = layer.presentation()?.position ?? layer.position
+        let fromBounds = layer.presentation()?.bounds ?? layer.bounds
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        frame = target
+        isHidden = false
+        CATransaction.commit()
+
+        layer.add(
+            Self.makeSpring("position", from: NSValue(point: fromPosition), to: NSValue(point: layer.position)),
+            forKey: Self.slidePositionKey
+        )
+        if fromBounds.size != layer.bounds.size {
+            layer.add(
+                Self.makeSpring("bounds", from: NSValue(rect: fromBounds), to: NSValue(rect: layer.bounds)),
+                forKey: Self.slideBoundsKey
+            )
+        }
+    }
+
+    private static func makeSpring(_ keyPath: String, from: Any, to: Any) -> CASpringAnimation {
+        let spring = CASpringAnimation(
+            perceptualDuration: Metrics.selectionSpringDuration,
+            bounce: Metrics.selectionSpringBounce
+        )
+        spring.keyPath = keyPath
+        spring.fromValue = from
+        spring.toValue = to
+        spring.duration = spring.settlingDuration
+        return spring
+    }
+
+    func hide() {
+        cancelSlideAnimation()
+        isHidden = true
+    }
+
+    func cancelSlideAnimation() {
+        layer?.removeAnimation(forKey: Self.slidePositionKey)
+        layer?.removeAnimation(forKey: Self.slideBoundsKey)
+    }
+}
+
+/// Keeps native AppKit selection emphasis for row text and icons while
+/// `ClipboardSelectionHighlightView` draws and animates the pill behind rows.
 final class ClipboardHistoryRowView: NSTableRowView {
     /// The glass is the background. Anything AppKit would paint here would
     /// only sit in front of it and mute it.
@@ -83,12 +172,7 @@ final class ClipboardHistoryRowView: NSTableRowView {
         isSelected ? .emphasized : .normal
     }
 
-    override func drawSelection(in dirtyRect: NSRect) {
-        guard isSelected else { return }
-        let rect = bounds.insetBy(dx: Metrics.selectionInset, dy: Metrics.selectionVerticalInset)
-        NSColor.selectedContentBackgroundColor.setFill()
-        NSBezierPath(roundedRect: rect, xRadius: Metrics.selectionRadius, yRadius: Metrics.selectionRadius).fill()
-    }
+    override func drawSelection(in dirtyRect: NSRect) {}
 }
 
 /// One row: type icon, one-line label, and — for images — a small

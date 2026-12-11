@@ -6,6 +6,8 @@ import Cocoa
 /// the synthetic Cmd+V after a paste. Never call `NSApp.activate` here.
 final class ClipboardPanel: FloatingPanel {
 
+    static let entranceScaleKey = "clipboard.panel.entranceScale"
+
     private static let cellIdentifier = NSUserInterfaceItemIdentifier("ClipboardRowCell")
     private static let rowIdentifier = NSUserInterfaceItemIdentifier("ClipboardRowView")
     private static let previewImageCacheLimit = 12
@@ -21,6 +23,7 @@ final class ClipboardPanel: FloatingPanel {
     private let controller: ClipboardHistoryController
     private let screens: Screens
     private let now: () -> Date
+    private let reduceMotion: () -> Bool
 
     private let searchGlyph = NSImageView()
     private let searchField = NSTextField()
@@ -30,9 +33,12 @@ final class ClipboardPanel: FloatingPanel {
     )
     private let headerLabel = NSTextField(labelWithString: "")
     private let tableView = NSTableView()
+    private let selectionHighlightView = ClipboardSelectionHighlightView()
     private let scrollView = NSScrollView()
-    private let previewView = ClipboardPreviewView()
+    private let previewView: ClipboardPreviewView
+    private let pastePulsePanel = PastePulsePanel()
     private var scrollTopConstraint: NSLayoutConstraint!
+    private var tableFrameObserver: NSObjectProtocol?
 
     /// Thumbnails only — each one is at most 2× `Metrics.thumbnailBox`, so
     /// the panel never holds a full-size bitmap.
@@ -48,10 +54,13 @@ final class ClipboardPanel: FloatingPanel {
     init(controller: ClipboardHistoryController, screens: Screens = SystemScreens(),
          runThumbnailDecode: @escaping ClipboardThumbnailCache.DecodeRunner = ClipboardThumbnailCache.decodeOffMainThread,
          runPreviewDecode: @escaping ClipboardThumbnailCache.DecodeRunner = ClipboardThumbnailCache.decodeOffMainThread,
-         now: @escaping () -> Date = Date.init) {
+         now: @escaping () -> Date = Date.init,
+         reduceMotion: @escaping () -> Bool = { Motion.isReduced }) {
         self.controller = controller
         self.screens = screens
         self.now = now
+        self.reduceMotion = reduceMotion
+        self.previewView = ClipboardPreviewView(reduceMotion: reduceMotion)
         let isListed: (String) -> Bool = { [controller] hash in
             controller.visibleItems.contains { $0.contentHash == hash }
         }
@@ -75,11 +84,27 @@ final class ClipboardPanel: FloatingPanel {
         previewImages.onThumbnailReady = { [weak self] hash in self?.reloadPreviewImage(ofItemHash: hash) }
     }
 
+    deinit {
+        if let tableFrameObserver {
+            NotificationCenter.default.removeObserver(tableFrameObserver)
+        }
+    }
+
+    /// True while the non-blocking paste pulse overlay is animating.
+    var isPastePulseActive: Bool { pastePulsePanel.isPulsing }
+
+    override func close() {
+        pastePulsePanel.cancel()
+        pastePulsePanel.close()
+        super.close()
+    }
+
     /// Claims the controller callbacks. The owner calls this once after construction,
     /// so other listeners can see the slots are taken and avoid overwriting them.
     func bindController() {
         controller.onListChanged = { [weak self] in self?.reload() }
-        controller.onSelectionChanged = { [weak self] in self?.syncSelection() }
+        controller.onSelectionChanged = { [weak self] in self?.syncSelection(animated: true) }
+        controller.onWillPaste = { [weak self] in self?.playPastePulseIfVisible() }
         controller.onPanelShouldClose = { [weak self] in self?.dismiss() }
     }
 
@@ -105,6 +130,7 @@ final class ClipboardPanel: FloatingPanel {
     /// filter and the newest item selected.
     func show() {
         assert(controller.onListChanged != nil, "call bindController() before show()")
+        pastePulsePanel.cancel()
         controller.prepareForPresentation()
         searchField.stringValue = ""
         reload()
@@ -113,17 +139,20 @@ final class ClipboardPanel: FloatingPanel {
             setFrameOrigin(origin)
         }
 
-        // Restarting the fade on a visible panel would make it blink while being read.
-        if !isVisible {
-            setAlphaImmediately(shouldFade ? 0 : 1)
+        let animateEntrance = !reduceMotion()
+        // Restarting the entrance on a visible panel would make it blink while being read.
+        let wasVisible = isVisible
+        if !wasVisible {
+            setAlphaImmediately(animateEntrance ? 0 : 1)
         }
 
         // Not `NSApp.activate`: the app the user was in must stay frontmost.
         makeKeyAndOrderFront(nil)
         makeFirstResponder(searchField)
 
-        guard shouldFade, alphaValue < 1 else { return }
-        fadeIn(duration: Metrics.fadeDuration, timingFunction: Motion.easeOut)
+        guard !wasVisible, animateEntrance else { return }
+        fadeIn(duration: Metrics.entranceFadeDuration, timingFunction: Motion.easeOut)
+        animateEntranceScale()
     }
 
     /// Hides the panel at once. No fade out: a paste dismisses the panel
@@ -136,6 +165,8 @@ final class ClipboardPanel: FloatingPanel {
         // `show()` starts from a clean one rather than inheriting a stale
         // editing session. `show()` re-establishes first responder.
         makeFirstResponder(nil)
+        clearEntranceAnimation()
+        selectionHighlightView.cancelSlideAnimation()
         orderOut(nil)
         setAlphaImmediately(1)
         thumbnails.removeAll()
@@ -144,8 +175,37 @@ final class ClipboardPanel: FloatingPanel {
         isDismissing = false
     }
 
-    private var shouldFade: Bool {
-        !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    private func animateEntranceScale() {
+        clearEntranceAnimation()
+        guard let layer = contentView?.layer else { return }
+        let size = layer.bounds.size == .zero ? Metrics.size : layer.bounds.size
+        let spring = CASpringAnimation(
+            perceptualDuration: Metrics.entranceDuration,
+            bounce: Metrics.entranceBounce
+        )
+        spring.keyPath = "transform"
+        spring.fromValue = layer.scaledAboutCenter(Metrics.entranceScale, size: size)
+        spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        spring.duration = spring.settlingDuration
+        layer.add(spring, forKey: Self.entranceScaleKey)
+    }
+
+    private func clearEntranceAnimation() {
+        guard let layer = contentView?.layer else { return }
+        layer.removeAnimation(forKey: Self.entranceScaleKey)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.transform = CATransform3DIdentity
+        CATransaction.commit()
+    }
+
+    private func playPastePulseIfVisible() {
+        guard !reduceMotion(), isVisible, !selectionHighlightView.isHidden else { return }
+        let pillBounds = selectionHighlightView.bounds
+        guard pillBounds.width > 0, pillBounds.height > 0 else { return }
+        let rectInWindow = selectionHighlightView.convert(pillBounds, to: nil)
+        let screenRect = convertToScreen(rectInWindow)
+        pastePulsePanel.pulse(at: screenRect, appearance: effectiveAppearance)
     }
 
     /// Horizontally centered on the screen under the pointer, with the top
@@ -176,7 +236,7 @@ final class ClipboardPanel: FloatingPanel {
         }
 
         tableView.reloadData()
-        syncSelection()
+        syncSelection(animated: false)
     }
 
     /// Looks the row up when the thumbnail is ready, not when its decode
@@ -194,13 +254,13 @@ final class ClipboardPanel: FloatingPanel {
         previewView.setImage(image, forItemHash: hash)
     }
 
-    private func updatePreview() {
+    private func updatePreview(animated: Bool) {
         guard let item = controller.selectedItem else {
             previewView.clear()
             return
         }
         let image = previewImages.thumbnail(for: item)
-        previewView.show(item: item, image: image, now: now())
+        previewView.show(item: item, image: image, now: now(), animated: animated)
     }
 
     /// Caps the chooser header even on displays wide enough to show the whole preview.
@@ -214,15 +274,34 @@ final class ClipboardPanel: FloatingPanel {
         return "Paste “\(shortened)…”"
     }
 
-    private func syncSelection() {
+    private func syncSelection(animated: Bool) {
         let row = controller.selectionIndex
         if row >= 0, row < tableView.numberOfRows, rowsAreSelectable {
             tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             tableView.scrollRowToVisible(row)
+            updateSelectionHighlight(row: row, animated: animated)
         } else {
             tableView.deselectAll(nil)
+            selectionHighlightView.hide()
         }
-        updatePreview()
+        updatePreview(animated: animated)
+    }
+
+    private func repositionSelectionHighlightIfNeeded() {
+        guard rowsAreSelectable else { return }
+        let row = controller.selectionIndex
+        guard row >= 0, row < tableView.numberOfRows else { return }
+        updateSelectionHighlight(row: row, animated: false)
+    }
+
+    private func updateSelectionHighlight(row: Int, animated: Bool) {
+        let rowRect = tableView.rect(ofRow: row)
+        guard rowRect.height > 0 else {
+            selectionHighlightView.hide()
+            return
+        }
+        let rectInClip = scrollView.contentView.convert(rowRect, from: tableView)
+        selectionHighlightView.move(toRowRect: rectInClip, animated: animated, reduceMotion: reduceMotion())
     }
 
     /// False only while the list mode shows its empty-state row, which is a
@@ -320,6 +399,7 @@ final class ClipboardPanel: FloatingPanel {
         ])
 
         let glass = NSGlassEffectView(frame: NSRect(origin: .zero, size: Metrics.size))
+        glass.wantsLayer = true
         // Regular glass keeps text legible over the wallpaper.
         glass.style = .regular
         glass.cornerRadius = Metrics.cornerRadius
@@ -403,6 +483,15 @@ final class ClipboardPanel: FloatingPanel {
         tableView.refusesFirstResponder = true
 
         scrollView.documentView = tableView
+        scrollView.contentView.addSubview(selectionHighlightView, positioned: .below, relativeTo: tableView)
+        tableView.postsFrameChangedNotifications = true
+        tableFrameObserver = NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification,
+            object: tableView,
+            queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.repositionSelectionHighlightIfNeeded() }
+        }
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
@@ -503,5 +592,92 @@ extension ClipboardPanel: NSTableViewDelegate {
             cell.configure(symbolName: nil, lines: [emptyStateText], thumbnail: nil, isMessage: true)
         }
         return cell
+    }
+}
+
+/// Non-key, click-through overlay that briefly pulses the selected pill at its
+/// screen frame as `ClipboardPanel` dismisses to paste. Because it never takes
+/// focus or intercepts events, focus returns to the target app immediately and
+/// the synthetic Cmd+V is never delayed.
+private final class PastePulsePanel: FloatingPanel {
+    private static let padding: CGFloat = 6
+
+    private let pillLayer = CALayer()
+    private var pulseToken = 0
+    private(set) var isPulsing = false
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    init() {
+        super.init(contentRect: .zero)
+        ignoresMouseEvents = true
+        hasShadow = false
+        hidesOnDeactivate = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+
+        let root = NSView(frame: .zero)
+        root.wantsLayer = true
+        pillLayer.cornerRadius = Metrics.selectionRadius
+        root.layer?.addSublayer(pillLayer)
+        contentView = root
+    }
+
+    func pulse(at screenRect: NSRect, appearance: NSAppearance?) {
+        pulseToken += 1
+        let token = pulseToken
+        isPulsing = true
+        self.appearance = appearance
+
+        let padded = screenRect.insetBy(dx: -Self.padding, dy: -Self.padding)
+        setFrame(padded, display: false)
+
+        pillLayer.removeAllAnimations()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            pillLayer.backgroundColor = NSColor.selectedContentBackgroundColor.cgColor
+        }
+        pillLayer.frame = NSRect(origin: NSPoint(x: Self.padding, y: Self.padding), size: screenRect.size)
+        pillLayer.opacity = 0
+        pillLayer.transform = CATransform3DIdentity
+        CATransaction.commit()
+
+        orderFrontRegardless()
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                self?.finishPulse(token: token)
+            }
+        }
+        pillLayer.animate("opacity", from: 0.95, duration: Metrics.pastePulseDuration)
+
+        let scale = CAKeyframeAnimation(keyPath: "transform")
+        let identity = NSValue(caTransform3D: CATransform3DIdentity)
+        scale.values = [
+            identity,
+            pillLayer.scaledAboutCenter(Metrics.pastePulseScale, size: screenRect.size),
+            identity,
+        ]
+        scale.keyTimes = [0, 0.35, 1.0]
+        scale.duration = Metrics.pastePulseDuration
+        scale.timingFunction = Motion.easeOut
+        pillLayer.add(scale, forKey: "motion.transform")
+        CATransaction.commit()
+    }
+
+    func cancel() {
+        pulseToken += 1
+        isPulsing = false
+        pillLayer.removeAllAnimations()
+        orderOut(nil)
+    }
+
+    private func finishPulse(token: Int) {
+        guard pulseToken == token else { return }
+        isPulsing = false
+        orderOut(nil)
     }
 }
