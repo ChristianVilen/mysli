@@ -18,12 +18,13 @@ for arg in "$@"; do
     fi
 done
 
-rm -rf "$out_dir"
 mkdir -p "$out_dir"
 
 surfaces=(dictation panel combined meeting-viewer onboarding)
 for surface in "${surfaces[@]}"; do
     echo "Rendering $surface snapshots..."
+    # Remove only what this script makes: the folder can be one that the user named.
+    rm -rf "${out_dir:?}/$surface"
     scripts/snapshots.sh "$surface" "$out_dir/$surface" >/dev/null
 done
 
