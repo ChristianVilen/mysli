@@ -29,6 +29,12 @@ protocol LiveTranslating: Sendable {
     func availability(from source: Locale.Language, to target: Locale.Language) async -> LiveTranslationAvailability
     /// Translates `text` on-device using an already-installed language pack.
     func translate(_ text: String, from source: Locale.Language, to target: Locale.Language) async throws -> String
+    /// Cancels and discards any cached translation sessions.
+    func resetSessions()
+}
+
+extension LiveTranslating {
+    func resetSessions() {}
 }
 
 /// For previews, the isolated UI-test app, and tests. Never touches Apple's Translation framework.
@@ -47,8 +53,8 @@ struct FixedLiveTranslator: LiveTranslating {
 
 /// On-device translation backed by Apple's `Translation` and `NaturalLanguage` frameworks.
 /// Uses `TranslationSession(installedSource:target:)` so recording never triggers a download or
-/// cloud call. Sessions are cached per language pair and discarded when cancelled.
-final class AppleLiveTranslator: LiveTranslating, @unchecked Sendable {
+/// cloud call. Sessions are cached per language pair and cancelled on `resetSessions()`.
+struct AppleLiveTranslator: LiveTranslating {
     private actor SessionCache {
         private var sessions: [String: TranslationSession] = [:]
 
@@ -66,6 +72,11 @@ final class AppleLiveTranslator: LiveTranslating, @unchecked Sendable {
                 sessions.removeValue(forKey: key)
                 throw LiveTranslationError.notInstalled
             }
+        }
+
+        func reset() {
+            for session in sessions.values { session.cancel() }
+            sessions.removeAll()
         }
     }
 
@@ -97,6 +108,10 @@ final class AppleLiveTranslator: LiveTranslating, @unchecked Sendable {
     func translate(_ text: String, from source: Locale.Language, to target: Locale.Language) async throws -> String {
         try await cache.translate(text, from: source, to: target)
     }
+
+    func resetSessions() {
+        Task { await cache.reset() }
+    }
 }
 
 /// Translates final remote speech rows in memory while the live transcript drawer is open.
@@ -113,14 +128,23 @@ final class LiveTranslationController {
         let target: String
     }
 
+    private enum RowOutcome {
+        case translated(String)
+        case skipped
+    }
+
     private let translator: any LiveTranslating
     private(set) var targetLanguage: Locale.Language?
+    private(set) var supportedLanguages: [Locale.Language] = []
     private(set) var status: LiveTranslationStatus
 
-    private var translations: [RowKey: String] = [:]
-    private var inFlight: Set<RowKey> = []
+    /// Every settled remote row is recorded once (translated or skipped) so timer ticks never
+    /// re-run language detection or retry failed/unchanged rows.
+    private var outcomes: [RowKey: RowOutcome] = [:]
+    private var translatedCount = 0
     private var tasks: [RowKey: Task<Void, Never>] = [:]
     private var pairAvailability: [LanguagePair: LiveTranslationAvailability] = [:]
+    private var languagesTask: Task<Void, Never>?
     private var generation = 0
 
     var onChange: (() -> Void)?
@@ -132,7 +156,18 @@ final class LiveTranslationController {
     }
 
     isolated deinit {
+        languagesTask?.cancel()
         for task in tasks.values { task.cancel() }
+    }
+
+    func loadSupportedLanguagesIfNeeded() {
+        guard languagesTask == nil else { return }
+        languagesTask = Task { [weak self, translator] in
+            let found = await translator.supportedLanguages()
+            guard !Task.isCancelled, let self else { return }
+            supportedLanguages = found
+            onChange?()
+        }
     }
 
     func setTargetLanguage(_ target: Locale.Language?) {
@@ -142,28 +177,46 @@ final class LiveTranslationController {
         onChange?()
     }
 
+    /// Reconciles live translation with the current panel state and decorates visible rows.
+    /// Never calls `onChange` synchronously so callers drawing from `reload()` do not re-enter.
+    func apply(preview: LivePreview?, fallbackSource: Locale.Language?, isRecording: Bool) -> LivePreview? {
+        guard isRecording else {
+            reset()
+            return nil
+        }
+        guard let preview else {
+            cancelInFlight()
+            return nil
+        }
+        loadSupportedLanguagesIfNeeded()
+        enqueueTranslations(for: preview.rows, fallbackSource: fallbackSource)
+        return LivePreview(status: preview.status, rows: decorated(preview.rows), behind: preview.behind)
+    }
+
     /// Cancels in-flight translation tasks without discarding cached translations for the active meeting.
     func cancelInFlight() {
         guard !tasks.isEmpty else { return }
         for task in tasks.values { task.cancel() }
         tasks.removeAll()
-        inFlight.removeAll()
     }
 
-    /// Clears all in-memory translations and cancels tasks. Called at Stop or when a new meeting begins.
+    /// Clears all in-memory translations and cancels tasks and sessions. Called at Stop or new meeting.
     func reset() {
-        generation += 1
-        for task in tasks.values { task.cancel() }
-        tasks.removeAll()
-        inFlight.removeAll()
-        translations.removeAll()
-        pairAvailability.removeAll()
+        let hadWork = !tasks.isEmpty || !outcomes.isEmpty || !pairAvailability.isEmpty
+        if hadWork {
+            generation += 1
+            for task in tasks.values { task.cancel() }
+            tasks.removeAll()
+            outcomes.removeAll()
+            translatedCount = 0
+            pairAvailability.removeAll()
+            translator.resetSessions()
+        }
         status = targetLanguage == nil ? .off : .ready
     }
 
-    /// Queues on-device translation for any untranslated final remote rows when active.
-    func update(rows: [LiveRow], fallbackSource: Locale.Language?, isActive: Bool) {
-        guard isActive, let target = targetLanguage else {
+    private func enqueueTranslations(for rows: [LiveRow], fallbackSource: Locale.Language?) {
+        guard let target = targetLanguage else {
             cancelInFlight()
             return
         }
@@ -172,20 +225,24 @@ final class LiveTranslationController {
             guard case .speech(let speaker, let text, let isFinal) = row.content,
                   isFinal, speaker.track == .system else { continue }
             let key = RowKey(at: row.at, text: text)
-            guard translations[key] == nil, !inFlight.contains(key) else { continue }
+            guard outcomes[key] == nil, tasks[key] == nil else { continue }
 
-            let detected = translator.detectLanguage(of: text) ?? fallbackSource
-            guard let source = detected else { continue }
-            let sourceCode = Self.baseLanguageCode(source)
-            guard sourceCode != targetCode else { continue }
-
-            let pair = LanguagePair(source: source.minimalIdentifier, target: target.minimalIdentifier)
-            if let cached = pairAvailability[pair], cached != .installed {
-                updateUnavailableStatus(cached, source: source)
+            guard let source = translator.detectLanguage(of: text) ?? fallbackSource else {
+                outcomes[key] = .skipped
+                continue
+            }
+            guard Self.baseLanguageCode(source) != targetCode else {
+                outcomes[key] = .skipped
                 continue
             }
 
-            inFlight.insert(key)
+            let pair = LanguagePair(source: source.minimalIdentifier, target: target.minimalIdentifier)
+            if let cached = pairAvailability[pair], cached != .installed {
+                outcomes[key] = .skipped
+                status = Self.unavailableStatus(cached, source: source)
+                continue
+            }
+
             let runGeneration = generation
             tasks[key] = Task { [weak self, translator] in
                 guard let self else { return }
@@ -196,11 +253,11 @@ final class LiveTranslationController {
     }
 
     func decorated(_ rows: [LiveRow]) -> [LiveRow] {
-        guard targetLanguage != nil, !translations.isEmpty else { return rows }
+        guard targetLanguage != nil, translatedCount > 0 else { return rows }
         return rows.map { row in
             guard case .speech(let speaker, let text, let isFinal) = row.content,
                   isFinal, speaker.track == .system,
-                  let translated = translations[RowKey(at: row.at, text: text)] else { return row }
+                  case .translated(let translated) = outcomes[RowKey(at: row.at, text: text)] else { return row }
             return LiveRow(at: row.at, content: row.content, translation: translated)
         }
     }
@@ -209,10 +266,7 @@ final class LiveTranslationController {
                               pair: LanguagePair, generation runGeneration: Int,
                               using translator: any LiveTranslating) async {
         defer {
-            if generation == runGeneration {
-                inFlight.remove(key)
-                tasks.removeValue(forKey: key)
-            }
+            if generation == runGeneration { tasks.removeValue(forKey: key) }
         }
 
         let availability: LiveTranslationAvailability
@@ -225,8 +279,9 @@ final class LiveTranslationController {
         }
 
         guard availability == .installed else {
+            outcomes[key] = .skipped
             Log.meeting.notice("Live translation unavailable for \(pair.source, privacy: .public) -> \(pair.target, privacy: .public): \(Self.availabilityLabel(availability), privacy: .public).")
-            updateUnavailableStatus(availability, source: source)
+            updateStatus(Self.unavailableStatus(availability, source: source))
             return
         }
 
@@ -235,31 +290,36 @@ final class LiveTranslationController {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !Task.isCancelled, generation == runGeneration else { return }
             if !translated.isEmpty, translated.caseInsensitiveCompare(text) != .orderedSame {
-                translations[key] = translated
+                outcomes[key] = .translated(translated)
+                translatedCount += 1
                 if status != .ready { status = .ready }
                 onChange?()
+            } else {
+                outcomes[key] = .skipped
             }
         } catch LiveTranslationError.notInstalled {
             guard !Task.isCancelled, generation == runGeneration else { return }
+            outcomes[key] = .skipped
             pairAvailability[pair] = .needsDownload
             Log.meeting.notice("Live translation pack not installed for \(pair.source, privacy: .public) -> \(pair.target, privacy: .public).")
-            updateUnavailableStatus(.needsDownload, source: source)
+            updateStatus(Self.unavailableStatus(.needsDownload, source: source))
         } catch {
             guard !Task.isCancelled, generation == runGeneration else { return }
+            outcomes[key] = .skipped
             Log.meeting.notice("Live translation failed for \(pair.source, privacy: .public) -> \(pair.target, privacy: .public) (code \((error as NSError).code)): \(error.localizedDescription)")
-            if status != .failed {
-                status = .failed
-                onChange?()
-            }
+            updateStatus(.failed)
         }
     }
 
-    private func updateUnavailableStatus(_ availability: LiveTranslationAvailability, source: Locale.Language) {
-        let name = Self.displayName(for: source)
-        let next: LiveTranslationStatus = availability == .needsDownload ? .missingPack(language: name) : .unsupported(language: name)
+    private func updateStatus(_ next: LiveTranslationStatus) {
         guard status != next else { return }
         status = next
         onChange?()
+    }
+
+    private static func unavailableStatus(_ availability: LiveTranslationAvailability, source: Locale.Language) -> LiveTranslationStatus {
+        let name = displayName(for: source)
+        return availability == .needsDownload ? .missingPack(language: name) : .unsupported(language: name)
     }
 
     static func displayName(for language: Locale.Language) -> String {

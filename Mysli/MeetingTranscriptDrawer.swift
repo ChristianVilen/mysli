@@ -24,9 +24,7 @@ final class MeetingTranscriptDrawer: NSView {
     private let messageBody = NSTextField.makeWrappingLabel(size: 12.5, color: .secondaryLabelColor)
     private let messageStack = NSStackView()
     private let translationNotice = NSTextField.makeWrappingLabel(size: 11.5, color: .secondaryLabelColor)
-    private var supportedTranslationTags: [String] = []
-    private var selectedTranslationTag: String?
-    private var translationLanguagesTask: Task<Void, Never>?
+    private var renderedTranslation: (targetTag: String?, supportedTags: [String], status: LiveTranslationStatus)?
     private let transcriptView = NSTextView()
     private let scrollView = NSScrollView()
     private let transcriptFade = MeetingTranscriptFade()
@@ -82,26 +80,24 @@ final class MeetingTranscriptDrawer: NSView {
         updateScrollTopConstraint()
     }
 
-    func loadTranslationLanguagesIfNeeded(using translator: any LiveTranslating) {
-        guard translationLanguagesTask == nil else { return }
-        translationLanguagesTask = Task { [weak self, translator] in
-            let found = await translator.supportedLanguages()
-            guard let self else { return }
-            supportedTranslationTags = Array(Set(found.map(\.minimalIdentifier)))
-            rebuildTranslationMenu()
+    func showTranslation(target: Locale.Language?, supported: [Locale.Language], status: LiveTranslationStatus) {
+        let targetTag = target?.minimalIdentifier
+        let supportedTags = Array(Set(supported.map(\.minimalIdentifier))).sorted()
+        let unchangedMenu = renderedTranslation?.targetTag == targetTag
+            && renderedTranslation?.supportedTags == supportedTags
+            && translatePopUp.numberOfItems > 0
+        let unchangedStatus = renderedTranslation?.status == status
+        guard !unchangedMenu || !unchangedStatus else { return }
+        renderedTranslation = (targetTag, supportedTags, status)
+        if !unchangedMenu {
+            rebuildTranslationMenu(selectedTag: targetTag, supportedTags: supportedTags)
         }
-    }
-
-    func showTranslation(target: Locale.Language?, status: LiveTranslationStatus) {
-        let tag = target?.minimalIdentifier
-        if tag != selectedTranslationTag || translatePopUp.numberOfItems == 0 {
-            selectedTranslationTag = tag
-            rebuildTranslationMenu()
+        if !unchangedStatus {
+            let notice = MeetingPanelCopy.translationNotice(for: status)
+            translationNotice.isHidden = notice == nil
+            translationNotice.stringValue = notice ?? ""
+            updateScrollTopConstraint()
         }
-        let notice = MeetingPanelCopy.translationNotice(for: status)
-        translationNotice.isHidden = notice == nil
-        translationNotice.stringValue = notice ?? ""
-        updateScrollTopConstraint()
     }
 
     private func updateScrollTopConstraint() {
@@ -112,9 +108,9 @@ final class MeetingTranscriptDrawer: NSView {
         (hasBanner ? scrollBelowMessage : scrollAtBodyTop).isActive = true
     }
 
-    private func rebuildTranslationMenu() {
-        var tags = Set(supportedTranslationTags)
-        if let selectedTranslationTag { tags.insert(selectedTranslationTag) }
+    private func rebuildTranslationMenu(selectedTag: String?, supportedTags: [String]) {
+        var tags = Set(supportedTags)
+        if let selectedTag { tags.insert(selectedTag) }
         let choices = tags
             .map { tag -> (tag: String, name: String) in
                 (tag, LiveTranslationController.displayName(for: Locale.Language(identifier: tag)))
@@ -122,7 +118,7 @@ final class MeetingTranscriptDrawer: NSView {
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
 
         translatePopUp.removeAllItems()
-        let offItem = NSMenuItem(title: selectedTranslationTag == nil ? MeetingPanelCopy.translateOffTitle : "Off",
+        let offItem = NSMenuItem(title: selectedTag == nil ? MeetingPanelCopy.translateOffTitle : "Off",
                                  action: nil, keyEquivalent: "")
         offItem.representedObject = nil
         translatePopUp.menu?.addItem(offItem)
@@ -135,8 +131,8 @@ final class MeetingTranscriptDrawer: NSView {
                 translatePopUp.menu?.addItem(item)
             }
         }
-        if let selectedTranslationTag,
-           let match = translatePopUp.itemArray.first(where: { ($0.representedObject as? String) == selectedTranslationTag }) {
+        if let selectedTag,
+           let match = translatePopUp.itemArray.first(where: { ($0.representedObject as? String) == selectedTag }) {
             translatePopUp.select(match)
         } else {
             translatePopUp.select(offItem)
@@ -273,8 +269,10 @@ final class MeetingTranscriptDrawer: NSView {
     @objc private func returnToLiveClicked() { returnToLive() }
     @objc private func translationTargetChosen() {
         let tag = translatePopUp.selectedItem?.representedObject as? String
-        selectedTranslationTag = tag
-        rebuildTranslationMenu()
+        let supported = renderedTranslation?.supportedTags ?? []
+        let status = renderedTranslation?.status ?? .off
+        renderedTranslation = (tag, supported, status)
+        rebuildTranslationMenu(selectedTag: tag, supportedTags: supported)
         onTranslationTargetChanged?(tag.map(Locale.Language.init(identifier:)))
     }
 
@@ -303,7 +301,7 @@ final class MeetingTranscriptDrawer: NSView {
         translatePopUp.action = #selector(translationTargetChosen)
         translatePopUp.setAccessibilityLabel(MeetingPanelCopy.translateLabel)
         translatePopUp.toolTip = MeetingPanelCopy.translateTooltip
-        rebuildTranslationMenu()
+        rebuildTranslationMenu(selectedTag: nil, supportedTags: [])
 
         hideButton.isBordered = false
         hideButton.attributedTitle = NSAttributedString(string: MeetingPanelCopy.hideButton.title ?? "", attributes: [

@@ -7,12 +7,17 @@ final class FakeLiveTranslator: LiveTranslating, @unchecked Sendable {
     var availabilities: [String: LiveTranslationAvailability] = [:]
     var translations: [String: String] = [:]
     var error: Error?
+    private(set) var detectCalls: [String] = []
     private(set) var translateCalls: [(text: String, source: String, target: String)] = []
     private(set) var availabilityCalls: [(source: String, target: String)] = []
+    private(set) var resetSessionCalls = 0
 
     func supportedLanguages() async -> [Locale.Language] { languages }
 
-    func detectLanguage(of text: String) -> Locale.Language? { detected[text] }
+    func detectLanguage(of text: String) -> Locale.Language? {
+        detectCalls.append(text)
+        return detected[text]
+    }
 
     func availability(from source: Locale.Language, to target: Locale.Language) async -> LiveTranslationAvailability {
         let pair = "\(source.minimalIdentifier)->\(target.minimalIdentifier)"
@@ -25,6 +30,10 @@ final class FakeLiveTranslator: LiveTranslating, @unchecked Sendable {
         if let error { throw error }
         return translations[text] ?? "[\(target.minimalIdentifier)] \(text)"
     }
+
+    func resetSessions() {
+        resetSessionCalls += 1
+    }
 }
 
 @MainActor
@@ -35,6 +44,10 @@ final class LiveTranslationTests: XCTestCase {
     override func setUp() {
         translator = FakeLiveTranslator()
         sut = LiveTranslationController(translator: translator, targetLanguage: Locale.Language(identifier: "en"))
+    }
+
+    private func preview(_ rows: [LiveRow]) -> LivePreview {
+        LivePreview(status: .live, rows: rows, behind: nil)
     }
 
     func testTranslatesFinalRemoteSpeechInAnotherLanguageAndSkipsSameLanguageMicAndDrafts() async {
@@ -53,7 +66,7 @@ final class LiveTranslationTests: XCTestCase {
             LiveRow(at: 10, content: .speech(.them, text: "잠깐", isFinal: false)),
         ]
 
-        sut.update(rows: rows, fallbackSource: Locale.Language(identifier: "en"), isActive: true)
+        _ = sut.apply(preview: preview(rows), fallbackSource: Locale.Language(identifier: "en"), isRecording: true)
         await waitUntil { self.sut.decorated(rows)[1].translation != nil }
 
         let decorated = sut.decorated(rows)
@@ -64,11 +77,44 @@ final class LiveTranslationTests: XCTestCase {
         XCTAssertEqual(translator.translateCalls.count, 1)
     }
 
+    func testRepeatedTicksDoNotRedetectSameLanguageRowsOrRetryFailedOrUnchangedRows() async {
+        translator.detected = [
+            "Hello everyone.": Locale.Language(identifier: "en"),
+            "OK": Locale.Language(identifier: "ko"),
+            "실패": Locale.Language(identifier: "ko"),
+        ]
+        translator.translations["OK"] = "OK"
+
+        let sameLanguageAndUnchanged = [
+            LiveRow(at: 1, content: .speech(.them, text: "Hello everyone.", isFinal: true)),
+            LiveRow(at: 2, content: .speech(.them, text: "OK", isFinal: true)),
+        ]
+        _ = sut.apply(preview: preview(sameLanguageAndUnchanged), fallbackSource: nil, isRecording: true)
+        await waitUntil { self.translator.translateCalls.count == 1 }
+        // Let the translation task settle its outcome.
+        await Task.yield()
+
+        _ = sut.apply(preview: preview(sameLanguageAndUnchanged), fallbackSource: nil, isRecording: true)
+        _ = sut.apply(preview: preview(sameLanguageAndUnchanged), fallbackSource: nil, isRecording: true)
+        XCTAssertEqual(translator.detectCalls, ["Hello everyone.", "OK"])
+        XCTAssertEqual(translator.translateCalls.count, 1)
+
+        struct TransientError: Error {}
+        translator.error = TransientError()
+        let failing = [LiveRow(at: 3, content: .speech(.them, text: "실패", isFinal: true))]
+        _ = sut.apply(preview: preview(failing), fallbackSource: nil, isRecording: true)
+        await waitUntil { self.sut.status == .failed }
+
+        _ = sut.apply(preview: preview(failing), fallbackSource: nil, isRecording: true)
+        await Task.yield()
+        XCTAssertEqual(translator.translateCalls.count, 2)
+    }
+
     func testFallsBackToMeetingLocaleWhenLanguageDetectionIsUncertain() async {
         translator.translations["네"] = "Yes"
         let rows = [LiveRow(at: 1, content: .speech(.them, text: "네", isFinal: true))]
 
-        sut.update(rows: rows, fallbackSource: Locale.Language(identifier: "ko"), isActive: true)
+        _ = sut.apply(preview: preview(rows), fallbackSource: Locale.Language(identifier: "ko"), isRecording: true)
         await waitUntil { self.sut.decorated(rows)[0].translation != nil }
 
         XCTAssertEqual(sut.decorated(rows)[0].translation, "Yes")
@@ -79,36 +125,42 @@ final class LiveTranslationTests: XCTestCase {
         translator.translations["잠깐만요."] = "One moment."
         let initial = [LiveRow(at: 2, content: .speech(.them, text: "잠깐만요.", isFinal: true))]
 
-        sut.update(rows: initial, fallbackSource: nil, isActive: true)
+        _ = sut.apply(preview: preview(initial), fallbackSource: nil, isRecording: true)
         await waitUntil { self.sut.decorated(initial)[0].translation == "One moment." }
 
         let minji = try XCTUnwrap(TeamsSpeakerName("Minji"))
         let renamed = [LiveRow(at: 2, content: .speech(.teams(minji), text: "잠깐만요.", isFinal: true))]
-        sut.update(rows: renamed, fallbackSource: nil, isActive: true)
+        let result = sut.apply(preview: preview(renamed), fallbackSource: nil, isRecording: true)
 
-        XCTAssertEqual(sut.decorated(renamed)[0].translation, "One moment.")
+        XCTAssertEqual(result?.rows[0].translation, "One moment.")
         XCTAssertEqual(translator.translateCalls.count, 1)
     }
 
-    func testDoesNotTranslateWhileInactive() async {
+    func testDoesNotTranslateWhileDrawerIsClosed() async {
         translator.detected["잠깐만요."] = Locale.Language(identifier: "ko")
-        let rows = [LiveRow(at: 1, content: .speech(.them, text: "잠깐만요.", isFinal: true))]
 
-        sut.update(rows: rows, fallbackSource: nil, isActive: false)
+        let result = sut.apply(preview: nil, fallbackSource: nil, isRecording: true)
         await Task.yield()
 
+        XCTAssertNil(result)
         XCTAssertTrue(translator.translateCalls.isEmpty)
-        XCTAssertNil(sut.decorated(rows)[0].translation)
     }
 
-    func testMissingLanguagePackSetsStatusWithoutTranslatingOrDownloading() async {
+    func testMissingLanguagePackSetsStatusWithoutTranslatingOrReenteringOnChange() async {
         translator.detected["잠깐만요."] = Locale.Language(identifier: "ko")
+        translator.detected["확인할게요."] = Locale.Language(identifier: "ko")
         translator.availabilities["ko->en"] = .needsDownload
-        let rows = [LiveRow(at: 1, content: .speech(.them, text: "잠깐만요.", isFinal: true))]
+        let first = [LiveRow(at: 1, content: .speech(.them, text: "잠깐만요.", isFinal: true))]
 
-        sut.update(rows: rows, fallbackSource: nil, isActive: true)
+        _ = sut.apply(preview: preview(first), fallbackSource: nil, isRecording: true)
         await waitUntil { self.sut.status == .missingPack(language: "Korean") }
 
+        var synchronousCallbacks = 0
+        sut.onChange = { synchronousCallbacks += 1 }
+        let second = first + [LiveRow(at: 2, content: .speech(.them, text: "확인할게요.", isFinal: true))]
+        _ = sut.apply(preview: preview(second), fallbackSource: nil, isRecording: true)
+
+        XCTAssertEqual(synchronousCallbacks, 0)
         XCTAssertTrue(translator.translateCalls.isEmpty)
         XCTAssertEqual(translator.availabilityCalls.count, 1)
     }
@@ -118,30 +170,32 @@ final class LiveTranslationTests: XCTestCase {
         translator.availabilities["fi->en"] = .unsupported
         let rows = [LiveRow(at: 1, content: .speech(.them, text: "Hei kaikille.", isFinal: true))]
 
-        sut.update(rows: rows, fallbackSource: nil, isActive: true)
+        _ = sut.apply(preview: preview(rows), fallbackSource: nil, isRecording: true)
         await waitUntil { self.sut.status == .unsupported(language: "Finnish") }
 
         XCTAssertTrue(translator.translateCalls.isEmpty)
     }
 
-    func testChangingTargetLanguageClearsPreviousTranslationsAndResetClearsSession() async {
+    func testChangingTargetLanguageAndStoppingResetTranslationsAndSessions() async {
         translator.detected["잠깐만요."] = Locale.Language(identifier: "ko")
         translator.translations["잠깐만요."] = "One moment."
         let rows = [LiveRow(at: 1, content: .speech(.them, text: "잠깐만요.", isFinal: true))]
 
-        sut.update(rows: rows, fallbackSource: nil, isActive: true)
+        _ = sut.apply(preview: preview(rows), fallbackSource: nil, isRecording: true)
         await waitUntil { self.sut.decorated(rows)[0].translation == "One moment." }
 
         sut.setTargetLanguage(nil)
         XCTAssertEqual(sut.status, .off)
         XCTAssertNil(sut.decorated(rows)[0].translation)
+        XCTAssertEqual(translator.resetSessionCalls, 1)
 
         sut.setTargetLanguage(Locale.Language(identifier: "en"))
-        sut.update(rows: rows, fallbackSource: nil, isActive: true)
+        _ = sut.apply(preview: preview(rows), fallbackSource: nil, isRecording: true)
         await waitUntil { self.sut.decorated(rows)[0].translation == "One moment." }
 
-        sut.reset()
+        _ = sut.apply(preview: preview(rows), fallbackSource: nil, isRecording: false)
         XCTAssertNil(sut.decorated(rows)[0].translation)
+        XCTAssertEqual(translator.resetSessionCalls, 2)
     }
 
     func testSettingsLiveTranslationTargetDefaultsToNilAndPersistsMinimalTag() {
