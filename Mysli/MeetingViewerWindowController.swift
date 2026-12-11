@@ -26,6 +26,8 @@ struct MeetingViewerServices {
     var openURL: (URL) -> Void
     var showInFinder: (URL) -> Void
     var copy: (String) -> Void
+    /// Whether the experimental cross-meeting Action Items sidebar view is enabled in Settings.
+    var actionItemsEnabled: () -> Bool
 
     init(meetingsFolder: @escaping () -> URL,
          recordingMeeting: @escaping () -> MeetingFolder?,
@@ -45,7 +47,8 @@ struct MeetingViewerServices {
          copy: @escaping (String) -> Void = {
              NSPasteboard.general.clearContents()
              NSPasteboard.general.setString($0, forType: .string)
-         }) {
+         },
+         actionItemsEnabled: @escaping () -> Bool = { false }) {
         self.meetingsFolder = meetingsFolder
         self.recordingMeeting = recordingMeeting
         self.hasJob = hasJob
@@ -62,6 +65,7 @@ struct MeetingViewerServices {
         self.openURL = openURL
         self.showInFinder = showInFinder
         self.copy = copy
+        self.actionItemsEnabled = actionItemsEnabled
     }
 }
 

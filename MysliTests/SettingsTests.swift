@@ -126,6 +126,16 @@ final class SettingsTests: XCTestCase {
         XCTAssertFalse(Settings(defaults: defaults, loginItem: loginItem).teamsSpeakerNamesEnabled)
     }
 
+    func testActionItemsViewIsOptInAndPersistsWithDocumentedKey() {
+        XCTAssertFalse(sut.actionItemsViewEnabled)
+        XCTAssertNil(defaults.object(forKey: "actionItemsViewEnabled"))
+        sut.actionItemsViewEnabled = true
+        XCTAssertEqual(defaults.object(forKey: "actionItemsViewEnabled") as? Bool, true)
+        XCTAssertTrue(Settings(defaults: defaults, loginItem: loginItem).actionItemsViewEnabled)
+        sut.actionItemsViewEnabled = false
+        XCTAssertFalse(Settings(defaults: defaults, loginItem: loginItem).actionItemsViewEnabled)
+    }
+
     func testDictationMicrophoneSavesTheUIDAndNameTogetherAndSystemDefaultRemovesBoth() {
         XCTAssertNil(sut.dictationMicrophone)
         XCTAssertNil(defaults.object(forKey: "dictationMicrophoneUID"))

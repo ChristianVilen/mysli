@@ -179,6 +179,8 @@ Type in **Search** to find a meeting by its title, date, or content (`summary.md
 
 Inside an open meeting, press **Command-F** (or choose **Edit → Find…**) to open the find bar in the focused pane (**Summary**, **Transcript**, or **Notes**). In **Notes**, click a recording timestamp to switch to **Transcript** and jump to the nearest line at or before that time.
 
+You can also turn on **Action Items view** (experimental, off by default) on **Settings → Meetings** to add a **Meetings / Action Items** switcher to the sidebar. It parses checklist items locally from recent `summary.md` files, groups them by meeting and date, and lets you filter by owner, timeframe, status, or text. Clicking an item jumps straight to its source meeting and highlights it in the summary. Checking off an item stores a lightweight local override in `action-items.json` inside that meeting folder so **Update Summary** can rewrite `summary.md` without losing your checkmarks.
+
 The toolbar has these actions:
 
 - **Retry** shows when a step of the meeting failed. The window shows the reason in place of the summary, and **Retry** tries that meeting again. It also shows for a waiting meeting that Mysli does not process, for example a meeting folder that you renamed.
