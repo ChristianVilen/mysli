@@ -140,6 +140,9 @@ final class SettingsGlass: NSView {
     let content = NSView()
     private let glass = NSGlassEffectView()
     private var options = SettingsDisplayOptions.current
+    private var accentTint: NSColor?
+
+    var glassTintColor: NSColor? { glass.tintColor }
 
     init(radius: CGFloat = 14) {
         super.init(frame: .zero)
@@ -152,6 +155,12 @@ final class SettingsGlass: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func setTint(_ color: NSColor?) {
+        guard color != accentTint else { return }
+        accentTint = color
+        apply(options)
+    }
 
     func apply(_ options: SettingsDisplayOptions) {
         self.options = options
@@ -172,9 +181,20 @@ final class SettingsGlass: NSView {
             ])
         }
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = options.reduceTransparency ? NSColor.controlBackgroundColor.cgColor : nil
-            layer?.borderWidth = options.increaseContrast ? 1.5 : 0.5
-            layer?.borderColor = (options.increaseContrast ? NSColor.labelColor : NSColor.labelColor.withAlphaComponent(0.12)).cgColor
+            glass.tintColor = accentTint?.withAlphaComponent(0.16)
+            if options.reduceTransparency {
+                let base = NSColor.controlBackgroundColor
+                layer?.backgroundColor = (accentTint.flatMap { base.blended(withFraction: 0.14, of: $0) } ?? base).cgColor
+            } else {
+                layer?.backgroundColor = nil
+            }
+            if let accentTint {
+                layer?.borderWidth = options.increaseContrast ? 1.5 : 1.0
+                layer?.borderColor = accentTint.withAlphaComponent(options.increaseContrast ? 0.85 : 0.42).cgColor
+            } else {
+                layer?.borderWidth = options.increaseContrast ? 1.5 : 0.5
+                layer?.borderColor = (options.increaseContrast ? NSColor.labelColor : NSColor.labelColor.withAlphaComponent(0.12)).cgColor
+            }
         }
     }
 

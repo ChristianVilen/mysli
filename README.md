@@ -31,12 +31,11 @@ brew install --cask mysli
 
 The first launch shows these steps. Mysli shows only the steps for the tools that you choose, and the dots at the bottom count only those steps:
 
-1. **Welcome.** Click **Get Started**.
-2. **Choose your tools.** No tool starts selected. Select at least one tool to continue. A tool that you clear turns off and releases its shortcuts. When you select Dictation, choose its key here: **Fn / Globe** or **Control + Option + D**.
-3. **Set up Meetings**, when you select Meetings. Choose the meetings folder, the meeting language, and **Calendar reminders**, which starts off. When reminders are on, you can also choose **Remind me**, the time of the reminder. A new folder is for new meetings only. Mysli moves no files.
-4. **Choose your AI tools**, when you select Meetings or Dictation. Pick the AI tool you want to use (Claude API, Gemini API, Claude Code, or Antigravity for Meetings; Claude API, Gemini API, Claude Code, or Local only for Dictation). Mysli shows only the API key, model, or CLI setup that your choice needs. You can also continue and set this up later on the **AI** page in Settings.
-5. **Screenshot shortcuts**, when you select Screenshots and macOS uses `Shift+Command+3` or `Shift+Command+4`. It shows how to turn off those macOS shortcuts, and each row changes to **Ready** when you turn its shortcut off. You can continue and do this later on the **Screenshots** page in Settings.
-6. **Allow access.** Grant the permissions for your tools. **Finish** works even when some permissions are missing.
+1. **Choose your tools.** Opens directly with a welcome header. No tool starts selected. Select at least one tool to continue. A tool that you clear turns off and releases its shortcuts. When you select Dictation, choose its key here: **Fn / Globe** or **Control + Option + D**.
+2. **Set up Meetings**, when you select Meetings. Choose the meetings folder, the meeting language, and **Calendar reminders**, which starts off. When reminders are on, you can also choose **Remind me**, the time of the reminder. A new folder is for new meetings only. Mysli moves no files.
+3. **Choose your AI tools**, when you select Meetings or Dictation. Pick the AI tool you want to use (Claude API, Gemini API, Claude Code, or Antigravity for Meetings; Claude API, Gemini API, Claude Code, or Local only for Dictation). Mysli shows only the API key, model, or CLI setup that your choice needs. You can also continue and set this up later on the **AI** page in Settings.
+4. **Screenshot shortcuts**, when you select Screenshots and macOS uses `Shift+Command+3` or `Shift+Command+4`. It shows how to turn off those macOS shortcuts, and each row changes to **Ready** when you turn its shortcut off. You can continue and do this later on the **Screenshots** page in Settings.
+5. **Allow access.** Grant the permissions for your tools. **Finish** works even when some permissions are missing.
 
 The tools that you choose apply when you click **Continue** on **Choose your tools**. The dictation key and the choices on the later steps save immediately, as in Settings. **Back** does not undo them.
 

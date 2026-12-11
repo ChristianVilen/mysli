@@ -30,7 +30,7 @@ final class OnboardingTests: XCTestCase {
     }
 
     func testFirstLaunchSelectsNoToolAndWritesNothing() {
-        XCTAssertEqual(sut.step, .welcome)
+        XCTAssertEqual(sut.step, .tools)
         XCTAssertFalse(sut.isFinished)
         XCTAssertEqual(sut.selectedTools, [])
         XCTAssertTrue(defaults.persistentDomain(forName: suite)?.isEmpty ?? true)
@@ -39,7 +39,6 @@ final class OnboardingTests: XCTestCase {
     func testContinueFromChooseToolsNeedsAtLeastOneTool() {
         var applied: [ToolSelection] = []
         sut.onApplyChoices = { applied.append($0) }
-        sut.advance()
         XCTAssertFalse(sut.canContinue)
         sut.advance()
         XCTAssertEqual(sut.step, .tools)
@@ -52,10 +51,9 @@ final class OnboardingTests: XCTestCase {
     }
 
     func testChoicesAndStepPersistBeforeToolsAreApplied() {
-        sut.advance()
         sut.setTool(.clipboard, enabled: true)
         sut.setTool(.windows, enabled: true)
-        XCTAssertEqual(defaults.string(forKey: "onboardingStep"), "tools")
+        XCTAssertNil(defaults.string(forKey: "onboardingStep"))
         XCTAssertEqual(defaults.stringArray(forKey: "onboardingTools"), ["clipboard", "windows"])
         let resumed = reload()
         XCTAssertEqual(resumed.step, .tools)
@@ -66,13 +64,12 @@ final class OnboardingTests: XCTestCase {
 
     func testStepsFollowTheChosenTools() {
         screenshotConflict = true
-        sut.advance()
         let cases: [(Set<MysliTool>, [Onboarding.Step])] = [
-            ([.clipboard], [.welcome, .tools, .permissions]),
-            ([.dictation], [.welcome, .tools, .ai, .permissions]),
-            ([.meetings], [.welcome, .tools, .meetings, .ai, .permissions]),
-            ([.screenshots], [.welcome, .tools, .screenshots, .permissions]),
-            (Set(MysliTool.allCases), [.welcome, .tools, .meetings, .ai, .screenshots, .permissions])
+            ([.clipboard], [.tools, .permissions]),
+            ([.dictation], [.tools, .ai, .permissions]),
+            ([.meetings], [.tools, .meetings, .ai, .permissions]),
+            ([.screenshots], [.tools, .screenshots, .permissions]),
+            (Set(MysliTool.allCases), [.tools, .meetings, .ai, .screenshots, .permissions])
         ]
         for (tools, steps) in cases {
             choose(tools)
@@ -82,7 +79,6 @@ final class OnboardingTests: XCTestCase {
 
     func testContinueAndBackWalkTheSameStepsInBothDirections() {
         screenshotConflict = true
-        sut.advance()
         choose([.meetings, .screenshots])
         var forward: [Onboarding.Step] = []
         while sut.step != .permissions {
@@ -91,15 +87,16 @@ final class OnboardingTests: XCTestCase {
         }
         XCTAssertEqual(forward, [.meetings, .ai, .screenshots, .permissions])
         var backward: [Onboarding.Step] = []
-        while sut.step != .welcome {
+        while sut.step != .tools {
             sut.back()
             backward.append(sut.step)
         }
-        XCTAssertEqual(backward, [.screenshots, .ai, .meetings, .tools, .welcome])
+        XCTAssertEqual(backward, [.screenshots, .ai, .meetings, .tools])
+        sut.back()
+        XCTAssertEqual(sut.step, .tools)
     }
 
     func testScreenshotStepFollowsMacOSOnChooseToolsAndThenStaysInTheRun() {
-        sut.advance()
         screenshotConflict = true
         choose([.clipboard])
         XCTAssertFalse(sut.steps.contains(.screenshots), "only with Screenshots selected")
@@ -113,7 +110,7 @@ final class OnboardingTests: XCTestCase {
         XCTAssertTrue(sut.canContinue)
         sut.advance()
         XCTAssertEqual(sut.step, .permissions)
-        XCTAssertEqual(sut.steps, [.welcome, .tools, .screenshots, .permissions], "the dots do not jump")
+        XCTAssertEqual(sut.steps, [.tools, .screenshots, .permissions], "the dots do not jump")
         sut.back()
         XCTAssertEqual(sut.step, .screenshots)
     }
@@ -121,7 +118,6 @@ final class OnboardingTests: XCTestCase {
     func testOnlyChooseToolsAsksMacOSAboutTheShortcuts() {
         var questions = 0
         sut = Onboarding(settings: settings, defaults: defaults, screenshotConflicts: { questions += 1; return [.captureArea] })
-        sut.advance()
         sut.setTool(.clipboard, enabled: true)
         XCTAssertEqual(questions, 0, "no question while Screenshots is not selected")
         sut.setTool(.screenshots, enabled: true)
@@ -136,7 +132,6 @@ final class OnboardingTests: XCTestCase {
     }
 
     func testContinuingSavesTheNextStepBeforeSendingChoicesToApply() {
-        sut.advance()
         choose([.clipboard, .meetings])
         var applied: [ToolSelection] = []
         sut.onApplyChoices = { selection in
@@ -155,7 +150,6 @@ final class OnboardingTests: XCTestCase {
     }
 
     func testReminderAndKeyChoicesOfLaterStepsReachRequiredPermissions() {
-        sut.advance()
         choose([.meetings, .dictation])
         XCTAssertEqual(sut.requiredPermissions.permissions, [.accessibility, .screenRecording, .microphone, .inputMonitoring])
         settings.calendarRecordingRemindersEnabled = true
@@ -166,7 +160,6 @@ final class OnboardingTests: XCTestCase {
     func testContinuingAgainKeepsTheReminderChoiceOfTheMeetingsStep() {
         var applied: [ToolSelection] = []
         sut.onApplyChoices = { applied.append($0) }
-        sut.advance()
         choose([.meetings])
         sut.advance()
         settings.calendarRecordingRemindersEnabled = true
@@ -177,22 +170,18 @@ final class OnboardingTests: XCTestCase {
                                  ToolSelection(tools: [.meetings], calendarReminders: true)])
     }
 
-    func testBackKeepsDraftChoicesWithoutApplyingThem() {
-        sut.advance()
+    func testBackFromLaterStepReturnsToChooseToolsAndKeepsDraftChoices() {
         sut.setTool(.keepAwake, enabled: true)
-        sut.back()
-        XCTAssertEqual(reload().step, .welcome)
         sut.advance()
-        XCTAssertEqual(sut.selectedTools, [.keepAwake])
-        sut.advance()
+        XCTAssertEqual(sut.step, .permissions)
         XCTAssertTrue(settings.clipboardHistoryEnabled)
         sut.back()
         XCTAssertEqual(reload().step, .tools)
+        XCTAssertEqual(sut.selectedTools, [.keepAwake])
     }
 
     func testSkipAtFirstRunTurnsOnTheDefaultToolsAndAppliesNoOtherChoice() {
         settings.screenshotShortcutsEnabled = false
-        sut.advance()
         choose([.dictation])
         var applied: [ToolSelection] = []
         sut.onApplyChoices = { applied.append($0) }
@@ -204,14 +193,12 @@ final class OnboardingTests: XCTestCase {
     }
 
     private func finishSetup() {
-        sut.advance()
         sut.setTool(.keepAwake, enabled: true)
         sut.advance()
         sut.advance()
     }
 
     func testToolSwitchesCountAsChosenOnlyFromContinueOnChooseToolsInAFirstRun() {
-        sut.advance()
         sut.setTool(.meetings, enabled: true)
         XCTAssertFalse(sut.toolsAreChosen)
         XCTAssertFalse(reload().toolsAreChosen)
@@ -240,7 +227,7 @@ final class OnboardingTests: XCTestCase {
         sut.onApplyChoices = { applied.append($0) }
         sut.restart()
         XCTAssertFalse(sut.isFinished)
-        XCTAssertEqual(sut.step, .welcome)
+        XCTAssertEqual(sut.step, .tools)
         XCTAssertEqual(sut.selectedTools, settings.enabledTools)
         XCTAssertNotEqual(sut.selectedTools, MysliTool.defaultSelection)
         XCTAssertTrue(applied.isEmpty)
@@ -259,12 +246,11 @@ final class OnboardingTests: XCTestCase {
         XCTAssertTrue(applied.isEmpty)
         sut.restart()
         sut.advance()
-        sut.advance()
         XCTAssertEqual(applied.count, 1, "a restarted run still applies the choices when the user continues")
     }
 
     func testRestartWhileSetupIsShowingWritesNothing() {
-        sut.advance()
+        sut.setTool(.keepAwake, enabled: true)
         let before = defaults.persistentDomain(forName: suite)! as NSDictionary
         sut.restart()
         XCTAssertEqual(sut.step, .tools)
@@ -275,7 +261,6 @@ final class OnboardingTests: XCTestCase {
         let missing = PermissionSnapshot(accessibility: false, screenRecording: false, microphone: .denied,
                                          calendar: .denied, notifications: .denied)
         XCTAssertEqual(sut.launchDestination(for: missing), .onboarding)
-        sut.advance()
         sut.setTool(.keepAwake, enabled: true)
         sut.advance()
         sut.advance()
@@ -291,7 +276,6 @@ final class OnboardingTests: XCTestCase {
 
     func testThePermissionGuideMayResumeAtLaunchOnlyFromThePermissionsStepOrAfterSetup() {
         XCTAssertFalse(sut.guideMayResumeAtLaunch)
-        sut.advance()
         sut.setTool(.keepAwake, enabled: true)
         XCTAssertFalse(sut.guideMayResumeAtLaunch)
         sut.advance()
@@ -308,6 +292,8 @@ final class OnboardingTests: XCTestCase {
             XCTAssertEqual(defaults.persistentDomain(forName: suite)! as NSDictionary, before)
             return resumed
         }
+        defaults.set("welcome", forKey: "onboardingStep")
+        XCTAssertEqual(resumed().step, .tools)
         defaults.set("meetings", forKey: "onboardingStep")
         defaults.set(["clipboard"], forKey: "onboardingTools")
         XCTAssertEqual(resumed().step, .tools)
@@ -321,5 +307,22 @@ final class OnboardingTests: XCTestCase {
         XCTAssertEqual(resumed().step, .screenshots)
         defaults.set("future", forKey: "onboardingStep")
         XCTAssertEqual(resumed().step, .tools)
+    }
+
+    func testMeshPointsStayStaticWhenMotionIsReducedAndDriftWithPinnedCornersOtherwise() {
+        let reduced = OnboardingMeshPoints.points(at: 12.5, reducedMotion: true)
+        XCTAssertEqual(reduced, OnboardingMeshPoints.resting)
+
+        let moving = OnboardingMeshPoints.points(at: 12.5, reducedMotion: false)
+        XCTAssertEqual(moving.count, 9)
+        XCTAssertEqual(moving[0], SIMD2<Float>(0, 0))
+        XCTAssertEqual(moving[2], SIMD2<Float>(1, 0))
+        XCTAssertEqual(moving[6], SIMD2<Float>(0, 1))
+        XCTAssertEqual(moving[8], SIMD2<Float>(1, 1))
+        XCTAssertNotEqual(moving[4], OnboardingMeshPoints.resting[4])
+        for point in moving {
+            XCTAssertTrue((0...1).contains(point.x))
+            XCTAssertTrue((0...1).contains(point.y))
+        }
     }
 }

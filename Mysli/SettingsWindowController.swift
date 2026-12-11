@@ -719,7 +719,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             for child in view.subviews { apply(in: child) }
         }
         apply(in: settingsContent.view)
-        if let onboardingView { apply(in: onboardingView) }
+        if let onboardingView {
+            apply(in: onboardingView)
+            onboardingView.updateDisplayOptions()
+        }
     }
 
     @objc private func loginChanged() {

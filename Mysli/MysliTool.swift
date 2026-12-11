@@ -40,6 +40,18 @@ enum MysliTool: String, CaseIterable {
         }
     }
 
+    /// Restrained per-tool accent tint used on selected onboarding Liquid Glass cards and checkmarks.
+    var onboardingTint: NSColor {
+        switch self {
+        case .screenshots: Self.rgb(0x0EA5E9) // sky
+        case .clipboard: Self.rgb(0xD97706)   // amber
+        case .windows: Self.rgb(0x6366F1)     // indigo
+        case .keepAwake: Self.rgb(0x10B981)   // emerald
+        case .meetings: Self.rgb(0xE11D48)    // rose
+        case .dictation: Self.rgb(0x8B5CF6)   // violet
+        }
+    }
+
     private static let roast = rgb(0x2E2118)
 
     private static func rgb(_ hex: UInt32) -> NSColor {
