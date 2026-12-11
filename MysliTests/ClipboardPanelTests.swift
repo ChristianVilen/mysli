@@ -112,6 +112,186 @@ final class ClipboardPanelTests: XCTestCase {
         XCTAssertFalse(preview.isShowingContent)
     }
 
+    func testSpringEntranceAnimatesScaleUnlessReduceMotionIsEnabled() throws {
+        var reduced = false
+        let pasteboard = FakePasteboard()
+        let controller = ClipboardHistoryController(reader: pasteboard, writer: pasteboard,
+                                                    keystrokes: FakeKeystrokeSender(), delay: { $0() })
+        let panel = ClipboardPanel(controller: controller, screens: FakeScreens(), reduceMotion: { reduced })
+        defer { panel.close() }
+        panel.bindController()
+
+        panel.show()
+        let layer = try XCTUnwrap(panel.contentView?.layer)
+        XCTAssertTrue(layer.animation(forKey: ClipboardPanel.entranceScaleKey) is CASpringAnimation)
+
+        panel.dismiss()
+        XCTAssertNil(layer.animation(forKey: ClipboardPanel.entranceScaleKey))
+
+        reduced = true
+        panel.show()
+        XCTAssertNil(layer.animation(forKey: ClipboardPanel.entranceScaleKey))
+        XCTAssertEqual(panel.alphaValue, 1)
+    }
+
+    func testSelectionHighlightSlidesBetweenRowsAndHonorsReduceMotion() throws {
+        var reduced = false
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        let pasteboard = FakePasteboard()
+        let controller = ClipboardHistoryController(reader: pasteboard, writer: pasteboard,
+                                                    keystrokes: FakeKeystrokeSender(), delay: { $0() })
+        let panel = ClipboardPanel(controller: controller, screens: FakeScreens(), reduceMotion: { reduced })
+        defer { panel.close() }
+        panel.bindController()
+        controller.enable()
+        defer { controller.disable() }
+
+        func copy(_ text: String) {
+            pasteboard.currentItem = .text(plain: text, copiedAt: t0)
+            pasteboard.changeCount += 1
+            controller.pollNow()
+        }
+
+        copy("third")
+        copy("second")
+        copy("first")
+
+        let content = try XCTUnwrap(panel.contentView)
+        content.layoutSubtreeIfNeeded()
+        panel.reload()
+
+        let pill = try XCTUnwrap(descendants(of: content).compactMap { $0 as? ClipboardSelectionHighlightView }.first)
+        XCTAssertFalse(pill.isHidden)
+        XCTAssertNil(pill.layer?.animation(forKey: ClipboardSelectionHighlightView.slidePositionKey))
+        let row0Origin = pill.frame.origin
+
+        controller.moveSelectionDown()
+        XCTAssertNotEqual(pill.frame.origin, row0Origin)
+        XCTAssertTrue(pill.layer?.animation(forKey: ClipboardSelectionHighlightView.slidePositionKey) is CASpringAnimation)
+
+        // Rapid pointer jump retargets cleanly with another spring animation.
+        controller.selectRow(2)
+        XCTAssertTrue(pill.layer?.animation(forKey: ClipboardSelectionHighlightView.slidePositionKey) is CASpringAnimation)
+
+        // Reduce motion snaps the pill without adding a spring animation.
+        reduced = true
+        controller.moveSelectionUp()
+        XCTAssertNil(pill.layer?.animation(forKey: ClipboardSelectionHighlightView.slidePositionKey))
+
+        // No matches hides the pill; restoring matches snaps it back without sliding.
+        reduced = false
+        controller.setSearchQuery("no-such-item")
+        XCTAssertTrue(pill.isHidden)
+        controller.setSearchQuery("")
+        XCTAssertFalse(pill.isHidden)
+        XCTAssertNil(pill.layer?.animation(forKey: ClipboardSelectionHighlightView.slidePositionKey))
+    }
+
+    func testPreviewPaneCrossfadesWithNudgeAndFallsBackToCrossfadeOnlyUnderReduceMotion() throws {
+        var reduced = false
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        let preview = ClipboardPreviewView(frame: NSRect(x: 0, y: 0, width: 380, height: 360),
+                                           reduceMotion: { reduced })
+        preview.layoutSubtreeIfNeeded()
+
+        let textItem = ClipboardItem.text(plain: "Hello world", copiedAt: t0)
+        let imageItem = ClipboardItem.testImage(width: 12)
+
+        // First presentation shows content without running a switch transition.
+        preview.show(item: textItem, image: nil, now: t0)
+        XCTAssertEqual(preview.displayedText, "Hello world")
+        XCTAssertTrue(preview.bodyAnimationKeys.isEmpty)
+
+        // Re-showing the same item refreshes metadata without re-animating.
+        preview.show(item: textItem, image: nil, now: t0.addingTimeInterval(60))
+        XCTAssertTrue(preview.bodyAnimationKeys.isEmpty)
+
+        // Switching from text to screenshot crossfades with a subtle vertical nudge.
+        preview.show(item: imageItem, image: nil, now: t0)
+        XCTAssertNil(preview.displayedText)
+        XCTAssertTrue(preview.bodyAnimationKeys.contains(ClipboardPreviewView.crossfadeOpacityKey))
+        XCTAssertTrue(preview.bodyAnimationKeys.contains(ClipboardPreviewView.crossfadeNudgeKey))
+
+        // Under Reduce Motion, switching back crossfades without vertical motion.
+        reduced = true
+        preview.show(item: textItem, image: nil, now: t0)
+        XCTAssertEqual(preview.displayedText, "Hello world")
+        XCTAssertTrue(preview.bodyAnimationKeys.contains(ClipboardPreviewView.crossfadeOpacityKey))
+        XCTAssertFalse(preview.bodyAnimationKeys.contains(ClipboardPreviewView.crossfadeNudgeKey))
+
+        preview.clear()
+        XCTAssertTrue(preview.bodyAnimationKeys.isEmpty)
+    }
+
+    func testPastePulseTriggersOnPasteWithoutDelayingAndCancelsOnReopen() throws {
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        let pasteboard = FakePasteboard()
+        let keystrokes = FakeKeystrokeSender()
+        let controller = ClipboardHistoryController(reader: pasteboard, writer: pasteboard,
+                                                    keystrokes: keystrokes, delay: { $0() })
+        let panel = ClipboardPanel(controller: controller, screens: FakeScreens(), reduceMotion: { false })
+        defer { panel.close() }
+        panel.bindController()
+        controller.enable()
+        defer { controller.disable() }
+
+        pasteboard.currentItem = .text(plain: "rich", html: Data("<b>rich</b>".utf8), copiedAt: t0)
+        pasteboard.changeCount += 1
+        controller.pollNow()
+
+        // Return on rich text opens the chooser without pulsing; second Return pastes and pulses.
+        panel.show()
+        try XCTUnwrap(panel.contentView).layoutSubtreeIfNeeded()
+        controller.enterPressed()
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertFalse(panel.isPastePulseActive)
+
+        controller.enterPressed()
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertTrue(panel.isPastePulseActive)
+        XCTAssertEqual(pasteboard.writes.count, 1)
+        XCTAssertEqual(keystrokes.sendCount, 1)
+
+        // Re-opening immediately cancels any in-flight paste pulse.
+        panel.show()
+        XCTAssertFalse(panel.isPastePulseActive)
+    }
+
+    func testPastePulseSkipsEscAndHonorsReduceMotion() throws {
+        var reduced = false
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        let pasteboard = FakePasteboard()
+        let keystrokes = FakeKeystrokeSender()
+        let controller = ClipboardHistoryController(reader: pasteboard, writer: pasteboard,
+                                                    keystrokes: keystrokes, delay: { $0() })
+        let panel = ClipboardPanel(controller: controller, screens: FakeScreens(), reduceMotion: { reduced })
+        defer { panel.close() }
+        panel.bindController()
+        controller.enable()
+        defer { controller.disable() }
+
+        pasteboard.currentItem = .text(plain: "plain", copiedAt: t0)
+        pasteboard.changeCount += 1
+        controller.pollNow()
+
+        // Esc closes without triggering a paste pulse.
+        panel.show()
+        try XCTUnwrap(panel.contentView).layoutSubtreeIfNeeded()
+        controller.escPressed()
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertFalse(panel.isPastePulseActive)
+
+        // Reduce Motion suppresses the paste pulse completely without delaying paste.
+        reduced = true
+        panel.show()
+        try XCTUnwrap(panel.contentView).layoutSubtreeIfNeeded()
+        controller.enterPressed()
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertFalse(panel.isPastePulseActive)
+        XCTAssertEqual(pasteboard.writes.count, 1)
+        XCTAssertEqual(keystrokes.sendCount, 1)
+    }
+
     private func descendants(of view: NSView) -> [NSView] {
         view.subviews.flatMap { [$0] + descendants(of: $0) }
     }
