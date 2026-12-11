@@ -123,27 +123,28 @@ final class ClipboardSelectionHighlightView: NSView {
         isHidden = false
         CATransaction.commit()
 
-        let positionSpring = CASpringAnimation(
+        layer.add(
+            Self.makeSpring("position", from: NSValue(point: fromPosition), to: NSValue(point: layer.position)),
+            forKey: Self.slidePositionKey
+        )
+        if fromBounds.size != layer.bounds.size {
+            layer.add(
+                Self.makeSpring("bounds", from: NSValue(rect: fromBounds), to: NSValue(rect: layer.bounds)),
+                forKey: Self.slideBoundsKey
+            )
+        }
+    }
+
+    private static func makeSpring(_ keyPath: String, from: Any, to: Any) -> CASpringAnimation {
+        let spring = CASpringAnimation(
             perceptualDuration: Metrics.selectionSpringDuration,
             bounce: Metrics.selectionSpringBounce
         )
-        positionSpring.keyPath = "position"
-        positionSpring.fromValue = NSValue(point: fromPosition)
-        positionSpring.toValue = NSValue(point: layer.position)
-        positionSpring.duration = positionSpring.settlingDuration
-        layer.add(positionSpring, forKey: Self.slidePositionKey)
-
-        if fromBounds.size != layer.bounds.size {
-            let boundsSpring = CASpringAnimation(
-                perceptualDuration: Metrics.selectionSpringDuration,
-                bounce: Metrics.selectionSpringBounce
-            )
-            boundsSpring.keyPath = "bounds"
-            boundsSpring.fromValue = NSValue(rect: fromBounds)
-            boundsSpring.toValue = NSValue(rect: layer.bounds)
-            boundsSpring.duration = boundsSpring.settlingDuration
-            layer.add(boundsSpring, forKey: Self.slideBoundsKey)
-        }
+        spring.keyPath = keyPath
+        spring.fromValue = from
+        spring.toValue = to
+        spring.duration = spring.settlingDuration
+        return spring
     }
 
     func hide() {

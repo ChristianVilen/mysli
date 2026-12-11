@@ -75,10 +75,6 @@ struct ClipboardPreviewContent: Equatable {
 /// compact metadata footer. Never accepts first responder so typing, arrows,
 /// Return, and Escape stay with the panel's search field.
 final class ClipboardPreviewView: NSView {
-    static let crossfadeOpacityKey = "clipboard.preview.opacity"
-    static let crossfadeNudgeKey = "clipboard.preview.nudge"
-    static let imageRevealKey = "clipboard.preview.imageReveal"
-
     private let reduceMotion: () -> Bool
     private let bodyContainer = NSView()
     private let textScrollView = NSTextView.scrollableTextView()
@@ -140,7 +136,7 @@ final class ClipboardPreviewView: NSView {
 
         switch ClipboardPreviewContent.body(for: item) {
         case .text(let text):
-            imageView.layer?.removeAnimation(forKey: Self.imageRevealKey)
+            imageView.layer?.removeMotion()
             imageView.image = nil
             imageView.isHidden = true
             textScrollView.isHidden = false
@@ -164,13 +160,8 @@ final class ClipboardPreviewView: NSView {
         guard displayedHash == hash, !imageView.isHidden else { return }
         let wasEmpty = imageView.image == nil
         imageView.image = image
-        if wasEmpty, let layer = imageView.layer {
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 0.0
-            fade.toValue = 1.0
-            fade.duration = Metrics.previewReducedCrossfadeDuration
-            fade.timingFunction = Motion.easeOut
-            layer.add(fade, forKey: Self.imageRevealKey)
+        if wasEmpty {
+            imageView.layer?.animate("opacity", from: 0, duration: Metrics.previewReducedCrossfadeDuration)
         }
     }
 
@@ -181,7 +172,7 @@ final class ClipboardPreviewView: NSView {
         displayedHash = nil
         textView.string = ""
         textScrollView.isHidden = true
-        imageView.layer?.removeAnimation(forKey: Self.imageRevealKey)
+        imageView.layer?.removeMotion()
         imageView.image = nil
         imageView.isHidden = true
         metadataLabel.stringValue = ""
@@ -195,59 +186,20 @@ final class ClipboardPreviewView: NSView {
 
         if let outgoing {
             outgoingSnapshot = outgoing
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            CATransaction.setCompletionBlock { [weak self, weak outgoing] in
-                outgoing?.removeFromSuperlayer()
-                if self?.outgoingSnapshot === outgoing {
-                    self?.outgoingSnapshot = nil
-                }
-            }
-            outgoing.opacity = 0
-            let fadeOut = CABasicAnimation(keyPath: "opacity")
-            fadeOut.fromValue = 1.0
-            fadeOut.toValue = 0.0
-            fadeOut.duration = duration
-            fadeOut.timingFunction = Motion.easeOut
-            outgoing.add(fadeOut, forKey: "clipboard.preview.fadeOut")
-            CATransaction.commit()
+            outgoing.fadeAway(duration: duration)
         }
 
         guard let layer = bodyContainer.layer else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.opacity = 1
-        layer.transform = CATransform3DIdentity
-        CATransaction.commit()
-
-        let fadeIn = CABasicAnimation(keyPath: "opacity")
-        fadeIn.fromValue = 0.0
-        fadeIn.toValue = 1.0
-        fadeIn.duration = duration
-        fadeIn.timingFunction = Motion.easeOut
-        layer.add(fadeIn, forKey: Self.crossfadeOpacityKey)
-
+        layer.animate("opacity", from: 0, duration: duration)
         if !reduced {
-            let nudge = CABasicAnimation(keyPath: "transform.translation.y")
-            nudge.fromValue = -Metrics.previewVerticalNudge
-            nudge.toValue = 0.0
-            nudge.duration = duration
-            nudge.timingFunction = Motion.easeOut
-            layer.add(nudge, forKey: Self.crossfadeNudgeKey)
+            layer.animate("transform.translation.y", from: -Metrics.previewVerticalNudge, duration: duration)
         }
     }
 
     private func cancelBodyTransition() {
         outgoingSnapshot?.removeFromSuperlayer()
         outgoingSnapshot = nil
-        guard let layer = bodyContainer.layer else { return }
-        layer.removeAnimation(forKey: Self.crossfadeOpacityKey)
-        layer.removeAnimation(forKey: Self.crossfadeNudgeKey)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.opacity = 1
-        layer.transform = CATransform3DIdentity
-        CATransaction.commit()
+        bodyContainer.layer?.removeMotion()
     }
 
     private func buildSubviews() {

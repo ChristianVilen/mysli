@@ -176,13 +176,8 @@ final class ClipboardPanel: FloatingPanel {
     }
 
     private func animateEntranceScale() {
+        clearEntranceAnimation()
         guard let layer = contentView?.layer else { return }
-        layer.removeAnimation(forKey: Self.entranceScaleKey)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.transform = CATransform3DIdentity
-        CATransaction.commit()
-
         let size = layer.bounds.size == .zero ? Metrics.size : layer.bounds.size
         let spring = CASpringAnimation(
             perceptualDuration: Metrics.entranceDuration,
@@ -290,6 +285,13 @@ final class ClipboardPanel: FloatingPanel {
             selectionHighlightView.hide()
         }
         updatePreview(animated: animated)
+    }
+
+    private func repositionSelectionHighlightIfNeeded() {
+        guard rowsAreSelectable else { return }
+        let row = controller.selectionIndex
+        guard row >= 0, row < tableView.numberOfRows else { return }
+        updateSelectionHighlight(row: row, animated: false)
     }
 
     private func updateSelectionHighlight(row: Int, animated: Bool) {
@@ -488,12 +490,7 @@ final class ClipboardPanel: FloatingPanel {
             object: tableView,
             queue: nil
         ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.rowsAreSelectable else { return }
-                let row = self.controller.selectionIndex
-                guard row >= 0, row < self.tableView.numberOfRows else { return }
-                self.updateSelectionHighlight(row: row, animated: false)
-            }
+            MainActor.assumeIsolated { self?.repositionSelectionHighlightIfNeeded() }
         }
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
@@ -605,7 +602,7 @@ extension ClipboardPanel: NSTableViewDelegate {
 private final class PastePulsePanel: FloatingPanel {
     private static let padding: CGFloat = 6
 
-    private let pillView = ClipboardSelectionHighlightView()
+    private let pillLayer = CALayer()
     private var pulseToken = 0
     private(set) var isPulsing = false
 
@@ -621,7 +618,8 @@ private final class PastePulsePanel: FloatingPanel {
 
         let root = NSView(frame: .zero)
         root.wantsLayer = true
-        root.addSubview(pillView)
+        pillLayer.cornerRadius = Metrics.selectionRadius
+        root.layer?.addSublayer(pillLayer)
         contentView = root
     }
 
@@ -633,17 +631,20 @@ private final class PastePulsePanel: FloatingPanel {
 
         let padded = screenRect.insetBy(dx: -Self.padding, dy: -Self.padding)
         setFrame(padded, display: false)
-        pillView.frame = NSRect(origin: NSPoint(x: Self.padding, y: Self.padding), size: screenRect.size)
-        pillView.isHidden = false
-        pillView.needsDisplay = true
+
+        pillLayer.removeAllAnimations()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            pillLayer.backgroundColor = NSColor.selectedContentBackgroundColor.cgColor
+        }
+        pillLayer.frame = NSRect(origin: NSPoint(x: Self.padding, y: Self.padding), size: screenRect.size)
+        pillLayer.opacity = 0
+        pillLayer.transform = CATransform3DIdentity
+        CATransaction.commit()
 
         orderFrontRegardless()
 
-        guard let layer = pillView.layer else {
-            finishPulse(token: token)
-            return
-        }
-        layer.removeAllAnimations()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock { [weak self] in
@@ -651,34 +652,26 @@ private final class PastePulsePanel: FloatingPanel {
                 self?.finishPulse(token: token)
             }
         }
-        layer.opacity = 0
-        layer.transform = CATransform3DIdentity
-
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 0.95
-        fade.toValue = 0.0
-        fade.duration = Metrics.pastePulseDuration
-        fade.timingFunction = Motion.easeOut
-        layer.add(fade, forKey: "pastePulse.opacity")
+        pillLayer.animate("opacity", from: 0.95, duration: Metrics.pastePulseDuration)
 
         let scale = CAKeyframeAnimation(keyPath: "transform")
         let identity = NSValue(caTransform3D: CATransform3DIdentity)
         scale.values = [
             identity,
-            layer.scaledAboutCenter(Metrics.pastePulseScale, size: screenRect.size),
+            pillLayer.scaledAboutCenter(Metrics.pastePulseScale, size: screenRect.size),
             identity,
         ]
         scale.keyTimes = [0, 0.35, 1.0]
         scale.duration = Metrics.pastePulseDuration
         scale.timingFunction = Motion.easeOut
-        layer.add(scale, forKey: "pastePulse.transform")
+        pillLayer.add(scale, forKey: "motion.transform")
         CATransaction.commit()
     }
 
     func cancel() {
         pulseToken += 1
         isPulsing = false
-        pillView.layer?.removeAllAnimations()
+        pillLayer.removeAllAnimations()
         orderOut(nil)
     }
 

@@ -209,15 +209,15 @@ final class ClipboardPanelTests: XCTestCase {
         // Switching from text to screenshot crossfades with a subtle vertical nudge.
         preview.show(item: imageItem, image: nil, now: t0)
         XCTAssertNil(preview.displayedText)
-        XCTAssertTrue(preview.bodyAnimationKeys.contains(ClipboardPreviewView.crossfadeOpacityKey))
-        XCTAssertTrue(preview.bodyAnimationKeys.contains(ClipboardPreviewView.crossfadeNudgeKey))
+        XCTAssertTrue(preview.bodyAnimationKeys.contains("motion.opacity"))
+        XCTAssertTrue(preview.bodyAnimationKeys.contains("motion.transform.translation.y"))
 
         // Under Reduce Motion, switching back crossfades without vertical motion.
         reduced = true
         preview.show(item: textItem, image: nil, now: t0)
         XCTAssertEqual(preview.displayedText, "Hello world")
-        XCTAssertTrue(preview.bodyAnimationKeys.contains(ClipboardPreviewView.crossfadeOpacityKey))
-        XCTAssertFalse(preview.bodyAnimationKeys.contains(ClipboardPreviewView.crossfadeNudgeKey))
+        XCTAssertTrue(preview.bodyAnimationKeys.contains("motion.opacity"))
+        XCTAssertFalse(preview.bodyAnimationKeys.contains("motion.transform.translation.y"))
 
         preview.clear()
         XCTAssertTrue(preview.bodyAnimationKeys.isEmpty)
