@@ -44,14 +44,19 @@ final class OnboardingWindowTests: XCTestCase {
         controller.show(.meetings)
         let view = try XCTUnwrap(controller.onboardingView)
         XCTAssertTrue(view.window === window)
-        view.nextButton.performClick(nil)
+        XCTAssertFalse(view.nextButton.isEnabled)
+        XCTAssertFalse(view.skipButton.isHidden)
+        XCTAssertTrue(view.backButton.isHidden)
         try XCTUnwrap(view.toolButtons[.clipboard]).performClick(nil)
         XCTAssertEqual(polling, [])
         view.nextButton.performClick(nil)
         XCTAssertEqual(polling, [true])
         XCTAssertFalse(settings.meetingsEnabled)
+        XCTAssertFalse(view.completionRing.isComplete)
         controller.renderPermissions(.init(accessibility: true, screenRecording: true, microphone: .granted,
                                            calendar: .notDetermined, notifications: .notDetermined))
+        XCTAssertTrue(view.completionRing.isComplete)
+        XCTAssertFalse(view.completionRing.isHidden)
         XCTAssertFalse(try XCTUnwrap(view.permissionList.rows.first { $0.permission == .microphone }).view.grantButton.isEnabled)
         view.nextButton.performClick(nil)
         XCTAssertTrue(model.isFinished)
@@ -63,7 +68,6 @@ final class OnboardingWindowTests: XCTestCase {
     }
 
     private func chooseKeepAwakeAndContinue() {
-        model.advance()
         model.setTool(.keepAwake, enabled: true)
         model.advance()
     }
@@ -107,10 +111,49 @@ final class OnboardingWindowTests: XCTestCase {
         controller = makeController(model)
         controller.show()
         let view = try XCTUnwrap(controller.onboardingView)
-        view.nextButton.performClick(nil)
         for tool in tools { try XCTUnwrap(view.toolButtons[tool]).performClick(nil) }
         while model.step != .ai { view.nextButton.performClick(nil) }
         return (view, try XCTUnwrap(view.aiStep))
+    }
+
+    func testToolCardsTintWhenSelectedAndMeshBackdropHidesOnLaterSteps() throws {
+        controller = makeController(model)
+        controller.show()
+        let view = try XCTUnwrap(controller.onboardingView)
+        XCTAssertFalse(view.meshBackdrop.isHidden)
+        let meetingsCard = try XCTUnwrap(view.toolCards[.meetings])
+        XCTAssertFalse(meetingsCard.isSelected)
+        XCTAssertNil(meetingsCard.glassTintColor)
+
+        try XCTUnwrap(view.toolButtons[.meetings]).performClick(nil)
+        XCTAssertTrue(meetingsCard.isSelected)
+        XCTAssertNotNil(meetingsCard.glassTintColor)
+
+        view.nextButton.performClick(nil)
+        XCTAssertTrue(view.meshBackdrop.isHidden)
+        XCTAssertFalse(view.meshBackdrop.isAnimating)
+    }
+
+    func testCompletionRingShowsOnlyWhenAllRequiredPermissionsAreGranted() throws {
+        controller = makeController(model)
+        controller.show()
+        let view = try XCTUnwrap(controller.onboardingView)
+        try XCTUnwrap(view.toolButtons[.keepAwake]).performClick(nil)
+        view.nextButton.performClick(nil)
+        XCTAssertEqual(model.step, .permissions)
+        XCTAssertFalse(view.completionRing.isComplete, "no permissions required means nothing turned green")
+        XCTAssertTrue(view.completionRing.isHidden)
+
+        view.backButton.performClick(nil)
+        try XCTUnwrap(view.toolButtons[.screenshots]).performClick(nil)
+        view.nextButton.performClick(nil)
+        controller.renderPermissions(.init(accessibility: false, screenRecording: false, microphone: .notDetermined,
+                                           calendar: .notDetermined, notifications: .notDetermined))
+        XCTAssertFalse(view.completionRing.isComplete)
+        controller.renderPermissions(.init(accessibility: false, screenRecording: true, microphone: .notDetermined,
+                                           calendar: .notDetermined, notifications: .notDetermined))
+        XCTAssertTrue(view.completionRing.isComplete)
+        XCTAssertFalse(view.completionRing.isHidden)
     }
 
     func testAIStepOpensUnselectedWithoutWritingSummaryTool() throws {
@@ -267,8 +310,6 @@ final class OnboardingWindowTests: XCTestCase {
             try capture(view, in: window, name: "onboarding-\(view.model.step.rawValue)\(suffix)")
         }
         let view = try XCTUnwrap(controller.onboardingView)
-        try captureStep()
-        view.nextButton.performClick(nil)
         try captureStep("-empty")
         for tool in MysliTool.allCases { try XCTUnwrap(view.toolButtons[tool]).performClick(nil) }
         try captureStep()

@@ -19,14 +19,6 @@ final class OnboardingView: NSView {
     private static let optionIconSize: CGFloat = 20
     private static let choiceSpacing: CGFloat = 12
 
-    private struct Entrance {
-        let view: NSView
-        let delay: CFTimeInterval
-        let duration: CFTimeInterval
-        var rise: CGFloat = 0
-        var scale: CGFloat = 1
-    }
-
     let model: Onboarding
     private let settings: Settings
     private let actions: OnboardingActions
@@ -34,16 +26,24 @@ final class OnboardingView: NSView {
     let backButton = NSButton(title: "Back", target: nil, action: nil)
     let skipButton = NSButton(title: "Skip setup", target: nil, action: nil)
     private(set) var toolButtons: [MysliTool: NSButton] = [:]
+    private(set) var toolCards: [MysliTool: OnboardingToolCard] = [:]
     private var toolControls: [NSButton] = []
     let dictationKey = DictationKeyPopUp()
     let permissionList: PermissionListView
+    let meshBackdrop = OnboardingMeshBackdropView()
+    let completionRing = OnboardingCompletionRing()
     /// Built when the flow first shows the step, so that opening setup lays out only the pages it shows.
     private(set) var meetingsStep: OnboardingMeetingsStep?
     private(set) var aiStep: OnboardingAIStep?
     private(set) var screenshotGuide: ScreenshotShortcutGuide?
     var onChange: (() -> Void)?
     /// Set by the owner of the window. The screenshot guide checks macOS again and again only while it is on screen.
-    var isOnScreen = false { didSet { updateScreenshotCheck() } }
+    var isOnScreen = false {
+        didSet {
+            updateScreenshotCheck()
+            updateMeshAnimation()
+        }
+    }
 
     private let apiKeys: APIKeys
     private let shellPaths: ShellToolPaths
@@ -53,12 +53,16 @@ final class OnboardingView: NSView {
     private let openKeyboardSettings: () -> Void
     private let repeatingCheck: RepeatingCheck
     private var stopScreenshotCheck: (() -> Void)?
-    private let welcome = NSView()
-    private let tools = SettingsLayout.stack(spacing: 16)
+    private let tools = SettingsLayout.stack(spacing: 14)
     private let meetings = SettingsLayout.stack(spacing: 0)
     private let ai = SettingsLayout.stack(spacing: 0)
     private let screenshots = SettingsLayout.stack(spacing: 16)
     private let access = SettingsLayout.stack(spacing: 16)
+    private let dictationKeySeparator: NSBox = {
+        let box = NSBox()
+        box.boxType = .separator
+        return box
+    }()
     private lazy var dictationKeyRow = optionRow(
         title: "Dictation key", detail: "Hold this key to dictate. Fn needs Input Monitoring. Control + Option + D does not.",
         icon: MysliTool.neutralIcon(symbolName: "keyboard", size: Self.optionIconSize, description: "Dictation key"),
@@ -67,8 +71,6 @@ final class OnboardingView: NSView {
     private let toolsHint = SettingsLayout.label("Select at least one tool. You can change this later in Settings.", size: 12, secondary: true)
     /// The step whose values the view last read, so that a new render of the same step reads nothing again.
     private var enteredStep: Onboarding.Step?
-    private var entrance: [Entrance] = []
-    private var hasAppeared = false
     private var outgoing: CALayer?
     private let dots = NSStackView()
     private var dotWidths: [NSLayoutConstraint] = []
@@ -95,7 +97,7 @@ final class OnboardingView: NSView {
         permissionList = PermissionListView(actions: permissionActions, spacing: 12, inset: 14)
         super.init(frame: .zero)
         SettingsLayout.fill(SettingsBackground(), in: self)
-        buildWelcome()
+        SettingsLayout.fill(meshBackdrop, in: self)
         buildTools()
         buildAccess()
         let footer = NSView()
@@ -127,9 +129,6 @@ final class OnboardingView: NSView {
             let view = content(for: step)
             let scroll = SettingsLayout.scroll(view)
             scroll.wantsLayer = true
-            if view === welcome, let document = scroll.documentView {
-                document.heightAnchor.constraint(greaterThanOrEqualTo: scroll.contentView.heightAnchor).isActive = true
-            }
             scroll.translatesAutoresizingMaskIntoConstraints = false
             addSubview(scroll)
             NSLayoutConstraint.activate([
@@ -172,9 +171,9 @@ final class OnboardingView: NSView {
     }
 
     var controls: [NSView] {
-        let footer = [backButton, nextButton].filter(\.isEnabled)
+        let leadingFooter = model.step == .tools ? skipButton : backButton
+        let footer = [leadingFooter, nextButton].filter(\.isEnabled)
         return switch model.step {
-        case .welcome: [nextButton, skipButton]
         case .tools: toolControls + (dictationKeyRow.isHidden ? [] : [dictationKey]) + footer
         case .meetings: (meetingsStep?.controls ?? []) + footer
         case .ai: (aiStep?.controls ?? []) + footer
@@ -193,27 +192,41 @@ final class OnboardingView: NSView {
         updateKeyViewLoop()
     }
 
-    func render() {
+    func render(animatedTool: MysliTool? = nil) {
         buildStepIfNeeded()
         for step in Onboarding.Step.allCases { page(for: step)?.isHidden = step != model.step }
-        nextButton.title = switch model.step {
-        case .welcome: "Get Started"
-        case .permissions: "Finish"
-        default: "Continue"
-        }
+        nextButton.title = model.step == .permissions ? "Finish" : "Continue"
         nextButton.isEnabled = model.canContinue
         nextButton.toolTip = model.canContinue ? nil : toolsHint.stringValue
         toolsHint.isHidden = model.canContinue
-        backButton.isHidden = model.step == .welcome
-        skipButton.isHidden = model.step != .welcome
-        for (tool, button) in toolButtons { button.state = model.selectedTools.contains(tool) ? .on : .off }
-        dictationKeyRow.isHidden = !model.selectedTools.contains(.dictation)
+        backButton.isHidden = model.step == .tools
+        skipButton.isHidden = model.step != .tools
+        let canAnimateTool = animates && !tools.isHiddenOrHasHiddenAncestor
+        for (tool, button) in toolButtons {
+            let selected = model.selectedTools.contains(tool)
+            if let checkmark = button as? OnboardingCheckmarkButton {
+                checkmark.setChecked(selected, animated: tool == animatedTool && canAnimateTool)
+            } else {
+                button.state = selected ? .on : .off
+            }
+            toolCards[tool]?.setSelected(selected)
+        }
+        let dictationSelected = model.selectedTools.contains(.dictation)
+        dictationKeyRow.isHidden = !dictationSelected
+        dictationKeySeparator.isHidden = !dictationSelected
+        meshBackdrop.isHidden = model.step != .tools
+        updateMeshAnimation()
         renderDictationKey()
         renderDots()
         if enteredStep != model.step { enterStep() }
         updateScreenshotCheck()
         renderAccess()
         updateKeyViewLoop()
+    }
+
+    func applyDisplayOptions(_ options: SettingsDisplayOptions) {
+        for card in toolCards.values { card.apply(options) }
+        updateMeshAnimation()
     }
 
     /// Shows the saved values again, for example after the menu or the folder picker changed one. Writes nothing.
@@ -308,9 +321,12 @@ final class OnboardingView: NSView {
         (active ? NSColor.controlAccentColor : NSColor.tertiaryLabelColor).cgColor
     }
 
+    private func updateMeshAnimation() {
+        meshBackdrop.update(reduceMotion: Motion.isReduced, isVisible: isOnScreen && model.step == .tools)
+    }
+
     private func content(for step: Onboarding.Step) -> NSView {
         switch step {
-        case .welcome: welcome
         case .tools: tools
         case .meetings: meetings
         case .ai: ai
@@ -321,66 +337,29 @@ final class OnboardingView: NSView {
 
     private func page(for step: Onboarding.Step) -> NSScrollView? { content(for: step).enclosingScrollView }
 
-    private func buildWelcome() {
-        let content = SettingsLayout.stack(spacing: 16)
-        content.alignment = .centerX
-        let icon = NSImageView(image: NSApp.applicationIconImage)
-        icon.widthAnchor.constraint(equalToConstant: 96).isActive = true
-        icon.heightAnchor.constraint(equalToConstant: 96).isActive = true
-        content.addArrangedSubview(icon)
-        let title = SettingsLayout.label("Welcome to Mysli", size: 28)
-        title.font = .systemFont(ofSize: 28, weight: .bold)
-        content.addArrangedSubview(title)
-        let tagline = SettingsLayout.label("A daily mix of Mac tools.", secondary: true)
-        content.addArrangedSubview(tagline)
-        content.setCustomSpacing(6, after: title)
-        content.setCustomSpacing(20, after: tagline)
-        let icons = NSStackView()
-        icons.alignment = .top
-        icons.spacing = 12
-        icons.distribution = .fillEqually
-        for tool in MysliTool.allCases {
-            let square = NSImageView(image: tool.icon(size: 36))
-            square.widthAnchor.constraint(equalToConstant: 36).isActive = true
-            square.heightAnchor.constraint(equalToConstant: 36).isActive = true
-            let label = NSTextField(labelWithString: tool.title)
-            label.font = .systemFont(ofSize: 11)
-            let column = SettingsLayout.stack([square, label], spacing: 8)
-            column.alignment = .centerX
-            icons.addArrangedSubview(column)
-        }
-        content.addArrangedSubview(icons)
-        content.setCustomSpacing(16, after: icons)
-        let detail = SettingsLayout.label("Choose the tools you want. Mysli asks only for the permissions those tools need. You can change everything later in Settings.")
-        detail.alignment = .center
-        content.addArrangedSubview(detail)
-        let toolDelays: [CFTimeInterval] = [0.14, 0.185, 0.225, 0.26, 0.29, 0.315]
-        assert(toolDelays.count == icons.arrangedSubviews.count)
-        entrance = [Entrance(view: icon, delay: 0, duration: 0.5, scale: 0.94),
-                    Entrance(view: title, delay: 0.06, duration: 0.45, rise: 10),
-                    Entrance(view: tagline, delay: 0.06, duration: 0.45, rise: 10)]
-            + zip(icons.arrangedSubviews, toolDelays).map { Entrance(view: $0, delay: $1, duration: 0.4, rise: 8) }
-            + [Entrance(view: detail, delay: 0.26, duration: 0.4)]
-        for part in entrance { part.view.wantsLayer = true }
-        content.translatesAutoresizingMaskIntoConstraints = false
-        welcome.addSubview(content)
-        NSLayoutConstraint.activate([
-            content.centerYAnchor.constraint(equalTo: welcome.centerYAnchor),
-            content.topAnchor.constraint(greaterThanOrEqualTo: welcome.topAnchor),
-            content.bottomAnchor.constraint(lessThanOrEqualTo: welcome.bottomAnchor),
-            content.leadingAnchor.constraint(equalTo: welcome.leadingAnchor, constant: 16),
-            content.trailingAnchor.constraint(equalTo: welcome.trailingAnchor, constant: -16),
-            detail.widthAnchor.constraint(lessThanOrEqualToConstant: 460)
-        ])
-    }
-
     private func buildTools() {
-        SettingsLayout.add(SettingsLayout.page(title: "Choose your tools", subtitle: "Mysli turns off the tools you do not choose. You can turn them on later in Settings."), to: tools)
+        let appName = Bundle.main.appName
+        let icon = NSImageView(image: NSApp.applicationIconImage)
+        icon.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        let title = SettingsLayout.label("Welcome to \(appName) — choose your tools", size: 24)
+        title.font = .systemFont(ofSize: 24, weight: .bold)
+        let subtitle = SettingsLayout.label("Choose the tools you want. \(appName) asks only for the permissions those tools need, and you can change everything later in Settings.", secondary: true)
+        let headerCopy = SettingsLayout.stack(spacing: 4)
+        SettingsLayout.add(title, to: headerCopy)
+        SettingsLayout.add(subtitle, to: headerCopy)
+        headerCopy.setHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        headerCopy.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let header = NSStackView(views: [icon, headerCopy])
+        header.alignment = .top
+        header.spacing = 14
+        SettingsLayout.add(header, to: tools)
+
         dictationKey.onChoose = { [weak self] mode in
             self?.actions.setDictationKey(mode)
             self?.render()
         }
-        var rows: [NSView] = []
+        let cardsStack = SettingsLayout.stack(spacing: 8)
         for (index, tool) in MysliTool.allCases.enumerated() {
             let detail = switch tool {
             case .screenshots: "Capture with Shift + Command + 3 and 4, then draw, crop, or combine."
@@ -390,9 +369,8 @@ final class OnboardingView: NSView {
             case .meetings: "Record calls on this Mac. The summary tool you choose gets the transcript and your typed notes."
             case .dictation: "Hold a key to dictate. Send the words to Claude, then paste them."
             }
-            let button = NSButton(checkboxWithTitle: "", target: self, action: #selector(toolChanged(_:)))
+            let button = OnboardingCheckmarkButton(title: tool.title, accent: tool.onboardingTint, target: self, action: #selector(toolChanged(_:)))
             button.tag = index
-            button.setAccessibilityLabel(tool.title)
             toolButtons[tool] = button
             toolControls.append(button)
             let needs: NSTextField
@@ -405,15 +383,18 @@ final class OnboardingView: NSView {
             }
             let row = choiceRow(title: tool.title, detail: detail, needs: needs,
                                 icon: tool.icon(size: Self.choiceIconSize), button: button)
+            let card = OnboardingToolCard(accent: tool.onboardingTint)
+            toolCards[tool] = card
             if tool == .dictation {
-                let dictation = SettingsLayout.stack(spacing: 4)
-                for child in [row, dictationKeyRow] { SettingsLayout.add(child, to: dictation) }
-                rows.append(dictation)
+                let dictation = SettingsLayout.stack(spacing: 8)
+                for child in [row, dictationKeySeparator, dictationKeyRow] { SettingsLayout.add(child, to: dictation) }
+                SettingsLayout.fill(dictation, in: card.content, inset: 12)
             } else {
-                rows.append(row)
+                SettingsLayout.fill(row, in: card.content, inset: 12)
             }
+            SettingsLayout.add(card, to: cardsStack)
         }
-        SettingsLayout.add(SettingsLayout.group(rows), to: tools)
+        SettingsLayout.add(cardsStack, to: tools)
         SettingsLayout.add(toolsHint, to: tools)
     }
 
@@ -479,8 +460,9 @@ final class OnboardingView: NSView {
         progress.style = .bar
         progress.isIndeterminate = false
         progress.setAccessibilityLabel("Permissions allowed")
-        let progressRow = NSStackView(views: [progress, progressLabel])
-        progressRow.spacing = 12
+        let progressRow = NSStackView(views: [progress, completionRing, progressLabel])
+        progressRow.alignment = .centerY
+        progressRow.spacing = 10
         progressLabel.setContentHuggingPriority(.required, for: .horizontal)
         SettingsLayout.add(progressRow, to: access)
         SettingsLayout.add(permissionList, to: access)
@@ -506,6 +488,8 @@ final class OnboardingView: NSView {
             progress.doubleValue = value
         }
         progressLabel.stringValue = required.isEmpty ? "No access needed" : "\(allowed) of \(required.count) allowed"
+        let allGranted = !required.isEmpty && allowed == required.count
+        completionRing.setComplete(allGranted, animated: animated)
     }
 
     private func updateKeyViewLoop() {
@@ -518,34 +502,10 @@ final class OnboardingView: NSView {
         render()
     }
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        guard window != nil, !hasAppeared else { return }
-        hasAppeared = true
-        // Unlike the other motion, this does not wait for the window to be on screen: the window
-        // comes on screen in the same turn of the run loop, and the entrance starts with it.
-        if model.step == .welcome, !Motion.isReduced { playEntrance() }
-    }
-
-    private func playEntrance() {
-        for part in entrance {
-            guard let layer = part.view.layer else { continue }
-            layer.animate("opacity", from: 0, duration: part.duration, delay: part.delay)
-            if part.rise != 0 {
-                let below = part.view.superview?.isFlipped == true ? part.rise : -part.rise
-                layer.animate("transform.translation.y", from: below, duration: part.duration, delay: part.delay)
-            }
-            if part.scale != 1 {
-                // The first layout comes later, so the view has no bounds yet.
-                layer.animate("transform", from: layer.scaledAboutCenter(part.scale, size: part.view.fittingSize),
-                              duration: part.duration, delay: part.delay)
-            }
-        }
-    }
-
     @objc private func toolChanged(_ sender: NSButton) {
-        model.setTool(MysliTool.allCases[sender.tag], enabled: sender.state == .on)
-        render()
+        let tool = MysliTool.allCases[sender.tag]
+        model.setTool(tool, enabled: sender.state == .on)
+        render(animatedTool: tool)
     }
 
     @objc private func advance() { changeStep(model.advance) }
@@ -575,7 +535,7 @@ final class OnboardingView: NSView {
         let shift: CGFloat = still ? 0 : Self.order(of: model.step) > Self.order(of: from) ? -16 : 16
         outgoing?.fadeAway(duration: Motion.quick, dx: shift)
         let pages = Onboarding.Step.allCases.compactMap { page(for: $0)?.layer }
-        for layer in pages + entrance.compactMap(\.view.layer) { layer.removeMotion() }
+        for layer in pages { layer.removeMotion() }
         guard let entering = page(for: model.step)?.layer else { return }
         entering.animate("opacity", from: 0, duration: still ? Motion.quick : Motion.standard)
         guard !still else { return }

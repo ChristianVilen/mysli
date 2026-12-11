@@ -1,7 +1,7 @@
 import Foundation
 
 final class Onboarding {
-    enum Step: String, CaseIterable { case welcome, tools, meetings, ai, screenshots, permissions }
+    enum Step: String, CaseIterable { case tools, meetings, ai, screenshots, permissions }
     enum LaunchDestination { case onboarding, permissions, none }
 
     private(set) var step: Step
@@ -34,10 +34,10 @@ final class Onboarding {
             let applicable = Self.steps(for: tools, screenshotStep: screenshotStep)
             step = Step(rawValue: saved).flatMap { applicable.contains($0) ? $0 : nil } ?? .tools
         } else {
-            step = .welcome
+            step = .tools
         }
         wasResumed = step == .permissions && !finished
-        toolsAreChosen = finished || ![.welcome, .tools].contains(step)
+        toolsAreChosen = finished || step != .tools
     }
 
     /// The steps that apply to the chosen tools, in order.
@@ -63,7 +63,7 @@ final class Onboarding {
     }
 
     func back() {
-        guard !isFinished, step != .welcome else { return }
+        guard !isFinished, step != .tools else { return }
         move(by: -1, orTo: .tools)
     }
 
@@ -78,7 +78,7 @@ final class Onboarding {
         guard isFinished else { return }
         isFinished = false
         isRestarted = true
-        saveStep(.welcome)
+        saveStep(.tools)
         seedChoicesFromSettings()
         askForScreenshotStep()
     }
@@ -117,7 +117,7 @@ final class Onboarding {
     private static func steps(for tools: Set<MysliTool>, screenshotStep: Bool) -> [Step] {
         Step.allCases.filter { candidate in
             switch candidate {
-            case .welcome, .tools, .permissions: true
+            case .tools, .permissions: true
             case .meetings: tools.contains(.meetings)
             case .ai: !tools.isDisjoint(with: [.meetings, .dictation])
             case .screenshots: tools.contains(.screenshots) && screenshotStep

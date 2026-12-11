@@ -2,10 +2,6 @@
 import AppKit
 import SwiftUI
 
-#Preview("Onboarding · Full flow", traits: .fixedLayout(width: 760, height: 700)) {
-    onboardingPreview(startingAt: .welcome)
-}
-
 #Preview("Onboarding · Choose tools", traits: .fixedLayout(width: 760, height: 700)) {
     onboardingPreview(startingAt: .tools)
 }
@@ -34,8 +30,7 @@ func onboardingPreview(startingAt step: Onboarding.Step) -> NSViewController {
     let tools = SettingsPreviews.tools(for: settings)
     model.onApplyChoices = { tools.apply($0) }
 
-    if step != .welcome { model.advance() }
-    if step != .welcome, step != .tools {
+    if step != .tools {
         for tool in [MysliTool.screenshots, .meetings, .dictation] { model.setTool(tool, enabled: true) }
         while model.step != step, model.step != .permissions { model.advance() }
     }
