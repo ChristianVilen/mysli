@@ -248,21 +248,21 @@ final class MeetingActionItemsTests: XCTestCase {
         await split.reload().value
         await split.actionItemsTask?.value
         XCTAssertFalse(split.sidebar.modeControl.isHidden)
-        XCTAssertEqual(split.sidebar.actionItemGroups.map(\.meeting), [newer, older])
+        XCTAssertEqual(split.sidebar.actionItemsView.groups.map(\.meeting), [newer, older])
 
         // Switch to Action Items mode and jump to an item from the older meeting.
         split.sidebar.selectMode(.actionItems)
         XCTAssertEqual(split.sidebar.mode, .actionItems)
-        let jonItem = try XCTUnwrap(split.sidebar.visibleActionItemGroups.last?.items.first)
-        split.sidebar.onSelectActionItem?(jonItem)
+        let jonItem = try XCTUnwrap(split.sidebar.actionItemsView.visibleGroups.last?.items.first)
+        split.sidebar.actionItemsView.onSelectItem?(jonItem)
         await split.detail.loadTask?.value
         XCTAssertEqual(split.detail.meeting, older)
         XCTAssertEqual(split.sidebar.mode, .actionItems)
         XCTAssertEqual(split.detail.highlightedSource, .summary)
 
         // Toggle completion and verify persistence + in-memory update.
-        split.sidebar.onToggleActionItem?(jonItem, true)
-        XCTAssertTrue(try XCTUnwrap(split.sidebar.visibleActionItemGroups.last?.items.first?.isDone))
+        split.sidebar.actionItemsView.onToggleItem?(jonItem, true)
+        XCTAssertTrue(try XCTUnwrap(split.sidebar.actionItemsView.visibleGroups.last?.items.first?.isDone))
         XCTAssertEqual(MeetingActionItemStateStore.readOverrides(for: older)[jonItem.key], true)
 
         // Turning the experimental toggle off hides Action Items and returns to Meetings mode.
@@ -270,7 +270,7 @@ final class MeetingActionItemsTests: XCTestCase {
         await split.reload().value
         XCTAssertTrue(split.sidebar.modeControl.isHidden)
         XCTAssertEqual(split.sidebar.mode, .meetings)
-        XCTAssertTrue(split.sidebar.actionItemGroups.isEmpty)
+        XCTAssertTrue(split.sidebar.actionItemsView.groups.isEmpty)
         split.leave()
     }
 }

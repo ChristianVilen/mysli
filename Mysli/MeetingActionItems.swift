@@ -98,11 +98,7 @@ enum MeetingActionItemStateStore {
         let handle: FileHandle
         do {
             handle = try FileHandle(forReadingFrom: url)
-        } catch CocoaError.fileReadNoSuchFile {
-            return [:]
-        } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
-            return [:]
-        } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) {
+        } catch CocoaError.fileReadNoSuchFile, POSIXError.ENOENT {
             return [:]
         } catch {
             Log.meeting.error("Could not open action item state (code \((error as NSError).code))")
@@ -155,10 +151,12 @@ enum MeetingActionItems {
     private static let compareOptions: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
 
     static func itemKey(owner: String?, task: String, occurrence: Int) -> String {
-        let normalizedOwner = normalizeForKey(owner ?? "")
-        let normalizedTask = normalizeForKey(task)
-        let base = "\(normalizedOwner)\n\(normalizedTask)"
-        let payload = occurrence == 0 ? base : "\(base)\n#\(occurrence)"
+        let base = "\(normalizeForKey(owner ?? ""))\n\(normalizeForKey(task))"
+        return itemKey(normalizedBase: base, occurrence: occurrence)
+    }
+
+    private static func itemKey(normalizedBase: String, occurrence: Int) -> String {
+        let payload = occurrence == 0 ? normalizedBase : "\(normalizedBase)\n#\(occurrence)"
         return ContentHash.of(utf8: payload)
     }
 
@@ -170,14 +168,14 @@ enum MeetingActionItems {
         var items: [MeetingActionItem] = []
         for block in page.blocks {
             guard case .action(let done, let rawOwner, let rawTask) = block else { continue }
-            let cleanOwner = rawOwner.map(stripInlineMarkdown)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanOwner = rawOwner.map(SummaryPage.stripInlineMarkdown)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let owner = (cleanOwner?.isEmpty == false) ? cleanOwner : nil
-            let task = stripInlineMarkdown(rawTask).trimmingCharacters(in: .whitespacesAndNewlines)
+            let task = SummaryPage.stripInlineMarkdown(rawTask).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !task.isEmpty else { continue }
-            let signature = "\(normalizeForKey(owner ?? ""))\n\(normalizeForKey(task))"
+            let signature = "\(normalizePlainText(owner ?? ""))\n\(normalizePlainText(task))"
             let occurrence = occurrences[signature, default: 0]
             occurrences[signature] = occurrence + 1
-            let key = itemKey(owner: owner, task: task, occurrence: occurrence)
+            let key = itemKey(normalizedBase: signature, occurrence: occurrence)
             let effectiveDone = overrides[key] ?? done
             items.append(MeetingActionItem(
                 meeting: meeting,
@@ -193,21 +191,6 @@ enum MeetingActionItems {
         return items
     }
 
-    /// Reads action items synchronously from finished meetings in `rows`, preserving row order.
-    static func load(from rows: [MeetingLibraryRow]) -> [MeetingActionItemGroup] {
-        var groups: [MeetingActionItemGroup] = []
-        for row in rows where row.state == .done {
-            guard let markdown = try? row.meeting.read(.summary) else { continue }
-            let overrides = MeetingActionItemStateStore.readOverrides(for: row.meeting)
-            let items = parse(markdown: markdown, meeting: row.meeting, meetingTitle: row.title,
-                              meetingStart: row.start, overrides: overrides)
-            if !items.isEmpty {
-                groups.append(MeetingActionItemGroup(meeting: row.meeting, title: row.title, start: row.start, items: items))
-            }
-        }
-        return groups
-    }
-
     /// Reads action items off the main actor. Returns nil if cancelled.
     @concurrent
     static func read(from rows: [MeetingLibraryRow]) async -> [MeetingActionItemGroup]? {
@@ -215,18 +198,23 @@ enum MeetingActionItems {
         var itemCount = 0
         for row in rows where row.state == .done {
             if Task.isCancelled { return nil }
-            guard let markdown = try? row.meeting.read(.summary) else { continue }
-            let overrides = MeetingActionItemStateStore.readOverrides(for: row.meeting)
-            let items = parse(markdown: markdown, meeting: row.meeting, meetingTitle: row.title,
-                              meetingStart: row.start, overrides: overrides)
-            if !items.isEmpty {
-                groups.append(MeetingActionItemGroup(meeting: row.meeting, title: row.title, start: row.start, items: items))
-                itemCount += items.count
+            if let group = group(for: row) {
+                groups.append(group)
+                itemCount += group.items.count
             }
         }
         if Task.isCancelled { return nil }
         Log.meeting.info("Loaded \(itemCount) action items from \(groups.count) meetings")
         return groups
+    }
+
+    private static func group(for row: MeetingLibraryRow) -> MeetingActionItemGroup? {
+        guard let markdown = try? row.meeting.read(.summary) else { return nil }
+        let overrides = MeetingActionItemStateStore.readOverrides(for: row.meeting)
+        let items = parse(markdown: markdown, meeting: row.meeting, meetingTitle: row.title,
+                          meetingStart: row.start, overrides: overrides)
+        guard !items.isEmpty else { return nil }
+        return MeetingActionItemGroup(meeting: row.meeting, title: row.title, start: row.start, items: items)
     }
 
     /// Distinct owners across `groups`, with "Me" first, "Unclear" last, and others sorted case-insensitively.
@@ -311,17 +299,12 @@ enum MeetingActionItems {
     }
 
     private static func normalizeForKey(_ text: String) -> String {
-        stripInlineMarkdown(text)
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-            .split(whereSeparator: \.isWhitespace)
-            .joined(separator: " ")
+        normalizePlainText(SummaryPage.stripInlineMarkdown(text))
     }
 
-    private static func stripInlineMarkdown(_ text: String) -> String {
-        var result = text.replacing(/\[([^\]]+)\]\([^)]+\)/) { $0.output.1 }
-        for marker in ["**", "__", "~~", "`"] {
-            result = result.replacingOccurrences(of: marker, with: "")
-        }
-        return result
+    private static func normalizePlainText(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
     }
 }

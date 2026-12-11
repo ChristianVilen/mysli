@@ -14,6 +14,7 @@ final class MeetingViewerSplitController: NSSplitViewController {
     private let services: MeetingViewerServices
     private var listTask: Task<Void, Never>?
     private var searchCacheRoot: URL?
+    private var actionItemsRoot: URL?
 
     init(services: MeetingViewerServices, now: @escaping () -> Date = Date.init) {
         self.services = services
@@ -33,9 +34,9 @@ final class MeetingViewerSplitController: NSSplitViewController {
         addSplitViewItem(list)
         addSplitViewItem(meeting)
         sidebar.onSelect = { [weak self] in self?.showSelected($0) }
-        sidebar.onSelectActionItem = { [weak self] in self?.jumpToActionItem($0) }
-        sidebar.onSelectActionItemMeeting = { [weak self] in self?.jumpToMeeting($0) }
-        sidebar.onToggleActionItem = { [weak self] item, done in self?.toggleActionItem(item, done: done) }
+        sidebar.actionItemsView.onSelectItem = { [weak self] in self?.jumpToActionItem($0) }
+        sidebar.actionItemsView.onSelectMeeting = { [weak self] in self?.jumpToMeeting($0) }
+        sidebar.actionItemsView.onToggleItem = { [weak self] item, done in self?.toggleActionItem(item, done: done) }
         sidebar.setActionItemsEnabled(services.actionItemsEnabled())
     }
 
@@ -73,8 +74,9 @@ final class MeetingViewerSplitController: NSSplitViewController {
         searchCacheRoot = nil
         actionItemsTask?.cancel()
         actionItemsTask = nil
+        actionItemsRoot = nil
         sidebar.updateSearchCache(nil)
-        sidebar.updateActionItems([])
+        sidebar.actionItemsView.update(groups: [])
         detail.leave()
         sidebar.filter(by: "")
         selectShownMeeting()
@@ -87,10 +89,11 @@ final class MeetingViewerSplitController: NSSplitViewController {
         let recording = services.recordingMeeting()
         let actionItemsEnabled = services.actionItemsEnabled()
         sidebar.setActionItemsEnabled(actionItemsEnabled)
-        if !actionItemsEnabled {
+        if !actionItemsEnabled || actionItemsRoot != root {
             actionItemsTask?.cancel()
             actionItemsTask = nil
-            sidebar.updateActionItems([])
+            actionItemsRoot = nil
+            sidebar.actionItemsView.update(groups: [])
         }
         if searchCacheRoot != root {
             searchCacheTask?.cancel()
@@ -105,19 +108,21 @@ final class MeetingViewerSplitController: NSSplitViewController {
             apply(rows)
             rebuildSearchCache(root: root, meetings: rows.filter { $0.state != .recording }.map(\.meeting))
             if services.actionItemsEnabled() {
-                reloadActionItems(rows: rows)
+                reloadActionItems(root: root, rows: rows)
             }
         }
         listTask = task
         return task
     }
 
-    private func reloadActionItems(rows: [MeetingLibraryRow]) {
+    private func reloadActionItems(root: URL, rows: [MeetingLibraryRow]) {
         actionItemsTask?.cancel()
+        actionItemsRoot = root
         let task = Task { [weak self] in
             let groups = await MeetingActionItems.read(from: rows)
-            guard let self, !Task.isCancelled, let groups, self.services.actionItemsEnabled() else { return }
-            self.sidebar.updateActionItems(groups)
+            guard let self, !Task.isCancelled, let groups,
+                  self.actionItemsRoot == root, self.services.actionItemsEnabled() else { return }
+            self.sidebar.actionItemsView.update(groups: groups)
         }
         actionItemsTask = task
     }
@@ -169,18 +174,18 @@ final class MeetingViewerSplitController: NSSplitViewController {
     private func jumpToActionItem(_ item: MeetingActionItem) {
         let highlight = MeetingSearchSnippet(source: .summary, text: item.task, matchTerm: item.task)
         detail.show(item.meeting, pane: detail.pane, highlight: highlight)
-        selectShownMeeting()
+        sidebar.selectMeeting(detail.meeting)
     }
 
     private func jumpToMeeting(_ meeting: MeetingFolder) {
         detail.show(meeting, pane: detail.pane)
-        selectShownMeeting()
+        sidebar.selectMeeting(detail.meeting)
     }
 
     private func toggleActionItem(_ item: MeetingActionItem, done: Bool) {
         do {
             try MeetingActionItemStateStore.setDone(done, for: item)
-            sidebar.applyActionItemToggle(meeting: item.meeting, key: item.key, isDone: done)
+            sidebar.actionItemsView.applyToggle(meeting: item.meeting, key: item.key, isDone: done)
         } catch {
             Log.meeting.error("Could not save action item state (code \((error as NSError).code))")
         }

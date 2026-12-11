@@ -43,20 +43,20 @@ struct MeetingSearchDocument: Equatable, Sendable {
     static func searchableSummary(_ markdown: String) -> String? {
         let page = SummaryPage(markdown: markdown)
         var lines: [String] = []
-        if let title = page.title { lines.append(stripInlineMarkdown(title)) }
+        if let title = page.title { lines.append(SummaryPage.stripInlineMarkdown(title)) }
         for block in page.blocks {
             switch block {
             case .heading(let text):
-                lines.append(stripInlineMarkdown(text))
+                lines.append(SummaryPage.stripInlineMarkdown(text))
             case .paragraph(let text):
-                lines.append(stripInlineMarkdown(text))
+                lines.append(SummaryPage.stripInlineMarkdown(text))
             case .bullet(let text, _):
-                lines.append(stripInlineMarkdown(text))
+                lines.append(SummaryPage.stripInlineMarkdown(text))
             case .action(_, let owner, let task):
                 if let owner {
-                    lines.append("\(stripInlineMarkdown(owner)): \(stripInlineMarkdown(task))")
+                    lines.append("\(SummaryPage.stripInlineMarkdown(owner)): \(SummaryPage.stripInlineMarkdown(task))")
                 } else {
-                    lines.append(stripInlineMarkdown(task))
+                    lines.append(SummaryPage.stripInlineMarkdown(task))
                 }
             }
         }
@@ -85,15 +85,6 @@ struct MeetingSearchDocument: Equatable, Sendable {
 
     private static func nonEmpty(_ text: String) -> String? {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
-    }
-
-    /// Removes common inline Markdown delimiters so snippets and rendered-text matching align.
-    private static func stripInlineMarkdown(_ text: String) -> String {
-        var result = text.replacing(/\[([^\]]+)\]\([^)]+\)/) { $0.output.1 }
-        for marker in ["**", "__", "~~", "`"] {
-            result = result.replacingOccurrences(of: marker, with: "")
-        }
-        return result
     }
 }
 

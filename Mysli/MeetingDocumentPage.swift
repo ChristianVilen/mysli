@@ -99,6 +99,15 @@ struct SummaryPage: Equatable {
         }
         return .action(done: done, owner: nil, task: text)
     }
+
+    /// Removes common inline Markdown delimiters so plain-text search, action items, and rendered text align.
+    static func stripInlineMarkdown(_ text: String) -> String {
+        var result = text.replacing(/\[([^\]]+)\]\([^)]+\)/) { $0.output.1 }
+        for marker in ["**", "__", "~~", "`"] {
+            result = result.replacingOccurrences(of: marker, with: "")
+        }
+        return result
+    }
 }
 
 /// What the meeting viewer shows for `error.md`. `MeetingProcessor.failureText` writes plain text,
