@@ -18,6 +18,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     let keepScreenOn = NSSwitch()
     let calendarReminders = NSSwitch()
     let teamsSpeakerNames = NSSwitch()
+    let actionItemsView = NSSwitch()
     let calendarReminderTime = CalendarReminderTimePopUp()
     let calendarReminderEvents = NSPopUpButton()
     let summaryStyle = NSPopUpButton()
@@ -94,6 +95,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     var onKeepScreenOnChanged: ((Bool) -> Void)?
     var onPermissionsVisibilityChanged: ((Bool) -> Void)?
     var onMeetingsFolderChanged: ((URL) -> Void)?
+    var onActionItemsViewChanged: (() -> Void)?
     var onMeetingLanguageChanged: (() -> Void)?
     var onCalendarRemindersChanged: ((Bool) -> Void)?
     var onCalendarReminderRulesChanged: (() -> Void)?
@@ -349,6 +351,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         keepScreenOn.state = settings.keepDisplayAwake ? .on : .off
         calendarReminders.state = settings.calendarRecordingRemindersEnabled ? .on : .off
         teamsSpeakerNames.state = settings.teamsSpeakerNamesEnabled ? .on : .off
+        actionItemsView.state = settings.actionItemsViewEnabled ? .on : .off
         refreshCalendarReminderRules()
         let duration = settings.thumbnailDuration
         thumbnailDuration.removeAllItems()
@@ -395,7 +398,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             (launchAtLogin, #selector(loginChanged)), (screenshotShortcuts, #selector(screenshotsChanged)),
             (windowTiling, #selector(tilingChanged)), (clipboardHistory, #selector(clipboardChanged)),
             (keepAwakeEnabled, #selector(keepAwakeChanged)), (meetingsEnabled, #selector(meetingsChanged)),
-            (keepScreenOn, #selector(keepScreenOnChanged)), (calendarReminders, #selector(calendarChanged)), (teamsSpeakerNames, #selector(teamsChanged)),
+            (keepScreenOn, #selector(keepScreenOnChanged)), (calendarReminders, #selector(calendarChanged)),
+            (teamsSpeakerNames, #selector(teamsChanged)), (actionItemsView, #selector(actionItemsViewChanged)),
             (calendarReminderEvents, #selector(calendarReminderEventsChanged)),
             (chooseMeetingsFolder, #selector(folderClicked)), (chooseBackground, #selector(contextClicked)),
             (clearBackground, #selector(clearClicked)), (summaryStyle, #selector(summaryStyleChanged)),
@@ -426,6 +430,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         keepScreenOn.setAccessibilityLabel("Keep screen on")
         calendarReminders.setAccessibilityLabel("Calendar recording reminders")
         teamsSpeakerNames.setAccessibilityLabel("Teams speaker names")
+        actionItemsView.setAccessibilityLabel("Action Items view")
         calendarReminderTime.onChoose = { [weak self] in self?.setCalendarReminderTime($0) }
         calendarReminderEvents.setAccessibilityLabel("Remind for")
         for (title, needsLink) in [("All events", false), ("Only events with a video meeting link", true)] {
@@ -524,6 +529,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                         keywords: ["template format automatic adaptive standard brief slack 1:1 talk notes"])
         let background = pathRow(.meetings, "Background file", path: backgroundPath, buttons: [chooseBackground, clearBackground],
                                  keywords: ["context summary information"])
+        let actionItems = row(.meetings, "Action Items view",
+                              detail: "Experimental. Show an Action Items view in the meeting viewer sidebar across recent summaries.",
+                              control: actionItemsView,
+                              keywords: ["tasks", "follow-ups", "checklist", "todo", "experimental"])
         destinations += pages.registerToolPage(.meetings) { [unowned self] in [
             SettingsLayout.sectionTitle("Recording"),
             SettingsLayout.group([meetings.value, folder.value, language.value, teams.value]),
@@ -534,7 +543,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                 style.value,
                 background.value,
                 // Not a search result: search leads to the pop-up on the AI page.
-                SettingsLayout.row("Summary tool", value: summaryToolInWords, control: changeSummaryTool)
+                SettingsLayout.row("Summary tool", value: summaryToolInWords, control: changeSummaryTool),
+                actionItems.value
             ]),
             summaryToolMissing,
             SettingsNote("The complete background file goes with the transcript. Automatic may send it to both providers on fallback. Clear keeps the file.")
@@ -826,6 +836,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
 
     @objc private func teamsChanged() {
         settings.teamsSpeakerNamesEnabled = teamsSpeakerNames.state == .on
+    }
+
+    @objc private func actionItemsViewChanged() {
+        settings.actionItemsViewEnabled = actionItemsView.state == .on
+        onActionItemsViewChanged?()
     }
 
     @objc private func summaryStyleChanged() {

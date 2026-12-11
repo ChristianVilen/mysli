@@ -1,11 +1,23 @@
 import AppKit
 
-/// The meeting list of the meeting viewer: a filter field and one row for each meeting folder.
-/// The selection follows the meeting that the detail shows, never a row number.
+/// The sidebar of the meeting viewer: the meetings list, and (when enabled) a switcher to
+/// `MeetingActionItemsSidebarView`. Selection follows the meeting shown in the detail pane.
 @MainActor
 final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
+    enum Mode: Equatable {
+        case meetings
+        case actionItems
+    }
+
     let tableView = NSTableView()
     let filterField = NSSearchField()
+    let modeControl = NSSegmentedControl(labels: ["Meetings", "Action Items"], trackingMode: .selectOne,
+                                         target: nil, action: nil)
+    let actionItemsView: MeetingActionItemsSidebarView
+    /// Whether the experimental Action Items toggle is enabled.
+    private(set) var actionItemsEnabled = false
+    /// Current sidebar mode. Always `.meetings` when `actionItemsEnabled` is false.
+    private(set) var mode: Mode = .meetings
     /// Every meeting of the last list, newest first.
     private(set) var rows: [MeetingLibraryRow] = []
     /// The search results that the filter leaves, title/date matches before body matches.
@@ -16,8 +28,11 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
     var onSelect: ((MeetingLibraryResult) -> Void)?
 
     private let now: () -> Date
+    private let meetingsContainer = NSView()
     private let scroll = NSScrollView()
     private let noMatches = NSTextField(labelWithString: "No Matches")
+    private var contentTopToSafeArea: [NSLayoutConstraint] = []
+    private var contentTopToModeControl: [NSLayoutConstraint] = []
     /// In-memory body text cache for the current meetings folder.
     private var searchCache: MeetingSearchCache?
     /// The day that the date lines were made for, so "Today" changes after midnight.
@@ -32,6 +47,7 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
 
     init(now: @escaping () -> Date) {
         self.now = now
+        actionItemsView = MeetingActionItemsSidebarView(now: now)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -40,6 +56,14 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
     override func loadView() {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 700))
         view = root
+
+        modeControl.selectedSegment = 0
+        modeControl.segmentDistribution = .fillEqually
+        modeControl.target = self
+        modeControl.action = #selector(modeChanged)
+        modeControl.setAccessibilityLabel("Sidebar view")
+        modeControl.isHidden = !actionItemsEnabled
+
         filterField.placeholderString = "Search"
         filterField.setAccessibilityLabel("Search meetings")
         filterField.sendsSearchStringImmediately = true
@@ -73,20 +97,45 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
 
         for child in [filterField, scroll, noMatches] {
             child.translatesAutoresizingMaskIntoConstraints = false
+            meetingsContainer.addSubview(child)
+        }
+        for child in [modeControl, meetingsContainer, actionItemsView] {
+            child.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(child)
         }
+
+        contentTopToSafeArea = [
+            meetingsContainer.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+            actionItemsView.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+        ]
+        contentTopToModeControl = [
+            meetingsContainer.topAnchor.constraint(equalTo: modeControl.bottomAnchor),
+            actionItemsView.topAnchor.constraint(equalTo: modeControl.bottomAnchor),
+        ]
+
         NSLayoutConstraint.activate([
-            filterField.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 8),
-            filterField.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            filterField.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            modeControl.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 8),
+            modeControl.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            modeControl.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            meetingsContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            meetingsContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            meetingsContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            actionItemsView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            actionItemsView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            actionItemsView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            filterField.topAnchor.constraint(equalTo: meetingsContainer.topAnchor, constant: 8),
+            filterField.leadingAnchor.constraint(equalTo: meetingsContainer.leadingAnchor, constant: 10),
+            filterField.trailingAnchor.constraint(equalTo: meetingsContainer.trailingAnchor, constant: -10),
             scroll.topAnchor.constraint(equalTo: filterField.bottomAnchor, constant: 8),
-            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: meetingsContainer.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: meetingsContainer.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: meetingsContainer.bottomAnchor),
             noMatches.topAnchor.constraint(equalTo: scroll.topAnchor, constant: 24),
-            noMatches.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
-            noMatches.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            noMatches.leadingAnchor.constraint(equalTo: meetingsContainer.leadingAnchor, constant: 12),
+            noMatches.trailingAnchor.constraint(equalTo: meetingsContainer.trailingAnchor, constant: -12),
         ])
+        NSLayoutConstraint.activate(actionItemsEnabled ? contentTopToModeControl : contentTopToSafeArea)
+        applyModeVisibility()
     }
 
     /// The title of `meeting` in the last list.
@@ -103,10 +152,39 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
         update()
     }
 
+    /// Updates which meeting is selected in the meetings list without re-running search or reloading.
+    func selectMeeting(_ meeting: MeetingFolder?) {
+        selectedMeeting = meeting
+        guard isViewLoaded else { return }
+        changingSelection = true
+        defer { changingSelection = false }
+        syncMeetingSelection()
+    }
+
     func filter(by text: String) {
         loadViewIfNeeded()
         filterField.stringValue = text
         update()
+    }
+
+    func setActionItemsEnabled(_ enabled: Bool) {
+        guard actionItemsEnabled != enabled else { return }
+        actionItemsEnabled = enabled
+        if !enabled, mode == .actionItems {
+            selectMode(.meetings)
+        }
+        guard isViewLoaded else { return }
+        modeControl.isHidden = !enabled
+        NSLayoutConstraint.deactivate(enabled ? contentTopToSafeArea : contentTopToModeControl)
+        NSLayoutConstraint.activate(enabled ? contentTopToModeControl : contentTopToSafeArea)
+    }
+
+    func selectMode(_ newMode: Mode) {
+        let target: Mode = (newMode == .actionItems && actionItemsEnabled) ? .actionItems : .meetings
+        mode = target
+        guard isViewLoaded else { return }
+        modeControl.selectedSegment = target == .actionItems ? 1 : 0
+        applyModeVisibility()
     }
 
     /// Installs or clears the in-memory body-search cache and refreshes visible search results.
@@ -116,6 +194,10 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
         if isViewLoaded {
             update()
         }
+    }
+
+    @objc private func modeChanged() {
+        selectMode(modeControl.selectedSegment == 1 ? .actionItems : .meetings)
     }
 
     @objc private func filterChanged() {
@@ -130,6 +212,12 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
         let result = visibleResults[row]
         guard result.bodyMatch != nil, result.row.meeting == selectedMeeting else { return }
         onSelect?(result)
+    }
+
+    private func applyModeVisibility() {
+        let showingActionItems = mode == .actionItems
+        meetingsContainer.isHidden = showingActionItems
+        actionItemsView.isHidden = !showingActionItems
     }
 
     private func matching(_ rows: [MeetingLibraryRow]) -> [MeetingLibraryResult] {
@@ -150,6 +238,11 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
             scroll.contentView.scroll(to: origin)
             scroll.reflectScrolledClipView(scroll.contentView)
         }
+        syncMeetingSelection()
+        noMatches.isHidden = !(visibleResults.isEmpty && !rows.isEmpty)
+    }
+
+    private func syncMeetingSelection() {
         if let selectedMeeting, let row = visibleResults.firstIndex(where: { $0.row.meeting == selectedMeeting }) {
             if tableView.selectedRow != row {
                 tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
@@ -157,7 +250,6 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
         } else if tableView.selectedRow != -1 {
             tableView.deselectAll(nil)
         }
-        noMatches.isHidden = !(visibleResults.isEmpty && !rows.isEmpty)
     }
 
     // MARK: Table

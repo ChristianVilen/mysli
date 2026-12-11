@@ -264,6 +264,11 @@ final class Settings {
         set { defaults.set(newValue, forKey: "teamsSpeakerNamesEnabled") }
     }
 
+    var actionItemsViewEnabled: Bool {
+        get { defaults.bool(forKey: "actionItemsViewEnabled") }
+        set { defaults.set(newValue, forKey: "actionItemsViewEnabled") }
+    }
+
     /// Saved as a BCP 47 tag such as "de-DE". Nothing saved means US English.
     var meetingLocale: Locale {
         get {

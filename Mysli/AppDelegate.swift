@@ -460,6 +460,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.meetingNotes.meetingsFolderChanged()
             self?.meetingViewer?.refresh()
         }
+        settingsWindow.onActionItemsViewChanged = { [weak self] in
+            self?.meetingViewer?.refresh()
+        }
         settingsWindow.onShortcutsChanged = { [weak self] in
             guard let self else { return }
             hotkeyManager.refresh()
@@ -603,7 +606,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             canRetry: { [weak self] in self?.meetingNotes.canRetry($0) ?? false },
             retry: { [weak self] in self?.meetingNotes.retry($0) },
             notesView: { [weak self] in try self?.notesHosting.notesView(for: $0) },
-            leftNotes: { [weak self] in self?.notesHosting.viewerLeft($0) }))
+            leftNotes: { [weak self] in self?.notesHosting.viewerLeft($0) },
+            actionItemsEnabled: { [settings] in settings.actionItemsViewEnabled }))
     }
 
     private func openTypedNotes(_ meeting: MeetingFolder) {
