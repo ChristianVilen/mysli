@@ -461,7 +461,8 @@ final class DictationController {
     func switchMicrophone(to device: DictationInputDevice?) {
         selectMicrophone(device)
         Log.dictation.info("Dictation microphone switched from no-speech notice")
-        guard case .ready(let ready, let phase) = state else { return }
+        // The key can start a dictation while the menu of the notice is open. The choice applies to the next one.
+        guard case .ready(let ready, let phase) = state, phase.work == nil else { return }
         if case .notice(let notice) = phase { notice.cancelExpiry?() }
         let label = device?.name ?? microphones.inputDevices().systemDefault?.name ?? "System Default"
         showNotice(.microphoneSwitched(label), ready: ready)

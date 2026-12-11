@@ -620,4 +620,27 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertEqual(f.controller.presentation, .idle)
         f.controller.shutdown()
     }
+
+    func testAMicrophoneChoiceDuringANewDictationSavesTheChoiceAndLeavesTheDictationRunning() async {
+        let f = DictationFixture()
+        let jabra = DictationInputDevice(uid: "jabra", name: "Jabra Headset")
+        let builtIn = DictationTestMicrophones.builtIn
+        f.microphones.devices = DictationInputDevices(all: [builtIn, jabra], systemDefault: jabra)
+        f.speech.session.result = .noSpeech
+        await f.enable()
+        f.recorder.next.microphone = jabra
+        f.hold()
+        await f.waitFor(.noSpeech(microphone: "Jabra Headset", canSwitchMicrophone: true))
+        f.controller.pauseNoticeExpiry()
+
+        // The key goes down while the microphone menu of the notice is still open.
+        f.keys.receive?(.pressed)
+        let listening = f.controller.presentation
+        f.controller.switchMicrophone(to: builtIn)
+
+        XCTAssertEqual(f.selectedMicrophones, [builtIn])
+        XCTAssertEqual(f.controller.presentation, listening)
+        XCTAssertFalse(f.recorder.captures[1].cancelled)
+        f.controller.shutdown()
+    }
 }
