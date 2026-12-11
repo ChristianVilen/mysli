@@ -17,7 +17,7 @@ final class EarlyTranscriptWorkerTests: XCTestCase {
     }
 
     private func makeWorker(for meeting: MeetingFolder) -> EarlyTranscriptWorker {
-        EarlyTranscriptWorker(meeting: meeting, transcriber: whisper, locale: Locale(identifier: "en-US"),
+        EarlyTranscriptWorker(meeting: meeting, transcriber: whisper, language: .default,
                               frameCount: { [unowned self] in try XCTUnwrap(lengths[$0.lastPathComponent]) },
                               wait: { [unowned self] in try await ticks.wait() })
     }
@@ -121,12 +121,12 @@ private final class FakeEarlyWhisper: EarlyTranscribing {
     /// Each `extend`: the file and the frame that the given early transcript covers.
     private(set) var calls: [String] = []
 
-    func needsDownload(for locale: Locale) async throws -> Bool {
+    func needsDownload(for language: MeetingLanguage) async throws -> Bool {
         if let unavailable { throw unavailable }
         return modelIsMissing
     }
 
-    func loadEarly(for locale: Locale) async throws -> any EarlyTranscriptionSession {
+    func loadEarly(for language: MeetingLanguage) async throws -> any EarlyTranscriptionSession {
         if let loadError { throw loadError }
         return Session(whisper: self)
     }

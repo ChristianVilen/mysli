@@ -24,6 +24,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     let summaryStyle = NSPopUpButton()
     let thumbnailDuration = NSPopUpButton()
     let meetingLanguage: MeetingLanguagePopUp
+    let meetingLanguageNote = SettingsLayout.label("", size: 11, secondary: true)
     let chooseMeetingsFolder = NSButton(title: "Choose…", target: nil, action: nil)
     let chooseBackground = NSButton(title: "Choose…", target: nil, action: nil)
     let clearBackground = NSButton(title: "Clear", target: nil, action: nil)
@@ -360,7 +361,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             thumbnailDuration.lastItem?.representedObject = choice.duration
         }
         thumbnailDuration.select(thumbnailDuration.itemArray.first { $0.representedObject as? Double == duration })
-        meetingLanguage.refresh()
+        meetingLanguage.selectCurrent()
         summaryStyle.select(summaryStyle.itemArray.first { $0.representedObject as? SummaryStyle == settings.summaryStyle })
         ai.made?.refresh()
         speech.made?.render()
@@ -474,6 +475,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         loginError.textColor = .systemRed
         loginError.isHidden = true
         calendarStatus.isHidden = true
+        meetingLanguageNote.isHidden = true
         destinations.append(screenshotSection.searchDestination)
         let dictationKeyboardHelp = "For Fn, set ‘Press 🌐 key to’ to ‘Do Nothing’ in Keyboard Settings. Mysli never changes this setting."
         destinations.append(.init(item: .init(page: .dictation, title: dictationKeyboard.title,
@@ -514,8 +516,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         }
         let meetings = row(.meetings, "Meetings", control: meetingsEnabled, keywords: ["recording call audio transcript"])
         let folder = pathRow(.meetings, "Meetings folder", path: folderPath, buttons: [chooseMeetingsFolder], keywords: ["save location path directory"])
-        let language = row(.meetings, "Language", detail: "The language that people speak in your meetings. A change applies to the next transcript.",
-                           control: meetingLanguage, keywords: ["meeting locale transcription speech whisper english"])
+        let language = row(.meetings, "Language",
+                           detail: "The language spoken in your meetings, or Automatic to detect it. A change applies to the next transcript.",
+                           control: meetingLanguage, keywords: ["meeting locale transcription speech whisper english automatic detect"])
         let teams = row(.meetings, "Teams speaker names", detail: "Experimental. Final remote lines can show Teams names during recording and in the saved transcript. Applies from the next recording.",
                         control: teamsSpeakerNames, keywords: ["people participants identify recognition"])
         let reminders = row(.meetings, "Calendar reminders", detail: "Calendar events offer recording reminders. Mysli never starts or stops recording automatically.",
@@ -535,7 +538,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                               keywords: ["tasks", "follow-ups", "checklist", "todo", "experimental"])
         destinations += pages.registerToolPage(.meetings) { [unowned self] in [
             SettingsLayout.sectionTitle("Recording"),
-            SettingsLayout.group([meetings.value, folder.value, language.value, teams.value]),
+            SettingsLayout.group([meetings.value, folder.value, column([language.value, meetingLanguageNote]), teams.value]),
             SettingsLayout.sectionTitle("Calendar reminders"),
             SettingsLayout.group([column([reminders.value, calendarStatus]), remindMe.value, remindFor.value]),
             SettingsLayout.sectionTitle("Summary"),
@@ -586,6 +589,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         }
         sidebar.onSearchChanged = { [weak self] in self?.updateKeyViewLoop() }
         meetingLanguage.onChoose = { [weak self] in self?.onMeetingLanguageChanged?() }
+        meetingLanguage.onNoteChanged = { [weak self] note in
+            self?.meetingLanguageNote.stringValue = note ?? ""
+            self?.meetingLanguageNote.isHidden = note == nil
+        }
         let detail = NSViewController()
         detail.view = pageContainer
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
@@ -626,6 +633,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         let scroll = pages.scrollView(for: page)
         scroll.isHidden = false
         if scroll.superview !== pageContainer { SettingsLayout.fill(scroll, in: pageContainer) }
+        if page == .meetings {
+            meetingLanguage.refresh()
+        }
         if page == .dictation {
             dictationLanguage.prepareAndSelect()
             microphoneDevices = microphones.inputDevices()

@@ -512,7 +512,7 @@ final class WordReviewControllerTests: XCTestCase {
         guard NSSpellChecker.shared.availableLanguages.contains(where: { $0 == "en" || $0.hasPrefix("en_") }) else {
             throw XCTSkip("This Mac has no English spelling dictionary.")
         }
-        let isOrdinary = OrdinaryWords.dictionaryCheck(language: { Locale(identifier: "en-US") })
+        let isOrdinary = OrdinaryWords.dictionaryCheck(language: { .default })
 
         for word in ["my key", "compass", "convio", "ida"] {
             print("OrdinaryWords en-US: \(word) -> \(String(describing: isOrdinary(word)))")
@@ -521,5 +521,6 @@ final class WordReviewControllerTests: XCTestCase {
         XCTAssertEqual(isOrdinary("My Key"), true, "lower-cased first")
         XCTAssertEqual(isOrdinary("convio"), false)
         XCTAssertEqual(isOrdinary("my convio"), false, "every word must be spelled right")
+        XCTAssertNil(OrdinaryWords.dictionaryCheck(language: { .automatic })("my key"))
     }
 }

@@ -76,7 +76,7 @@ func makeMeetingProcessor(transcribers: [Transcribing] = [FakeTranscriber()],
                           transport: HTTPTransport = FakeHTTPTransport(),
                           knownWords: @escaping () -> KnownWordsList = { .empty },
                           isOrdinary: @escaping @MainActor (String) -> Bool? = { _ in nil },
-                          locale: Locale = Locale(identifier: "en-US"),
+                          language: MeetingLanguage = .default,
                           trash: @escaping (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) })
     -> MeetingProcessor {
     MeetingProcessor(
@@ -86,7 +86,7 @@ func makeMeetingProcessor(transcribers: [Transcribing] = [FakeTranscriber()],
                                home: URL(fileURLWithPath: "/Users/test"), isExecutable: isExecutable),
         knownWords: knownWords,
         isOrdinary: isOrdinary,
-        locale: { locale },
+        language: { language },
         trash: trash,
         now: { localDate(2026, 10, 23, 15, 0) })
 }
@@ -95,8 +95,8 @@ func makeMeetingProcessor(transcribers: [Transcribing] = [FakeTranscriber()],
 final class SuspendedTranscriber: FakeTranscriber {
     var downloadWaits = false
 
-    override func download(for locale: Locale, onStart: @MainActor () -> Void) async throws {
-        guard downloadWaits else { return try await super.download(for: locale, onStart: onStart) }
+    override func download(for language: MeetingLanguage, onStart: @MainActor () -> Void) async throws {
+        guard downloadWaits else { return try await super.download(for: language, onStart: onStart) }
         await onStart()
         try await Task.sleep(for: .seconds(60))
     }

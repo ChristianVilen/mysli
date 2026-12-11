@@ -8,12 +8,12 @@ final class DictationSpeech: DictationSpeechPreparing {
     init(transcriber: WhisperKitTranscriber, language: @escaping @MainActor () -> DictationLanguage) {
         self.language = language
         load = { downloading in
-            let locale = Locale(identifier: "en-US")
-            if try await transcriber.needsDownload(for: locale) {
-                try await transcriber.download(for: locale, onStart: { downloading(true) })
+            let language = MeetingLanguage.default
+            if try await transcriber.needsDownload(for: language) {
+                try await transcriber.download(for: language, onStart: { downloading(true) })
                 downloading(false)
             }
-            return try await transcriber.loadSamples(for: locale)
+            return try await transcriber.loadSamples(for: language)
         }
     }
 

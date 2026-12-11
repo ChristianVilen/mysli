@@ -256,13 +256,20 @@ final class SettingsTests: XCTestCase {
     }
 
     func testMeetingLocaleDefaultsToUSEnglishAndSavesABCP47Tag() {
-        XCTAssertEqual(sut.meetingLocale.identifier(.bcp47), "en-US")
+        XCTAssertEqual(sut.meetingLanguage, .default)
+        XCTAssertNil(defaults.object(forKey: "meetingLocale"))
 
         defaults.set("de-DE", forKey: "meetingLocale")
-        XCTAssertEqual(sut.meetingLocale.identifier(.bcp47), "de-DE")
+        XCTAssertEqual(sut.meetingLanguage, .locale(Locale(identifier: "de-DE")))
 
-        sut.meetingLocale = Locale(identifier: "fi_FI")
+        defaults.set("auto", forKey: "meetingLocale")
+        XCTAssertEqual(sut.meetingLanguage, .automatic)
+
+        sut.meetingLanguage = .locale(Locale(identifier: "fi_FI"))
         XCTAssertEqual(defaults.string(forKey: "meetingLocale"), "fi-FI")
+
+        sut.meetingLanguage = .automatic
+        XCTAssertEqual(defaults.string(forKey: "meetingLocale"), "auto")
     }
 
     func testMeetingControlsTopRightDefaultsToNilAndRoundTrips() {

@@ -78,10 +78,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var meetingRecorder = MeetingRecorder(
         permissions: permissions,
         root: { [settings] in settings.meetingsFolder },
-        locale: { [settings] in settings.meetingLocale },
+        language: { [settings] in settings.meetingLanguage },
         teamsSpeakerNamesEnabled: { [settings] in settings.teamsSpeakerNamesEnabled },
         earlyTranscript: { [whisperTranscriber] in
-            EarlyTranscriptWorker(meeting: $0, transcriber: whisperTranscriber, locale: $1)
+            EarlyTranscriptWorker(meeting: $0, transcriber: whisperTranscriber, language: $1)
         }
     )
     private lazy var meetingTranscribers: [any Transcribing] = [whisperTranscriber, SpeechTranscriberAdapter()]
@@ -89,7 +89,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var speechModels = SpeechModels(
         meetingTranscribers: meetingTranscribers, dictationTranscriber: whisperTranscriber, roomLabeller: roomLabeller,
         needs: { [settings] in
-            SpeechModelNeeds(meetingLocale: settings.meetingsEnabled ? settings.meetingLocale : nil,
+            SpeechModelNeeds(meetingLanguage: settings.meetingsEnabled ? settings.meetingLanguage : nil,
                              dictation: settings.dictationEnabled)
         },
         mayDownload: { [unowned self] in onboarding.toolsAreChosen },
@@ -105,8 +105,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                         keys: apiKeys.store, transport: httpTransport, shellPaths: .shared,
                                         context: MeetingContextFile(url: { [settings] in settings.meetingContextFile })),
                                     knownWords: { [knownWords] in knownWords.read() },
-                                    isOrdinary: OrdinaryWords.dictionaryCheck(language: { [settings] in settings.meetingLocale }),
-                                    locale: { [settings] in settings.meetingLocale }),
+                                    isOrdinary: OrdinaryWords.dictionaryCheck(language: { [settings] in settings.meetingLanguage }),
+                                    language: { [settings] in settings.meetingLanguage }),
         wordsToCheck: { [knownWords] in WordReview.openQuestionCount(of: $0, knownWords: knownWords.read()) },
         listMeetings: MeetingListing.backgroundRunner(knownWords: { [knownWords] in knownWords.read() }),
         summaryEngines: { [settings] in settings.summaryTool.engines(model: settings.summaryModel(for:)) },
@@ -124,7 +124,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         root: { [settings] in settings.meetingsFolder },
         knownWords: knownWords,
         scanReviews: WordReview.backgroundRunner,
-        isOrdinary: OrdinaryWords.dictionaryCheck(language: { [settings] in settings.meetingLocale }),
+        isOrdinary: OrdinaryWords.dictionaryCheck(language: { [settings] in settings.meetingLanguage }),
         requestUpdate: { [weak self] in self?.meetingNotes.updateNotes($0) },
         viewMeeting: { [weak self] in self?.viewMeeting($0) }
     )

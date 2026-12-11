@@ -13,17 +13,29 @@ struct FixedMeetingLanguages: MeetingLanguageListing {
     func supportedLanguages() async -> [Locale] { languages }
 }
 
-/// The meeting language, `Settings.meetingLocale`, chosen from the languages that Apple speech
-/// recognition supports on this Mac. It shows the language in effect, also one that is not in
-/// that list, and only a choice of the user saves one. Settings and onboarding each make one.
+/// The meeting language picker (`Settings.meetingLanguage`): Automatic plus every language
+/// Whisper supports, sorted by English display name. Shows the saved language (including a
+/// non-Whisper tag from `defaults write`) without writing preferences on open or refresh.
+/// Also reports an inline note when the chosen language does not have an Apple live transcript.
 @MainActor
 final class MeetingLanguagePopUp: NSPopUpButton {
+    private static let choices: [(language: MeetingLanguage, title: String)] =
+        WhisperLanguages.choices.map { (MeetingLanguage.locale(Locale(identifier: $0.code)), $0.title) }
+
     private let settings: Settings
     private let languages: any MeetingLanguageListing
-    private var supported: [String] = []
+    private var appleSupported: [Locale]?
     private var loading: Task<Void, Never>?
+    private var populated = false
+    private var customTag: String?
     /// Runs after a choice of the user saved a language.
     var onChoose: (() -> Void)?
+    /// Runs whenever the inline live-transcript note changes.
+    var onNoteChanged: ((String?) -> Void)?
+
+    var liveTranscriptNote: String? {
+        Self.liveTranscriptNote(for: settings.meetingLanguage, appleSupported: appleSupported)
+    }
 
     init(settings: Settings, languages: any MeetingLanguageListing) {
         self.settings = settings
@@ -32,44 +44,110 @@ final class MeetingLanguagePopUp: NSPopUpButton {
         target = self
         action = #selector(languageChosen)
         setAccessibilityLabel("Meeting language")
-        showLanguages()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// Shows the saved language. The first call also asks for the list of languages, and the
-    /// pop-up shows them when the answer comes.
+    /// Populates the menu once, selects the saved language, and asks for Apple's supported
+    /// locales so the inline live-transcript note can update. Never writes preferences.
     func refresh() {
         if loading == nil {
             loading = Task { [weak self, languages] in
                 let found = await languages.supportedLanguages()
                 guard let self else { return }
-                supported = found.map { $0.identifier(.bcp47) }
-                showLanguages()
+                applySupportedAppleLocales(found)
             }
         }
-        showLanguages()
+        populateIfNeeded()
+        selectCurrent()
     }
 
-    private func showLanguages() {
-        let current = settings.meetingLocale.identifier(.bcp47)
-        let names = Locale(identifier: "en")
-        let choices = Set(supported + [current])
-            .map { (tag: $0, title: names.localizedString(forIdentifier: $0) ?? $0) }
-            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        removeAllItems()
-        for choice in choices {
-            // Not `addItem(withTitle:)`, which removes an item that has the same title.
-            let item = NSMenuItem(title: choice.title, action: nil, keyEquivalent: "")
-            item.representedObject = choice.tag
-            menu?.addItem(item)
+    func applySupportedAppleLocales(_ locales: [Locale]) {
+        appleSupported = locales
+        notifyNote()
+    }
+
+    /// Updates the selection and note if the menu has already been populated. Never writes preferences.
+    func selectCurrent() {
+        guard populated else { return }
+        let current = settings.meetingLanguage
+        let custom = customLanguage(for: current)
+        if custom?.rawValue != customTag {
+            rebuildMenu(custom: custom)
         }
-        select(itemArray.first { $0.representedObject as? String == current })
+        let target = menuSelection(for: current)
+        select(itemArray.first { $0.representedObject as? MeetingLanguage == target })
+        notifyNote()
+    }
+
+    static func liveTranscriptNote(for language: MeetingLanguage, appleSupported: [Locale]?) -> String? {
+        switch language {
+        case .automatic:
+            return "Live transcript is not available with Automatic. The full transcript still uses Whisper."
+        case .locale(let locale):
+            guard let appleSupported else { return nil }
+            guard SpeechTranscriberAdapter.resolvedLocale(for: locale, supported: appleSupported) == nil else {
+                return nil
+            }
+            return "Live transcript is not available for \(language.displayName) on this Mac. The full transcript still uses Whisper."
+        }
+    }
+
+    private func populateIfNeeded() {
+        guard !populated else { return }
+        rebuildMenu(custom: customLanguage(for: settings.meetingLanguage))
+        populated = true
+    }
+
+    private func rebuildMenu(custom: MeetingLanguage?) {
+        let menu = NSMenu()
+        let auto = NSMenuItem(title: MeetingLanguage.automatic.displayName, action: nil, keyEquivalent: "")
+        auto.representedObject = MeetingLanguage.automatic
+        menu.addItem(auto)
+        menu.addItem(.separator())
+        for entry in Self.choices {
+            // Not `addItem(withTitle:)`, which removes an item that has the same title.
+            let item = NSMenuItem(title: entry.title, action: nil, keyEquivalent: "")
+            item.representedObject = entry.language
+            menu.addItem(item)
+        }
+        if let custom {
+            menu.addItem(.separator())
+            let item = NSMenuItem(title: custom.displayName, action: nil, keyEquivalent: "")
+            item.representedObject = custom
+            menu.addItem(item)
+        }
+        customTag = custom?.rawValue
+        self.menu = menu
+    }
+
+    private func customLanguage(for language: MeetingLanguage) -> MeetingLanguage? {
+        switch language {
+        case .automatic: return nil
+        case .locale: return language.whisperCode == nil ? language : nil
+        }
+    }
+
+    private func menuSelection(for language: MeetingLanguage) -> MeetingLanguage {
+        switch language {
+        case .automatic:
+            return .automatic
+        case .locale:
+            if let code = language.whisperCode {
+                return .locale(Locale(identifier: code))
+            }
+            return language
+        }
+    }
+
+    private func notifyNote() {
+        onNoteChanged?(liveTranscriptNote)
     }
 
     @objc private func languageChosen() {
-        guard let tag = selectedItem?.representedObject as? String else { return }
-        settings.meetingLocale = Locale(identifier: tag)
+        guard let language = selectedItem?.representedObject as? MeetingLanguage else { return }
+        settings.meetingLanguage = language
+        notifyNote()
         onChoose?()
     }
 }

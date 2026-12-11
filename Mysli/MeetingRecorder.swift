@@ -90,7 +90,7 @@ final class MeetingRecorder {
         let folder: MeetingFolder
         let lock: FileLock
         let handle: ActiveRecording
-        let liveTask: Task<Void, Never>
+        let liveTask: Task<Void, Never>?
         let speakers: TeamsSpeakerRecording?
         let early: EarlyTranscriptWorker?
         var state: State
@@ -99,14 +99,14 @@ final class MeetingRecorder {
         /// writes into the folder under `lock`.
         @MainActor
         func endBackgroundWork() {
-            liveTask.cancel()
+            liveTask?.cancel()
             early?.cancel()
         }
     }
 
     private let permissions: PermissionsManager
     private let root: () -> URL
-    private let locale: () -> Locale
+    private let language: () -> MeetingLanguage
     private let capture: MeetingAudioCapturing
     private let liveTranscriber: LiveTranscribing
     private let teamsSpeakerNamesEnabled: () -> Bool
@@ -120,7 +120,7 @@ final class MeetingRecorder {
     private let closeSavedNoticeLater: @MainActor (@escaping @MainActor () -> Void) -> Void
     private let displayTickInterval: TimeInterval
     /// Nil: the recording gets no early transcript.
-    private let earlyTranscript: (@MainActor (MeetingFolder, Locale) -> EarlyTranscriptWorker)?
+    private let earlyTranscript: (@MainActor (MeetingFolder, MeetingLanguage) -> EarlyTranscriptWorker)?
 
     private static let sleepAssertionReason = "Mysli Meeting Recording"
 
@@ -226,7 +226,7 @@ final class MeetingRecorder {
 
     init(permissions: PermissionsManager,
          root: @escaping () -> URL,
-         locale: @escaping () -> Locale = { Locale(identifier: "en-US") },
+         language: @escaping () -> MeetingLanguage = { .default },
          capture: MeetingAudioCapturing = ScreenCaptureMeetingAudio(),
          liveTranscriber: LiveTranscribing = AppleLiveTranscriber(),
          teamsSpeakerNamesEnabled: @escaping () -> Bool = { false },
@@ -238,10 +238,10 @@ final class MeetingRecorder {
          hostNow: @escaping () -> HostTime = HostTime.now,
          closeSavedNoticeLater: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = MeetingRecorder.afterSixSeconds,
          displayTickInterval: TimeInterval = 1,
-         earlyTranscript: (@MainActor (MeetingFolder, Locale) -> EarlyTranscriptWorker)? = nil) {
+         earlyTranscript: (@MainActor (MeetingFolder, MeetingLanguage) -> EarlyTranscriptWorker)? = nil) {
         self.permissions = permissions
         self.root = root
-        self.locale = locale
+        self.language = language
         self.capture = capture
         self.liveTranscriber = liveTranscriber
         self.teamsSpeakerNamesEnabled = teamsSpeakerNamesEnabled
@@ -329,16 +329,26 @@ final class MeetingRecorder {
                                                                      accessibilityGranted: permissions.accessibility))
                     let speakers = namesEnabled ? TeamsSpeakerRecording(observer: teamsSpeakerObserver) : nil
                     speakers?.resume(at: hostNow())
-                    let meetingLocale = locale()
-                    let updates = liveTranscriber.updates(locale: meetingLocale, audio: handle.writtenAudio)
-                    let liveTask = Task { [weak self] in
-                        for await update in updates { self?.applyLive(update, to: meeting) }
+                    let meetingLanguage = language()
+                    var activeState = ActiveMeeting.State(clock: clock)
+                    let liveTask: Task<Void, Never>?
+                    switch meetingLanguage {
+                    case .automatic:
+                        liveTask = nil
+                        activeState.live.apply(
+                            .unavailable("Live transcript is not available with Automatic. The full transcript still uses Whisper."),
+                            now: hostNow(), clock: clock)
+                    case .locale(let meetingLocale):
+                        let updates = liveTranscriber.updates(locale: meetingLocale, audio: handle.writtenAudio)
+                        liveTask = Task { [weak self] in
+                            for await update in updates { self?.applyLive(update, to: meeting) }
+                        }
                     }
-                    let early = earlyTranscript?(meeting, meetingLocale)
+                    let early = earlyTranscript?(meeting, meetingLanguage)
                     early?.start()
                     state = .active(ActiveMeeting(session: session, folder: meeting, lock: lock, handle: handle,
                                                   liveTask: liveTask, speakers: speakers, early: early,
-                                                  state: ActiveMeeting.State(clock: clock)))
+                                                  state: activeState))
                     return session.id
                 }
             } catch {

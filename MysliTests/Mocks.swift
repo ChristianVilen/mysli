@@ -421,20 +421,20 @@ class FakeTranscriber: Transcribing {
         self.name = name
     }
 
-    func needsDownload(for locale: Locale) async throws -> Bool {
+    func needsDownload(for language: MeetingLanguage) async throws -> Bool {
         if let failure, failure.stage == .unavailable { throw failure.error }
         return modelIsMissing
     }
 
-    func download(for locale: Locale, onStart: @MainActor () -> Void) async throws {
-        downloads.append(locale.identifier(.bcp47))
+    func download(for language: MeetingLanguage, onStart: @MainActor () -> Void) async throws {
+        downloads.append(language.rawValue)
         if downloadStarts { await onStart() }
         if let failure, failure.stage == .download { throw failure.error }
         modelIsMissing = false
     }
 
-    func load(for locale: Locale) async throws -> any TranscriptionSession {
-        loads.append(locale.identifier(.bcp47))
+    func load(for language: MeetingLanguage) async throws -> any TranscriptionSession {
+        loads.append(language.rawValue)
         if let failure, failure.stage == .load { throw failure.error }
         return Session(transcriber: self)
     }

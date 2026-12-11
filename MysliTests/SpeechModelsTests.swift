@@ -7,12 +7,12 @@ final class SpeechModelsTests: XCTestCase {
     private var whisper: ModelTestTranscriber!
     private var labeller: ModelTestLabeller!
     private var models: SpeechModels!
-    private var needs = SpeechModelNeeds(meetingLocale: nil, dictation: false)
+    private var needs = SpeechModelNeeds(meetingLanguage: nil, dictation: false)
     private var mayDownload = true
     private var busy = false
 
     override func setUpWithError() throws {
-        needs = SpeechModelNeeds(meetingLocale: nil, dictation: false)
+        needs = SpeechModelNeeds(meetingLanguage: nil, dictation: false)
         mayDownload = true
         busy = false
         try makeModels()
@@ -22,10 +22,10 @@ final class SpeechModelsTests: XCTestCase {
     private func makeModels() throws {
         let root = try makeTemporaryDirectory()
         log = ModelTestLog()
-        whisper = ModelTestTranscriber(name: "whisper", languages: ["en", "fi"], log: log,
+        whisper = ModelTestTranscriber(name: "whisper", languages: ["en", "fi"], supportsAutomatic: true, log: log,
                                        install: ModelInstall(root: root.appendingPathComponent("whisper"), name: "model",
                                                              label: "Whisper", downloadBytes: 1_500_000_000))
-        let apple = ModelTestTranscriber(name: "apple", languages: ["en", "de"], log: log, install: nil)
+        let apple = ModelTestTranscriber(name: "apple", languages: ["en", "de"], supportsAutomatic: false, log: log, install: nil)
         labeller = ModelTestLabeller(log: log, install: ModelInstall(root: root.appendingPathComponent("speaker"), name: "model",
                                                                     label: "SpeakerKit", downloadBytes: 11_000_000))
         models = SpeechModels(meetingTranscribers: [whisper, apple], dictationTranscriber: whisper, roomLabeller: labeller,
@@ -44,12 +44,13 @@ final class SpeechModelsTests: XCTestCase {
 
     func testTheToolsThatAreOnDecideWhatDownloads() async throws {
         let rows: [(needs: SpeechModelNeeds, downloads: [String], state: SpeechModelState)] = [
-            (.init(meetingLocale: nil, dictation: false), [], .notNeeded),
-            (.init(meetingLocale: nil, dictation: true), ["whisper"], .ready),
-            (.init(meetingLocale: Locale(identifier: "fi-FI"), dictation: false), ["whisper", "speaker"], .ready),
-            (.init(meetingLocale: Locale(identifier: "de-DE"), dictation: false), ["apple", "speaker"], .ready),
-            (.init(meetingLocale: Locale(identifier: "de-DE"), dictation: true), ["apple", "speaker", "whisper"], .ready),
-            (.init(meetingLocale: Locale(identifier: "eo"), dictation: false), [],
+            (.init(meetingLanguage: nil, dictation: false), [], .notNeeded),
+            (.init(meetingLanguage: nil, dictation: true), ["whisper"], .ready),
+            (.init(meetingLanguage: .automatic, dictation: false), ["whisper", "speaker"], .ready),
+            (.init(meetingLanguage: .locale(Locale(identifier: "fi-FI")), dictation: false), ["whisper", "speaker"], .ready),
+            (.init(meetingLanguage: .locale(Locale(identifier: "de-DE")), dictation: false), ["apple", "speaker"], .ready),
+            (.init(meetingLanguage: .locale(Locale(identifier: "de-DE")), dictation: true), ["apple", "speaker", "whisper"], .ready),
+            (.init(meetingLanguage: .locale(Locale(identifier: "eo")), dictation: false), [],
              .unsupported("Speech recognition does not support Esperanto on this Mac.")),
         ]
         for row in rows {
@@ -62,7 +63,7 @@ final class SpeechModelsTests: XCTestCase {
     }
 
     func testNothingDownloadsInAFirstRunBeforeTheToolsAreChosen() async {
-        needs = .init(meetingLocale: Locale(identifier: "en-US"), dictation: false)
+        needs = .init(meetingLanguage: .default, dictation: false)
         mayDownload = false
         await update()
         XCTAssertEqual(models.state, .missing)
@@ -78,7 +79,7 @@ final class SpeechModelsTests: XCTestCase {
     func testTurningTheToolOffStopsItsDownload() async {
         let gate = DictationTestGate<Void>()
         log.gates["whisper"] = gate
-        needs = .init(meetingLocale: nil, dictation: true)
+        needs = .init(meetingLanguage: nil, dictation: true)
         models.update()
         guard let download = models.work else { return XCTFail("No download started") }
         await gate.waitUntilEntered()
@@ -94,7 +95,7 @@ final class SpeechModelsTests: XCTestCase {
     }
 
     func testAFailedDownloadReportsTheFailureUntilTryAgainStartsAgain() async {
-        needs = .init(meetingLocale: nil, dictation: true)
+        needs = .init(meetingLanguage: nil, dictation: true)
         log.failures["whisper"] = MeetingStepError("The network connection was lost.")
         await update()
         XCTAssertEqual(models.state, .failed("The network connection was lost."))
@@ -111,11 +112,11 @@ final class SpeechModelsTests: XCTestCase {
     }
 
     func testRemoveDeletesOnlyTheModelsThatNoToolThatIsOnNeeds() async throws {
-        needs = .init(meetingLocale: Locale(identifier: "en-US"), dictation: true)
+        needs = .init(meetingLanguage: .default, dictation: true)
         await update()
         XCTAssertFalse(models.canRemove, "every model is in use")
 
-        needs.meetingLocale = nil
+        needs.meetingLanguage = nil
         await update()
         busy = true
         XCTAssertFalse(models.canRemove)
@@ -169,25 +170,31 @@ private final class ModelTestLog {
 private struct ModelTestTranscriber: Transcribing {
     let name: String
     let languages: Set<String>
+    let supportsAutomatic: Bool
     let log: ModelTestLog
     let install: ModelInstall?
 
     var modelFiles: ModelInstall? { install }
 
-    func needsDownload(for locale: Locale) async throws -> Bool {
-        guard let code = locale.language.languageCode?.identifier, languages.contains(code) else {
-            throw MeetingStepError("\(name) does not support \(locale.identifier(.bcp47)).")
+    func needsDownload(for language: MeetingLanguage) async throws -> Bool {
+        switch language {
+        case .automatic:
+            guard supportsAutomatic else { throw MeetingStepError("\(name) does not support automatic.") }
+        case .locale(let locale):
+            guard let code = locale.language.languageCode?.identifier, languages.contains(code) else {
+                throw MeetingStepError("\(name) does not support \(locale.identifier(.bcp47)).")
+            }
         }
         if let install { return !install.isInstalled }
         return await !log.appleInstalled
     }
 
-    func download(for locale: Locale, onStart: @MainActor () -> Void) async throws {
+    func download(for language: MeetingLanguage, onStart: @MainActor () -> Void) async throws {
         guard let install else { return try await log.download(name, into: nil) }
         try await install.install(onStart: onStart) { [log, name] partial in try await log.download(name, into: partial) }
     }
 
-    func load(for locale: Locale) async throws -> any TranscriptionSession {
+    func load(for language: MeetingLanguage) async throws -> any TranscriptionSession {
         throw MeetingStepError("Not used.")
     }
 }

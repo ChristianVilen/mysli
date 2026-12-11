@@ -5,12 +5,12 @@ protocol Transcribing {
     var name: String { get }
     /// The model that Mysli downloads and can remove. Nil when macOS owns the model.
     var modelFiles: ModelInstall? { get }
-    func needsDownload(for locale: Locale) async throws -> Bool
+    func needsDownload(for language: MeetingLanguage) async throws -> Bool
     /// `onStart` runs right before the download starts. With a download lock, it runs only once
     /// this Mysli holds the lock and the model is still missing, or when it starts to wait for the
     /// download that this Mysli already runs.
-    func download(for locale: Locale, onStart: @MainActor () -> Void) async throws
-    func load(for locale: Locale) async throws -> any TranscriptionSession
+    func download(for language: MeetingLanguage, onStart: @MainActor () -> Void) async throws
+    func load(for language: MeetingLanguage) async throws -> any TranscriptionSession
 }
 
 extension Transcribing {
@@ -35,8 +35,8 @@ protocol SampleTranscriptionSession {
 
 /// No download: a recording never downloads a model.
 protocol EarlyTranscribing {
-    func needsDownload(for locale: Locale) async throws -> Bool
-    func loadEarly(for locale: Locale) async throws -> any EarlyTranscriptionSession
+    func needsDownload(for language: MeetingLanguage) async throws -> Bool
+    func loadEarly(for language: MeetingLanguage) async throws -> any EarlyTranscriptionSession
 }
 
 protocol EarlyTranscriptionSession {
@@ -69,24 +69,75 @@ struct TranscriberFailure: Equatable, CustomStringConvertible {
 struct SpeechTranscriberAdapter: Transcribing {
     var name: String { "Apple speech recognition" }
 
-    @concurrent
-    func needsDownload(for locale: Locale) async throws -> Bool {
-        guard SpeechTranscriber.isAvailable else {
-            throw MeetingStepError("On-device speech recognition is not available on this Mac.")
-        }
+    /// Matches `locale` to an Apple `SpeechTranscriber` locale:
+    /// 1. An exact BCP 47 match in `supported` (e.g. `en-GB` -> `en-GB`).
+    /// 2. When `locale` has no region (e.g. `en`, `de`, `no`, `tl`), a `supported` locale with the
+    ///    same language, preferring one in `installed`, then `preferred`, then `en-US` for English,
+    ///    then the first sorted by BCP 47 tag.
+    static func resolvedLocale(for locale: Locale, supported: [Locale], installed: [Locale] = [],
+                               preferred: Locale = .current) -> Locale? {
         let wanted = locale.identifier(.bcp47)
-        let supported = await SpeechTranscriber.supportedLocales.map { $0.identifier(.bcp47) }
-        guard supported.contains(wanted) else {
-            throw MeetingStepError("Speech recognition does not support \(wanted) on this Mac. "
-                                   + "Supported: \(supported.sorted().joined(separator: ", ")).")
+        if let exact = supported.first(where: { $0.identifier(.bcp47) == wanted }) {
+            return exact
         }
-        // Not `AssetInventory.status(forModules:)`: it gave `supported`, not `installed`, for an
-        // installed en-US model.
-        return await !SpeechTranscriber.installedLocales.contains { $0.identifier(.bcp47) == wanted }
+        guard locale.region == nil, let wantedCode = normalizedLanguageCode(for: locale) else {
+            return nil
+        }
+        let matches = supported
+            .filter { normalizedLanguageCode(for: $0) == wantedCode }
+            .sorted { $0.identifier(.bcp47) < $1.identifier(.bcp47) }
+        guard !matches.isEmpty else { return nil }
+        let installedTags = Set(installed.map { $0.identifier(.bcp47) })
+        let preferredTag = preferred.identifier(.bcp47)
+        let installedMatches = matches.filter { installedTags.contains($0.identifier(.bcp47)) }
+        if let match = installedMatches.first(where: { $0.identifier(.bcp47) == preferredTag }) { return match }
+        if wantedCode == "en", let us = installedMatches.first(where: { $0.identifier(.bcp47) == "en-US" }) { return us }
+        if let firstInstalled = installedMatches.first { return firstInstalled }
+        if let match = matches.first(where: { $0.identifier(.bcp47) == preferredTag }) { return match }
+        if wantedCode == "en", let us = matches.first(where: { $0.identifier(.bcp47) == "en-US" }) { return us }
+        return matches.first
+    }
+
+    private static func normalizedLanguageCode(for locale: Locale) -> String? {
+        guard let code = locale.language.languageCode?.identifier.lowercased() else { return nil }
+        switch code {
+        case "nb": return "no"
+        case "jv": return "jw"
+        case "fil": return "tl"
+        default: return code
+        }
     }
 
     @concurrent
-    func download(for locale: Locale, onStart: @MainActor () -> Void) async throws {
+    func resolveAppleLocale(for language: MeetingLanguage) async throws -> (locale: Locale, installed: Bool) {
+        guard case .locale(let locale) = language else {
+            throw MeetingStepError("Apple speech recognition does not support automatic language detection.")
+        }
+        guard SpeechTranscriber.isAvailable else {
+            throw MeetingStepError("On-device speech recognition is not available on this Mac.")
+        }
+        let supported = await SpeechTranscriber.supportedLocales
+        let installed = await SpeechTranscriber.installedLocales
+        guard let resolved = Self.resolvedLocale(for: locale, supported: supported, installed: installed) else {
+            let wanted = locale.identifier(.bcp47)
+            let tags = supported.map { $0.identifier(.bcp47) }.sorted().joined(separator: ", ")
+            throw MeetingStepError("Speech recognition does not support \(wanted) on this Mac. Supported: \(tags).")
+        }
+        // Not `AssetInventory.status(forModules:)`: it gave `supported`, not `installed`, for an
+        // installed en-US model.
+        let isInstalled = installed.contains { $0.identifier(.bcp47) == resolved.identifier(.bcp47) }
+        return (resolved, isInstalled)
+    }
+
+    @concurrent
+    func needsDownload(for language: MeetingLanguage) async throws -> Bool {
+        let (_, installed) = try await resolveAppleLocale(for: language)
+        return !installed
+    }
+
+    @concurrent
+    func download(for language: MeetingLanguage, onStart: @MainActor () -> Void) async throws {
+        let (locale, _) = try await resolveAppleLocale(for: language)
         await onStart()
         let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
@@ -94,8 +145,10 @@ struct SpeechTranscriberAdapter: Transcribing {
         }
     }
 
-    func load(for locale: Locale) async throws -> any TranscriptionSession {
-        Session(locale: locale)
+    @concurrent
+    func load(for language: MeetingLanguage) async throws -> any TranscriptionSession {
+        let (locale, _) = try await resolveAppleLocale(for: language)
+        return Session(locale: locale)
     }
 
     private struct Session: TranscriptionSession {

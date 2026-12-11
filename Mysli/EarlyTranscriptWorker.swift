@@ -12,19 +12,19 @@ final class EarlyTranscriptWorker {
 
     private let meeting: MeetingFolder
     private let transcriber: any EarlyTranscribing
-    private let locale: Locale
+    private let language: MeetingLanguage
     private let frameCount: @MainActor (URL) throws -> Int64
     private let wait: @MainActor () async throws -> Void
     private var task: Task<Void, Never>?
     /// What the last pass of each track returned. The file is only for the processor.
     private var transcripts: [MeetingTrack: EarlyTranscript] = [:]
 
-    init(meeting: MeetingFolder, transcriber: any EarlyTranscribing, locale: Locale,
+    init(meeting: MeetingFolder, transcriber: any EarlyTranscribing, language: MeetingLanguage,
          frameCount: @escaping @MainActor (URL) throws -> Int64 = AudioTrackWriter.frameCount(at:),
          wait: @escaping @MainActor () async throws -> Void = { try await Task.sleep(for: .seconds(30)) }) {
         self.meeting = meeting
         self.transcriber = transcriber
-        self.locale = locale
+        self.language = language
         self.frameCount = frameCount
         self.wait = wait
     }
@@ -47,7 +47,7 @@ final class EarlyTranscriptWorker {
 
     private func run() async {
         do {
-            guard try await !transcriber.needsDownload(for: locale) else {
+            guard try await !transcriber.needsDownload(for: language) else {
                 Log.meeting.notice("Early text is off for this recording: the Whisper model is not installed")
                 return
             }
@@ -78,7 +78,7 @@ final class EarlyTranscriptWorker {
     private func runPasses(_ due: [MeetingTrack]) async throws {
         guard !due.isEmpty else { return }
         let loadStart = ContinuousClock.now
-        let session = try await transcriber.loadEarly(for: locale)
+        let session = try await transcriber.loadEarly(for: language)
         Log.meeting.notice("Early text: Whisper ready after \(Self.seconds(since: loadStart)) s")
         for track in due {
             let passStart = ContinuousClock.now
