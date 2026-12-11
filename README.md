@@ -99,6 +99,8 @@ Turning **Clipboard history** off in Settings clears the history and releases th
 
 With more than one display, Mysli tiles the window on the screen that it overlaps the most. Screenshots follow the pointer instead.
 
+Each successful tile or display hop flashes a brief translucent target outline at the destination frame (a quick opacity fade when Reduce Motion is on).
+
 When Stage Manager is on and the screen shows two or more windows, maximize leaves room for the Stage Manager strip on the left and a small gap on the other sides. Half tiling never leaves this room.
 
 Turn **Window tiling** off in Settings to release the shortcuts.

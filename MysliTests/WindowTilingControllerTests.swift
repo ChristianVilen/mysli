@@ -23,14 +23,16 @@ final class WindowTilingControllerTests: XCTestCase {
     private func makeController(
         _ windowControl: MockWindowControlling,
         screens: [ScreenGeometry]? = nil,
-        mainIndex: Int? = 0
+        mainIndex: Int? = 0,
+        snapOutline: TilingSnapOutlining? = nil
     ) -> WindowTilingController {
         WindowTilingController(
             windowControl: windowControl,
             stageManager: MockStageManagerDetecting(),
             windowList: MockWindowListProvider(),
             engine: TilingLayoutEngine(),
-            screens: FakeScreens(all: screens ?? [screen], mainIndex: mainIndex)
+            screens: FakeScreens(all: screens ?? [screen], mainIndex: mainIndex),
+            snapOutline: snapOutline ?? MockTilingSnapOutlining()
         )
     }
 
@@ -304,11 +306,104 @@ final class WindowTilingControllerTests: XCTestCase {
 
     func testNoScreensDoesNothing() {
         let mock = MockWindowControlling()
-        let controller = makeController(mock, screens: [], mainIndex: nil)
+        let outline = MockTilingSnapOutlining()
+        let controller = makeController(mock, screens: [], mainIndex: nil, snapOutline: outline)
 
         mock.focusedWindowToReturn = focusedWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
         controller.tile(.maximize)
 
         XCTAssertTrue(mock.setFrameCalls.isEmpty)
+        XCTAssertTrue(outline.flashCalls.isEmpty)
+    }
+
+    // MARK: - Snap outline wiring
+
+    func testSuccessfulTileRestoreAndDisplayHopFlashSnapOutlineAfterMove() {
+        let lowerScreen = ScreenGeometry(
+            frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            visibleFrame: CGRect(x: 0, y: 25, width: 1440, height: 850)
+        )
+        let upperScreen = ScreenGeometry(
+            frame: CGRect(x: -560, y: 900, width: 2560, height: 1440),
+            visibleFrame: CGRect(x: -560, y: 900, width: 2560, height: 1415)
+        )
+        let screens = [lowerScreen, upperScreen]
+        let mock = MockWindowControlling()
+        var setFrameCountsAtFlash: [Int] = []
+        let outline = MockTilingSnapOutlining { _, _ in
+            setFrameCountsAtFlash.append(mock.setFrameCalls.count)
+        }
+        let controller = makeController(mock, screens: screens, snapOutline: outline)
+
+        // Maximize flashes destination frame after setFrame completes.
+        let original = CGRect(x: 100, y: 100, width: 500, height: 400)
+        mock.focusedWindowToReturn = focusedWindow(frame: original)
+        mock.achievedFrameToReturn = lowerScreen.visibleFrame
+        controller.tile(.maximize)
+
+        XCTAssertEqual(mock.setFrameCalls.count, 1)
+        XCTAssertEqual(outline.flashCalls.count, 1)
+        XCTAssertEqual(outline.flashCalls[0].targetFrame, lowerScreen.visibleFrame)
+        XCTAssertEqual(outline.flashCalls[0].screens, screens)
+        XCTAssertEqual(setFrameCountsAtFlash, [1])
+
+        // Restore flashes the saved frame after setFrame completes.
+        mock.focusedWindowToReturn = focusedWindow(frame: lowerScreen.visibleFrame)
+        mock.achievedFrameToReturn = original
+        controller.tile(.maximize)
+
+        XCTAssertEqual(outline.flashCalls.count, 2)
+        XCTAssertEqual(outline.flashCalls[1].targetFrame, original)
+        XCTAssertEqual(setFrameCountsAtFlash, [1, 2])
+
+        // Vertical display hop flashes the upper display's top half after setFrame completes.
+        let topHalfOfLower = TilingLayoutEngine.halfFrame(.up, of: lowerScreen.visibleFrame)
+        let topHalfOfUpper = TilingLayoutEngine.halfFrame(.up, of: upperScreen.visibleFrame)
+        mock.focusedWindowToReturn = focusedWindow(frame: topHalfOfLower)
+        mock.achievedFrameToReturn = topHalfOfUpper
+        controller.tile(.half(.up))
+
+        XCTAssertEqual(outline.flashCalls.count, 3)
+        XCTAssertEqual(outline.flashCalls[2].targetFrame, topHalfOfUpper)
+        XCTAssertEqual(setFrameCountsAtFlash, [1, 2, 3])
+    }
+
+    func testFailedMoveAndNoOpCenterNeverFlashSnapOutline() {
+        let mock = MockWindowControlling()
+        let outline = MockTilingSnapOutlining()
+        let controller = makeController(mock, snapOutline: outline)
+        let original = CGRect(x: 100, y: 100, width: 400, height: 300)
+
+        // AX move returns nil.
+        mock.focusedWindowToReturn = focusedWindow(frame: original)
+        mock.achievedFrameToReturn = nil
+        controller.tile(.half(.left))
+        XCTAssertTrue(outline.flashCalls.isEmpty)
+
+        // AX move leaves window in place.
+        mock.achievedFrameToReturn = original
+        controller.tile(.half(.left))
+        XCTAssertTrue(outline.flashCalls.isEmpty)
+
+        // Center on already maximize-sized window is a no-op.
+        mock.focusedWindowToReturn = focusedWindow(frame: screen.visibleFrame)
+        mock.achievedFrameToReturn = screen.visibleFrame
+        controller.tile(.center)
+        XCTAssertTrue(outline.flashCalls.isEmpty)
+    }
+}
+
+@MainActor
+private final class MockTilingSnapOutlining: TilingSnapOutlining {
+    private(set) var flashCalls: [(targetFrame: CGRect, screens: [ScreenGeometry])] = []
+    private let onFlash: ((CGRect, [ScreenGeometry]) -> Void)?
+
+    init(onFlash: ((CGRect, [ScreenGeometry]) -> Void)? = nil) {
+        self.onFlash = onFlash
+    }
+
+    func flash(targetFrame: CGRect, screens: [ScreenGeometry]) {
+        flashCalls.append((targetFrame, screens))
+        onFlash?(targetFrame, screens)
     }
 }
