@@ -417,7 +417,7 @@ final class DictationController {
             guard owns(work) else { return }
             Log.dictation.info("Paste sent")
             if let notice { showNotice(notice, ready: ready) }
-            else { state = .ready(ready, .idle); publish() }
+            else { showNotice(.pasted, ready: ready, duration: NoticeDuration.pasted) }
         } catch {
             guard owns(work) else { return }
             let step = (error as? DictationPasteError).map { String(describing: $0) } ?? String(describing: type(of: error))
@@ -442,6 +442,7 @@ final class DictationController {
     }
 
     private enum NoticeDuration {
+        static let pasted: Double = 0.75
         static let brief: Double = 2
         static let switchable: Double = 6
     }

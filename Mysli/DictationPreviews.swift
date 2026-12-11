@@ -14,6 +14,14 @@ import SwiftUI
     DictationPanel.preview(.transcribing)
 }
 
+#Preview("Dictation · Polishing", traits: .fixedLayout(width: 96, height: 42)) {
+    DictationPanel.preview(.polishing)
+}
+
+#Preview("Dictation · Pasted", traits: .fixedLayout(width: 112, height: 42)) {
+    DictationPanel.preview(.pasted)
+}
+
 #Preview("Dictation · No speech (switchable)", traits: .fixedLayout(width: 410, height: 42)) {
     DictationPanel.preview(.noSpeech(microphone: "Jabra Evolve2 65", canSwitchMicrophone: true))
 }
