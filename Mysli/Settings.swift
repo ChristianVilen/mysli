@@ -297,6 +297,24 @@ final class Settings {
         set { defaults.set(newValue, forKey: "meetingTranscriptHeight") }
     }
 
+    /// Target language for on-device live translation in the live transcript drawer, saved as a
+    /// minimal BCP 47 tag such as "en". Nil means live translation is off.
+    var liveTranslationTarget: Locale.Language? {
+        get {
+            guard let tag = defaults.string(forKey: "liveTranslationTarget"), !tag.isEmpty else {
+                return nil
+            }
+            return Locale.Language(identifier: tag)
+        }
+        set {
+            if let newValue {
+                defaults.set(newValue.minimalIdentifier, forKey: "liveTranslationTarget")
+            } else {
+                defaults.removeObject(forKey: "liveTranslationTarget")
+            }
+        }
+    }
+
     var didShowScreenshotShortcutSetup: Bool {
         get { defaults.bool(forKey: "didShowScreenshotShortcutSetup") }
         set { defaults.set(newValue, forKey: "didShowScreenshotShortcutSetup") }

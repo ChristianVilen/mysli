@@ -71,7 +71,7 @@ final class MeetingCombinedPanelTests: XCTestCase {
             notifier: FakeNotifier(), sleepPreventer: FakeSleepPreventer(), alertStartFailure: { _, _ in false },
             hostNow: { HostTime(seconds: 1_000) }, closeSavedNoticeLater: { expire = $0 })
         let panel = MeetingControlsPanel(recorder: recorder, settings: settings, screens: CombinedTestScreens(),
-                                         displayOptions: { (true, true) })
+                                         liveTranslator: FixedLiveTranslator.sample, displayOptions: { (true, true) })
         panel.bindRecorder()
         await recorder.toggleRecording()
         let meeting = try XCTUnwrap(recorder.activeMeeting)
@@ -151,7 +151,8 @@ final class MeetingCombinedPanelTests: XCTestCase {
             closeSavedNoticeLater: { expire = $0 })
         let panel = MeetingControlsPanel(recorder: recorder,
                                         settings: Settings(defaults: UserDefaults(suiteName: UUID().uuidString)!, loginItem: FakeLoginItem()),
-                                        screens: CombinedTestScreens(), displayOptions: { (true, true) })
+                                        screens: CombinedTestScreens(), liveTranslator: FixedLiveTranslator.sample,
+                                        displayOptions: { (true, true) })
         panel.bindRecorder()
         await recorder.toggleRecording()
         let view = MeetingTypedNotesView(session: try MeetingTypedNotesSession(meeting: XCTUnwrap(recorder.activeMeeting)), requestUpdate: {})

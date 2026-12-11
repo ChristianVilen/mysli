@@ -65,6 +65,30 @@ enum MeetingPanelCopy {
     static let draftTooltip = "Rough text while you record. Mysli writes the full transcript after you stop."
     static let transcriptLabel = "Live transcript draft"
     static let heightGripTooltip = "Drag to change the height"
+    static let translateOffTitle = "Translate"
+    static let translateLabel = "Live translation"
+    static let translateTooltip = "Translate remote speech on this Mac while recording. Never saved to disk."
+
+    static func translateTargetTitle(_ languageName: String) -> String {
+        "→ \(languageName)"
+    }
+
+    static func translation(_ text: String) -> String {
+        "→ \(text)"
+    }
+
+    static func translationNotice(for status: LiveTranslationStatus) -> String? {
+        switch status {
+        case .off, .ready:
+            return nil
+        case .missingPack(let language):
+            return "\(language) translation is not downloaded. Install it in System Settings → General → Language & Region → Translation Languages."
+        case .unsupported(let language):
+            return "On-device translation from \(language) is not available for this target language."
+        case .failed:
+            return "On-device translation stopped for a line. Recording and the live transcript are not affected."
+        }
+    }
 
     /// Nil while text can come.
     static func message(for status: LiveTranscript.Status) -> (title: String, body: String)? {

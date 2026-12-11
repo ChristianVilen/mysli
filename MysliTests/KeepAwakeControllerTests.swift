@@ -5,6 +5,7 @@ final class KeepAwakeControllerTests: XCTestCase {
     private var clock: Date!
     private var preventer: FakeSleepPreventer!
     private var manager: WakeManager!
+    private var rekku: FakeRekkuAwakeObserver!
     private var controller: KeepAwakeController!
     private var menu: NSMenu!
 
@@ -13,8 +14,9 @@ final class KeepAwakeControllerTests: XCTestCase {
         clock = Date(timeIntervalSince1970: 1_000_000)
         preventer = FakeSleepPreventer()
         manager = WakeManager(preventer: preventer, now: { self.clock })
+        rekku = FakeRekkuAwakeObserver()
         controller = KeepAwakeController(wakeManager: manager, now: { self.clock }, keepDisplayAwake: true,
-                                         notifier: FakeNotifier())
+                                         notifier: FakeNotifier(), rekku: rekku)
         menu = NSMenu()
         controller.buildMenuSection(into: menu)
     }
@@ -25,6 +27,14 @@ final class KeepAwakeControllerTests: XCTestCase {
 
     private var turnOffItem: NSMenuItem {
         menu.items.first { $0.title == "Turn Off" }!
+    }
+
+    private var cancelRekkuTimerItem: NSMenuItem {
+        menu.items.first { $0.title == "Cancel Rekku Timer" }!
+    }
+
+    private var rekkuStatusItem: NSMenuItem? {
+        menu.items.first { $0.title.hasPrefix("Rekku · ") && !$0.isHidden }
     }
 
     /// Chip indices follow `KeepAwakeController.presets` order.
@@ -137,6 +147,86 @@ final class KeepAwakeControllerTests: XCTestCase {
         XCTAssertEqual(KeepAwakeController.formatRemaining(2 * 60 * 60), "2h left")
     }
 
+    // MARK: - Rekku integration
+
+    func testRekkuInactiveHidesStatusAndCancelItems() {
+        XCTAssertFalse(controller.isActive)
+        XCTAssertNil(rekkuStatusItem)
+        XCTAssertTrue(cancelRekkuTimerItem.isHidden)
+    }
+
+    func testRekkuAgentsOnlyShowsStatusAndActivatesIndicatorWithoutCancelItem() {
+        var changes = 0
+        controller.onStateChange = { changes += 1 }
+
+        rekku.setState(RekkuAwakeState(activeAgents: 1, manualUntil: nil))
+        XCTAssertTrue(controller.isActive)
+        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(rekkuStatusItem?.title, "Rekku · 1 agent active")
+        XCTAssertEqual(rekkuStatusItem?.isEnabled, false)
+        XCTAssertTrue(cancelRekkuTimerItem.isHidden)
+        XCTAssertTrue(turnOffItem.isHidden)
+
+        rekku.setState(RekkuAwakeState(activeAgents: 2, manualUntil: nil))
+        XCTAssertEqual(rekkuStatusItem?.title, "Rekku · 2 agents active")
+        XCTAssertTrue(cancelRekkuTimerItem.isHidden)
+    }
+
+    func testRekkuManualTimerOnlyShowsCountdownAndCancelItem() {
+        let expiry = clock.addingTimeInterval(105 * 60)
+        rekku.setState(RekkuAwakeState(activeAgents: 0, manualUntil: expiry))
+
+        XCTAssertTrue(controller.isActive)
+        XCTAssertEqual(rekkuStatusItem?.title, "Rekku · 1h 45m left")
+        XCTAssertFalse(cancelRekkuTimerItem.isHidden)
+
+        click(cancelRekkuTimerItem)
+        XCTAssertEqual(rekku.cancelCount, 1)
+    }
+
+    func testRekkuBothAgentsAndManualTimerShowsCombinedStatusAndCancelItem() {
+        let expiry = clock.addingTimeInterval(105 * 60)
+        rekku.setState(RekkuAwakeState(activeAgents: 2, manualUntil: expiry))
+
+        XCTAssertTrue(controller.isActive)
+        XCTAssertEqual(rekkuStatusItem?.title, "Rekku · 2 agents active · 1h 45m left")
+        XCTAssertFalse(cancelRekkuTimerItem.isHidden)
+    }
+
+    func testIsActiveCombinesMysliAndRekkuIndependently() {
+        controller.activate(.indefinite)
+        rekku.setState(RekkuAwakeState(activeAgents: 1, manualUntil: nil))
+        XCTAssertTrue(controller.isActive)
+
+        controller.deactivate()
+        XCTAssertTrue(controller.isActive)
+        XCTAssertTrue(turnOffItem.isHidden)
+        XCTAssertEqual(rekkuStatusItem?.title, "Rekku · 1 agent active")
+
+        rekku.setState(.inactive)
+        XCTAssertFalse(controller.isActive)
+        XCTAssertNil(rekkuStatusItem)
+    }
+
+    func testMenuOpenAndTickRefreshRekkuAndDetectExpiredTimer() {
+        let expiry = clock.addingTimeInterval(60)
+        rekku.setState(RekkuAwakeState(activeAgents: 0, manualUntil: expiry))
+        var changes = 0
+        controller.onStateChange = { changes += 1 }
+
+        controller.menuWillOpen()
+        XCTAssertEqual(rekku.refreshCount, 1)
+        XCTAssertEqual(changes, 0)
+
+        clock = expiry.addingTimeInterval(1)
+        controller.menuTick()
+        XCTAssertEqual(rekku.refreshCount, 2)
+        XCTAssertFalse(controller.isActive)
+        XCTAssertNil(rekkuStatusItem)
+        XCTAssertTrue(cancelRekkuTimerItem.isHidden)
+        XCTAssertEqual(changes, 1)
+    }
+
     /// Writes PNGs of the duration chips, idle and running, in light and dark, when
     /// MYSLI_KEEP_AWAKE_SNAPSHOTS names a folder. The other rows of the section are native menu
     /// items, which only the open menu draws:
@@ -150,5 +240,24 @@ final class KeepAwakeControllerTests: XCTestCase {
         try writePictures(of: panel, named: "01-idle", in: folder)
         controller.activate(.timed(60 * 60))
         try writePictures(of: panel, named: "02-running", in: folder)
+    }
+}
+
+private final class FakeRekkuAwakeObserver: RekkuAwakeObserving {
+    private(set) var state: RekkuAwakeState = .inactive
+    var onStateChange: (() -> Void)?
+    private(set) var startCount = 0
+    private(set) var stopCount = 0
+    private(set) var refreshCount = 0
+    private(set) var cancelCount = 0
+
+    func start() { startCount += 1 }
+    func stop() { stopCount += 1 }
+    func refresh() { refreshCount += 1 }
+    func cancelManualTimer() { cancelCount += 1 }
+
+    func setState(_ newState: RekkuAwakeState) {
+        state = newState
+        onStateChange?()
     }
 }

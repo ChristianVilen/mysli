@@ -23,6 +23,7 @@ final class MeetingControlsPanelTests: XCTestCase {
     private var root: URL!
     private var capture: FakeMeetingAudioCapture!
     private var liveTranscriber: FakeLiveTranscriber!
+    private var liveTranslator: FakeLiveTranslator!
     private var microphone = MicrophoneAccess.granted
     private var answerMicrophonePrompt: () async -> Bool = { true }
     private var hostTime = HostTime(seconds: 1_000)
@@ -41,6 +42,7 @@ final class MeetingControlsPanelTests: XCTestCase {
         root = try makeTemporaryDirectory().appendingPathComponent("Meetings", isDirectory: true)
         capture = FakeMeetingAudioCapture()
         liveTranscriber = FakeLiveTranscriber()
+        liveTranslator = FakeLiveTranslator()
         defaults = UserDefaults(suiteName: Self.suite)!
         defaults.removePersistentDomain(forName: Self.suite)
         settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
@@ -60,7 +62,7 @@ final class MeetingControlsPanelTests: XCTestCase {
             hostNow: { [unowned self] in hostTime },
             closeSavedNoticeLater: { _ in })
         sut = MeetingControlsPanel(
-            recorder: recorder, settings: settings, screens: screens,
+            recorder: recorder, settings: settings, screens: screens, liveTranslator: liveTranslator,
             announce: { [unowned self] in announcements.append(($0, $1)) },
             displayOptions: { [unowned self] in (reduceMotion, reduceTransparency) },
             mouseLocation: { [unowned self] in mouseLocation },
@@ -427,6 +429,7 @@ final class MeetingControlsPanelTests: XCTestCase {
         XCTAssertEqual(pillTopRight, CGPoint(x: 1424, y: 859))
         XCTAssertNil(defaults.object(forKey: "meetingControlsTopRight"))
         XCTAssertNil(defaults.object(forKey: "meetingTranscriptHeight"))
+        XCTAssertNil(defaults.object(forKey: "liveTranslationTarget"))
     }
 
     func testAScreenChangeMovesThePillOnScreenAndKeepsTheSavedPosition() async {
@@ -597,5 +600,28 @@ final class MeetingControlsPanelTests: XCTestCase {
 
         capture.interrupt(reason: "The microphone was disconnected.")
         try snap("11-interrupted")
+    }
+
+    func testChoosingATranslationTargetTranslatesRemoteRowsInlineAndNextMeetingStartsClosed() async throws {
+        liveTranslator.detected["잠깐만요, 확인해 볼게요."] = Locale.Language(identifier: "ko")
+        liveTranslator.translations["잠깐만요, 확인해 볼게요."] = "Wait a moment, let me check."
+        await startMeeting()
+        sut.openTranscript()
+        await deliver(.system, "잠깐만요, 확인해 볼게요.", from: 0, to: 2)
+
+        let popUp = try XCTUnwrap(allViews.compactMap { $0 as? NSPopUpButton }
+            .first { $0.accessibilityLabel() == "Live translation" && !$0.isHiddenOrHasHiddenAncestor })
+        await waitUntil { popUp.itemArray.contains { ($0.representedObject as? String) == "en" } }
+        let englishItem = try XCTUnwrap(popUp.itemArray.first { ($0.representedObject as? String) == "en" })
+        popUp.select(englishItem)
+        popUp.sendAction(popUp.action, to: popUp.target)
+
+        await waitUntil { self.rowTexts().contains("→ Wait a moment, let me check.") }
+        XCTAssertEqual(settings.liveTranslationTarget?.languageCode?.identifier, "en")
+
+        recorder.stopRecording()
+        recorder.dismissControls()
+        await startMeeting()
+        XCTAssertFalse(transcriptIsShown)
     }
 }

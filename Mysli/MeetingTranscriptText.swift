@@ -103,11 +103,19 @@ struct TranscriptText {
                     .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium),
                     .foregroundColor: Colors.speaker(speaker),
                 ]))
-                text.append(NSAttributedString(string: MeetingPanelCopy.speech(words, isFinal: isFinal) + "\n\n", attributes: [
+                let speechSuffix = row.translation == nil ? "\n\n" : "\n"
+                text.append(NSAttributedString(string: MeetingPanelCopy.speech(words, isFinal: isFinal) + speechSuffix, attributes: [
                     .font: NSFont.systemFont(ofSize: Layout.textSize),
                     .foregroundColor: isFinal ? NSColor.labelColor : NSColor.secondaryLabelColor,
                     .paragraphStyle: body,
                 ]))
+                if let translation = row.translation {
+                    text.append(NSAttributedString(string: MeetingPanelCopy.translation(translation) + "\n\n", attributes: [
+                        .font: NSFont.systemFont(ofSize: Layout.textSize - 0.5),
+                        .foregroundColor: NSColor.secondaryLabelColor,
+                        .paragraphStyle: body,
+                    ]))
+                }
             case .pause(let duration):
                 text.append(NSAttributedString(string: MeetingPanelCopy.pauseRow(at: row.at, duration: duration) + "\n\n",
                     attributes: [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium),

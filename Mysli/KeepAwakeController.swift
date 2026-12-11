@@ -14,38 +14,62 @@ final class KeepAwakeController: NSObject {
     private let wakeManager: WakeManager
     private let now: () -> Date
     private let notifier: Notifying
+    private let rekku: RekkuAwakeObserving?
 
     let panelView: KeepAwakePanelView
     private let headerItem: NSMenuItem
     private let turnOffItem: NSMenuItem
     private let displayAwakeItem: NSMenuItem
+    private let rekkuStatusItem: NSMenuItem
+    private let cancelRekkuTimerItem: NSMenuItem
+    private var lastReportedActive = false
 
     /// Fired whenever the active/inactive state changes, so the owner can
     /// refresh anything outside this section (e.g. the status-bar icon).
     var onStateChange: (() -> Void)?
     var onDisplayAwakeChanged: ((Bool) -> Void)?
 
-    var isActive: Bool { wakeManager.isActive }
+    var isActive: Bool {
+        wakeManager.isActive || (rekku?.state.isActive(now: now()) ?? false)
+    }
 
     init(wakeManager: WakeManager = WakeManager(),
          now: @escaping () -> Date = { Date() },
          keepDisplayAwake: Bool,
-         notifier: Notifying = SystemNotifier.shared) {
+         notifier: Notifying = SystemNotifier.shared,
+         rekku: RekkuAwakeObserving? = nil) {
         self.wakeManager = wakeManager
         self.now = now
         self.notifier = notifier
+        self.rekku = rekku
         panelView = KeepAwakePanelView(presets: Self.presets)
         headerItem = .toolHeader(.keepAwake)
         turnOffItem = NSMenuItem(title: "Turn Off", action: #selector(turnOff(_:)), keyEquivalent: "")
         displayAwakeItem = NSMenuItem(title: "Keep screen on", action: #selector(toggleDisplayAwake), keyEquivalent: "")
+        rekkuStatusItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        cancelRekkuTimerItem = NSMenuItem(title: "Cancel Rekku Timer", action: #selector(cancelRekkuTimer(_:)), keyEquivalent: "")
         super.init()
         turnOffItem.target = self
         displayAwakeItem.target = self
+        cancelRekkuTimerItem.target = self
         turnOffItem.isHidden = true
+        rekkuStatusItem.isEnabled = false
+        rekkuStatusItem.isHidden = true
+        cancelRekkuTimerItem.isHidden = true
         panelView.onSelectDuration = { [weak self] duration in self?.select(duration) }
         wakeManager.keepDisplayAwake = keepDisplayAwake
         wakeManager.onStateChange = { [weak self] in self?.handleStateChange() }
         wakeManager.onExpire = { [weak self] in self?.notifyEnded() }
+        rekku?.onStateChange = { [weak self] in self?.handleStateChange() }
+        lastReportedActive = isActive
+    }
+
+    func startObserving() {
+        rekku?.start()
+    }
+
+    func stopObserving() {
+        rekku?.stop()
     }
 
     /// Releases the power assertion. Call on app termination.
@@ -65,6 +89,8 @@ final class KeepAwakeController: NSObject {
         menu.addItem(panelItem)
         menu.addItem(displayAwakeItem)
         menu.addItem(turnOffItem)
+        menu.addItem(rekkuStatusItem)
+        menu.addItem(cancelRekkuTimerItem)
 
         let hint = NSMenuItem(title: "Closing the lid still sleeps your Mac", action: nil, keyEquivalent: "")
         hint.isEnabled = false
@@ -77,11 +103,21 @@ final class KeepAwakeController: NSObject {
     }
 
     func menuWillOpen() {
-        updateMenu()
+        refreshExternalAndMenu()
     }
 
     func menuTick() {
+        refreshExternalAndMenu()
+    }
+
+    private func refreshExternalAndMenu() {
+        rekku?.refresh()
         updateMenu()
+        let active = isActive
+        if active != lastReportedActive {
+            lastReportedActive = active
+            onStateChange?()
+        }
     }
 
     private func select(_ duration: WakeDuration) {
@@ -108,18 +144,24 @@ final class KeepAwakeController: NSObject {
         deactivate()
     }
 
+    @objc private func cancelRekkuTimer(_ sender: NSMenuItem) {
+        rekku?.cancelManualTimer()
+    }
+
     private func handleStateChange() {
+        lastReportedActive = isActive
         updateMenu()
         onStateChange?()
     }
 
     private func updateMenu() {
+        let currentTime = now()
         displayAwakeItem.state = wakeManager.keepDisplayAwake ? .on : .off
         let session = wakeManager.session
         turnOffItem.isHidden = session == nil
 
         if let session {
-            if let remaining = session.remaining(now: now()) {
+            if let remaining = session.remaining(now: currentTime) {
                 headerItem.title = "Awake · \(Self.formatRemaining(remaining))"
             } else {
                 headerItem.title = "Awake · On"
@@ -128,12 +170,34 @@ final class KeepAwakeController: NSObject {
             headerItem.title = "Keep Awake"
         }
 
+        if let rekkuState = rekku?.state, let statusText = Self.formatRekkuStatus(rekkuState, now: currentTime) {
+            rekkuStatusItem.title = statusText
+            rekkuStatusItem.isHidden = false
+            cancelRekkuTimerItem.isHidden = !rekkuState.hasFutureManualTimer(now: currentTime)
+        } else {
+            rekkuStatusItem.isHidden = true
+            cancelRekkuTimerItem.isHidden = true
+        }
+
         panelView.showSelection(session?.duration)
     }
 
     private func notifyEnded() {
         // The notification center silently drops this if permission was denied or not asked.
         notifier.post(title: "Mysli", body: "Keep-awake ended — your Mac can sleep again.", onClick: nil)
+    }
+
+    static func formatRekkuStatus(_ state: RekkuAwakeState, now: Date) -> String? {
+        var parts: [String] = []
+        if state.activeAgents > 0 {
+            let noun = state.activeAgents == 1 ? "agent" : "agents"
+            parts.append("\(state.activeAgents) \(noun) active")
+        }
+        if let manualUntil = state.manualUntil, manualUntil > now {
+            parts.append(formatRemaining(manualUntil.timeIntervalSince(now)))
+        }
+        guard !parts.isEmpty else { return nil }
+        return "Rekku · " + parts.joined(separator: " · ")
     }
 
     static func formatRemaining(_ interval: TimeInterval) -> String {
