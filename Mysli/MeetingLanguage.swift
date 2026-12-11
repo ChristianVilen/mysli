@@ -20,6 +20,14 @@ enum WhisperLanguages {
         let localeID = code == "jw" ? "jv" : code
         return locale.localizedString(forLanguageCode: localeID) ?? code
     }
+
+    /// Normalizes a locale's language code to Whisper's spelling (`nb` -> `no`, `jv` -> `jw`, `fil` -> `tl`).
+    static func normalizedCode(for locale: Locale) -> String? {
+        guard let code = locale.language.languageCode?.identifier.lowercased() else { return nil }
+        return legacySpellings[code] ?? code
+    }
+
+    private static let legacySpellings = ["nb": "no", "jv": "jw", "fil": "tl"]
 }
 
 /// The spoken language for meetings, stored in UserDefaults under `"meetingLocale"`.
@@ -78,4 +86,7 @@ enum MeetingLanguage: Equatable, Hashable, Sendable {
             return Locale(identifier: "en").localizedString(forIdentifier: tag) ?? tag
         }
     }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.rawValue == rhs.rawValue }
+    func hash(into hasher: inout Hasher) { hasher.combine(rawValue) }
 }

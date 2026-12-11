@@ -6,7 +6,6 @@ import Cocoa
 final class OnboardingMeetingsStep: NSStackView {
     let chooseFolder = NSButton(title: "Choose…", target: nil, action: nil)
     let language: MeetingLanguagePopUp
-    let languageNote = SettingsLayout.label("", size: 11, secondary: true)
     let reminders = NSSwitch()
     let reminderTime = CalendarReminderTimePopUp()
     private let folderPath = NSTextField(labelWithString: "")
@@ -31,11 +30,6 @@ final class OnboardingMeetingsStep: NSStackView {
         reminders.setAccessibilityLabel("Calendar reminders")
         reminderTime.onChoose = { [actions] in actions.setReminderTime($0) }
         language.onChoose = actions.meetingLanguageChanged
-        languageNote.isHidden = true
-        language.onNoteChanged = { [weak self] note in
-            self?.languageNote.stringValue = note ?? ""
-            self?.languageNote.isHidden = note == nil
-        }
         folderPath.setAccessibilityLabel("Meetings folder")
         let meetingsAlone = RequiredPermissions(tools: [.meetings], calendarReminders: false).permissions
         let remindersNeed = RequiredPermissions(tools: [.meetings], calendarReminders: true).permissions
@@ -45,7 +39,7 @@ final class OnboardingMeetingsStep: NSStackView {
             SettingsLayout.row("Language", detail: "The language spoken in your meetings, or Automatic to detect it.", control: language),
             to: languageColumn
         )
-        SettingsLayout.add(languageNote, to: languageColumn)
+        SettingsLayout.add(language.noteLabel, to: languageColumn)
         for view in [
             SettingsLayout.page(title: "Set up Meetings", subtitle: "Choose where meetings go and which language people speak in them. You can change this later in Settings."),
             SettingsLayout.group([

@@ -267,6 +267,7 @@ final class SettingsTests: XCTestCase {
 
         sut.meetingLanguage = .locale(Locale(identifier: "fi_FI"))
         XCTAssertEqual(defaults.string(forKey: "meetingLocale"), "fi-FI")
+        XCTAssertEqual(sut.meetingLanguage, .locale(Locale(identifier: "fi_FI")))
 
         sut.meetingLanguage = .automatic
         XCTAssertEqual(defaults.string(forKey: "meetingLocale"), "auto")

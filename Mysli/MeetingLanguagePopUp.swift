@@ -30,8 +30,8 @@ final class MeetingLanguagePopUp: NSPopUpButton {
     private var customTag: String?
     /// Runs after a choice of the user saved a language.
     var onChoose: (() -> Void)?
-    /// Runs whenever the inline live-transcript note changes.
-    var onNoteChanged: ((String?) -> Void)?
+    /// Inline note shown below the picker when Apple live transcript is unavailable.
+    let noteLabel = SettingsLayout.label("", size: 11, secondary: true)
 
     var liveTranscriptNote: String? {
         Self.liveTranscriptNote(for: settings.meetingLanguage, appleSupported: appleSupported)
@@ -44,6 +44,11 @@ final class MeetingLanguagePopUp: NSPopUpButton {
         target = self
         action = #selector(languageChosen)
         setAccessibilityLabel("Meeting language")
+        noteLabel.isHidden = true
+    }
+
+    isolated deinit {
+        loading?.cancel()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -85,7 +90,7 @@ final class MeetingLanguagePopUp: NSPopUpButton {
         case .automatic:
             return "Live transcript is not available with Automatic. The full transcript still uses Whisper."
         case .locale(let locale):
-            guard let appleSupported else { return nil }
+            guard language.whisperCode != nil, let appleSupported else { return nil }
             guard SpeechTranscriberAdapter.resolvedLocale(for: locale, supported: appleSupported) == nil else {
                 return nil
             }
@@ -141,7 +146,9 @@ final class MeetingLanguagePopUp: NSPopUpButton {
     }
 
     private func notifyNote() {
-        onNoteChanged?(liveTranscriptNote)
+        let note = liveTranscriptNote
+        noteLabel.stringValue = note ?? ""
+        noteLabel.isHidden = note == nil
     }
 
     @objc private func languageChosen() {

@@ -80,32 +80,22 @@ struct SpeechTranscriberAdapter: Transcribing {
         if let exact = supported.first(where: { $0.identifier(.bcp47) == wanted }) {
             return exact
         }
-        guard locale.region == nil, let wantedCode = normalizedLanguageCode(for: locale) else {
+        guard locale.region == nil, let wantedCode = WhisperLanguages.normalizedCode(for: locale) else {
             return nil
         }
         let matches = supported
-            .filter { normalizedLanguageCode(for: $0) == wantedCode }
+            .filter { WhisperLanguages.normalizedCode(for: $0) == wantedCode }
             .sorted { $0.identifier(.bcp47) < $1.identifier(.bcp47) }
         guard !matches.isEmpty else { return nil }
         let installedTags = Set(installed.map { $0.identifier(.bcp47) })
         let preferredTag = preferred.identifier(.bcp47)
-        let installedMatches = matches.filter { installedTags.contains($0.identifier(.bcp47)) }
-        if let match = installedMatches.first(where: { $0.identifier(.bcp47) == preferredTag }) { return match }
-        if wantedCode == "en", let us = installedMatches.first(where: { $0.identifier(.bcp47) == "en-US" }) { return us }
-        if let firstInstalled = installedMatches.first { return firstInstalled }
-        if let match = matches.first(where: { $0.identifier(.bcp47) == preferredTag }) { return match }
-        if wantedCode == "en", let us = matches.first(where: { $0.identifier(.bcp47) == "en-US" }) { return us }
-        return matches.first
-    }
-
-    private static func normalizedLanguageCode(for locale: Locale) -> String? {
-        guard let code = locale.language.languageCode?.identifier.lowercased() else { return nil }
-        switch code {
-        case "nb": return "no"
-        case "jv": return "jw"
-        case "fil": return "tl"
-        default: return code
+        func pick(from candidates: [Locale]) -> Locale? {
+            candidates.first(where: { $0.identifier(.bcp47) == preferredTag })
+                ?? (wantedCode == "en" ? candidates.first(where: { $0.identifier(.bcp47) == "en-US" }) : nil)
+                ?? candidates.first
         }
+        let installedMatches = matches.filter { installedTags.contains($0.identifier(.bcp47)) }
+        return pick(from: installedMatches) ?? pick(from: matches)
     }
 
     @concurrent
@@ -116,8 +106,9 @@ struct SpeechTranscriberAdapter: Transcribing {
         guard SpeechTranscriber.isAvailable else {
             throw MeetingStepError("On-device speech recognition is not available on this Mac.")
         }
-        let supported = await SpeechTranscriber.supportedLocales
-        let installed = await SpeechTranscriber.installedLocales
+        async let supportedLocales = SpeechTranscriber.supportedLocales
+        async let installedLocales = SpeechTranscriber.installedLocales
+        let (supported, installed) = await (supportedLocales, installedLocales)
         guard let resolved = Self.resolvedLocale(for: locale, supported: supported, installed: installed) else {
             let wanted = locale.identifier(.bcp47)
             let tags = supported.map { $0.identifier(.bcp47) }.sorted().joined(separator: ", ")

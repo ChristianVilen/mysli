@@ -386,7 +386,7 @@ final class SettingsWindowControllerTests: XCTestCase {
         sut.meetingLanguage.applySupportedAppleLocales(FixedMeetingLanguages.sample.languages)
         XCTAssertNil(defaults.object(forKey: "meetingLocale"))
         XCTAssertEqual(sut.meetingLanguage.selectedItem?.title, "English")
-        XCTAssertTrue(sut.meetingLanguageNote.isHidden)
+        XCTAssertTrue(sut.meetingLanguage.noteLabel.isHidden)
 
         let finnish = try XCTUnwrap(sut.meetingLanguage.itemArray.first {
             $0.representedObject as? MeetingLanguage == .locale(Locale(identifier: "fi"))
@@ -396,9 +396,9 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertEqual(settings.meetingLanguage, .locale(Locale(identifier: "fi")))
         XCTAssertEqual(defaults.string(forKey: "meetingLocale"), "fi")
         XCTAssertEqual(languageChanges, 1)
-        XCTAssertFalse(sut.meetingLanguageNote.isHidden)
-        XCTAssertTrue(sut.meetingLanguageNote.stringValue.contains("Finnish"))
-        XCTAssertTrue(sut.meetingLanguageNote.stringValue.contains("Whisper"))
+        XCTAssertFalse(sut.meetingLanguage.noteLabel.isHidden)
+        XCTAssertTrue(sut.meetingLanguage.noteLabel.stringValue.contains("Finnish"))
+        XCTAssertTrue(sut.meetingLanguage.noteLabel.stringValue.contains("Whisper"))
 
         let automatic = try XCTUnwrap(sut.meetingLanguage.itemArray.first {
             $0.representedObject as? MeetingLanguage == .automatic
@@ -408,9 +408,9 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertEqual(settings.meetingLanguage, .automatic)
         XCTAssertEqual(defaults.string(forKey: "meetingLocale"), "auto")
         XCTAssertEqual(languageChanges, 2)
-        XCTAssertFalse(sut.meetingLanguageNote.isHidden)
-        XCTAssertTrue(sut.meetingLanguageNote.stringValue.contains("Automatic"))
-        XCTAssertTrue(sut.meetingLanguageNote.stringValue.contains("Whisper"))
+        XCTAssertFalse(sut.meetingLanguage.noteLabel.isHidden)
+        XCTAssertTrue(sut.meetingLanguage.noteLabel.stringValue.contains("Automatic"))
+        XCTAssertTrue(sut.meetingLanguage.noteLabel.stringValue.contains("Whisper"))
 
         let german = try XCTUnwrap(sut.meetingLanguage.itemArray.first {
             $0.representedObject as? MeetingLanguage == .locale(Locale(identifier: "de"))
@@ -418,7 +418,10 @@ final class SettingsWindowControllerTests: XCTestCase {
         sut.meetingLanguage.select(german)
         fire(sut.meetingLanguage)
         XCTAssertEqual(defaults.string(forKey: "meetingLocale"), "de")
-        XCTAssertTrue(sut.meetingLanguageNote.isHidden)
+        XCTAssertTrue(sut.meetingLanguage.noteLabel.isHidden)
+
+        XCTAssertNil(MeetingLanguagePopUp.liveTranscriptNote(for: .locale(Locale(identifier: "eo")),
+                                                             appleSupported: FixedMeetingLanguages.sample.languages))
     }
 
     func testMeetingLanguagePickerPreservesSavedRegionalTagWithoutWritingOnRefresh() {

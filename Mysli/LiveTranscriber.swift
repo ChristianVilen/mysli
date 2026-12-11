@@ -33,8 +33,9 @@ struct AppleLiveTranscriber: LiveTranscribing, MeetingLanguageListing {
         defer { updates.finish() }
         func unavailable(_ detail: LogMessage) {
             Log.meeting.notice("No live transcript: \(detail)")
-            let language = Locale(identifier: "en").localizedString(forIdentifier: locale.identifier)
-                ?? locale.identifier(.bcp47)
+            let language = locale.region == nil
+                ? MeetingLanguage.locale(locale).displayName
+                : (Locale(identifier: "en").localizedString(forIdentifier: locale.identifier) ?? locale.identifier(.bcp47))
             updates.yield(.unavailable("Live transcript is not available for \(language) on this Mac."))
         }
 

@@ -106,12 +106,9 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
     static let supportedLanguageCodes: [String] = Array(Set(Constants.languages.values)).sorted()
 
     static func languageCode(for locale: Locale) -> String? {
-        guard let code = locale.language.languageCode?.identifier else { return nil }
-        let whisperCode = whisperSpellings[code] ?? code
+        guard let whisperCode = WhisperLanguages.normalizedCode(for: locale) else { return nil }
         return Constants.languages.values.contains(whisperCode) ? whisperCode : nil
     }
-
-    private static let whisperSpellings = ["nb": "no", "jv": "jw", "fil": "tl"]
 
     /// Measured on a 66-minute meeting: over silence, Whisper wrote "Thank
     /// you." segments of 9 to 30 s and "." segments of about 20 s. The few

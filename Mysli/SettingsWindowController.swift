@@ -24,7 +24,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     let summaryStyle = NSPopUpButton()
     let thumbnailDuration = NSPopUpButton()
     let meetingLanguage: MeetingLanguagePopUp
-    let meetingLanguageNote = SettingsLayout.label("", size: 11, secondary: true)
     let chooseMeetingsFolder = NSButton(title: "Choose…", target: nil, action: nil)
     let chooseBackground = NSButton(title: "Choose…", target: nil, action: nil)
     let clearBackground = NSButton(title: "Clear", target: nil, action: nil)
@@ -475,7 +474,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         loginError.textColor = .systemRed
         loginError.isHidden = true
         calendarStatus.isHidden = true
-        meetingLanguageNote.isHidden = true
         destinations.append(screenshotSection.searchDestination)
         let dictationKeyboardHelp = "For Fn, set ‘Press 🌐 key to’ to ‘Do Nothing’ in Keyboard Settings. Mysli never changes this setting."
         destinations.append(.init(item: .init(page: .dictation, title: dictationKeyboard.title,
@@ -538,7 +536,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                               keywords: ["tasks", "follow-ups", "checklist", "todo", "experimental"])
         destinations += pages.registerToolPage(.meetings) { [unowned self] in [
             SettingsLayout.sectionTitle("Recording"),
-            SettingsLayout.group([meetings.value, folder.value, column([language.value, meetingLanguageNote]), teams.value]),
+            SettingsLayout.group([meetings.value, folder.value, column([language.value, meetingLanguage.noteLabel]), teams.value]),
             SettingsLayout.sectionTitle("Calendar reminders"),
             SettingsLayout.group([column([reminders.value, calendarStatus]), remindMe.value, remindFor.value]),
             SettingsLayout.sectionTitle("Summary"),
@@ -589,10 +587,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         }
         sidebar.onSearchChanged = { [weak self] in self?.updateKeyViewLoop() }
         meetingLanguage.onChoose = { [weak self] in self?.onMeetingLanguageChanged?() }
-        meetingLanguage.onNoteChanged = { [weak self] note in
-            self?.meetingLanguageNote.stringValue = note ?? ""
-            self?.meetingLanguageNote.isHidden = note == nil
-        }
         let detail = NSViewController()
         detail.view = pageContainer
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
