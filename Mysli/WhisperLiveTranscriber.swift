@@ -1,5 +1,6 @@
 import AVFAudio
 import Foundation
+import os
 
 /// Live transcription for `MeetingLanguage.automatic`, where Apple's fixed-locale `SpeechTranscriber`
 /// cannot auto-detect languages. Never downloads a model and never writes to disk.
@@ -21,8 +22,6 @@ extension AutomaticLiveTranscribing {
 struct WhisperLiveTranscriber: AutomaticLiveTranscribing {
     static let sampleRate: Double = 16_000
     static let defaultSilencePeakThreshold: Float = 0.002
-    /// Bounded pending chunk queue so slow inference never stalls `LiveAudioFeed`.
-    static let pendingChunkCapacity = 8
     /// Pre-roll kept before speech crosses the threshold so the first syllable is never clipped.
     private static let preRollSamples = Int(0.4 * sampleRate)
 
@@ -59,12 +58,41 @@ struct WhisperLiveTranscriber: AutomaticLiveTranscribing {
         return updates
     }
 
-    private struct PendingChunk: Sendable {
+    struct PendingChunk: Sendable {
         let track: MeetingTrack
         let start: TimeInterval
         let end: TimeInterval
         let samples: [Float]
         let isFinal: Bool
+    }
+
+    /// The chunks that wait while Whisper works, so a slow chunk never stalls `LiveAudioFeed`. A final chunk
+    /// never drops out, because its draft row would stay and the next draft would keep its words as final.
+    /// A new chunk replaces the waiting draft of its track, which covers less of the same audio.
+    final class PendingChunks: Sendable {
+        private let waiting = OSAllocatedUnfairLock(initialState: [PendingChunk]())
+        /// One element after each `add`, at most one waiting.
+        let added: AsyncStream<Void>
+        private let addedContinuation: AsyncStream<Void>.Continuation
+
+        init() {
+            (added, addedContinuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        }
+
+        func add(_ chunk: PendingChunk) {
+            waiting.withLock { chunks in
+                chunks.removeAll { !$0.isFinal && $0.track == chunk.track }
+                chunks.append(chunk)
+            }
+            addedContinuation.yield()
+        }
+
+        /// Ends `added` after the chunks that wait now.
+        func finish() { addedContinuation.finish() }
+
+        func next() -> PendingChunk? {
+            waiting.withLock { $0.isEmpty ? nil : $0.removeFirst() }
+        }
     }
 
     @concurrent
@@ -97,61 +125,59 @@ struct WhisperLiveTranscriber: AutomaticLiveTranscribing {
         Log.meeting.info("Automatic live Whisper ready")
         updates.yield(.started)
 
-        let (chunks, chunkContinuation) = AsyncStream.makeStream(
-            of: PendingChunk.self,
-            bufferingPolicy: .bufferingNewest(Self.pendingChunkCapacity)
-        )
+        let pending = PendingChunks()
 
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
-                await self.transcribeLoop(chunks: chunks, session: session,
+                await self.transcribeLoop(pending: pending, session: session,
                                           languageOverride: languageOverride, into: updates)
             }
             group.addTask {
                 await withTaskGroup(of: Void.self) { collectors in
                     for (track, stream) in audio {
                         collectors.addTask {
-                            await self.collect(track: track, stream: stream, into: chunkContinuation)
+                            await self.collect(track: track, stream: stream, into: pending)
                         }
                     }
                     for await _ in collectors {}
                 }
-                chunkContinuation.finish()
+                pending.finish()
             }
             for await _ in group {}
         }
     }
 
     @concurrent
-    private func transcribeLoop(chunks: AsyncStream<PendingChunk>,
+    private func transcribeLoop(pending: PendingChunks,
                                 session: any LiveRemoteSession,
                                 languageOverride: @escaping @Sendable () -> String?,
                                 into updates: AsyncStream<LiveUpdate>.Continuation) async {
-        for await chunk in chunks {
-            if Task.isCancelled { return }
-            do {
-                guard let heard = try await session.transcribeLive(samples: chunk.samples,
-                                                                   languageCode: languageOverride()) else {
-                    if chunk.isFinal {
-                        Log.meeting.info("Automatic live Whisper chunk empty (\(String(describing: chunk.track), privacy: .public), \(String(format: "%.1f", chunk.end - chunk.start), privacy: .public) s)")
-                    }
-                    continue
-                }
-                try Task.checkCancellation()
-                if chunk.isFinal {
-                    Log.meeting.info("Automatic live Whisper chunk (\(String(describing: chunk.track), privacy: .public), \(String(format: "%.1f", chunk.end - chunk.start), privacy: .public) s, lang=\(heard.languageCode ?? "unknown", privacy: .public))")
-                }
-                let segment = TranscriptSegment(start: chunk.start, end: chunk.end,
-                                                text: heard.text, languageCode: heard.languageCode)
-                updates.yield(.result(LiveResult(track: chunk.track, start: chunk.start, end: chunk.end,
-                                                 phrases: [segment], isFinal: chunk.isFinal,
-                                                 finalizedThrough: chunk.isFinal ? chunk.end : chunk.start)))
-            } catch is CancellationError {
-                return
-            } catch {
-                if !Task.isCancelled {
+        for await _ in pending.added {
+            while let chunk = pending.next() {
+                if Task.isCancelled { return }
+                var heard: SampleTranscription?
+                do {
+                    heard = try await session.transcribeLive(samples: chunk.samples, languageCode: languageOverride())
+                    try Task.checkCancellation()
+                } catch is CancellationError {
+                    return
+                } catch {
+                    if Task.isCancelled { return }
                     Log.meeting.notice("Automatic live Whisper chunk failed: \(error.localizedDescription)")
                 }
+                if chunk.isFinal, let heard {
+                    Log.meeting.info("Automatic live Whisper chunk (\(String(describing: chunk.track), privacy: .public), \(String(format: "%.1f", chunk.end - chunk.start), privacy: .public) s, lang=\(heard.languageCode ?? "unknown", privacy: .public))")
+                } else if chunk.isFinal {
+                    Log.meeting.info("Automatic live Whisper chunk empty (\(String(describing: chunk.track), privacy: .public), \(String(format: "%.1f", chunk.end - chunk.start), privacy: .public) s)")
+                }
+                // A final without text still goes out, so that `LiveTranscript` ends the draft of its audio.
+                guard heard != nil || chunk.isFinal else { continue }
+                let phrases = heard.map {
+                    [TranscriptSegment(start: chunk.start, end: chunk.end, text: $0.text, languageCode: $0.languageCode)]
+                } ?? []
+                updates.yield(.result(LiveResult(track: chunk.track, start: chunk.start, end: chunk.end,
+                                                 phrases: phrases, isFinal: chunk.isFinal,
+                                                 finalizedThrough: chunk.isFinal ? chunk.end : chunk.start)))
             }
         }
     }
@@ -159,7 +185,7 @@ struct WhisperLiveTranscriber: AutomaticLiveTranscribing {
     @concurrent
     private func collect(track: MeetingTrack,
                          stream: AsyncStream<WrittenAudio>,
-                         into chunks: AsyncStream<PendingChunk>.Continuation) async {
+                         into chunks: PendingChunks) async {
         var bufferedSamples: [Float] = []
         var preRoll: [Float] = []
         var preRollStart: TimeInterval = 0
@@ -187,9 +213,11 @@ struct WhisperLiveTranscriber: AutomaticLiveTranscribing {
             let samples = bufferedSamples
             let start = chunkStart
             let end = chunkEnd
+            // A sent draft means speech, and only a final ends that draft in `LiveTranscript`.
+            let hasDraft = lastDraftEnd > 0
             resetBuffer()
-            guard Self.rmsAmplitude(of: samples) >= silenceRMSThreshold * 0.5 else { return }
-            chunks.yield(PendingChunk(track: track, start: start, end: end, samples: samples, isFinal: true))
+            guard hasDraft || Self.rmsAmplitude(of: samples) >= silenceRMSThreshold * 0.5 else { return }
+            chunks.add(PendingChunk(track: track, start: start, end: end, samples: samples, isFinal: true))
         }
 
         for await item in stream {
@@ -247,8 +275,8 @@ struct WhisperLiveTranscriber: AutomaticLiveTranscribing {
                           speechDuration >= minSpeechDuration,
                           chunkEnd - max(chunkStart, lastDraftEnd) >= draftInterval {
                     lastDraftEnd = chunkEnd
-                    chunks.yield(PendingChunk(track: track, start: chunkStart, end: chunkEnd,
-                                              samples: bufferedSamples, isFinal: false))
+                    chunks.add(PendingChunk(track: track, start: chunkStart, end: chunkEnd,
+                                            samples: bufferedSamples, isFinal: false))
                 }
             }
         }

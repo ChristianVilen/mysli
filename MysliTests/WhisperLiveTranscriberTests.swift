@@ -83,24 +83,91 @@ final class WhisperLiveTranscriberTests: XCTestCase {
             draftInterval: 1.0
         )
 
-        let mic = LiveAudioFeed()
-        let stream = sut.updates(audio: [.microphone: mic.audio])
-
-        // 1.2 s of continuous speech triggers a rolling draft, then stream end finalizes it.
-        mic.offer(WrittenAudio(buffer: try makeInt16Buffer(seconds: 0.6, amplitude: 0.25), filePosition: 0.0, rms: 0.25))
-        mic.offer(WrittenAudio(buffer: try makeInt16Buffer(seconds: 0.6, amplitude: 0.25), filePosition: 0.6, rms: 0.25))
-        mic.finish()
-
-        var results: [LiveResult] = []
-        for await update in stream {
-            if case .result(let result) = update { results.append(result) }
-        }
+        let results = try await draftThenFinal(sut)
 
         XCTAssertEqual(results.count, 2)
         XCTAssertFalse(results[0].isFinal)
         XCTAssertEqual(results[0].phrases.first?.text, "We are talking about")
         XCTAssertTrue(results[1].isFinal)
         XCTAssertEqual(results[1].phrases.first?.text, "We are talking about the release plan.")
+    }
+
+    func testAFinalChunkWithoutTextStillSendsAnEmptyFinalSoItsDraftEnds() async throws {
+        let recognizer = FakeAutomaticRecognizer(available: true)
+        recognizer.session.replies = [LiveRemoteTranscription(text: "We are talking about", languageCode: "en")]
+        let sut = WhisperLiveTranscriber(recognizer: recognizer, minSpeechDuration: 0.4, pauseGapDuration: 0.4,
+                                         maxChunkDuration: 4.0, minFlushDuration: 0.3, draftInterval: 1.0)
+
+        let results = try await draftThenFinal(sut)
+
+        XCTAssertEqual(results.map(\.isFinal), [false, true])
+        XCTAssertEqual(results.last?.phrases, [])
+        XCTAssertEqual(results.last?.start, results.first?.start)
+    }
+
+    func testAFinalChunkThatIsQuietOverallStillGoesOutWhenItsDraftWasSent() async throws {
+        let recognizer = FakeAutomaticRecognizer(available: true)
+        recognizer.session.replies = [LiveRemoteTranscription(text: "We are talking about", languageCode: "en"),
+                                      LiveRemoteTranscription(text: "We are talking about it.", languageCode: "en")]
+        let sut = WhisperLiveTranscriber(recognizer: recognizer, minSpeechDuration: 0.4, pauseGapDuration: 4.4,
+                                         maxChunkDuration: 10.0, minFlushDuration: 0.3, draftInterval: 1.0,
+                                         silencePeakThreshold: 0.24)
+        let mic = LiveAudioFeed()
+        let stream = sut.updates(audio: [.microphone: mic.audio])
+        mic.offer(WrittenAudio(buffer: try makeInt16Buffer(seconds: 0.6, amplitude: 0.25), filePosition: 0.0, rms: 0.25))
+        mic.offer(WrittenAudio(buffer: try makeInt16Buffer(seconds: 0.6, amplitude: 0.25), filePosition: 0.6, rms: 0.25))
+
+        var results: [LiveResult] = []
+        for await update in stream {
+            guard case .result(let result) = update else { continue }
+            results.append(result)
+            guard results.count == 1 else { continue }
+            // 4.8 s of silence ends the chunk, and makes its RMS less than half the threshold.
+            let silence = try makeInt16Buffer(seconds: 0.4, amplitude: 0)
+            for index in 0..<12 {
+                mic.offer(WrittenAudio(buffer: silence, filePosition: 1.2 + Double(index) * 0.4, rms: 0))
+            }
+            mic.finish()
+        }
+
+        XCTAssertEqual(results.map(\.isFinal), [false, true])
+        XCTAssertEqual(results.last?.phrases.first?.text, "We are talking about it.")
+    }
+
+    func testThePendingQueueKeepsEveryFinalAndOnlyTheNewestWaitingDraftOfEachTrack() {
+        let queue = WhisperLiveTranscriber.PendingChunks()
+        func chunk(_ track: MeetingTrack, _ start: TimeInterval, isFinal: Bool) -> WhisperLiveTranscriber.PendingChunk {
+            WhisperLiveTranscriber.PendingChunk(track: track, start: start, end: start + 1, samples: [], isFinal: isFinal)
+        }
+        for start in 0..<12 { queue.add(chunk(.microphone, TimeInterval(start), isFinal: true)) }
+        queue.add(chunk(.system, 20, isFinal: false))
+        queue.add(chunk(.microphone, 12, isFinal: false))
+        queue.add(chunk(.system, 20, isFinal: false))
+        queue.add(chunk(.microphone, 12, isFinal: true))
+
+        var taken: [WhisperLiveTranscriber.PendingChunk] = []
+        while let next = queue.next() { taken.append(next) }
+
+        XCTAssertEqual(taken.filter { $0.track == .microphone }.map(\.start), (0...12).map(TimeInterval.init))
+        XCTAssertTrue(taken.filter { $0.track == .microphone }.allSatisfy(\.isFinal))
+        XCTAssertEqual(taken.filter { $0.track == .system }.map(\.isFinal), [false])
+    }
+
+    /// 1.2 s of continuous speech makes a draft. The stream ends only after the draft result, so its
+    /// final chunk cannot replace the draft while the draft waits.
+    private func draftThenFinal(_ sut: WhisperLiveTranscriber) async throws -> [LiveResult] {
+        let mic = LiveAudioFeed()
+        let stream = sut.updates(audio: [.microphone: mic.audio])
+        mic.offer(WrittenAudio(buffer: try makeInt16Buffer(seconds: 0.6, amplitude: 0.25), filePosition: 0.0, rms: 0.25))
+        mic.offer(WrittenAudio(buffer: try makeInt16Buffer(seconds: 0.6, amplitude: 0.25), filePosition: 0.6, rms: 0.25))
+
+        var results: [LiveResult] = []
+        for await update in stream {
+            guard case .result(let result) = update else { continue }
+            results.append(result)
+            if results.count == 1 { mic.finish() }
+        }
+        return results
     }
 
     func testExtractsNormalizedSamplesFromInt16PCMBuffer() throws {

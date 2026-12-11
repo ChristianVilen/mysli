@@ -46,6 +46,14 @@ final class LiveTranscriptTests: XCTestCase {
         XCTAssertEqual(rows, [speech(.them, 1, "Hello there"), speech(.them, 4, "How are you?")])
     }
 
+    func testAFinalWithoutTextEndsTheDraftItCoversSoTheNextDraftDoesNotKeepIt() {
+        apply(volatile(.microphone, 1, 3, "We are talk"), final(.microphone, 1, 3.5, ""))
+        XCTAssertEqual(rows, [])
+
+        apply(volatile(.microphone, 5, 7, "Next", finalizedThrough: 5))
+        XCTAssertEqual(rows, [speech(.me, 5, "Next", isFinal: false)])
+    }
+
     func testAFinalReplacesOnlyTheVolatilePhrasesItOverlaps() {
         apply(.result(LiveResult(track: .system, start: 1, end: 5,
                                  phrases: [phrase(1, 2, "Hello there."), phrase(4, 4.8, "How are")],
