@@ -39,6 +39,9 @@ class EditorWindow: NSPanel, NSWindowDelegate {
     private let onAttachToMeeting: (@MainActor (NSImage) throws -> Bool)?
     private let showSaveFailure: @MainActor (NSWindow, Error) -> Void
     private let showAttachFailure: @MainActor (NSWindow, Error) -> Void
+    private let showSavedConfirmation: @MainActor (NSRect) -> Void
+
+    static let openScaleKey = "screenshot.editorOpenScale"
 
     var activeTool: EditorTool = .draw {
         didSet {
@@ -86,7 +89,8 @@ class EditorWindow: NSPanel, NSWindowDelegate {
          canAttachToMeeting: Bool = false,
          onAttachToMeeting: (@MainActor (NSImage) throws -> Bool)? = nil,
          showSaveFailure: @escaping @MainActor (NSWindow, Error) -> Void = EditorWindow.showSaveFailureSheet,
-         showAttachFailure: @escaping @MainActor (NSWindow, Error) -> Void = EditorWindow.showAttachFailureSheet) {
+         showAttachFailure: @escaping @MainActor (NSWindow, Error) -> Void = EditorWindow.showAttachFailureSheet,
+         showSavedConfirmation: @escaping @MainActor (NSRect) -> Void = { SavedConfirmationBadge.show(centeredIn: $0) }) {
         drawingView = DrawingView(image: image)
         self.liveText = liveText
         self.canAttachToMeeting = canAttachToMeeting
@@ -95,6 +99,7 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         self.onAttachToMeeting = onAttachToMeeting
         self.showSaveFailure = showSaveFailure
         self.showAttachFailure = showAttachFailure
+        self.showSavedConfirmation = showSavedConfirmation
 
         // Size to fit image, capped at 80% of screen (uncapped without screens)
         var w = image.size.width
@@ -184,6 +189,7 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         }
 
         let container = NSView(frame: NSRect(origin: .zero, size: contentRect.size))
+        container.wantsLayer = true
         configureToolbar()
         positionTrailingButtons(inWidth: contentWidth)
         container.addSubview(toolbarView)
@@ -281,6 +287,47 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         return super.validateMenuItem(menuItem)
     }
 
+    func present(from sourceFrame: NSRect? = nil, reducedMotion: Bool = Motion.isReduced) {
+        let targetFrame = frame
+
+        if reducedMotion {
+            alphaValue = 0
+            makeKeyAndOrderFront(nil)
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = ScreenshotMotion.editorOpenReducedDuration
+                ctx.timingFunction = Motion.easeOut
+                animator().alphaValue = 1
+            }
+            return
+        }
+
+        let startOrigin = ScreenshotMotion.editorOpenStartOrigin(from: sourceFrame, to: targetFrame)
+        let startFrame = NSRect(origin: startOrigin, size: targetFrame.size)
+        setFrame(startFrame, display: false)
+        alphaValue = 0
+        makeKeyAndOrderFront(nil)
+
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = ScreenshotMotion.editorOpenDuration
+            ctx.timingFunction = ScreenshotMotion.springCurve
+            animator().setFrame(targetFrame, display: true)
+            animator().alphaValue = 1
+        }
+
+        if let container = contentView, let layer = container.layer {
+            let startTransform = layer.scaledAboutCenter(0.92, size: container.bounds.size)
+            let spring = ScreenshotMotion.makeSpring(
+                keyPath: "transform",
+                from: startTransform,
+                to: NSValue(caTransform3D: CATransform3DIdentity),
+                stiffness: 360,
+                damping: 28,
+                maxDuration: ScreenshotMotion.editorOpenDuration
+            )
+            layer.add(spring, forKey: Self.openScaleKey)
+        }
+    }
+
     @objc func doneTapped() {
         do {
             try store.saveAnnotated(image: drawingView.compositeImage(croppedTo: cropRect), to: fileURL)
@@ -289,7 +336,9 @@ class EditorWindow: NSPanel, NSWindowDelegate {
             showSaveFailure(self, error)
             return
         }
+        let anchorFrame = frame
         close()
+        showSavedConfirmation(anchorFrame)
     }
 
     @objc func attachToMeetingTapped() {
