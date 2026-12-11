@@ -104,7 +104,7 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
         let meeting = try makeMeeting()
         whisper.modelIsMissing = true
         let processor = makeMeetingProcessor(transcribers: [whisper, apple], roomLabeller: labeller, runner: runner,
-                                             locale: Locale(identifier: "de-DE"))
+                                             language: .locale(Locale(identifier: "de-DE")))
 
         let outcome = await process(meeting, with: processor)
 

@@ -73,7 +73,7 @@ final class MeetingRecorderTests: XCTestCase {
     private var microphone = MicrophoneAccess.granted
     private var answerMicrophonePrompt: () async -> Bool = { false }
     private var capture: FakeMeetingAudioCapture!
-    private var meetingLocale = Locale(identifier: "en-US")
+    private var meetingLanguage = MeetingLanguage.default
     private var liveTranscriber: FakeLiveTranscriber!
     private var sleepPreventer: FakeSleepPreventer!
     private var hostTime = HostTime(seconds: 1_000)
@@ -105,7 +105,7 @@ final class MeetingRecorderTests: XCTestCase {
                 microphoneAccess: { [unowned self] in microphone },
                 requestMicrophoneAccess: { [unowned self] in await answerMicrophonePrompt() }),
             root: { [unowned self] in root },
-            locale: { [unowned self] in meetingLocale },
+            language: { [unowned self] in meetingLanguage },
             capture: capture,
             liveTranscriber: liveTranscriber,
             notifier: FakeNotifier(),
@@ -249,7 +249,7 @@ final class MeetingRecorderTests: XCTestCase {
     }
 
     func testStartBeginsOneLiveTranscriptInTheMeetingLocaleOfTheAudioTheRecordingWrites() async throws {
-        meetingLocale = Locale(identifier: "fi-FI")
+        meetingLanguage = .locale(Locale(identifier: "fi-FI"))
 
         await sut.toggleRecording()
         hostTime = HostTime(seconds: 1_010)
@@ -268,6 +268,18 @@ final class MeetingRecorderTests: XCTestCase {
             let first = await written.next()
             XCTAssertEqual(first?.filePosition, position)
         }
+    }
+
+    func testAutomaticLanguageSkipsLiveTranscriberAndReportsWhisperFallback() async {
+        meetingLanguage = .automatic
+
+        await sut.toggleRecording()
+
+        XCTAssertTrue(liveTranscriber.starts.isEmpty)
+        guard case .unavailable(let reason) = sut.livePreview?.status else {
+            return XCTFail("Expected unavailable live status, got \(String(describing: sut.livePreview?.status))")
+        }
+        XCTAssertTrue(reason.contains("Whisper"))
     }
 
     func testLiveTextReachesThePreview() async {

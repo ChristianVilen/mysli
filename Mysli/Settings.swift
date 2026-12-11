@@ -269,15 +269,15 @@ final class Settings {
         set { defaults.set(newValue, forKey: "actionItemsViewEnabled") }
     }
 
-    /// Saved as a BCP 47 tag such as "de-DE". Nothing saved means US English.
-    var meetingLocale: Locale {
+    /// Saved as `"auto"` or a BCP 47 tag such as `"en"` or `"de-DE"`. Nothing saved means US English.
+    var meetingLanguage: MeetingLanguage {
         get {
-            guard let tag = defaults.string(forKey: "meetingLocale"), !tag.isEmpty else {
-                return Locale(identifier: "en-US")
+            guard let raw = defaults.string(forKey: "meetingLocale"), !raw.isEmpty else {
+                return .default
             }
-            return Locale(identifier: tag)
+            return MeetingLanguage(rawValue: raw)
         }
-        set { defaults.set(newValue.identifier(.bcp47), forKey: "meetingLocale") }
+        set { defaults.set(newValue.rawValue, forKey: "meetingLocale") }
     }
 
     /// The meeting pill's top-right corner in global NS coordinates, stored as [x, y]. Nil

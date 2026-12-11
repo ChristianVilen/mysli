@@ -5,7 +5,7 @@ import XCTest
 @testable import Mysli
 
 final class WhisperKitTranscriberTests: XCTestCase {
-    private let english = Locale(identifier: "en-US")
+    private let english = MeetingLanguage.default
     private var root: URL!
     private var client: FakeWhisperKitClient!
     private var sut: WhisperKitTranscriber!
@@ -157,7 +157,7 @@ final class WhisperKitTranscriberTests: XCTestCase {
     }
 
     func testAnUnsupportedLanguageThrowsWhetherOrNotTheModelIsInstalled() async throws {
-        let esperanto = Locale(identifier: "eo")
+        let esperanto = MeetingLanguage.locale(Locale(identifier: "eo"))
         let beforeInstall = await errorMessage { _ = try await sut.needsDownload(for: esperanto) }
         try await download()
 
@@ -196,13 +196,44 @@ final class WhisperKitTranscriberTests: XCTestCase {
                            TranscriptionSegment(start: 1.5, end: 1.75, text: " .")]
         let audio = try makeAudioFile(named: "them.caf", seconds: 2)
 
-        let session = try await sut.load(for: Locale(identifier: "fi-FI"))
+        let session = try await sut.load(for: .locale(Locale(identifier: "fi-FI")))
         let transcript = try await session.transcribe(audio)
 
         XCTAssertEqual(client.loads, [root.path + "/large-v3-v20240930_turbo"])
         XCTAssertEqual(client.transcriptions, ["them.caf 0..<32000 in fi"])
         XCTAssertEqual(transcript, TrackTranscript(segments: [TranscriptSegment(start: 0.5, end: 1.25, text: " Hyvää huomenta")],
                                                    duration: 2))
+    }
+
+    func testAutomaticLanguagePassesNilToWhisperAndUsesAutoForEarlyTranscripts() async throws {
+        let neededBefore = try await sut.needsDownload(for: .automatic)
+        XCTAssertTrue(neededBefore)
+        try await download()
+        let audio = try makeAudioFile(named: "me.caf", seconds: 240)
+        client.chunks = [chunk(endingAt: 30, " Hello")]
+
+        let earlySession = try await sut.loadEarly(for: .automatic)
+        let early = try await earlySession.extend(nil, of: audio)
+        XCTAssertEqual(early.source, EarlyTranscriptSource(transcriber: sut.name, language: "auto"))
+
+        let session = try await sut.load(for: .automatic)
+        client.chunks = [chunk(endingAt: 240, " World")]
+        let transcript = try await session.transcribe(audio, after: early)
+        XCTAssertEqual(transcript.segments.map(\.text), [" Hello", " World"])
+        XCTAssertEqual(client.transcriptions, ["me.caf 0..<3840000 in auto", "me.caf 480000..<3840000 in auto"])
+    }
+
+    func testAppleLocaleResolutionMatchesExactTagAndLanguageOnlyTags() {
+        let supported = ["en-GB", "en-US", "de-DE", "nb-NO", "fil-PH"].map(Locale.init(identifier:))
+        let installed = ["en-GB"].map(Locale.init(identifier:))
+        XCTAssertEqual(SpeechTranscriberAdapter.resolvedLocale(for: Locale(identifier: "en-US"), supported: supported)?.identifier(.bcp47), "en-US")
+        XCTAssertEqual(SpeechTranscriberAdapter.resolvedLocale(for: Locale(identifier: "en"), supported: supported, installed: installed, preferred: Locale(identifier: "en-US"))?.identifier(.bcp47), "en-GB")
+        XCTAssertEqual(SpeechTranscriberAdapter.resolvedLocale(for: Locale(identifier: "en"), supported: supported, installed: [], preferred: Locale(identifier: "fr-FR"))?.identifier(.bcp47), "en-US")
+        XCTAssertEqual(SpeechTranscriberAdapter.resolvedLocale(for: Locale(identifier: "de"), supported: supported)?.identifier(.bcp47), "de-DE")
+        XCTAssertEqual(SpeechTranscriberAdapter.resolvedLocale(for: Locale(identifier: "no"), supported: supported)?.identifier(.bcp47), "nb-NO")
+        XCTAssertEqual(SpeechTranscriberAdapter.resolvedLocale(for: Locale(identifier: "tl"), supported: supported)?.identifier(.bcp47), "fil-PH")
+        XCTAssertNil(SpeechTranscriberAdapter.resolvedLocale(for: Locale(identifier: "fi"), supported: supported))
+        XCTAssertNil(SpeechTranscriberAdapter.resolvedLocale(for: Locale(identifier: "fi-FI"), supported: supported))
     }
 
     func testATranscriptionErrorNamesTheTrack() async throws {
@@ -346,7 +377,7 @@ private actor ControlledWhisperClient: WhisperKitClient {
     }
     private struct Model: WhisperModel {
         var windowSamples: Int { 480_000 }
-        func transcribe(_ audio: URL, frames: Range<Int64>, languageCode: String) async throws -> [WhisperChunk] {
+        func transcribe(_ audio: URL, frames: Range<Int64>, languageCode: String?) async throws -> [WhisperChunk] {
             [WhisperChunk(end: frames.upperBound, segments: [TranscriptionSegment(start: 0, end: 0.5, text: "Shared speech")])]
         }
         func transcribe(samples: [Float], languageCode: String?) async throws -> WhisperSampleResult {
@@ -416,8 +447,8 @@ private final class FakeWhisperKitClient: WhisperKitClient {
 
         var windowSamples: Int { 480_000 }
 
-        func transcribe(_ audio: URL, frames: Range<Int64>, languageCode: String) async throws -> [WhisperChunk] {
-            client.transcriptions.append("\(audio.lastPathComponent) \(frames) in \(languageCode)")
+        func transcribe(_ audio: URL, frames: Range<Int64>, languageCode: String?) async throws -> [WhisperChunk] {
+            client.transcriptions.append("\(audio.lastPathComponent) \(frames) in \(languageCode ?? "auto")")
             if let error = client.transcribeError { throw error }
             return client.chunks ?? [WhisperChunk(end: frames.upperBound, segments: client.segments)]
         }
@@ -437,7 +468,7 @@ final class RealDictationSpeechTests: XCTestCase {
         let records = try FileHandle(forWritingTo: recordsURL)
         defer { try? records.close() }
         let locale = Locale(identifier: "en-US")
-        guard try await !SpeechTranscriberAdapter().needsDownload(for: locale) else {
+        guard try await !SpeechTranscriberAdapter().needsDownload(for: .locale(locale)) else {
             XCTFail("Apple English speech model is not installed.")
             return
         }

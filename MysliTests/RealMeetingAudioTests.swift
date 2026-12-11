@@ -22,7 +22,7 @@ final class RealMeetingAudioTests: XCTestCase {
         let audio = URL(fileURLWithPath: audioPath, isDirectory: true)
         let output = URL(fileURLWithPath: outputPath, isDirectory: true)
         let transcriber = WhisperKitTranscriber(modelsFolder: URL(fileURLWithPath: modelsPath, isDirectory: true))
-        let locale = Settings().meetingLocale
+        let language = Settings().meetingLanguage
         let clock = ContinuousClock()
         var timings: [String] = []
 
@@ -30,14 +30,14 @@ final class RealMeetingAudioTests: XCTestCase {
         // A scope of its own, so the Whisper model is released before SpeakerKit loads, as in the app.
         do {
             var start = clock.now
-            if try await transcriber.needsDownload(for: locale) {
-                try await transcriber.download(for: locale) {}
+            if try await transcriber.needsDownload(for: language) {
+                try await transcriber.download(for: language) {}
                 timings.append("download: \(seconds(clock.now - start)) s")
             } else {
                 timings.append("download: none, the model was installed")
             }
             start = clock.now
-            let session = try await transcriber.load(for: locale)
+            let session = try await transcriber.load(for: language)
             timings.append("load: \(seconds(clock.now - start)) s")
             for track in [MeetingTrack.system, .microphone] {
                 start = clock.now

@@ -3,10 +3,10 @@ import Foundation
 /// What the tools that are on use. A meeting needs the models for its language. Dictation always uses
 /// the en-US Whisper model.
 struct SpeechModelNeeds: Equatable {
-    var meetingLocale: Locale?
+    var meetingLanguage: MeetingLanguage?
     var dictation: Bool
 
-    var isEmpty: Bool { meetingLocale == nil && !dictation }
+    var isEmpty: Bool { meetingLanguage == nil && !dictation }
 }
 
 enum SpeechModelState: Equatable {
@@ -47,7 +47,7 @@ protocol SpeechModelDownloading: AnyObject {
 /// lets a second request wait for the download that runs.
 @MainActor
 final class SpeechModels: SpeechModelDownloading {
-    private static let dictationLocale = Locale(identifier: "en-US")
+    private static let dictationLanguage = MeetingLanguage.default
 
     private(set) var state = SpeechModelState.checking {
         didSet { if state != oldValue { notify() } }
@@ -209,27 +209,27 @@ final class SpeechModels: SpeechModelDownloading {
             found.needed.insert(files.folder.path)
             if missing { missingBytes[files.folder.path] = files.downloadBytes }
         }
-        if let locale = needs.meetingLocale {
+        if let language = needs.meetingLanguage {
             var chosen: (transcriber: any Transcribing, needsDownload: Bool)?
             for transcriber in meetingTranscribers {
-                if let needsDownload = try? await transcriber.needsDownload(for: locale) {
+                if let needsDownload = try? await transcriber.needsDownload(for: language) {
                     chosen = (transcriber, needsDownload)
                     break
                 }
             }
             if let chosen {
                 need(chosen.transcriber.modelFiles, missing: chosen.needsDownload)
-                if chosen.needsDownload { found.missing.append(.meeting(locale)) }
+                if chosen.needsDownload { found.missing.append(.meeting(language)) }
                 let labellerMissing = roomLabeller.needsDownload
                 need(roomLabeller.modelFiles, missing: labellerMissing)
                 if labellerMissing { found.missing.append(.roomLabeller) }
             } else {
-                found.unsupported = Self.unsupported(locale)
+                found.unsupported = Self.unsupported(language)
                 need(roomLabeller.modelFiles, missing: false)
             }
         }
         if needs.dictation {
-            let missing = (try? await dictationTranscriber.needsDownload(for: Self.dictationLocale)) == true
+            let missing = (try? await dictationTranscriber.needsDownload(for: Self.dictationLanguage)) == true
             need(dictationTranscriber.modelFiles, missing: missing)
             if missing { found.missing.append(.dictation) }
         }
@@ -243,13 +243,13 @@ final class SpeechModels: SpeechModelDownloading {
         for model in missing {
             do {
                 switch model {
-                case .meeting(let locale):
-                    try await downloadMeetingTranscriber(for: locale)
+                case .meeting(let language):
+                    try await downloadMeetingTranscriber(for: language)
                 case .roomLabeller:
                     if roomLabeller.needsDownload { try await roomLabeller.download(onStart: {}) }
                 case .dictation:
-                    if (try? await dictationTranscriber.needsDownload(for: Self.dictationLocale)) == true {
-                        try await dictationTranscriber.download(for: Self.dictationLocale, onStart: {})
+                    if (try? await dictationTranscriber.needsDownload(for: Self.dictationLanguage)) == true {
+                        try await dictationTranscriber.download(for: Self.dictationLanguage, onStart: {})
                     }
                 }
             } catch {
@@ -263,13 +263,13 @@ final class SpeechModels: SpeechModelDownloading {
     /// Keep in step with `MeetingProcessor.startTranscriber`: a transcriber that does not support the
     /// language, or whose download fails, gives way to the next one. A failure of the first choice still
     /// counts, because processing tries that one first.
-    private func downloadMeetingTranscriber(for locale: Locale) async throws {
+    private func downloadMeetingTranscriber(for language: MeetingLanguage) async throws {
         var failure: (any Error)?
         for transcriber in meetingTranscribers {
-            guard let needsDownload = try? await transcriber.needsDownload(for: locale) else { continue }
+            guard let needsDownload = try? await transcriber.needsDownload(for: language) else { continue }
             guard needsDownload else { break }
             do {
-                try await transcriber.download(for: locale, onStart: {})
+                try await transcriber.download(for: language, onStart: {})
                 break
             } catch {
                 if Task.isCancelled { throw error }
@@ -290,13 +290,11 @@ final class SpeechModels: SpeechModelDownloading {
         allModelFiles.filter { !inventory.needed.contains($0.folder.path) }
     }
 
-    private static func unsupported(_ locale: Locale) -> String {
-        let tag = locale.identifier(.bcp47)
-        let language = Locale(identifier: "en").localizedString(forIdentifier: tag) ?? tag
-        return "Speech recognition does not support \(language) on this Mac."
+    private static func unsupported(_ language: MeetingLanguage) -> String {
+        return "Speech recognition does not support \(language.displayName) on this Mac."
     }
 
-    private enum MissingModel { case meeting(Locale), roomLabeller, dictation }
+    private enum MissingModel { case meeting(MeetingLanguage), roomLabeller, dictation }
 
     private struct Inventory {
         let needs: SpeechModelNeeds

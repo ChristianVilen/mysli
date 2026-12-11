@@ -85,9 +85,7 @@ enum DictationLanguage: Equatable, Hashable, Sendable {
     }
 
     static func displayName(for code: String) -> String {
-        // Whisper uses legacy ISO 639-1 spellings for Javanese ("jw") and Tagalog ("tl").
-        let localeID = code == "jw" ? "jv" : code
-        return Locale(identifier: "en").localizedString(forLanguageCode: localeID) ?? code
+        WhisperLanguages.displayName(for: code)
     }
 }
 

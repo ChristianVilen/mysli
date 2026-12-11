@@ -5,15 +5,8 @@ import Cocoa
 /// constructing `SettingsWindowController` stays fast.
 @MainActor
 final class DictationLanguagePopUp: NSPopUpButton {
-    private static let choices: [(language: DictationLanguage, title: String)] = {
-        let locale = Locale(identifier: "en")
-        return WhisperKitTranscriber.supportedLanguageCodes
-            .map { code in
-                let localeID = code == "jw" ? "jv" : code
-                return (DictationLanguage.language(code), locale.localizedString(forLanguageCode: localeID) ?? code)
-            }
-            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-    }()
+    private static let choices: [(language: DictationLanguage, title: String)] =
+        WhisperLanguages.choices.map { (DictationLanguage.language($0.code), $0.title) }
 
     private let settings: Settings
     private var populated = false

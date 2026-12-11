@@ -34,11 +34,17 @@ final class OnboardingMeetingsStep: NSStackView {
         let meetingsAlone = RequiredPermissions(tools: [.meetings], calendarReminders: false).permissions
         let remindersNeed = RequiredPermissions(tools: [.meetings], calendarReminders: true).permissions
             .filter { !meetingsAlone.contains($0) }.map(\.title).joined(separator: ", ")
+        let languageColumn = SettingsLayout.stack(spacing: 6)
+        SettingsLayout.add(
+            SettingsLayout.row("Language", detail: "The language spoken in your meetings, or Automatic to detect it.", control: language),
+            to: languageColumn
+        )
+        SettingsLayout.add(language.noteLabel, to: languageColumn)
         for view in [
             SettingsLayout.page(title: "Set up Meetings", subtitle: "Choose where meetings go and which language people speak in them. You can change this later in Settings."),
             SettingsLayout.group([
                 SettingsLayout.row("Meetings folder", value: folderPath, control: chooseFolder),
-                SettingsLayout.row("Language", detail: "The language that people speak in your meetings.", control: language),
+                languageColumn,
                 SettingsLayout.row("Calendar reminders", detail: "Offers to record when a calendar event starts. Mysli never records by itself. Needs: \(remindersNeed)",
                                    control: reminders),
                 SettingsLayout.row("Remind me", control: reminderTime)

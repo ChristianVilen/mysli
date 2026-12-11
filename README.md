@@ -249,15 +249,9 @@ To download a speech model, Mysli connects to Hugging Face, where the Whisper an
 
 To keep new meetings in another folder, click **Choose…** beside **Meetings folder** in Settings. Mysli does not move existing meetings, and a meeting in progress finishes in its original folder.
 
-Mysli transcribes US English by default and transcribes one language for each meeting. To change the language, choose it in **Language** on the Meetings page of Settings. The list shows the languages that Apple speech recognition supports on your Mac. A change applies to the next transcript.
+Mysli transcribes US English by default. To change the language, choose **Automatic** or any Whisper-supported language in **Language** on the Meetings page of Settings. A change applies to the next transcript.
 
-Whisper uses only the language part of the tag, so `fi-FI` gives Finnish. To use a language that is not in the list, quit Mysli and run this command in Terminal with the language tag you want.
-
-```bash
-defaults write io.github.christianvilen.mysli meetingLocale fi-FI
-```
-
-Reopen Mysli after you run the command. **Language** then shows that language. The Apple alternative needs a tag that Apple supports exactly, such as `en-GB`, `de-DE`, or `ja-JP`. The summary uses the language of the transcript.
+When you choose **Automatic** or a language without an Apple speech model on your Mac (such as Finnish), Settings shows an inline note: live transcript is not available during the call, and the full transcript after Stop still uses Whisper. The summary uses the language of the transcript.
 
 ### Fix names and terms
 

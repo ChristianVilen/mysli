@@ -23,35 +23,35 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
     }
 
     @concurrent
-    func needsDownload(for locale: Locale) async throws -> Bool {
-        _ = try Self.supportedLanguageCode(for: locale)
+    func needsDownload(for language: MeetingLanguage) async throws -> Bool {
+        _ = try Self.supportedLanguageCode(for: language)
         return !install.isInstalled
     }
 
     @concurrent
-    func download(for locale: Locale, onStart: @MainActor () -> Void) async throws {
+    func download(for language: MeetingLanguage, onStart: @MainActor () -> Void) async throws {
         try await install.install(onStart: onStart) { partial in
             try await client.download(model: Self.model, into: partial)
         }
     }
 
     @concurrent
-    func load(for locale: Locale) async throws -> any TranscriptionSession {
-        try await session(for: locale)
+    func load(for language: MeetingLanguage) async throws -> any TranscriptionSession {
+        try await session(for: language)
     }
 
     @concurrent
-    func loadSamples(for locale: Locale) async throws -> any SampleTranscriptionSession {
-        try await session(for: locale)
+    func loadSamples(for language: MeetingLanguage) async throws -> any SampleTranscriptionSession {
+        try await session(for: language)
     }
 
     @concurrent
-    func loadEarly(for locale: Locale) async throws -> any EarlyTranscriptionSession {
-        try await session(for: locale)
+    func loadEarly(for language: MeetingLanguage) async throws -> any EarlyTranscriptionSession {
+        try await session(for: language)
     }
 
-    private func session(for locale: Locale) async throws -> Session {
-        let languageCode = try Self.supportedLanguageCode(for: locale)
+    private func session(for language: MeetingLanguage) async throws -> Session {
+        let languageCode = try Self.supportedLanguageCode(for: language)
         install.excludeFromBackup()
         return Session(lease: try await owner.acquire(client: client, folder: install.folder), name: name,
                        languageCode: languageCode)
@@ -91,22 +91,24 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
         }
     }
 
-    private static func supportedLanguageCode(for locale: Locale) throws -> String {
-        guard let code = languageCode(for: locale) else {
-            throw MeetingStepError("Whisper does not support \(locale.identifier(.bcp47)).")
+    private static func supportedLanguageCode(for language: MeetingLanguage) throws -> String? {
+        switch language {
+        case .automatic:
+            return nil
+        case .locale(let locale):
+            guard let code = languageCode(for: locale) else {
+                throw MeetingStepError("Whisper does not support \(locale.identifier(.bcp47)).")
+            }
+            return code
         }
-        return code
     }
 
     static let supportedLanguageCodes: [String] = Array(Set(Constants.languages.values)).sorted()
 
     static func languageCode(for locale: Locale) -> String? {
-        guard let code = locale.language.languageCode?.identifier else { return nil }
-        let whisperCode = whisperSpellings[code] ?? code
+        guard let whisperCode = WhisperLanguages.normalizedCode(for: locale) else { return nil }
         return Constants.languages.values.contains(whisperCode) ? whisperCode : nil
     }
-
-    private static let whisperSpellings = ["nb": "no", "jv": "jw", "fil": "tl"]
 
     /// Measured on a 66-minute meeting: over silence, Whisper wrote "Thank
     /// you." segments of 9 to 30 s and "." segments of about 20 s. The few
@@ -129,9 +131,11 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
     private struct Session: TranscriptionSession, SampleTranscriptionSession, EarlyTranscriptionSession {
         let lease: Lease
         let name: String
-        let languageCode: String
+        let languageCode: String?
 
-        private var source: EarlyTranscriptSource { EarlyTranscriptSource(transcriber: name, language: languageCode) }
+        private var source: EarlyTranscriptSource {
+            EarlyTranscriptSource(transcriber: name, language: languageCode ?? "auto")
+        }
 
         @concurrent
         func transcribe(samples: [Float], languageCode: String?) async throws -> SampleTranscription {
@@ -205,8 +209,8 @@ protocol WhisperModel {
     /// The samples at 16 kHz that Whisper decodes in one go.
     var windowSamples: Int { get }
     /// `frames` of a 16 kHz mono file, in the chunks that Whisper decoded one by one. Chunk ends
-    /// are frames of the file, and segment times are absolute in it.
-    func transcribe(_ audio: URL, frames: Range<Int64>, languageCode: String) async throws -> [WhisperChunk]
+    /// are frames of the file, and segment times are absolute in it. `languageCode` is `nil` for auto-detect.
+    func transcribe(_ audio: URL, frames: Range<Int64>, languageCode: String?) async throws -> [WhisperChunk]
     func transcribe(samples: [Float], languageCode: String?) async throws -> WhisperSampleResult
 }
 
@@ -286,7 +290,7 @@ struct WhisperKitLibrary: WhisperKitClient {
         /// whole file from there on, as long as their 30 s fit in the range. A range of one window
         /// or less is one chunk too, as the end of a whole file is.
         @concurrent
-        func transcribe(_ audio: URL, frames: Range<Int64>, languageCode: String) async throws -> [WhisperChunk] {
+        func transcribe(_ audio: URL, frames: Range<Int64>, languageCode: String?) async throws -> [WhisperChunk] {
             try Task.checkCancellation()
             let samples = try Self.samples(of: audio, frames: frames)
             let offset = Int(frames.lowerBound)

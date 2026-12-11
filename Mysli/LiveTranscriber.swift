@@ -33,20 +33,24 @@ struct AppleLiveTranscriber: LiveTranscribing, MeetingLanguageListing {
         defer { updates.finish() }
         func unavailable(_ detail: LogMessage) {
             Log.meeting.notice("No live transcript: \(detail)")
-            let language = Locale(identifier: "en").localizedString(forIdentifier: locale.identifier)
-                ?? locale.identifier(.bcp47)
+            let language = locale.region == nil
+                ? MeetingLanguage.locale(locale).displayName
+                : (Locale(identifier: "en").localizedString(forIdentifier: locale.identifier) ?? locale.identifier(.bcp47))
             updates.yield(.unavailable("Live transcript is not available for \(language) on this Mac."))
         }
 
+        let effectiveLocale: Locale
         do {
-            if try await SpeechTranscriberAdapter().needsDownload(for: locale) {
-                return unavailable("the \(locale.identifier(.bcp47), privacy: .public) speech model is not installed.")
+            let (resolved, installed) = try await SpeechTranscriberAdapter().resolveAppleLocale(for: .locale(locale))
+            guard installed else {
+                return unavailable("the \(resolved.identifier(.bcp47), privacy: .public) speech model is not installed.")
             }
+            effectiveLocale = resolved
         } catch {
             return unavailable("speech model lookup failed (code \((error as NSError).code)): \(error.localizedDescription)")
         }
         let analyses = MeetingTrack.allCases.compactMap { track in
-            audio[track].map { TrackAnalysis(track: track, audio: $0, locale: locale) }
+            audio[track].map { TrackAnalysis(track: track, audio: $0, locale: effectiveLocale) }
         }
         // The analyzer does not convert audio, and this version has no converter of its own.
         let format = AudioTrackWriter.fileFormat

@@ -28,7 +28,7 @@ final class RealEarlyTranscriptTests: XCTestCase {
         let copies: URL
     }
 
-    private func folders(for locale: Locale) async throws -> Folders {
+    private func folders(for language: MeetingLanguage) async throws -> Folders {
         let environment = ProcessInfo.processInfo.environment
         guard let audioPath = environment["MYSLI_MEETING_AUDIO"], !audioPath.isEmpty else {
             throw XCTSkip("Set MYSLI_MEETING_AUDIO to a folder with me.caf and them.caf.")
@@ -40,7 +40,7 @@ final class RealEarlyTranscriptTests: XCTestCase {
                               output: URL(fileURLWithPath: outputPath, isDirectory: true),
                               copies: try makeTemporaryDirectory())
         try FileManager.default.createDirectory(at: folders.output, withIntermediateDirectories: true)
-        guard try await !WhisperKitTranscriber(modelsFolder: folders.models).needsDownload(for: locale) else {
+        guard try await !WhisperKitTranscriber(modelsFolder: folders.models).needsDownload(for: language) else {
             throw XCTSkip("Install the Whisper model first. This test never downloads it.")
         }
         return folders
@@ -49,9 +49,9 @@ final class RealEarlyTranscriptTests: XCTestCase {
     /// Dictation and a whole file of one window or less are decoded in one go; a range always goes
     /// through the chunker. This compares the two on clips of real speech.
     func testClipsOfOneWindowOrLessInOneGoAndThroughTheChunker() async throws {
-        let locale = Settings().meetingLocale
-        let folders = try await folders(for: locale)
-        let language = try XCTUnwrap(WhisperKitTranscriber.languageCode(for: locale))
+        let meetingLanguage = Settings().meetingLanguage
+        let folders = try await folders(for: meetingLanguage)
+        let language = meetingLanguage.whisperCode
         let model = try await WhisperKitLibrary().load(
             model: WhisperKitTranscriber.model, from: folders.models.appendingPathComponent(WhisperKitTranscriber.model))
         let clips: [(track: MeetingTrack, start: Int64, seconds: Int64)] = [
@@ -79,15 +79,15 @@ final class RealEarlyTranscriptTests: XCTestCase {
     }
 
     func testEarlyTextAndTheRestAgainstTheWholeTrack() async throws {
-        let locale = Settings().meetingLocale
-        let folders = try await folders(for: locale)
+        let language = Settings().meetingLanguage
+        let folders = try await folders(for: language)
         let (audio, output, copies) = (folders.audio, folders.output, folders.copies)
         let transcriber = WhisperKitTranscriber(modelsFolder: folders.models)
 
         var report: [String] = []
         var start = clock.now
-        let session = try await transcriber.load(for: locale)
-        let earlySession = try await transcriber.loadEarly(for: locale)
+        let session = try await transcriber.load(for: language)
+        let earlySession = try await transcriber.loadEarly(for: language)
         report.append("load: \(seconds(since: start)) s")
         for track in [MeetingTrack.system, .microphone] {
             let original = audio.appendingPathComponent(track.fileName)

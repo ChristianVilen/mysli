@@ -48,7 +48,7 @@ final class RealLiveTranscriptTests: XCTestCase {
         let start = clock.now
 
         // Fed as the recording feeds it: as soon as capture starts, in real time.
-        let updates = AppleLiveTranscriber().updates(locale: Settings().meetingLocale, audio: feeds.mapValues(\.audio))
+        let updates = AppleLiveTranscriber().updates(locale: Settings().meetingLanguage.locale ?? MeetingLanguage.defaultLocale, audio: feeds.mapValues(\.audio))
         let feeder = Task {
             for index in 0..<count {
                 try await Task.sleep(until: start + Self.chunkDuration * index, clock: clock)
@@ -170,7 +170,7 @@ final class RealLiveTranscriptTests: XCTestCase {
         let firstResult = expectation(description: "a result")
         firstResult.assertForOverFulfill = false
 
-        let updates = AppleLiveTranscriber().updates(locale: Settings().meetingLocale, audio: audio)
+        let updates = AppleLiveTranscriber().updates(locale: Settings().meetingLanguage.locale ?? MeetingLanguage.defaultLocale, audio: audio)
         let reader = Task {
             for await update in updates {
                 if case .result = update { firstResult.fulfill() }

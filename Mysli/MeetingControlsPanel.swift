@@ -219,7 +219,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         let isRecording = status == .recording || status == .paused
         let rawPreview = content(for: status).showsTranscript ? recorder.livePreview : nil
         let preview = liveTranslation.apply(preview: rawPreview,
-                                            fallbackSource: settings.meetingLocale.language,
+                                            fallbackSource: settings.meetingLanguage.locale?.language,
                                             isRecording: isRecording)
         let isAppearing = !isVisible
         draw(status: status, recordedTime: controls?.recordedTime, preview: preview, isAppearing: isAppearing)

@@ -337,11 +337,12 @@ final class WordReviewController {
 
 enum OrdinaryWords {
     /// True when every word of the lower-cased phrase is spelled right in the language of the meeting
-    /// locale. Nil when this Mac has no spelling dictionary for the language.
-    static func dictionaryCheck(language: @escaping () -> Locale) -> @MainActor (String) -> Bool? {
+    /// locale. Nil when automatic language is selected or this Mac has no spelling dictionary for it.
+    static func dictionaryCheck(language: @escaping () -> MeetingLanguage) -> @MainActor (String) -> Bool? {
         { phrase in
+            guard let locale = language().locale else { return nil }
             let checker = NSSpellChecker.shared
-            guard let dictionary = dictionary(for: language(), among: checker.availableLanguages) else { return nil }
+            guard let dictionary = dictionary(for: locale, among: checker.availableLanguages) else { return nil }
             let misspelled = checker.checkSpelling(of: phrase.lowercased(), startingAt: 0, language: dictionary, wrap: false,
                                                    inSpellDocumentWithTag: 0, wordCount: nil)
             return misspelled.location == NSNotFound

@@ -35,7 +35,7 @@ struct MeetingProcessor {
     private let summarizer: Summarizer
     private let knownWords: () -> KnownWordsList
     private let isOrdinary: @MainActor (String) -> Bool?
-    private let locale: () -> Locale
+    private let language: () -> MeetingLanguage
     private let trash: (URL) throws -> Void
     private let now: () -> Date
 
@@ -46,7 +46,7 @@ struct MeetingProcessor {
          summarizer: Summarizer,
          knownWords: @escaping () -> KnownWordsList,
          isOrdinary: @escaping @MainActor (String) -> Bool?,
-         locale: @escaping () -> Locale = { Locale(identifier: "en-US") },
+         language: @escaping () -> MeetingLanguage = { .default },
          trash: @escaping (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
          now: @escaping () -> Date = { Date() }) {
         self.transcribers = transcribers
@@ -54,7 +54,7 @@ struct MeetingProcessor {
         self.summarizer = summarizer
         self.knownWords = knownWords
         self.isOrdinary = isOrdinary
-        self.locale = locale
+        self.language = language
         self.trash = trash
         self.now = now
     }
@@ -257,23 +257,23 @@ struct MeetingProcessor {
     /// with the same order and the same fall-through to the next transcriber.
     private func startTranscriber(progress: (MeetingProgress) -> Void) async throws
         -> (session: any TranscriptionSession, transcriber: String, failures: [TranscriberFailure]) {
-        let locale = self.locale()
+        let language = self.language()
         var failures: [TranscriberFailure] = []
         for transcriber in transcribers {
             try Task.checkCancellation()
             var stage = TranscriberFailure.Stage.unavailable
             do {
-                let needsDownload = try await transcriber.needsDownload(for: locale)
+                let needsDownload = try await transcriber.needsDownload(for: language)
                 try Task.checkCancellation()
                 if needsDownload {
                     stage = .download
                     try await downloading(.speech, progress: progress) {
-                        try await transcriber.download(for: locale, onStart: $0)
+                        try await transcriber.download(for: language, onStart: $0)
                     }
                 }
                 try Task.checkCancellation()
                 stage = .load
-                let session = try await transcriber.load(for: locale)
+                let session = try await transcriber.load(for: language)
                 try Task.checkCancellation()
                 return (session, transcriber.name, failures)
             } catch {
