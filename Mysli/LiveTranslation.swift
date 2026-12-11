@@ -339,41 +339,33 @@ final class LiveTranslationController {
             defer {
                 if self.generation == runGeneration { self.remoteTasks.removeValue(forKey: taskID) }
             }
-            let outcome = await self.translateWithApple(text: utterance.text, source: source, target: target,
-                                                        pair: pair, generation: runGeneration, using: translator)
-            switch outcome {
-            case .cancelled:
+            func entry(_ translated: String) -> RemoteEntry {
+                RemoteEntry(start: utterance.start, end: utterance.end, sourceLanguageName: sourceName,
+                            originalText: utterance.text, translatedText: translated)
+            }
+            let unavailable: LiveTranslationStatus
+            switch await self.translateWithApple(text: utterance.text, source: source, target: target,
+                                                 pair: pair, generation: runGeneration, using: translator) {
+            case .cancelled, .unchanged:
                 return
             case .translated(let translated):
-                self.appendRemoteEntry(RemoteEntry(start: utterance.start, end: utterance.end,
-                                                   sourceLanguageName: sourceName,
-                                                   originalText: utterance.text,
-                                                   translatedText: translated))
-                return
-            case .unchanged:
+                self.appendRemoteEntry(entry(translated))
                 return
             case .unavailable(let availability):
-                // Lazily run Whisper's direct English fallback only when Apple's pack is unavailable.
-                if targetCode == "en", let fallback = await utterance.translateToEnglishFallback?(),
-                   !Task.isCancelled, self.generation == runGeneration {
-                    self.appendRemoteEntry(RemoteEntry(start: utterance.start, end: utterance.end,
-                                                       sourceLanguageName: sourceName,
-                                                       originalText: utterance.text,
-                                                       translatedText: fallback))
-                    return
-                }
-                self.updateStatus(Self.unavailableStatus(availability, source: source))
+                unavailable = Self.unavailableStatus(availability, source: source)
             case .failed:
-                if targetCode == "en", let fallback = await utterance.translateToEnglishFallback?(),
-                   !Task.isCancelled, self.generation == runGeneration {
-                    self.appendRemoteEntry(RemoteEntry(start: utterance.start, end: utterance.end,
-                                                       sourceLanguageName: sourceName,
-                                                       originalText: utterance.text,
-                                                       translatedText: fallback))
+                unavailable = .failed
+            }
+            // Lazily run Whisper's direct English fallback only when Apple's translation cannot help.
+            if targetCode == "en", let translateToEnglish = utterance.translateToEnglishFallback {
+                let fallback = await translateToEnglish()
+                guard !Task.isCancelled, self.generation == runGeneration else { return }
+                if let fallback {
+                    self.appendRemoteEntry(entry(fallback))
                     return
                 }
-                self.updateStatus(.failed)
             }
+            self.updateStatus(unavailable)
         }
     }
 

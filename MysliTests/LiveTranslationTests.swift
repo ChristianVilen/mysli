@@ -310,6 +310,36 @@ final class LiveTranslationTests: XCTestCase {
         XCTAssertEqual(fakeSession.fallbackCalls, 1)
     }
 
+    func testAResetDuringTheWhisperFallbackChangesNoStatusAndCallsNoOnChange() async {
+        final class UnusedRecognizer: LiveRemoteRecognizing {
+            func isAvailable() async -> Bool { false }
+            func loadSession() async throws -> any LiveRemoteSession { throw CancellationError() }
+        }
+        let worker = LiveRemoteWhisperWorker(recognizer: UnusedRecognizer())
+        translator.availabilities["ko->en"] = .needsDownload
+        var controller: LiveTranslationController? = LiveTranslationController(
+            translator: translator, targetLanguage: Locale.Language(identifier: "en"), remoteWorker: worker)
+        weak var released = controller
+        var changes = 0
+        controller?.onChange = { changes += 1 }
+        var fallback: CheckedContinuation<String?, Never>?
+        worker.onUtterance?(LiveRemoteUtterance(start: 1, end: 2, text: "안녕하세요", languageCode: "ko",
+                                                translateToEnglishFallback: { @MainActor in
+            await withCheckedContinuation { fallback = $0 }
+        }))
+        await waitUntil { fallback != nil }
+
+        controller?.setTargetLanguage(nil)
+        changes = 0
+        // The task of the utterance holds the controller until it ends.
+        controller = nil
+        fallback?.resume(returning: nil)
+        await waitUntil { released == nil }
+
+        XCTAssertNil(released)
+        XCTAssertEqual(changes, 0)
+    }
+
     func testRollingWhisperWorkerSkipsWhisperFallbackWhenApplePackIsInstalled() async {
         final class FakeRemoteSession: LiveRemoteSession {
             var fallbackCalls = 0
