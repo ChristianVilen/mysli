@@ -8,9 +8,11 @@ import Cocoa
 /// It never calls `NSApp.activate` and never makes itself key when it appears, so the meeting
 /// app keeps the keyboard. Unlike `ClipboardPanel`, it does not close on `resignKey`.
 final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
-    /// What the user asked to see. Each new recording starts compact.
-    private enum Presentation: Equatable { case compact, transcript, readAndWrite }
-    private var presentation = Presentation.compact
+    /// What the user asked to see. Transcript and Notes toggle independently; each new recording starts compact.
+    private var showsTranscript = false
+    private var showsNotes = false
+    private var notesCount = 0
+    private var splitStartRatio: CGFloat?
     private struct Placement {
         let frame: CGRect
         let pillHeight: CGFloat
@@ -30,6 +32,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
     private let recorder: MeetingRecorder
     var onWriteNotes: (() -> Void)?
+    var onSnapScreenshot: (() -> Void)?
     /// Written only when a user drag, resize, or translation choice ends, or by Restore Default
     /// Position, so a launch or the panel's own move never rewrites the saved preferences.
     private let settings: Settings
@@ -53,6 +56,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private var notesWidth: CGFloat = 460
 
     private let root = RootView()
+    let auroraRim = MeetingAuroraRimView()
     private var pillBackground: NSView?
     private let pill = MeetingPillView()
     private let spinner = NSProgressIndicator()
@@ -68,18 +72,24 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private let noteLabel = NSTextField.makeWrappingLabel(size: 12, color: .secondaryLabelColor)
     private let drawer: MeetingTranscriptDrawer
     private let notesGrip = MeetingDrawerGrip()
+    private let splitDivider = MeetingDrawerGrip()
     private var notesView: MeetingTypedNotesView?
     var onCloseNotes: (() -> Void)?
 
-    /// Shows `view` below the transcript, or alone after Stop, and gives it the keyboard.
+    /// Shows `view` in the floating panel (independently of the live transcript) and gives it the keyboard.
     func attachNotes(_ view: MeetingTypedNotesView) {
         if notesView !== view {
             notesView?.removeFromSuperview()
             notesView = view
-            root.addSubview(view)
+            root.addSubview(view, positioned: .below, relativeTo: auroraRim)
             root.notes = view
         }
-        presentation = .readAndWrite
+        view.showsPinButton = recorder.phase.isCapturing
+        view.onSnapScreenshot = onSnapScreenshot
+        view.onTimestampClick = { [weak self] time in self?.jumpLiveTranscript(to: time) }
+        view.onContentCountChanged = { [weak self] count in self?.updateNotesCount(count) }
+        updateNotesCount(view.session.contentCount)
+        showsNotes = true
         drawnShape = nil
         reload()
         makeKeyAndOrderFront(nil)
@@ -88,13 +98,37 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
     func detachNotes() {
         guard let view = notesView else { return }
+        view.showsPinButton = false
+        view.onSnapScreenshot = nil
+        view.onTimestampClick = nil
+        view.onContentCountChanged = nil
         notesView = nil
-        presentation = .compact
+        showsNotes = false
+        updateNotesCount(0)
         root.notes = nil
         view.removeFromSuperview()
         view.isHidden = false
         drawnShape = nil
         reload()
+    }
+
+    /// Brief visual feedback on the Notes button when a screenshot is attached while recording.
+    func noteAttached(count: Int? = nil) {
+        if let count {
+            updateNotesCount(count)
+        } else if let view = notesView {
+            updateNotesCount(view.session.contentCount)
+        } else {
+            updateNotesCount(notesCount + 1)
+        }
+        guard !displayOptions().reduceMotion, let layer = notesButton.layer else { return }
+        let pop = CASpringAnimation(keyPath: "transform.scale")
+        pop.fromValue = 1.22
+        pop.toValue = 1.0
+        pop.damping = 14
+        pop.stiffness = 320
+        pop.duration = pop.settlingDuration
+        layer.add(pop, forKey: "notes.attached.pop")
     }
 
     init(recorder: MeetingRecorder, settings: Settings, screens: Screens = SystemScreens(),
@@ -126,6 +160,9 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         buildPill()
         liveTranslation.onChange = { [weak self] in self?.reload() }
         drawer.onHide = { [weak self] in self?.recorder.dismissControls() }
+        drawer.onLiveLanguageOverrideChanged = { [weak self] code in
+            self?.recorder.setLiveLanguageOverride(code)
+        }
         drawer.onTranslationTargetChanged = { [weak self] target in
             guard let self else { return }
             self.settings.liveTranslationTarget = target
@@ -142,6 +179,16 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         notesGrip.toolTip = "Drag to resize meeting notes"
         root.addSubview(notesGrip)
         root.notesGrip = notesGrip
+        splitDivider.mouseLocation = mouseLocation
+        splitDivider.onBegan = { [weak self] in self?.splitBegan() }
+        splitDivider.onMoved = { [weak self] in self?.splitMoved(by: $0) }
+        splitDivider.onEnded = { [weak self] in self?.splitStartRatio = nil }
+        splitDivider.setAccessibilityElement(true)
+        splitDivider.setAccessibilityLabel("Resize transcript and notes split")
+        splitDivider.toolTip = "Drag to adjust the split between live transcript and notes"
+        splitDivider.isHidden = true
+        root.addSubview(splitDivider)
+        root.splitDivider = splitDivider
         root.wantsLayer = true
         root.layer?.cornerRadius = Layout.cornerRadius
         root.layer?.cornerCurve = .continuous
@@ -151,6 +198,9 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         drawer.frame = root.bounds
         root.addSubview(drawer)
         root.drawer = drawer
+        auroraRim.frame = root.bounds
+        root.addSubview(auroraRim)
+        root.auroraRim = auroraRim
         applyAccessibilityDisplay()
 
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
@@ -177,7 +227,8 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     }
 
     override func cancelOperation(_ sender: Any?) {
-        presentation = .compact
+        showsTranscript = false
+        showsNotes = false
         reload()
     }
 
@@ -201,7 +252,9 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     func reload() {
         if let activeSession = recorder.activeSessionID, activeSession != sessionID {
             sessionID = activeSession
-            presentation = .compact
+            showsTranscript = false
+            showsNotes = false
+            updateNotesCount(0)
             liveTranslation.reset()
         }
         let controls = recorder.controls
@@ -220,10 +273,11 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         }
         let isRecording = status == .recording || status == .paused
         let rawPreview = content(for: status).showsTranscript ? recorder.livePreview : nil
-        let preview = liveTranslation.apply(preview: rawPreview,
-                                            fallbackSource: settings.meetingLanguage.locale?.language,
-                                            remoteAudioURL: recorder.activeMeeting?.audioURL(.system),
-                                            isRecording: isRecording)
+        let preview = liveTranslation.apply(
+            preview: rawPreview,
+            fallbackSource: settings.meetingLanguage.locale?.language,
+            remoteAudioURL: settings.meetingLanguage == .automatic ? nil : recorder.activeMeeting?.audioURL(.system),
+            isRecording: isRecording)
         let isAppearing = !isVisible
         draw(status: status, recordedTime: controls?.recordedTime, preview: preview, isAppearing: isAppearing)
         if isAppearing { appear() }
@@ -237,6 +291,10 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         renderTime(recordedTime)
         drawer.showBehind(preview?.behind)
         if shape.content.showsTranscript {
+            drawer.showLiveLanguage(visible: recorder.isAutomaticLiveLanguage,
+                                    override: recorder.liveLanguageOverride,
+                                    detected: preview?.latestDetectedLanguage,
+                                    preferred: settings.meetingAutoLanguages)
             drawer.showTranslation(target: liveTranslation.targetLanguage,
                                    supported: liveTranslation.supportedLanguages,
                                    status: liveTranslation.status)
@@ -253,12 +311,13 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     /// The live transcript exists only while recording, and notes show only while attached.
     private func content(for status: MeetingControls.Status) -> PanelContent {
         let isRecording = status == .recording || status == .paused
-        switch presentation {
-        case .compact: return .none
-        case .transcript: return isRecording ? .transcript : .none
-        case .readAndWrite:
-            if isRecording { return notesView == nil ? .transcript : .transcriptAndNotes }
-            return notesView == nil || status == .starting ? .none : .notesOnly
+        let transcript = isRecording && showsTranscript
+        let notes = showsNotes && notesView != nil && status != .starting
+        switch (transcript, notes) {
+        case (false, false): return .none
+        case (true, false): return .transcript
+        case (false, true): return .notesOnly
+        case (true, true): return .transcriptAndNotes
         }
     }
 
@@ -276,7 +335,16 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         let isPaused = status == .paused
         let showsTime = isPaused || status == .recording
         let isRecorder = isStarting || showsTime
+        let reduced = displayOptions().reduceMotion
         mark.status = status
+        mark.reduceMotion = reduced
+        let rimMode: MeetingAuroraRimView.Mode = switch status {
+        case .recording: .recording
+        case .paused: .paused
+        case .saved: .saved
+        case .starting, .interrupted: .hidden
+        }
+        auroraRim.setMode(rimMode, reducedMotion: reduced)
         spinner.isHidden = !isStarting
         mark.isHidden = isStarting
         if isStarting, !displayOptions().reduceMotion { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
@@ -299,7 +367,10 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
         root.content = shape.content
         notesView?.isHidden = !shape.content.showsNotes
+        notesView?.showsPinButton = (status == .recording || status == .paused)
+        notesView?.onSnapScreenshot = (status == .recording || status == .paused) ? onSnapScreenshot : nil
         notesGrip.isHidden = !shape.content.showsNotes
+        splitDivider.isHidden = shape.content != .transcriptAndNotes
         drawer.isHidden = !shape.content.showsTranscript
         drawer.showMessage(for: shape.liveStatus)
     }
@@ -355,9 +426,10 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         drawer.setAbovePill(above)
         (pillBackground as? NSGlassEffectView)?.cornerRadius = isOpen ? 0 : Layout.cornerRadius
         (pillBackground as? MeetingPanelFill)?.rounded = isOpen ? (above ? .bottom : .top) : .all
-        let points = isOpen != above ? "chevron.up" : "chevron.down"
+        let transcriptOpen = drawnShape?.content.showsTranscript == true
+        let points = transcriptOpen != above ? "chevron.up" : "chevron.down"
         transcriptButton.configure(symbol: Self.symbol(points, size: 11, color: .labelColor),
-                                   copy: MeetingPanelCopy.transcriptButton(isOpen: isOpen))
+                                   copy: MeetingPanelCopy.transcriptButton(isOpen: transcriptOpen))
 
         setFrame(placement.frame, animated: animated)
         root.needsLayout = true
@@ -411,23 +483,61 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     }
 
     @objc private func transcriptClicked() {
-        if presentation == .transcript { cancelOperation(nil) }
-        else { openTranscript() }
+        guard recorder.phase.isCapturing else { return }
+        showsTranscript.toggle()
+        reload()
     }
 
     func openTranscript() {
         guard recorder.phase.isCapturing else { return }
-        presentation = .transcript
+        showsTranscript = true
         reload()
     }
+
     @objc private func notesClicked() {
         guard recorder.activeMeeting != nil else { return }
         if let notesView {
-            if presentation == .readAndWrite { cancelOperation(nil) }
-            else { attachNotes(notesView) }
+            if showsNotes {
+                showsNotes = false
+                reload()
+            } else {
+                attachNotes(notesView)
+            }
             return
         }
         onWriteNotes?()
+    }
+
+    private func jumpLiveTranscript(to time: TimeInterval) {
+        guard recorder.phase.isCapturing else { return }
+        if !showsTranscript {
+            showsTranscript = true
+            reload()
+        }
+        drawer.scrollTo(time: time)
+    }
+
+    private func updateNotesCount(_ count: Int) {
+        guard notesCount != count else { return }
+        notesCount = count
+        let title = count > 0 ? "\(count)" : nil
+        notesButton.configure(
+            symbol: Self.symbol("square.and.pencil", size: 12, color: .labelColor),
+            copy: MeetingPanelCopy.Button(title: title,
+                                          label: MeetingPanelCopy.notesButton.label,
+                                          tooltip: MeetingPanelCopy.notesButton.tooltip))
+    }
+
+    private func splitBegan() {
+        splitStartRatio = root.notesRatio
+    }
+
+    private func splitMoved(by offset: CGSize) {
+        guard let start = splitStartRatio else { return }
+        let contentHeight = max(1, root.bounds.height - root.pillHeight)
+        let next = min(max(start + offset.height / contentHeight, 0.25), 0.75)
+        root.notesRatio = next
+        root.needsLayout = true
     }
 
     private func dragBegan() {
@@ -489,6 +599,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
     private func applyAccessibilityDisplay() {
         let solid = displayOptions().reduceTransparency
+        drawer.setReduceTransparency(solid)
         if let pillBackground, solid == (pillBackground is MeetingPanelFill) { return }
         (pillBackground as? NSGlassEffectView)?.contentView = nil
         pill.removeFromSuperview()
@@ -505,7 +616,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
             background = glass
         }
         background.frame = NSRect(x: 0, y: 0, width: root.bounds.width, height: root.pillHeight)
-        root.addSubview(background)
+        root.addSubview(background, positioned: .below, relativeTo: auroraRim)
         root.pill = background
         pillBackground = background
         NSLayoutConstraint.activate([
@@ -577,14 +688,18 @@ fileprivate enum PanelContent: Equatable {
 /// every size while the window's frame animates.
 private final class RootView: NSView {
     private static let gripHeight: CGFloat = 16
+    private static let splitHeight: CGFloat = 10
 
     var pillHeight = MeetingControlsPanel.Layout.pillHeight
     var drawerAbove = false
+    var notesRatio: CGFloat = 0.5
     var content = PanelContent.none { didSet { needsDisplay = true } }
     weak var pill: NSView?
     weak var drawer: NSView?
     weak var notes: NSView?
     weak var notesGrip: NSView?
+    weak var splitDivider: NSView?
+    weak var auroraRim: NSView?
 
     override func draw(_ dirtyRect: NSRect) {
         if content.showsNotes {
@@ -599,15 +714,21 @@ private final class RootView: NSView {
         let contentHeight = max(0, bounds.height - pillHeight)
         let notesHeight: CGFloat = switch content {
         case .notesOnly: contentHeight
-        case .transcriptAndNotes: contentHeight / 2
+        case .transcriptAndNotes: (contentHeight * notesRatio).rounded()
         case .none, .transcript: 0
         }
+        let dividerHeight: CGFloat = content == .transcriptAndNotes ? Self.splitHeight : 0
         if notesHeight > 0 {
             notesGrip?.frame = NSRect(x: 0, y: contentY, width: bounds.width, height: Self.gripHeight)
             notes?.frame = NSRect(x: 0, y: contentY + Self.gripHeight, width: bounds.width,
                                   height: max(0, notesHeight - Self.gripHeight))
         }
-        drawer?.frame = NSRect(x: 0, y: contentY + notesHeight, width: bounds.width, height: contentHeight - notesHeight)
+        if dividerHeight > 0 {
+            splitDivider?.frame = NSRect(x: 0, y: contentY + notesHeight, width: bounds.width, height: dividerHeight)
+        }
+        drawer?.frame = NSRect(x: 0, y: contentY + notesHeight + dividerHeight, width: bounds.width,
+                               height: max(0, contentHeight - notesHeight - dividerHeight))
+        auroraRim?.frame = bounds
         super.layout()
     }
 }
@@ -618,11 +739,12 @@ extension MeetingControlsPanel {
                         transcript: LivePreview? = nil, notes: MeetingTypedNotesView? = nil) -> NSView {
         if let notes {
             notesView = notes
-            root.addSubview(notes)
+            root.addSubview(notes, positioned: .below, relativeTo: auroraRim)
             root.notes = notes
-            presentation = .readAndWrite
+            showsNotes = true
+            showsTranscript = transcript != nil
         } else if transcript != nil {
-            presentation = .transcript
+            showsTranscript = true
         }
         // The panel stays off screen like one that is about to appear: full layout, no animation.
         draw(status: status, recordedTime: recordedTime, preview: transcript, isAppearing: true)

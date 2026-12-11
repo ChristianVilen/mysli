@@ -163,6 +163,22 @@ final class MeetingTypedNotesSession {
         setAttachment(name, on: id, present: true)
     }
 
+    /// Appends a timestamped bookmark entry to `notes.md`.
+    @discardableResult
+    func appendPinnedMoment(label: String = "★ Key moment") -> UUID {
+        let entry = MeetingNoteEntry(time: noteTime(), text: label)
+        applyAppendEntry(entry)
+        return entry.id
+    }
+
+    /// Count of non-empty note items plus attached screenshots, for compact badge display.
+    var contentCount: Int {
+        entries.reduce(0) { count, entry in
+            let hasText = !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return count + (hasText ? 1 : 0) + entry.attachments.count
+        }
+    }
+
     /// Saves `screenshot` into `attachments/` and adds a timestamped image row to `notes.md`.
     func appendScreenshot(_ screenshot: MeetingScreenshot, removeOnSaveFailure: Bool = false) throws {
         guard lock != nil else { throw MeetingStepError("Reopen the note before adding a screenshot.") }

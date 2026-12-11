@@ -105,6 +105,7 @@ final class MeetingViewerDetailController: NSViewController {
     private let notesHolder = NSView()
     private let notesMessage = NSTextField.makeWrappingLabel(size: 13, color: .secondaryLabelColor)
     private let wholeMessage = NSTextField.makeWrappingLabel(size: 15, color: .secondaryLabelColor)
+    let processingCard = MeetingProcessingCardView()
     private var notesView: MeetingTypedNotesView?
     /// Between the pane control and the pane, while the meeting needs Update Notes.
     private let updateNotesBar = NSView()
@@ -146,6 +147,7 @@ final class MeetingViewerDetailController: NSViewController {
         wholeMessage.alignment = .center
         wholeMessage.preferredMaxLayoutWidth = 440
         wholeMessage.isHidden = true
+        processingCard.isHidden = true
 
         let edge = MeetingPanelFill(color: .separatorColor, rounded: .none)
         let updateNotesNote = NSTextField.makeWrappingLabel(size: 12, color: .secondaryLabelColor)
@@ -161,7 +163,7 @@ final class MeetingViewerDetailController: NSViewController {
             child.translatesAutoresizingMaskIntoConstraints = false
             card.addSubview(child)
         }
-        for child in [summaryScroll, card, wholeMessage] {
+        for child in [summaryScroll, processingCard, card, wholeMessage] {
             child.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(child)
         }
@@ -172,6 +174,10 @@ final class MeetingViewerDetailController: NSViewController {
             summaryScroll.trailingAnchor.constraint(equalTo: card.leadingAnchor, constant: -Self.margin / 2),
             summaryScroll.topAnchor.constraint(equalTo: root.topAnchor),
             summaryScroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            processingCard.centerXAnchor.constraint(equalTo: summaryScroll.centerXAnchor),
+            processingCard.centerYAnchor.constraint(equalTo: summaryScroll.centerYAnchor),
+            processingCard.leadingAnchor.constraint(greaterThanOrEqualTo: summaryScroll.leadingAnchor, constant: 24),
+            processingCard.trailingAnchor.constraint(lessThanOrEqualTo: summaryScroll.trailingAnchor, constant: -24),
             card.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.margin),
             card.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -Self.margin),
             card.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -Self.margin),
@@ -435,7 +441,7 @@ final class MeetingViewerDetailController: NSViewController {
     private func highlight(_ range: NSRange, source: MeetingSearchSource, in textView: NSTextView) {
         textView.layoutManager?.addTemporaryAttribute(
             .backgroundColor,
-            value: NSColor.findHighlightColor,
+            value: NSColor(srgbRed: 0.39, green: 0.56, blue: 1.0, alpha: 0.28),
             forCharacterRange: range
         )
         textView.scrollRangeToVisible(range)
@@ -521,7 +527,25 @@ final class MeetingViewerDetailController: NSViewController {
         }
         wholeMessage.stringValue = message ?? ""
         wholeMessage.isHidden = message == nil
-        summaryScroll.isHidden = shown == nil
+        let processingStep: MeetingProcessingCardView.Step?
+        if shown != nil, files?.summary == .missing {
+            switch files?.stage {
+            case .pending(.transcribe): processingStep = .transcribing
+            case .pending(.summarize): processingStep = .summarizing
+            default: processingStep = nil
+            }
+        } else {
+            processingStep = nil
+        }
+        if let processingStep {
+            processingCard.show(step: processingStep,
+                                reducedMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            processingCard.isHidden = false
+            summaryScroll.isHidden = true
+        } else {
+            processingCard.isHidden = true
+            summaryScroll.isHidden = shown == nil
+        }
         card.isHidden = shown == nil
         // A job for the meeting can be the Update Notes that the bar asked for.
         let needsUpdateNotes = shown.map { files?.needsUpdateNotes == true && !services.hasJob($0) } ?? false

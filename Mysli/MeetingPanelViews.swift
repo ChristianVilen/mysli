@@ -175,18 +175,69 @@ final class MeetingPanelButton: NSButton {
 
 /// Each state has its own shape, so the status does not rely on colour alone.
 final class MeetingStatusMark: NSView {
-    var status: MeetingControls.Status = .recording { didSet { needsDisplay = true } }
+    private static let pulseKey = "meeting.status.pulse"
+
+    var status: MeetingControls.Status = .recording {
+        didSet {
+            needsDisplay = true
+            updatePulse()
+        }
+    }
+    var reduceMotion = false {
+        didSet { updatePulse() }
+    }
+
+    private let pulseLayer = CALayer()
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         setAccessibilityElement(false)
         translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.masksToBounds = false
+        pulseLayer.backgroundColor = NSColor.systemRed.withAlphaComponent(0.55).cgColor
+        pulseLayer.opacity = 0
+        layer?.addSublayer(pulseLayer)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override var intrinsicContentSize: NSSize {
         NSSize(width: MeetingControlsPanel.Layout.markSize, height: MeetingControlsPanel.Layout.markSize)
+    }
+
+    override func layout() {
+        super.layout()
+        let side: CGFloat = 11
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pulseLayer.frame = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
+        pulseLayer.cornerRadius = side / 2
+        CATransaction.commit()
+    }
+
+    private func updatePulse() {
+        let shouldPulse = status == .recording && !reduceMotion
+        if shouldPulse {
+            if pulseLayer.animation(forKey: Self.pulseKey) == nil {
+                let scale = CABasicAnimation(keyPath: "transform.scale")
+                scale.fromValue = 1.0
+                scale.toValue = 2.0
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 0.65
+                fade.toValue = 0.0
+                let group = CAAnimationGroup()
+                group.animations = [scale, fade]
+                group.duration = 1.8
+                group.repeatCount = .infinity
+                group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                group.isRemovedOnCompletion = false
+                pulseLayer.add(group, forKey: Self.pulseKey)
+            }
+        } else {
+            pulseLayer.removeAnimation(forKey: Self.pulseKey)
+            pulseLayer.opacity = 0
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -203,7 +254,7 @@ final class MeetingStatusMark: NSView {
             ring.lineWidth = 3.5
             ring.stroke()
         case .paused:
-            NSColor.secondaryLabelColor.setFill()
+            NSColor(srgbRed: 0.96, green: 0.73, blue: 0.26, alpha: 1).setFill()
             for x in [box.minX + 1, box.minX + 8] {
                 NSBezierPath(roundedRect: NSRect(x: x, y: box.minY, width: 4, height: 13), xRadius: 1.5, yRadius: 1.5).fill()
             }

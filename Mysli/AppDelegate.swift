@@ -35,7 +35,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let clipboardHistory = ClipboardHistoryController()
     private lazy var clipboardPanel = ClipboardPanel(controller: clipboardHistory)
     private lazy var knownWords = KnownWordsFile(url: { [settings] in settings.knownWordsFile })
-    private let whisperTranscriber = WhisperKitTranscriber()
+    private lazy var whisperTranscriber = WhisperKitTranscriber(
+        meetingPreferredLanguages: { [settings] in settings.meetingAutoLanguages })
     private lazy var dictationKeys = SystemDictationKeyInput(manager: hotkeyManager, mode: settings.dictationKeyMode)
     private lazy var dictationContext = DictationContext(knownWords: knownWords,
         nearbyText: { [settings] in settings.dictationNearbyText },
@@ -79,6 +80,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         permissions: permissions,
         root: { [settings] in settings.meetingsFolder },
         language: { [settings] in settings.meetingLanguage },
+        automaticLiveTranscriber: WhisperLiveTranscriber(recognizer: WhisperLiveRemoteRecognizer(transcriber: whisperTranscriber)),
         teamsSpeakerNamesEnabled: { [settings] in settings.teamsSpeakerNamesEnabled },
         earlyTranscript: { [whisperTranscriber] in
             EarlyTranscriptWorker(meeting: $0, transcriber: whisperTranscriber, language: $1)
@@ -110,7 +112,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         wordsToCheck: { [knownWords] in WordReview.openQuestionCount(of: $0, knownWords: knownWords.read()) },
         listMeetings: MeetingListing.backgroundRunner(knownWords: { [knownWords] in knownWords.read() }),
         summaryEngines: { [settings] in settings.summaryTool.engines(model: settings.summaryModel(for:)) },
-        summaryStyle: { [settings] in settings.summaryStyle }
+        summaryStyle: { [settings] in settings.summaryStyle },
+        summaryLanguage: { [settings] in settings.summaryLanguage }
     )
     private lazy var meetingControlsPanel = MeetingControlsPanel(
         recorder: meetingRecorder, settings: settings,
@@ -525,7 +528,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func startCapture(_ mode: CaptureFlow.Mode) {
+    private func startCapture(_ mode: CaptureFlow.Mode, onCaptured: ((CaptureResult) -> Void)? = nil) {
         guard !CaptureFlow.isShowingSaveFailureAlert else { return }
         // Screen Recording can be revoked at any time, so re-check at press
         // time so a missing grant opens Permissions instead of capturing a black frame.
@@ -538,7 +541,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let layout = SystemScreens().all
         let mouseLocation = NSEvent.mouseLocation
         Task { @MainActor in
-            await self.captureFlow.start(mode, layout: layout, mouseLocation: mouseLocation)
+            await self.captureFlow.start(mode, layout: layout, mouseLocation: mouseLocation, onCaptured: onCaptured)
         }
     }
 
@@ -580,6 +583,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         meetingNotes.onShowMeetings = { [weak self] in self?.showMeetings() }
         notesHosting.onPanelReleasedNotes = { [weak self] in self?.meetingViewer?.refresh() }
         meetingControlsPanel.onWriteNotes = { [weak self] in self?.meetingNotes.openCurrentTypedNotes() }
+        meetingControlsPanel.onSnapScreenshot = { [weak self] in self?.snapScreenshotToActiveMeeting() }
         meetingControlsPanel.bindRecorder()
         wordReviewWindow.bindController()
     }
@@ -659,9 +663,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         editor.present(from: sourceFrame)
     }
 
+    private func snapScreenshotToActiveMeeting() {
+        guard meetingRecorder.phase.isCapturing else { return }
+        startCapture(.interactive) { [weak self] result in
+            _ = self?.attachScreenshotToActiveMeeting(result.image)
+        }
+    }
+
     private func attachScreenshotToActiveMeeting(_ image: NSImage) -> Bool {
         do {
-            return try meetingNotes.attachScreenshotToActiveMeeting(image)
+            let attached = try meetingNotes.attachScreenshotToActiveMeeting(image)
+            if attached { meetingControlsPanel.noteAttached() }
+            return attached
         } catch {
             Log.meeting.error("Could not attach screenshot to meeting (code \((error as NSError).code)): \(error.localizedDescription)")
             let alert = NSAlert()

@@ -388,6 +388,7 @@ private final class MeetingLibraryCell: NSTableCellView {
 /// recording, an hourglass for in progress, a triangle for failed, and nothing for done.
 private final class MeetingLibraryMark: NSView {
     private static let side: CGFloat = 14
+    private static let pulseKey = "meeting.library.pulse"
 
     var state: MeetingLibraryRow.State = .done {
         didSet {
@@ -395,10 +396,13 @@ private final class MeetingLibraryMark: NSView {
             toolTip = words?.toolTip
             setAccessibilityElement(words != nil)
             setAccessibilityLabel(words?.label)
+            updatePulse()
         }
     }
     /// The row is selected in a focused list, so the selection colour is behind the mark.
     var isEmphasized = false { didSet { needsDisplay = true } }
+
+    private let pulseLayer = CALayer()
 
     private var words: (label: String, toolTip: String)? {
         switch state {
@@ -413,11 +417,51 @@ private final class MeetingLibraryMark: NSView {
         super.init(frame: frame)
         setAccessibilityRole(.image)
         setAccessibilityElement(false)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        pulseLayer.backgroundColor = NSColor.systemRed.withAlphaComponent(0.55).cgColor
+        pulseLayer.opacity = 0
+        layer?.addSublayer(pulseLayer)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override var intrinsicContentSize: NSSize { NSSize(width: Self.side, height: Self.side) }
+
+    override func layout() {
+        super.layout()
+        let ringSide: CGFloat = 10
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pulseLayer.frame = CGRect(x: (bounds.width - ringSide) / 2, y: (bounds.height - ringSide) / 2,
+                                  width: ringSide, height: ringSide)
+        pulseLayer.cornerRadius = ringSide / 2
+        CATransaction.commit()
+    }
+
+    private func updatePulse() {
+        let shouldPulse = state == .recording && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if shouldPulse {
+            if pulseLayer.animation(forKey: Self.pulseKey) == nil {
+                let scale = CABasicAnimation(keyPath: "transform.scale")
+                scale.fromValue = 1.0
+                scale.toValue = 1.9
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 0.6
+                fade.toValue = 0.0
+                let group = CAAnimationGroup()
+                group.animations = [scale, fade]
+                group.duration = 1.8
+                group.repeatCount = .infinity
+                group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                group.isRemovedOnCompletion = false
+                pulseLayer.add(group, forKey: Self.pulseKey)
+            }
+        } else {
+            pulseLayer.removeAnimation(forKey: Self.pulseKey)
+            pulseLayer.opacity = 0
+        }
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         let box = NSRect(x: (bounds.width - Self.side) / 2, y: (bounds.height - Self.side) / 2,

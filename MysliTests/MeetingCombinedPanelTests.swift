@@ -80,6 +80,7 @@ final class MeetingCombinedPanelTests: XCTestCase {
         let view = MeetingTypedNotesView(session: session, requestUpdate: {})
         var closed = 0
         panel.onCloseNotes = { closed += 1 }
+        panel.openTranscript()
         panel.attachNotes(view)
         let drawer = try XCTUnwrap(descendants(try XCTUnwrap(panel.contentView)).compactMap { $0 as? MeetingTranscriptDrawer }.first)
         XCTAssertFalse(drawer.isHidden)
@@ -101,13 +102,13 @@ final class MeetingCombinedPanelTests: XCTestCase {
         XCTAssertFalse(view.isHidden)
         XCTAssertEqual(editorBefore.selectedRange(), NSRange(location: 3, length: 2))
         XCTAssertTrue(editorBefore.undoManager?.canUndo == true)
+        XCTAssertTrue(drawer.isHidden)
         let transcriptButton = try XCTUnwrap(descendants(try XCTUnwrap(panel.contentView)).compactMap { $0 as? NSButton }
-            .first { $0.accessibilityLabel() == "Hide live transcript" })
+            .first { $0.accessibilityLabel() == "Show live transcript" })
         transcriptButton.performClick(nil)
-        XCTAssertTrue(view.isHidden)
+        XCTAssertFalse(view.isHidden)
         XCTAssertFalse(drawer.isHidden)
         XCTAssertEqual(closed, 0)
-        notesButton.performClick(nil)
         panel.contentView?.layoutSubtreeIfNeeded()
         XCTAssertGreaterThanOrEqual(panel.frame.width, 460)
         XCTAssertGreaterThan(editorBefore.visibleRect.width, 0)
@@ -161,6 +162,7 @@ final class MeetingCombinedPanelTests: XCTestCase {
             closed += 1
             panel.detachNotes()
         }
+        panel.openTranscript()
         panel.attachNotes(view)
         recorder.stopRecording()
         expire?()

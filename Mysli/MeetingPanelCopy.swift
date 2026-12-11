@@ -57,7 +57,7 @@ enum MeetingPanelCopy {
     }
 
     static let hideButton = Button(
-        title: "Hide panel", label: "Hide panel",
+        title: "Hide", label: "Hide panel",
         tooltip: "Recording continues. Choose Show Meeting Controls in the Mysli menu to bring the panel back.")
 
     static let transcriptTitle = "Live transcript"

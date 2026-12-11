@@ -42,6 +42,18 @@ struct TranscriptText {
                            selection: nextSelection)
     }
 
+    /// Returns the UTF-16 range of the row at or just before `time`, falling back to the first row.
+    func rangeForRow(nearestTo time: TimeInterval) -> NSRange? {
+        guard !rows.isEmpty, rows.count == rowLengths.count else { return nil }
+        var targetIndex = 0
+        for (index, row) in rows.enumerated() {
+            if row.at <= time { targetIndex = index }
+            else { break }
+        }
+        let location = rowLengths.prefix(targetIndex).reduce(0, +)
+        return NSRange(location: location, length: rowLengths[targetIndex])
+    }
+
     /// A speaker edit can shift both the end of its own heading and every later row.
     private func remappedSelection(_ selection: NSRange, old: NSString, newRows: [LiveRow], firstRow: Int,
                                    keptLength: Int, rendered: (text: NSAttributedString, lengths: [Int])) -> NSRange? {
@@ -98,7 +110,8 @@ struct TranscriptText {
             let start = text.length
             switch row.content {
             case .speech(let speaker, let words, let isFinal):
-                let heading = "\(RecordedTime.format(row.at))  \(speaker.label)" + (isFinal ? "" : " · Draft") + "\n"
+                let langSuffix = row.languageCode.map { " · \($0.uppercased())" } ?? ""
+                let heading = "\(RecordedTime.format(row.at))  \(speaker.label)\(langSuffix)" + (isFinal ? "" : " · Draft") + "\n"
                 text.append(NSAttributedString(string: heading, attributes: [
                     .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium),
                     .foregroundColor: Colors.speaker(speaker),

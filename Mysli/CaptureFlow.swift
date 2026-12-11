@@ -58,14 +58,15 @@ final class CaptureFlow {
         self.settleDelay = settleDelay
     }
 
-    func start(_ mode: Mode, layout: [ScreenGeometry], mouseLocation: CGPoint) async {
+    func start(_ mode: Mode, layout: [ScreenGeometry], mouseLocation: CGPoint,
+               onCaptured: ((CaptureResult) -> Void)? = nil) async {
         guard let primaryHeight = layout.first?.frame.height else { return }
 
         switch mode {
         case .interactive:
             switch await selection.run(on: layout, mouseLocation: mouseLocation) {
             case .rect(let rect, let screen):
-                await settleAndShow(screen: screen) {
+                await settleAndShow(screen: screen, onCaptured: onCaptured) {
                     try await self.capture.capture(
                         rect: rect,
                         screenFrame: screen.frame,
@@ -74,7 +75,7 @@ final class CaptureFlow {
                     )
                 }
             case .window(let windowID, let screen):
-                await settleAndShow(screen: screen) {
+                await settleAndShow(screen: screen, onCaptured: onCaptured) {
                     try await self.capture.captureWindow(windowID: windowID)
                 }
             case .cancelled:
@@ -91,17 +92,27 @@ final class CaptureFlow {
                 )
             }) else { return }
             flash(screen)
-            show(result: result, screen: screen)
+            if let onCaptured {
+                onCaptured(result)
+            } else {
+                show(result: result, screen: screen)
+            }
         }
     }
 
-    private func settleAndShow(screen: ScreenGeometry, _ produce: () async throws -> CaptureResult?) async {
+    private func settleAndShow(screen: ScreenGeometry,
+                               onCaptured: ((CaptureResult) -> Void)? = nil,
+                               _ produce: () async throws -> CaptureResult?) async {
         // The overlay has just closed; give it a moment to disappear before capturing
         if settleDelay > 0 {
             try? await Task.sleep(nanoseconds: UInt64(settleDelay * 1_000_000_000))
         }
         guard let result = await savedCapture(produce) else { return }
-        show(result: result, screen: screen)
+        if let onCaptured {
+            onCaptured(result)
+        } else {
+            show(result: result, screen: screen)
+        }
     }
 
     /// Nil when the capture failed or the screenshot could not be saved.

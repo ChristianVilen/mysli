@@ -9,6 +9,17 @@ final class MeetingTypedNotesView: NSView {
     var onTimestampClick: ((TimeInterval) -> Void)? {
         didSet { render() }
     }
+    /// Set by the floating panel while recording/paused to capture a screenshot directly into notes.
+    var onSnapScreenshot: (() -> Void)? {
+        didSet { updateActionButtons() }
+    }
+    /// Set by the floating panel while recording/paused to show the one-click Pin moment button.
+    var showsPinButton = false {
+        didSet { updateActionButtons() }
+    }
+    /// Fired whenever the number of non-empty notes or screenshots changes.
+    var onContentCountChanged: ((Int) -> Void)?
+    private(set) var isDropTargeted = false
     var isFindBarVisible: Bool { scroll.isFindBarVisible }
     let findClient = NotesTextFinderClient()
     private let requestUpdate: () -> Void
@@ -16,6 +27,9 @@ final class MeetingTypedNotesView: NSView {
     private let announce: @MainActor (String, NSAccessibilityPriorityLevel) -> Void
     private let stack = NSStackView()
     private let scroll = NSScrollView()
+    private let emptyHint = NSTextField.makeLabel(size: 13, color: .tertiaryLabelColor)
+    private lazy var pinButton = MeetingPanelButton(target: self, action: #selector(pinMomentClicked))
+    private lazy var snapButton = MeetingPanelButton(target: self, action: #selector(snapScreenshotClicked))
     private let textFinder = NSTextFinder()
     private let saveLabel = NSTextField.makeWrappingLabel(size: 11, color: .secondaryLabelColor)
     private let summaryLabel = NSTextField.makeWrappingLabel(size: 11, color: .secondaryLabelColor)
@@ -76,8 +90,41 @@ final class MeetingTypedNotesView: NSView {
         let title = NSTextField.makeLabel(size: 13, weight: .semibold)
         title.stringValue = session.meeting.title
         title.toolTip = session.meeting.title
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        title.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        pinButton.configure(
+            symbol: MeetingControlsPanel.symbol("bookmark.fill", size: 11, color: .labelColor),
+            copy: MeetingPanelCopy.Button(title: "Pin", label: "Pin current moment",
+                                          tooltip: "Drop a timestamped bookmark into your notes"))
+        snapButton.configure(
+            symbol: MeetingControlsPanel.symbol("camera.viewfinder", size: 11, color: .labelColor),
+            copy: MeetingPanelCopy.Button(title: "Snap", label: "Snap screenshot to notes",
+                                          tooltip: "Capture a screenshot directly into your notes"))
+        let headerActions = NSStackView(views: [pinButton, snapButton])
+        headerActions.orientation = .horizontal
+        headerActions.spacing = 6
+        headerActions.detachesHiddenViews = true
+        let header = NSStackView(views: [title, headerActions])
+        header.orientation = .horizontal
+        header.alignment = .centerY
+        header.spacing = 8
+
+        emptyHint.stringValue = "Type a note, or paste / drop a screenshot…"
+        emptyHint.translatesAutoresizingMaskIntoConstraints = false
+        emptyHint.setAccessibilityElement(false)
+        scroll.wantsLayer = true
+        scroll.layer?.cornerRadius = 10
+        scroll.layer?.cornerCurve = .continuous
+        scroll.addSubview(emptyHint)
+        NSLayoutConstraint.activate([
+            emptyHint.leadingAnchor.constraint(equalTo: scroll.leadingAnchor, constant: 16),
+            emptyHint.topAnchor.constraint(equalTo: scroll.topAnchor, constant: 34),
+            emptyHint.trailingAnchor.constraint(lessThanOrEqualTo: scroll.trailingAnchor, constant: -16),
+        ])
+
         let footer = makeFooter()
-        let outer = NSStackView(views: [title, scroll, footer])
+        let outer = NSStackView(views: [header, scroll, footer])
         outer.orientation = .vertical
         outer.alignment = .leading
         outer.spacing = 6
@@ -89,13 +136,14 @@ final class MeetingTypedNotesView: NSView {
             outer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             outer.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             outer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
-            title.widthAnchor.constraint(lessThanOrEqualTo: outer.widthAnchor),
+            header.widthAnchor.constraint(equalTo: outer.widthAnchor),
             scroll.widthAnchor.constraint(equalTo: outer.widthAnchor),
             footer.widthAnchor.constraint(equalTo: outer.widthAnchor),
             scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 40),
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
             document.heightAnchor.constraint(greaterThanOrEqualTo: scroll.contentView.heightAnchor)
         ])
+        updateActionButtons()
         // `onChange` has one subscriber, so a second view of a session would take it from this
         // one. `MeetingNotesHosting` keeps one view per meeting and moves it.
         session.onChange = { [weak self] in self?.render() }
@@ -136,11 +184,50 @@ final class MeetingTypedNotesView: NSView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        NoteRowTextView.acceptsImage(from: sender.draggingPasteboard) ? .copy : []
+        let accepted = NoteRowTextView.acceptsImage(from: sender.draggingPasteboard)
+        setDropTargeted(accepted)
+        return accepted ? .copy : []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        setDropTargeted(false)
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        setDropTargeted(false)
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        dropImage(from: sender.draggingPasteboard)
+        setDropTargeted(false)
+        return dropImage(from: sender.draggingPasteboard)
+    }
+
+    private func setDropTargeted(_ targeted: Bool) {
+        guard isDropTargeted != targeted else { return }
+        isDropTargeted = targeted
+        if targeted {
+            scroll.layer?.borderWidth = 2
+            scroll.layer?.borderColor = NSColor(srgbRed: 0.22, green: 0.91, blue: 1.0, alpha: 0.78).cgColor
+            scroll.layer?.backgroundColor = NSColor(srgbRed: 0.39, green: 0.56, blue: 1.0, alpha: 0.08).cgColor
+        } else {
+            scroll.layer?.borderWidth = 0
+            scroll.layer?.borderColor = nil
+            scroll.layer?.backgroundColor = nil
+        }
+    }
+
+    private func updateActionButtons() {
+        pinButton.isHidden = !showsPinButton
+        snapButton.isHidden = onSnapScreenshot == nil
+    }
+
+    @objc private func pinMomentClicked() {
+        let id = session.appendPinnedMoment()
+        scrollToMatch(entryID: id, localRange: NSRange(location: 0, length: 0))
+    }
+
+    @objc private func snapScreenshotClicked() {
+        onSnapScreenshot?()
     }
 
     @discardableResult
@@ -277,6 +364,9 @@ final class MeetingTypedNotesView: NSView {
             }
             row.show(entry, imageProblem: session.imageProblem.flatMap { $0.entryID == entry.id ? $0.message : nil })
         }
+        let count = session.contentCount
+        emptyHint.isHidden = count > 0
+        onContentCountChanged?(count)
         saveLabel.stringValue = session.saveError.map { "Not saved. " + $0 } ?? "Saved to notes.md"
         summaryLabel.stringValue = session.summaryMessage
         saveFixes.isHidden = session.saveError == nil
