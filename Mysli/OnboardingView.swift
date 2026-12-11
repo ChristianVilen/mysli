@@ -25,8 +25,8 @@ final class OnboardingView: NSView {
     let nextButton = NSButton(title: "", target: nil, action: nil)
     let backButton = NSButton(title: "Back", target: nil, action: nil)
     let skipButton = NSButton(title: "Skip setup", target: nil, action: nil)
-    private(set) var toolButtons: [MysliTool: NSButton] = [:]
-    private(set) var toolCards: [MysliTool: OnboardingToolCard] = [:]
+    private(set) var toolButtons: [MysliTool: OnboardingCheckmarkButton] = [:]
+    private(set) var toolCards: [MysliTool: SettingsGlass] = [:]
     private var toolControls: [NSButton] = []
     let dictationKey = DictationKeyPopUp()
     let permissionList: PermissionListView
@@ -204,12 +204,8 @@ final class OnboardingView: NSView {
         let canAnimateTool = animates && !tools.isHiddenOrHasHiddenAncestor
         for (tool, button) in toolButtons {
             let selected = model.selectedTools.contains(tool)
-            if let checkmark = button as? OnboardingCheckmarkButton {
-                checkmark.setChecked(selected, animated: tool == animatedTool && canAnimateTool)
-            } else {
-                button.state = selected ? .on : .off
-            }
-            toolCards[tool]?.setSelected(selected)
+            button.setChecked(selected, animated: tool == animatedTool && canAnimateTool)
+            toolCards[tool]?.setTint(selected ? tool.onboardingTint : nil)
         }
         let dictationSelected = model.selectedTools.contains(.dictation)
         dictationKeyRow.isHidden = !dictationSelected
@@ -224,8 +220,7 @@ final class OnboardingView: NSView {
         updateKeyViewLoop()
     }
 
-    func applyDisplayOptions(_ options: SettingsDisplayOptions) {
-        for card in toolCards.values { card.apply(options) }
+    func updateDisplayOptions() {
         updateMeshAnimation()
     }
 
@@ -383,7 +378,7 @@ final class OnboardingView: NSView {
             }
             let row = choiceRow(title: tool.title, detail: detail, needs: needs,
                                 icon: tool.icon(size: Self.choiceIconSize), button: button)
-            let card = OnboardingToolCard(accent: tool.onboardingTint)
+            let card = SettingsGlass(radius: 12)
             toolCards[tool] = card
             if tool == .dictation {
                 let dictation = SettingsLayout.stack(spacing: 8)

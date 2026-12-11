@@ -122,11 +122,9 @@ final class OnboardingWindowTests: XCTestCase {
         let view = try XCTUnwrap(controller.onboardingView)
         XCTAssertFalse(view.meshBackdrop.isHidden)
         let meetingsCard = try XCTUnwrap(view.toolCards[.meetings])
-        XCTAssertFalse(meetingsCard.isSelected)
         XCTAssertNil(meetingsCard.glassTintColor)
 
         try XCTUnwrap(view.toolButtons[.meetings]).performClick(nil)
-        XCTAssertTrue(meetingsCard.isSelected)
         XCTAssertNotNil(meetingsCard.glassTintColor)
 
         view.nextButton.performClick(nil)

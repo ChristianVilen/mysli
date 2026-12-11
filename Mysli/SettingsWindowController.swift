@@ -721,7 +721,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         apply(in: settingsContent.view)
         if let onboardingView {
             apply(in: onboardingView)
-            onboardingView.applyDisplayOptions(options)
+            onboardingView.updateDisplayOptions()
         }
     }
 

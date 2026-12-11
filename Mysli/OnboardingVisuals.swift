@@ -3,27 +3,6 @@ import Observation
 import QuartzCore
 import SwiftUI
 
-extension MysliTool {
-    /// Restrained per-tool accent tint used on selected onboarding Liquid Glass cards and checkmarks.
-    var onboardingTint: NSColor {
-        switch self {
-        case .screenshots: Self.srgb(0x0EA5E9) // sky
-        case .clipboard: Self.srgb(0xD97706)   // amber
-        case .windows: Self.srgb(0x6366F1)     // indigo
-        case .keepAwake: Self.srgb(0x10B981)   // emerald
-        case .meetings: Self.srgb(0xE11D48)    // rose
-        case .dictation: Self.srgb(0x8B5CF6)   // violet
-        }
-    }
-
-    private static func srgb(_ hex: UInt32) -> NSColor {
-        NSColor(srgbRed: CGFloat(hex >> 16 & 0xFF) / 255,
-                green: CGFloat(hex >> 8 & 0xFF) / 255,
-                blue: CGFloat(hex & 0xFF) / 255,
-                alpha: 1)
-    }
-}
-
 /// Computes the 3×3 control points of the onboarding `MeshGradient` backdrop.
 /// Corners stay pinned so the gradient never leaves gaps; interior and edge midpoints drift gently.
 enum OnboardingMeshPoints {
@@ -70,11 +49,11 @@ private struct OnboardingMeshSwiftUIView: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !state.shouldAnimate)) { context in
-            let elapsed = state.reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
             MeshGradient(
                 width: 3,
                 height: 3,
-                points: OnboardingMeshPoints.points(at: elapsed, reducedMotion: state.reduceMotion),
+                points: OnboardingMeshPoints.points(at: context.date.timeIntervalSinceReferenceDate,
+                                                    reducedMotion: state.reduceMotion),
                 colors: palette,
                 smoothsColors: true
             )
@@ -135,7 +114,6 @@ final class OnboardingMeshBackdropView: NSView {
     init(reduceMotion: Bool = Motion.isReduced, isVisible: Bool = false) {
         self.state = OnboardingMeshState(reduceMotion: reduceMotion, isVisible: isVisible)
         super.init(frame: .zero)
-        if isVisible { mountHostingIfNeeded() }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -207,6 +185,18 @@ final class OnboardingCheckmarkButton: NSButton {
     /// Prevent the default checkbox bezel/glyph from drawing underneath the custom circular badge.
     override func draw(_ dirtyRect: NSRect) {}
 
+    override func drawFocusRingMask() {
+        NSBezierPath(ovalIn: bounds).fill()
+    }
+
+    override func highlight(_ flag: Bool) {
+        super.highlight(flag)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        circleLayer.opacity = flag ? 0.72 : 1.0
+        CATransaction.commit()
+    }
+
     override func layout() {
         super.layout()
         CATransaction.begin()
@@ -253,100 +243,10 @@ final class OnboardingCheckmarkButton: NSButton {
             return
         }
         if checked {
-            let spring = CASpringAnimation(keyPath: "transform")
-            spring.fromValue = circleLayer.scaledAboutCenter(0.72, size: circleLayer.bounds.size)
-            spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-            spring.mass = 1.0
-            spring.stiffness = 420
-            spring.damping = 22
-            spring.duration = spring.settlingDuration
-            circleLayer.add(spring, forKey: "checkSpring")
-
+            circleLayer.springScale(from: 0.72, size: circleLayer.bounds.size, stiffness: 420, damping: 22, key: "checkSpring")
             if let checkLayer = checkView.layer {
-                let glyphSpring = CASpringAnimation(keyPath: "transform")
-                glyphSpring.fromValue = checkLayer.scaledAboutCenter(0.45, size: checkView.fittingSize)
-                glyphSpring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-                glyphSpring.mass = 1.0
-                glyphSpring.stiffness = 440
-                glyphSpring.damping = 20
-                glyphSpring.duration = glyphSpring.settlingDuration
-                checkLayer.add(glyphSpring, forKey: "checkSpring")
+                checkLayer.springScale(from: 0.45, size: checkView.fittingSize, stiffness: 440, damping: 20, key: "checkSpring")
                 checkLayer.animate("opacity", from: 0, duration: Motion.quick)
-            }
-        }
-    }
-}
-
-/// Liquid Glass card for a single onboarding tool with a restrained per-tool accent tint when selected.
-@MainActor
-final class OnboardingToolCard: NSView {
-    let content = NSView()
-    private let glass = NSGlassEffectView()
-    private let accent: NSColor
-    private var options = SettingsDisplayOptions.current
-    private(set) var isSelected = false
-
-    var glassTintColor: NSColor? { glass.tintColor }
-
-    init(accent: NSColor, radius: CGFloat = 12) {
-        self.accent = accent
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = radius
-        glass.style = .regular
-        glass.cornerRadius = radius
-        SettingsLayout.fill(glass, in: self)
-        applyAppearance()
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    func setSelected(_ selected: Bool) {
-        guard selected != isSelected else { return }
-        isSelected = selected
-        applyAppearance()
-    }
-
-    func apply(_ options: SettingsDisplayOptions) {
-        self.options = options
-        applyAppearance()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyAppearance()
-    }
-
-    private func applyAppearance() {
-        glass.isHidden = options.reduceTransparency
-        let parent: NSView = options.reduceTransparency ? self : glass
-        let inPlace = options.reduceTransparency ? content.superview === self : glass.contentView === content
-        if !inPlace {
-            glass.contentView = nil
-            content.removeFromSuperview()
-            if options.reduceTransparency { addSubview(content) } else { glass.contentView = content }
-            content.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                content.leadingAnchor.constraint(equalTo: parent.leadingAnchor),
-                content.trailingAnchor.constraint(equalTo: parent.trailingAnchor),
-                content.topAnchor.constraint(equalTo: parent.topAnchor),
-                content.bottomAnchor.constraint(equalTo: parent.bottomAnchor)
-            ])
-        }
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            glass.tintColor = isSelected ? accent.withAlphaComponent(0.16) : nil
-            if options.reduceTransparency {
-                let base = NSColor.controlBackgroundColor
-                layer?.backgroundColor = (isSelected ? base.blended(withFraction: 0.14, of: accent) ?? base : base).cgColor
-            } else {
-                layer?.backgroundColor = nil
-            }
-            if isSelected {
-                layer?.borderWidth = options.increaseContrast ? 1.5 : 1.0
-                layer?.borderColor = accent.withAlphaComponent(options.increaseContrast ? 0.85 : 0.42).cgColor
-            } else {
-                layer?.borderWidth = options.increaseContrast ? 1.5 : 0.5
-                layer?.borderColor = (options.increaseContrast ? NSColor.labelColor : NSColor.labelColor.withAlphaComponent(0.12)).cgColor
             }
         }
     }
@@ -409,7 +309,6 @@ final class OnboardingCompletionRing: NSView {
 
     func setComplete(_ complete: Bool, animated: Bool) {
         guard complete != isComplete else { return }
-        let becameComplete = complete && !isComplete
         isComplete = complete
         isHidden = !complete
         applyColors()
@@ -417,7 +316,7 @@ final class OnboardingCompletionRing: NSView {
             clearAnimations()
             return
         }
-        guard becameComplete, animated, !Motion.isReduced else {
+        guard animated, !Motion.isReduced else {
             ringLayer.strokeEnd = 1
             clearAnimations()
             return
@@ -453,14 +352,7 @@ final class OnboardingCompletionRing: NSView {
         ringLayer.animate("strokeEnd", from: 0, duration: 0.36, timing: Motion.easeOut)
 
         if let checkLayer = checkView.layer {
-            let spring = CASpringAnimation(keyPath: "transform")
-            spring.fromValue = checkLayer.scaledAboutCenter(0.4, size: checkView.fittingSize)
-            spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-            spring.mass = 1.0
-            spring.stiffness = 380
-            spring.damping = 22
-            spring.duration = spring.settlingDuration
-            checkLayer.add(spring, forKey: "completionCheckSpring")
+            checkLayer.springScale(from: 0.4, size: checkView.fittingSize, stiffness: 380, damping: 22, key: "completionCheckSpring")
             checkLayer.animate("opacity", from: 0, duration: Motion.quick, delay: 0.08)
         }
 
@@ -498,5 +390,18 @@ final class OnboardingCompletionRing: NSView {
         group.fillMode = .both
         shimmer.add(group, forKey: "completionShimmer")
         CATransaction.commit()
+    }
+}
+
+private extension CALayer {
+    func springScale(from scale: CGFloat, size: CGSize, stiffness: CGFloat, damping: CGFloat, key: String) {
+        let spring = CASpringAnimation(keyPath: "transform")
+        spring.fromValue = scaledAboutCenter(scale, size: size)
+        spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        spring.mass = 1.0
+        spring.stiffness = stiffness
+        spring.damping = damping
+        spring.duration = spring.settlingDuration
+        add(spring, forKey: key)
     }
 }
