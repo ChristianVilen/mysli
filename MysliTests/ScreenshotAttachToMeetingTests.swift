@@ -92,7 +92,7 @@ final class ScreenshotAttachToMeetingTests: MeetingNotesTestCase {
         XCTAssertEqual(session.entries[1].attachments.count, 1)
     }
 
-    func testFailedSaveOnUnopenedSessionDoesNotLeaveUnsavedDraftBehind() async throws {
+    func testFailedSaveOnUnopenedSessionDoesNotLeaveUnsavedDraftOrOrphanPNG() async throws {
         await recorder.toggleRecording()
         let active = try XCTUnwrap(recorder.activeMeeting)
         // Fill notes.md right up to the 64 KiB cap so adding a new row fails validation.
@@ -100,5 +100,8 @@ final class ScreenshotAttachToMeetingTests: MeetingNotesTestCase {
 
         XCTAssertThrowsError(try sut.attachScreenshotToActiveMeeting(makeImage()))
         XCTAssertFalse(sut.hasUnsavedTypedNotes)
+        let attachmentsDir = active.url.appendingPathComponent("attachments")
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: attachmentsDir.path)) ?? []
+        XCTAssertTrue(files.isEmpty, "failed attach on an unopened session must not leave an orphaned PNG: \(files)")
     }
 }

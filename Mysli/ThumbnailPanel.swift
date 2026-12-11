@@ -6,9 +6,9 @@ class ThumbnailPanel: FloatingPanel {
     var onDelete: (() -> Void)?
     var onAttachToMeeting: (() -> Void)?
     var showsAttachToMeeting: Bool {
-        didSet { attachButton?.isHidden = !showsAttachToMeeting }
+        didSet { attachButton.isHidden = !showsAttachToMeeting }
     }
-    private(set) var attachButton: NSButton!
+    let attachButton: NSButton
     private var dismissTimer: Timer?
 
     static let thumbWidth: CGFloat = 200
@@ -65,9 +65,14 @@ class ThumbnailPanel: FloatingPanel {
         return thumb
     }
 
+    private static let cornerButtonSize: CGFloat = 20
+    private static let buttonSymbolConfig = NSImage.SymbolConfiguration(pointSize: cornerButtonSize - 4, weight: .regular)
+        .applying(.init(paletteColors: [.white, NSColor.black.withAlphaComponent(0.55)]))
+
     /// Frame-based init for use by ThumbnailStackManager
     init(image: NSImage, frame: NSRect, imageSize: NSSize, showsAttachToMeeting: Bool = false) {
         self.showsAttachToMeeting = showsAttachToMeeting
+        self.attachButton = Self.makeAttachButton(in: frame.size)
         super.init(contentRect: frame)
         setupPanel(image: image, size: frame.size, imageSize: imageSize)
     }
@@ -102,11 +107,10 @@ class ThumbnailPanel: FloatingPanel {
         container.addSubview(imageView)
         clickTargets.append(imageView)
 
-        let closeSize: CGFloat = 20
+        let closeSize = Self.cornerButtonSize
         // White glyph on a dark translucent circle so the buttons stay visible
         // over light screenshot content.
-        let symbolConfig = NSImage.SymbolConfiguration(pointSize: closeSize - 4, weight: .regular)
-            .applying(.init(paletteColors: [.white, NSColor.black.withAlphaComponent(0.55)]))
+        let symbolConfig = Self.buttonSymbolConfig
 
         let closeButton = NSButton(frame: NSRect(x: 4, y: size.height - closeSize - 4, width: closeSize, height: closeSize))
         closeButton.bezelStyle = .circular
@@ -128,14 +132,12 @@ class ThumbnailPanel: FloatingPanel {
         deleteButton.action = #selector(deleteThumbnail)
         container.addSubview(deleteButton)
 
-        let attach = makeAttachButton(in: size, symbolConfig: symbolConfig, buttonSize: closeSize)
-        attach.target = self
-        attach.action = #selector(attachToMeeting)
-        attach.toolTip = "Attach to Meeting"
-        attach.setAccessibilityLabel("Attach to Meeting")
-        attach.isHidden = !showsAttachToMeeting
-        container.addSubview(attach)
-        attachButton = attach
+        attachButton.target = self
+        attachButton.action = #selector(attachToMeeting)
+        attachButton.toolTip = "Attach to Meeting"
+        attachButton.setAccessibilityLabel("Attach to Meeting")
+        attachButton.isHidden = !showsAttachToMeeting
+        container.addSubview(attachButton)
 
         contentView = container
 
@@ -157,7 +159,7 @@ class ThumbnailPanel: FloatingPanel {
         dismissTimer = nil
     }
 
-    private func makeAttachButton(in size: NSSize, symbolConfig: NSImage.SymbolConfiguration, buttonSize: CGFloat) -> NSButton {
+    private static func makeAttachButton(in size: NSSize) -> NSButton {
         let pillMinWidth: CGFloat = 140
         if size.width >= pillMinWidth {
             let pillHeight: CGFloat = 22
@@ -167,9 +169,9 @@ class ThumbnailPanel: FloatingPanel {
         }
         let icon = NSImage(systemSymbolName: "paperclip.circle.fill", accessibilityDescription: "Attach to Meeting")
         let button = HoverButton(
-            frame: NSRect(x: size.width - buttonSize - 4, y: 4, width: buttonSize, height: buttonSize),
-            resting: icon?.withSymbolConfiguration(symbolConfig),
-            hover: icon?.withSymbolConfiguration(symbolConfig.applying(.init(paletteColors: [.white, .controlAccentColor]))))
+            frame: NSRect(x: size.width - cornerButtonSize - 4, y: 4, width: cornerButtonSize, height: cornerButtonSize),
+            resting: icon?.withSymbolConfiguration(buttonSymbolConfig),
+            hover: icon?.withSymbolConfiguration(buttonSymbolConfig.applying(.init(paletteColors: [.white, .controlAccentColor]))))
         button.bezelStyle = .circular
         button.isBordered = false
         return button
@@ -250,6 +252,11 @@ private final class AttachPillButton: NSButton {
     }
 
     override func mouseExited(with event: NSEvent) {
+        isHovered = false
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
         isHovered = false
     }
 }

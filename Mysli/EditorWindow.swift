@@ -8,6 +8,17 @@ class EditorWindow: NSPanel, NSWindowDelegate {
     /// Minimum width when Attach to Meeting is visible beside Done.
     static let minimumContentWidthWithAttach: CGFloat = 640
     private static let toolbarHeight: CGFloat = 44
+    private static let deleteMaxX: CGFloat = 386
+    private static let toolbarGap: CGFloat = 20
+    private static let buttonGap: CGFloat = 8
+    private static let doneWidth: CGFloat = 72
+    private static let trailingMargin: CGFloat = 12
+
+    private static func minimumWidth(canAttach: Bool, attachWidth: CGFloat) -> CGFloat {
+        guard canAttach else { return minimumContentWidth }
+        let needed = deleteMaxX + toolbarGap + attachWidth + buttonGap + doneWidth + trailingMargin
+        return max(minimumContentWidthWithAttach, needed)
+    }
 
     var onClose: (() -> Void)?
     var canAttachToMeeting: Bool {
@@ -111,9 +122,7 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         self.attachButton = attachButton
 
         let toolbarHeight = Self.toolbarHeight
-        let minWidth = canAttachToMeeting
-            ? max(Self.minimumContentWidthWithAttach, 386 + 20 + attachWidth + 8 + 72 + 12)
-            : Self.minimumContentWidth
+        let minWidth = Self.minimumWidth(canAttach: canAttachToMeeting, attachWidth: attachWidth)
         let contentWidth = max(w, minWidth)
         imageDisplaySize = NSSize(width: w, height: h)
         let imageFrame = NSRect(x: (contentWidth - w) / 2, y: toolbarHeight, width: w, height: h)
@@ -159,10 +168,9 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         let doneButton = NSButton(title: "Done", target: nil, action: nil)
         doneButton.bezelStyle = .rounded
         doneButton.keyEquivalent = "\r"
-        doneButton.frame = NSRect(x: contentWidth - 84, y: 8, width: 72, height: 28)
         self.doneButton = doneButton
 
-        attachButton.frame = NSRect(x: doneButton.frame.minX - 8 - attachWidth, y: 8, width: attachWidth, height: 28)
+        attachButton.frame.size = NSSize(width: attachWidth, height: 28)
         toolbarView = NSView(frame: NSRect(x: 0, y: 0, width: contentWidth, height: toolbarHeight))
 
         super.init(contentRect: contentRect, styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -177,6 +185,7 @@ class EditorWindow: NSPanel, NSWindowDelegate {
 
         let container = NSView(frame: NSRect(origin: .zero, size: contentRect.size))
         configureToolbar()
+        positionTrailingButtons(inWidth: contentWidth)
         container.addSubview(toolbarView)
 
         drawingView.frame = imageFrame
@@ -226,17 +235,20 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         toolbarView.addSubview(doneButton)
     }
 
+    private func positionTrailingButtons(inWidth contentWidth: CGFloat) {
+        let doneX = contentWidth - Self.trailingMargin - Self.doneWidth
+        doneButton.frame = NSRect(x: doneX, y: 8, width: Self.doneWidth, height: 28)
+        let attachWidth = attachButton.frame.width
+        attachButton.frame = NSRect(x: doneX - Self.buttonGap - attachWidth, y: 8, width: attachWidth, height: 28)
+    }
+
     private func updateAttachButtonLayout() {
         attachButton.isHidden = !canAttachToMeeting
-        let attachWidth = attachButton.frame.width
-        let minWidth = canAttachToMeeting
-            ? max(Self.minimumContentWidthWithAttach, 386 + 20 + attachWidth + 8 + 72 + 12)
-            : Self.minimumContentWidth
+        let minWidth = Self.minimumWidth(canAttach: canAttachToMeeting, attachWidth: attachButton.frame.width)
         let targetWidth = max(imageDisplaySize.width, minWidth)
         let targetHeight = imageDisplaySize.height + Self.toolbarHeight
         if let container = contentView, container.frame.width != targetWidth {
             setContentSize(NSSize(width: targetWidth, height: targetHeight))
-            container.frame = NSRect(origin: .zero, size: NSSize(width: targetWidth, height: targetHeight))
             toolbarView.frame = NSRect(x: 0, y: 0, width: targetWidth, height: Self.toolbarHeight)
             let imageFrame = NSRect(x: (targetWidth - imageDisplaySize.width) / 2, y: Self.toolbarHeight,
                                     width: imageDisplaySize.width, height: imageDisplaySize.height)
@@ -244,9 +256,7 @@ class EditorWindow: NSPanel, NSWindowDelegate {
             cropOverlay.frame = imageFrame
             liveText.overlayView.frame = imageFrame
         }
-        let contentWidth = contentView?.frame.width ?? targetWidth
-        doneButton.frame = NSRect(x: contentWidth - 84, y: 8, width: 72, height: 28)
-        attachButton.frame = NSRect(x: doneButton.frame.minX - 8 - attachWidth, y: 8, width: attachWidth, height: 28)
+        positionTrailingButtons(inWidth: contentView?.frame.width ?? targetWidth)
     }
 
     @objc private func toolChanged(_ sender: NSSegmentedControl) {
@@ -306,7 +316,7 @@ class EditorWindow: NSPanel, NSWindowDelegate {
     static func showAttachFailureSheet(on window: NSWindow, error: Error) {
         let alert = NSAlert()
         alert.messageText = "Could Not Attach Screenshot"
-        alert.informativeText = error.localizedDescription
+        alert.informativeText = MeetingTypedNotesSession.imageProblemMessage(error)
         alert.addButton(withTitle: "OK")
         alert.beginSheetModal(for: window)
     }

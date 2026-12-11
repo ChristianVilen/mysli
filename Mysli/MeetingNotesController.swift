@@ -299,7 +299,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         let wasOpen = notesSessions[meeting] != nil
         let session = try typedNotes(for: meeting)
         do {
-            try session.appendScreenshot(screenshot)
+            try session.appendScreenshot(screenshot, removeOnSaveFailure: !wasOpen)
         } catch {
             if !wasOpen {
                 session.discardAndClose()

@@ -111,6 +111,12 @@ struct MeetingScreenshotStore {
         return try? MeetingScreenshot.readBytes(descriptor)
     }
 
+    func remove(named name: String) {
+        guard Self.isValidName(name), let directory = try? openDirectory(create: false) else { return }
+        defer { Darwin.close(directory) }
+        _ = unlinkat(directory, name, 0)
+    }
+
     private func openDirectory(create: Bool) throws -> Int32 {
         let root = open(meeting.url.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
         guard root >= 0 else { throw MeetingStepError("Could not open the meeting folder.") }

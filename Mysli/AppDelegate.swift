@@ -664,10 +664,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             Log.meeting.error("Could not attach screenshot to meeting (code \((error as NSError).code)): \(error.localizedDescription)")
             let alert = NSAlert()
             alert.messageText = "Could Not Attach Screenshot"
-            alert.informativeText = error.localizedDescription
+            alert.informativeText = MeetingTypedNotesSession.imageProblemMessage(error)
             alert.addButton(withTitle: "OK")
-            NSApp.activate()
-            alert.runModal()
+            CaptureFlow.runModalAlert(alert)
             return false
         }
     }
