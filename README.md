@@ -351,14 +351,14 @@ If the selected API provider does not accept your key, Mysli pastes the text tha
 - A hold under 0.3 seconds does nothing. Escape cancels. A hold stops after two minutes.
 - A pill near the bottom of the screen shows the microphone level and the name of the microphone. It shows a triangle during the last ten seconds.
 - After the paste, a triangle means that the text was pasted without polish. A cross means an error.
-- **Didn't hear anything** means that Mysli found no speech, so it pastes nothing. The notice names the microphone that it used.
+- **Didn't hear anything** means that Mysli found no speech, so it pastes nothing. The notice names the microphone that it used. When another microphone is connected, the notice also offers **Switch** so you can pick a different dictation microphone on the spot without changing macOS Sound settings.
 - Mysli pastes only into the app and the field that had focus when you released the key. **Not pasted: the focus changed** means that you moved to another app or field before the paste. The text stays in memory.
 - **Paste last dictation again** in the menu pastes the last text again without a new request, into the field that has focus now.
 - Mysli restores your previous clipboard after the paste, unless you copied something new. Dictation adds nothing to clipboard history.
 
 ### Choose the microphone
 
-Dictation uses the default input of macOS. To use a different microphone, choose it in **Microphone** in the Dictation part of the menu, or on the Dictation page of Settings.
+Dictation uses the default input of macOS. To use a different microphone, choose it in **Microphone** in the Dictation part of the menu, on the Dictation page of Settings, or from **Switch** on the **Didn't hear anything** notice when another microphone is connected.
 
 - The choice applies to dictation only. Meeting recording keeps the macOS default input.
 - Mysli does not change the input in macOS Sound settings.

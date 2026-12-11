@@ -70,6 +70,64 @@ final class DictationPanelTests: XCTestCase {
         XCTAssertTrue(visibleText(panel).isEmpty)
     }
 
+    func testSwitchableNoSpeechAcceptsClicksWithoutTakingFocusAndOpensMicrophoneMenu() {
+        let jabra = DictationInputDevice(uid: "jabra", name: "Jabra Headset")
+        let builtIn = DictationTestMicrophones.builtIn
+        let devices = DictationInputDevices(all: [builtIn, jabra], systemDefault: jabra)
+        var pickUID: String? = builtIn.uid
+        var menuOpens = 0
+        var menuCloses = 0
+        var selected: [DictationInputDevice?] = []
+
+        let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true }, reduceMotion: { true },
+                                   presentMenu: { menu, _ in
+                                       guard let uid = pickUID,
+                                             let index = menu.items.firstIndex(where: {
+                                                 DictationMicrophoneOption(menuItem: $0)?.device?.uid == uid
+                                             }) else { return }
+                                       menu.performActionForItem(at: index)
+                                   })
+        defer { panel.close() }
+        panel.microphoneMenuItems = { target, action in
+            DictationMicrophoneOption.menuItems(selected: nil, devices: devices, target: target, action: action)
+        }
+        panel.onMicrophoneMenuWillOpen = { menuOpens += 1 }
+        panel.onMicrophoneMenuDidClose = { menuCloses += 1 }
+        panel.onSelectMicrophone = { selected.append($0) }
+
+        panel.show(.noSpeech(microphone: "Jabra Headset", canSwitchMicrophone: false))
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertTrue(panel.switchButton.isHidden)
+
+        panel.show(.noSpeech(microphone: "Jabra Headset", canSwitchMicrophone: true))
+        XCTAssertFalse(panel.ignoresMouseEvents)
+        XCTAssertFalse(panel.canBecomeKey)
+        XCTAssertFalse(panel.canBecomeMain)
+        XCTAssertFalse(panel.switchButton.isHidden)
+        let wideWidth = panel.frame.width
+
+        panel.switchButton.performClick(nil)
+        XCTAssertEqual(menuOpens, 1)
+        XCTAssertEqual(selected, [builtIn])
+        XCTAssertEqual(menuCloses, 1)
+
+        pickUID = nil
+        panel.switchButton.performClick(nil)
+        XCTAssertEqual(menuOpens, 2)
+        XCTAssertEqual(selected.count, 1)
+        XCTAssertEqual(menuCloses, 2)
+
+        panel.show(.microphoneSwitched("MacBook Pro Microphone"))
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertTrue(panel.switchButton.isHidden)
+        XCTAssertTrue(visibleText(panel).contains { $0.contains("MacBook Pro Microphone") })
+
+        panel.show(.transcribing)
+        panel.layoutIfNeeded()
+        XCTAssertLessThan(panel.frame.width, wideWidth)
+    }
+
     private func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
 
     private func visibleText(_ panel: DictationPanel) -> [String] {

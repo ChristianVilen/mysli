@@ -42,4 +42,12 @@ final class DictationMicrophoneChoiceTests: XCTestCase {
         XCTAssertEqual(unplugged?.device, usb)
         XCTAssertEqual(unplugged?.title.hasPrefix("USB Mic"), true)
     }
+
+    func testHasAlternativeRequiresAnotherConnectedInputDevice() {
+        XCTAssertFalse(DictationInputDevices(all: [], systemDefault: nil).hasAlternative(to: nil))
+        XCTAssertFalse(DictationInputDevices(all: [builtIn], systemDefault: builtIn).hasAlternative(to: builtIn))
+        XCTAssertTrue(DictationInputDevices(all: [builtIn, desk], systemDefault: desk).hasAlternative(to: desk))
+        XCTAssertTrue(DictationInputDevices(all: [builtIn], systemDefault: nil).hasAlternative(to: nil))
+        XCTAssertTrue(DictationInputDevices(all: [builtIn], systemDefault: builtIn).hasAlternative(to: usb))
+    }
 }

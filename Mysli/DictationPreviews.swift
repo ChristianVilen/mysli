@@ -14,6 +14,10 @@ import SwiftUI
     DictationPanel.preview(.transcribing)
 }
 
+#Preview("Dictation · No speech (switchable)", traits: .fixedLayout(width: 410, height: 42)) {
+    DictationPanel.preview(.noSpeech(microphone: "Jabra Evolve2 65", canSwitchMicrophone: true))
+}
+
 #Preview("Dictation · Unavailable", traits: .fixedLayout(width: 186, height: 42)) {
     DictationPanel.preview(.error)
 }

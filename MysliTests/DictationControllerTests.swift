@@ -264,7 +264,7 @@ final class DictationControllerTests: XCTestCase {
     func testNoSpeechNamesTheMicrophoneUntilItExpiresAndSkipsContextPolishAndPaste() async {
         let f = DictationFixture()
         f.speech.session.result = .noSpeech
-        f.recorder.next.microphoneName = "Desk Mic"
+        f.recorder.next.microphone = DictationTestMicrophones.desk
         await f.enable()
         f.controller.receive(.pressed)
         XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false, microphone: "Desk Mic"))
@@ -548,6 +548,74 @@ final class DictationControllerTests: XCTestCase {
         f.controller.setAccess(true)
         f.keys.receive?(.pressed)
         XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false, microphone: nil))
+        f.controller.shutdown()
+    }
+
+    func testNoSpeechOffersQuickSwitchOnlyWhenAnotherMicrophoneIsConnected() async {
+        let f = DictationFixture()
+        let jabra = DictationInputDevice(uid: "jabra", name: "Jabra Headset")
+        let builtIn = DictationTestMicrophones.builtIn
+        f.microphones.devices = DictationInputDevices(all: [jabra], systemDefault: jabra)
+        f.speech.session.result = .noSpeech
+        await f.enable()
+
+        f.recorder.next.microphone = jabra
+        f.hold()
+        await f.waitFor(.noSpeech(microphone: "Jabra Headset", canSwitchMicrophone: false))
+        f.clock.advance(to: f.clock.now + 2)
+        XCTAssertEqual(f.controller.presentation, .idle)
+
+        f.microphones.devices = DictationInputDevices(all: [builtIn, jabra], systemDefault: jabra)
+        f.recorder.next.microphone = jabra
+        f.hold()
+        await f.waitFor(.noSpeech(microphone: "Jabra Headset", canSwitchMicrophone: true))
+        f.clock.advance(to: f.clock.now + 2)
+        XCTAssertEqual(f.controller.presentation, .noSpeech(microphone: "Jabra Headset", canSwitchMicrophone: true))
+        f.clock.advance(to: f.clock.now + 4)
+        XCTAssertEqual(f.controller.presentation, .idle)
+        f.controller.shutdown()
+    }
+
+    func testQuickSwitchPausesExpirySavesSelectionAndConfirms() async {
+        let f = DictationFixture()
+        let jabra = DictationInputDevice(uid: "jabra", name: "Jabra Headset")
+        let builtIn = DictationTestMicrophones.builtIn
+        f.microphones.devices = DictationInputDevices(all: [builtIn, jabra], systemDefault: jabra)
+        f.speech.session.result = .noSpeech
+        await f.enable()
+
+        f.recorder.next.microphone = jabra
+        f.hold()
+        await f.waitFor(.noSpeech(microphone: "Jabra Headset", canSwitchMicrophone: true))
+
+        f.controller.pauseNoticeExpiry()
+        f.clock.advance(to: f.clock.now + 20)
+        XCTAssertEqual(f.controller.presentation, .noSpeech(microphone: "Jabra Headset", canSwitchMicrophone: true))
+
+        f.controller.resumeNoticeExpiry()
+        f.clock.advance(to: f.clock.now + 1)
+        XCTAssertEqual(f.controller.presentation, .noSpeech(microphone: "Jabra Headset", canSwitchMicrophone: true))
+        f.clock.advance(to: f.clock.now + 1)
+        XCTAssertEqual(f.controller.presentation, .idle)
+
+        f.recorder.next.microphone = jabra
+        f.hold()
+        await f.waitFor(.noSpeech(microphone: "Jabra Headset", canSwitchMicrophone: true))
+
+        f.controller.pauseNoticeExpiry()
+        f.controller.switchMicrophone(to: builtIn)
+        f.controller.resumeNoticeExpiry()
+        XCTAssertEqual(f.selectedMicrophones, [builtIn])
+        XCTAssertEqual(f.controller.presentation, .microphoneSwitched("MacBook Pro Microphone"))
+        f.clock.advance(to: f.clock.now + 2)
+        XCTAssertEqual(f.controller.presentation, .idle)
+
+        f.microphones.devices = DictationInputDevices(all: [builtIn, jabra], systemDefault: builtIn)
+        f.controller.switchMicrophone(to: nil)
+        XCTAssertEqual(f.selectedMicrophones, [builtIn, nil])
+        XCTAssertEqual(f.controller.presentation, .microphoneSwitched("MacBook Pro Microphone"))
+        f.clock.advance(to: f.clock.now + 2)
+        XCTAssertEqual(f.controller.presentation, .idle)
         f.controller.shutdown()
     }
 }

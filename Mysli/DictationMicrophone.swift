@@ -43,7 +43,7 @@ final class DictationMicrophone: DictationCapturing {
         }
         let storage = CaptureStorage(queue: queue, now: now, level: level, failed: failed)
         storage.start(device: choice.engineDeviceUID, makeSource: makeSource, startMeter: startMeter)
-        return Capture(storage, microphoneName: choice.device?.name)
+        return Capture(storage, microphone: choice.device)
     }
 
     private nonisolated static func startMeter(_ tick: @escaping @Sendable () -> Void) -> () -> Void {
@@ -56,10 +56,10 @@ final class DictationMicrophone: DictationCapturing {
 
     private final class Capture: DictationCapture {
         private let storage: CaptureStorage
-        let microphoneName: String?
-        init(_ storage: CaptureStorage, microphoneName: String?) {
+        let microphone: DictationInputDevice?
+        init(_ storage: CaptureStorage, microphone: DictationInputDevice?) {
             self.storage = storage
-            self.microphoneName = microphoneName
+            self.microphone = microphone
         }
         func seal() { storage.seal() }
         func cancel() { storage.cancel() }

@@ -9,6 +9,12 @@ struct DictationInputDevice: Equatable, Sendable {
 struct DictationInputDevices: Equatable, Sendable {
     var all: [DictationInputDevice]
     var systemDefault: DictationInputDevice?
+
+    /// True when at least one connected input device differs from the active microphone.
+    func hasAlternative(to active: DictationInputDevice?) -> Bool {
+        if let active { return all.contains { $0.uid != active.uid } }
+        return !all.isEmpty
+    }
 }
 
 @MainActor
