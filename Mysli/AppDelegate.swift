@@ -344,7 +344,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         case .dictation:
             dictationPermissionTask?.cancel()
             dictationSetup.refresh()
-            if enabled { requestDictationAccess() }
+            if enabled, onboarding.isFinished { requestDictationAccess() }
             speechModels.update()
         }
     }
@@ -394,7 +394,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             dictationPermissionTask?.cancel()
             dictationSetup.refresh()
-            if settings.dictationEnabled { requestDictationAccess() }
+            if settings.dictationEnabled, onboarding.isFinished { requestDictationAccess() }
         }
         settingsWindow.onDictationPolishToolChanged = { [weak self] in
             self?.dictationPolishLauncher.toolChanged()
