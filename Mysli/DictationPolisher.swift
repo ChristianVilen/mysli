@@ -47,6 +47,11 @@ final class DictationPolisher: DictationPolishing {
         self.schedule = schedule
     }
 
+    static func deadline(for text: PasteText) -> TimeInterval {
+        let extra = max(0, text.value.count - 150)
+        return min(10.0, 2.5 + Double(extra) / 100.0)
+    }
+
     func prepare() async {
         guard !Task.isCancelled else { return }
         enabled = true
@@ -97,7 +102,8 @@ final class DictationPolisher: DictationPolishing {
                 let pending = Request(child: child, baseline: request.localText, isEnglish: request.isEnglish,
                                       continuation: continuation, cancelled: cancelled)
                 active = pending
-                pending.cancelDeadline = schedule(2.5) { [weak self, weak pending] in
+                let deadline = Self.deadline(for: request.localText)
+                pending.cancelDeadline = schedule(deadline) { [weak self, weak pending] in
                     guard let pending else { return }
                     self?.finish(pending, .unavailable(.timedOut))
                 }

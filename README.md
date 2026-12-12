@@ -392,7 +392,7 @@ When **Polish tool** is **Local only**, nothing leaves your Mac. Otherwise, the 
 
 Mysli never reads text from secure fields. Audio never leaves your Mac.
 
-Audio, text, and polish input and output stay in memory. Each request is a fresh conversation with no tools and no saved session. If polish fails, changes the line breaks, or takes more than 2.5 seconds, Mysli pastes the text that it cleaned on your Mac. A failed API request never falls back to a CLI.
+Audio, text, and polish input and output stay in memory. Each request is a fresh conversation with no tools and no saved session. If polish fails, changes the line breaks, or does not finish in time, Mysli pastes the text that it cleaned on your Mac. Polish has 2.5 seconds for a short dictation and up to 10 seconds for a long one. A failed API request never falls back to a CLI.
 
 ## Settings
 

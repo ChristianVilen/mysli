@@ -97,6 +97,24 @@ final class DictationPolisherTests: XCTestCase {
         polisher.stop()
     }
 
+    func testLongDictationGetsScaledPolishDeadline() async {
+        let child = Child()
+        let clock = DictationTestClock()
+        let polisher = DictationPolisher(launch: { child }, schedule: clock.schedule)
+        await polisher.prepare()
+        let longText = String(repeating: "a", count: 600) // 600 chars -> 7.0 s deadline
+        let longRequest = DictationPolishRequest(localText: PasteText(longText)!, correctSpellings: [],
+                                                 appName: "Notes", precedingText: nil, isEnglish: true)
+        let task = Task { await polisher.polish(longRequest) }
+        await child.waitForSend()
+        clock.advance(to: 6.999)
+        XCTAssertFalse(child.retired)
+        clock.advance(to: 7.0)
+        assertUnavailable(await task.value)
+        XCTAssertTrue(child.retired)
+        polisher.stop()
+    }
+
     func testSuccessRetiresConversationAndUsesFreshChild() async {
         let first = Child()
         let second = Child()

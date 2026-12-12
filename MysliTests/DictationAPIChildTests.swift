@@ -77,7 +77,7 @@ final class DictationAPIChildTests: XCTestCase {
         XCTAssertEqual(try result.get(), "Please send the draft before lunch.")
         let sent = try XCTUnwrap(transport.requests.first)
         XCTAssertEqual(headers(sent)["x-api-key"], "sk-test")
-        XCTAssertEqual(sent.timeoutInterval, 5)
+        XCTAssertEqual(sent.timeoutInterval, 15)
         let body = try XCTUnwrap(try jsonObject(sent.httpBody).mutableCopy() as? NSMutableDictionary)
         XCTAssertEqual(body["messages"] as? [[String: String]], [["role": "user", "content": content]])
         body["messages"] = nil
@@ -111,7 +111,7 @@ final class DictationAPIChildTests: XCTestCase {
         let sent = try XCTUnwrap(transport.requests.first)
         XCTAssertEqual(headers(sent)["x-goog-api-key"], "AIza-test")
         XCTAssertEqual(sent.url?.lastPathComponent, "gemini-4-hydrogen:generateContent")
-        XCTAssertEqual(sent.timeoutInterval, 5)
+        XCTAssertEqual(sent.timeoutInterval, 15)
         let body = try jsonObject(sent.httpBody)
         XCTAssertEqual(body["systemInstruction"] as? NSDictionary, ["parts": [["text": DictationClaudeWire.instructions]]])
         XCTAssertEqual(body["contents"] as? NSArray, [["role": "user", "parts": [["text": content]]]])

@@ -21,10 +21,10 @@ final class DictationAPIChild: DictationClaudeChild {
             case .sonnet: .betweenTools
             case .opus, .fable: nil
             }
-            // The 2.5 s deadline of DictationPolisher cancels the request first. This limit only keeps a lost
+            // The deadline of DictationPolisher cancels the request first. This limit only keeps a lost
             // request from hanging.
             let request = AnthropicRequest(model: selected, system: DictationClaudeWire.instructions, prompt: content,
-                                           maxTokens: 4096, effort: .low, thinking: thinking, timeout: .seconds(5))
+                                           maxTokens: 4096, effort: .low, thinking: thinking, timeout: .seconds(15))
             return try await client.send(request, key: key)
         }
     }
@@ -35,7 +35,7 @@ final class DictationAPIChild: DictationClaudeChild {
         sendRequest = { content, key in
             let selected = await model()
             let request = GeminiRequest(model: selected, system: DictationClaudeWire.instructions, prompt: content,
-                                        maxOutputTokens: 4096, timeout: .seconds(5))
+                                        maxOutputTokens: 4096, timeout: .seconds(15))
             return try await client.send(request, key: key)
         }
     }
