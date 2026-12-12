@@ -201,7 +201,7 @@ Click the transcript button in the panel to open a drawer with a rough live draf
 - The drawer tells you when the draft is 4 seconds or more behind the call.
 - Choose a target language in **Translate** at the top of the drawer to show on-device translations inline below remote speech in other languages. Mysli uses Apple's installed translation packs on your Mac (plus rolling on-device Whisper language detection on the remote track when the Whisper model is already installed, falling back to Whisper's English translation if an Apple pack is missing). A Whisper line replaces the live text of the meeting language only when Whisper is sure that the speech is in another language and the words it heard are in that language too. Otherwise the live text stays as it is. Mysli never downloads packs or models or makes cloud calls during a recording, and never saves live translations to disk.
 
-For a fixed language, the live draft uses Apple speech recognition when that Apple model is already on your Mac. For **Automatic**, the live draft uses Whisper in pause-split chunks when the Whisper model is already downloaded, shows the detected language on each line, and lets you pin a live language for the current recording in the drawer header. Mysli never downloads a model for the live draft. The recording and the full transcript are not affected.
+For a fixed language, the live draft uses Apple speech recognition when that Apple model is already on your Mac. Otherwise it uses Whisper in that language when the Whisper model is already downloaded. For **Automatic**, the live draft uses Whisper in pause-split chunks when the Whisper model is already downloaded, shows the detected language on each line, and lets you pin a live language for the current recording in the drawer header. Mysli never downloads a model for the live draft. The recording and the full transcript are not affected.
 
 ### Transcript and summary
 
@@ -253,7 +253,7 @@ To keep new meetings in another folder, click **Choose…** beside **Meetings fo
 
 Mysli transcribes US English by default. To change the language, choose **Automatic** or any Whisper-supported language in **Language** on the Meetings page of Settings. A change applies to the next transcript.
 
-When you choose **Automatic**, live transcript uses the already-downloaded Whisper model in rolling drafts (updating every ~2 s while you speak and finalizing on pauses, auto-detecting the spoken language on both tracks without downloading anything during the call). When you choose a fixed language without an Apple speech model on your Mac (such as Finnish), Settings shows an inline note: live transcript is not available during the call, and the full transcript after Stop still uses Whisper. The summary uses the language of the transcript.
+When you choose **Automatic**, live transcript uses the already-downloaded Whisper model in rolling drafts (updating every ~2 s while you speak and finalizing on pauses, auto-detecting the spoken language on both tracks without downloading anything during the call). When you choose a fixed language without an Apple speech model on your Mac (such as Finnish), the live transcript uses the downloaded Whisper model in that language, and Settings shows a note that says so. The summary uses the language of the transcript.
 
 ### Fix names and terms
 

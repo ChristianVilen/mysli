@@ -94,7 +94,7 @@ final class MeetingLanguagePopUp: NSPopUpButton {
             guard SpeechTranscriberAdapter.resolvedLocale(for: locale, supported: appleSupported) == nil else {
                 return nil
             }
-            return "Live transcript is not available for \(language.displayName) on this Mac. The full transcript still uses Whisper."
+            return "Live transcript for \(language.displayName) uses Whisper when the Whisper model is downloaded."
         }
     }
 

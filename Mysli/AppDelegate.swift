@@ -76,11 +76,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         requestFnPermission: { [weak self] in self?.permissions.requestInputMonitoring() })
     private var dictationPermissionTask: Task<Void, Never>?
     private var dictationQuitWait: Task<Void, Never>?
+    private lazy var whisperLiveTranscriber = WhisperLiveTranscriber(
+        recognizer: WhisperLiveRemoteRecognizer(transcriber: whisperTranscriber))
     private lazy var meetingRecorder = MeetingRecorder(
         permissions: permissions,
         root: { [settings] in settings.meetingsFolder },
         language: { [settings] in settings.meetingLanguage },
-        automaticLiveTranscriber: WhisperLiveTranscriber(recognizer: WhisperLiveRemoteRecognizer(transcriber: whisperTranscriber)),
+        liveTranscriber: FixedLanguageLiveTranscriber(whisper: whisperLiveTranscriber),
+        automaticLiveTranscriber: whisperLiveTranscriber,
         teamsSpeakerNamesEnabled: { [settings] in settings.teamsSpeakerNamesEnabled },
         earlyTranscript: { [whisperTranscriber] in
             EarlyTranscriptWorker(meeting: $0, transcriber: whisperTranscriber, language: $1)

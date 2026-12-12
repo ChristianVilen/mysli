@@ -3,7 +3,8 @@ import Foundation
 import os
 
 /// Live transcription for `MeetingLanguage.automatic`, where Apple's fixed-locale `SpeechTranscriber`
-/// cannot auto-detect languages. Never downloads a model and never writes to disk.
+/// cannot auto-detect languages, and for a fixed language without an Apple speech model
+/// (`FixedLanguageLiveTranscriber`). Never downloads a model and never writes to disk.
 protocol AutomaticLiveTranscribing {
     func updates(audio: [MeetingTrack: AsyncStream<WrittenAudio>],
                  languageOverride: @escaping @Sendable () -> String?) -> AsyncStream<LiveUpdate>
@@ -15,7 +16,7 @@ extension AutomaticLiveTranscribing {
     }
 }
 
-/// Rolling on-device Whisper live transcriber for `MeetingLanguage.automatic`.
+/// Rolling on-device Whisper live transcriber (see `AutomaticLiveTranscribing`).
 /// Preloads the already-installed Whisper model while in `.preparing`, buffers non-silent speech
 /// per track in memory without blocking audio capture during inference, and emits final
 /// `LiveResult` chunks with detected (or user-overridden) language codes.
@@ -101,8 +102,8 @@ struct WhisperLiveTranscriber: AutomaticLiveTranscribing {
                      into updates: AsyncStream<LiveUpdate>.Continuation) async {
         defer { updates.finish() }
         guard await recognizer.isAvailable() else {
-            Log.meeting.notice("No Automatic live transcript: Whisper model is not installed.")
-            updates.yield(.unavailable("Download the Whisper speech model in Settings for Automatic live transcript. The full transcript still uses Whisper."))
+            Log.meeting.notice("No Whisper live transcript: Whisper model is not installed.")
+            updates.yield(.unavailable("Download the Whisper speech model in Settings for the live transcript. The full transcript still uses Whisper."))
             return
         }
         guard !Task.isCancelled else { return }
