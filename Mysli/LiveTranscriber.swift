@@ -2,10 +2,27 @@ import AVFAudio
 import CoreMedia
 import Speech
 
+enum LiveEngine: String, Equatable, Sendable, PublicLogValue {
+    case apple, whisper
+    var description: String { rawValue }
+}
+
 protocol LiveTranscribing {
     /// Starts live transcription of `audio` and returns its updates at once. When the reader of
     /// the returned stream goes away, the engine stops. Never downloads a model.
     func updates(locale: Locale, audio: [MeetingTrack: AsyncStream<WrittenAudio>]) -> AsyncStream<LiveUpdate>
+
+    /// Starts live transcription of `audio` and reports which engine drives it.
+    func updates(locale: Locale, audio: [MeetingTrack: AsyncStream<WrittenAudio>],
+                 onEngine: @escaping @Sendable (LiveEngine) -> Void) -> AsyncStream<LiveUpdate>
+}
+
+extension LiveTranscribing {
+    func updates(locale: Locale, audio: [MeetingTrack: AsyncStream<WrittenAudio>],
+                 onEngine: @escaping @Sendable (LiveEngine) -> Void) -> AsyncStream<LiveUpdate> {
+        onEngine(.apple)
+        return updates(locale: locale, audio: audio)
+    }
 }
 
 /// Apple `SpeechTranscriber` with the time-indexed progressive preset, one `SpeechAnalyzer` per

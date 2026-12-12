@@ -1,4 +1,5 @@
 import AVFAudio
+import os
 import XCTest
 @testable import Mysli
 
@@ -219,6 +220,108 @@ final class WhisperLiveTranscriberTests: XCTestCase {
         XCTAssertEqual(taken.filter { $0.track == .system }.map(\.isFinal), [false])
     }
 
+    func testPendingChunksCapsBufferedFinalSamplesAndPreservesOverflowedFinalsAsEmptyMarkers() {
+        let queue = WhisperLiveTranscriber.PendingChunks(maxBufferedFinals: 2)
+        for start in 0..<4 {
+            queue.add(WhisperLiveTranscriber.PendingChunk(track: .microphone, start: TimeInterval(start),
+                                                          end: TimeInterval(start + 1), samples: [0.25], isFinal: true))
+        }
+
+        var taken: [WhisperLiveTranscriber.PendingChunk] = []
+        while let next = queue.next() { taken.append(next) }
+
+        XCTAssertEqual(taken.map(\.start), [0, 1, 2, 3])
+        XCTAssertTrue(taken.allSatisfy(\.isFinal))
+        XCTAssertEqual(taken.map { $0.samples.isEmpty }, [true, true, false, false])
+    }
+
+    func testOverflowedEmptyFinalSkipsRecognitionAndStillEmitsAnEmptyFinal() async throws {
+        let recognizer = FakeAutomaticRecognizer(available: true)
+        recognizer.session.replies = [
+            SampleTranscription(text: "First", languageCode: "en"),
+            SampleTranscription(text: "Third", languageCode: "en"),
+        ]
+        let (firstStarted, markFirstStarted) = AsyncStream.makeStream(of: Void.self)
+        let (releaseFirst, allowFirstToFinish) = AsyncStream.makeStream(of: Void.self)
+        recognizer.session.onFirstTranscribe = {
+            markFirstStarted.yield()
+            markFirstStarted.finish()
+            for await _ in releaseFirst { break }
+        }
+        let sut = WhisperLiveTranscriber(
+            recognizer: recognizer,
+            minSpeechDuration: 0.4,
+            pauseGapDuration: 0.2,
+            maxChunkDuration: 2.0,
+            minFlushDuration: 0.3,
+            maxBufferedFinals: 1
+        )
+        let speech = try makeInt16Buffer(seconds: 0.5, amplitude: 0.25)
+        let pause = try makeInt16Buffer(seconds: 0.25, amplitude: 0)
+        let items: [WrittenAudio] = [
+            WrittenAudio(buffer: speech, filePosition: 0.0, rms: 0.25),
+            WrittenAudio(buffer: pause, filePosition: 0.5, rms: 0),
+            WrittenAudio(buffer: speech, filePosition: 1.0, rms: 0.25),
+            WrittenAudio(buffer: pause, filePosition: 1.5, rms: 0),
+            WrittenAudio(buffer: speech, filePosition: 2.0, rms: 0.25),
+            WrittenAudio(buffer: pause, filePosition: 2.5, rms: 0),
+        ]
+        let pulls = OSAllocatedUnfairLock(initialState: 0)
+        let audio = AsyncStream<WrittenAudio>(unfolding: {
+            let index = pulls.withLock { current -> Int in
+                defer { current += 1 }
+                return current
+            }
+            if index == 2 {
+                for await _ in firstStarted { break }
+            }
+            guard index < items.count else {
+                allowFirstToFinish.yield()
+                allowFirstToFinish.finish()
+                return nil
+            }
+            return items[index]
+        })
+
+        var results: [LiveResult] = []
+        for await update in sut.updates(audio: [.microphone: audio]) {
+            if case .result(let result) = update { results.append(result) }
+        }
+
+        XCTAssertEqual(results.count, 3)
+        XCTAssertEqual(results.map(\.isFinal), [true, true, true])
+        XCTAssertEqual(results.map { $0.phrases.first?.text }, ["First", nil, "Third"])
+        XCTAssertEqual(recognizer.session.detectCount, 2)
+        XCTAssertEqual(recognizer.session.requestedLanguages.count, 2)
+    }
+
+    func testQuietChunksBelowSpeechPeakDoNotCallDetectLanguageOrDiluteMajority() async throws {
+        let recognizer = FakeAutomaticRecognizer(available: true)
+        recognizer.session.detections = Array(repeating: .success(finnish), count: 3)
+        recognizer.session.replies = Array(repeating: SampleTranscription(text: "Hello", languageCode: nil), count: 6)
+        let sut = WhisperLiveTranscriber(recognizer: recognizer, minSpeechDuration: 0.4, pauseGapDuration: 0.2,
+                                         maxChunkDuration: 2.0, minFlushDuration: 0.3)
+        let mic = LiveAudioFeed()
+        let stream = sut.updates(audio: [.microphone: mic.audio])
+
+        for index in 0..<3 {
+            let start = Double(index)
+            mic.offer(WrittenAudio(buffer: try makeInt16Buffer(seconds: 0.5, amplitude: 0.005), filePosition: start, rms: 0.005))
+            mic.offer(WrittenAudio(buffer: try makeInt16Buffer(seconds: 0.25, amplitude: 0), filePosition: start + 0.5, rms: 0))
+        }
+        for index in 3..<6 {
+            let start = Double(index)
+            mic.offer(WrittenAudio(buffer: try makeInt16Buffer(seconds: 0.5, amplitude: 0.25), filePosition: start, rms: 0.25))
+            mic.offer(WrittenAudio(buffer: try makeInt16Buffer(seconds: 0.25, amplitude: 0), filePosition: start + 0.5, rms: 0))
+        }
+        mic.finish()
+
+        for await _ in stream {}
+
+        XCTAssertEqual(recognizer.session.detectCount, 3)
+        XCTAssertEqual(recognizer.session.requestedLanguages, ["en", "en", "en", "en", "en", "fi"])
+    }
+
     /// 1.2 s of continuous speech makes a draft. The stream ends only after the draft result, so its
     /// final chunk cannot replace the draft while the draft waits.
     private func draftThenFinal(_ sut: WhisperLiveTranscriber) async throws -> [LiveResult] {
@@ -261,6 +364,7 @@ private final class FakeAutomaticSession: LiveRemoteSession, @unchecked Sendable
     var replies: [SampleTranscription] = []
     /// What each `detectLanguage` returns or throws, in order. Nil when it runs out.
     var detections: [Result<LanguageDetection?, Error>] = []
+    var onFirstTranscribe: (@Sendable () async -> Void)?
     private(set) var detectCount = 0
     private(set) var requestedLanguages: [String?] = []
     private var index = 0
@@ -273,7 +377,13 @@ private final class FakeAutomaticSession: LiveRemoteSession, @unchecked Sendable
     }
 
     func transcribeLive(samples: [Float], languageCode: String?) async throws -> SampleTranscription? {
-        lock.withLock {
+        let hook: (@Sendable () async -> Void)? = lock.withLock {
+            let current = onFirstTranscribe
+            onFirstTranscribe = nil
+            return current
+        }
+        if let hook { await hook() }
+        return lock.withLock {
             requestedLanguages.append(languageCode)
             guard index < replies.count else { return nil }
             let reply = replies[index]

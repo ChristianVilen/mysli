@@ -276,7 +276,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         let preview = liveTranslation.apply(
             preview: rawPreview,
             fallbackSource: recorder.activeLanguage?.locale?.language,
-            remoteAudioURL: recorder.isAutomaticLiveLanguage ? nil : recorder.activeMeeting?.audioURL(.system),
+            remoteAudioURL: recorder.usesAppleLiveTranscript ? recorder.activeMeeting?.audioURL(.system) : nil,
             isRecording: isRecording)
         let isAppearing = !isVisible
         draw(status: status, recordedTime: controls?.recordedTime, preview: preview, isAppearing: isAppearing)

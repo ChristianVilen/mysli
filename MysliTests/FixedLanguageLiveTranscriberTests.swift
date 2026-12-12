@@ -43,6 +43,27 @@ final class FixedLanguageLiveTranscriberTests: XCTestCase {
         XCTAssertEqual(whisper.starts, [])
     }
 
+    func testReportsWhetherAppleOrWhisperRuns() async {
+        func engineFor(locale: Locale, appleHasModel: Bool) async -> [LiveEngine] {
+            let reported = OSAllocatedUnfairLock(initialState: [LiveEngine]())
+            let sut = FixedLanguageLiveTranscriber(apple: ScriptedApple(updates: [.started]),
+                                                   whisper: ScriptedWhisper(updates: [.started]),
+                                                   appleHasModel: { _ in appleHasModel })
+            _ = await collect(sut.updates(locale: locale, audio: systemAudio) { engine in
+                reported.withLock { $0.append(engine) }
+            })
+            return reported.withLock { $0 }
+        }
+
+        let appleInstalled = await engineFor(locale: finnish, appleHasModel: true)
+        let whisperFallback = await engineFor(locale: finnish, appleHasModel: false)
+        let unknownToWhisper = await engineFor(locale: Locale(identifier: "eo"), appleHasModel: false)
+
+        XCTAssertEqual(appleInstalled, [.apple])
+        XCTAssertEqual(whisperFallback, [.whisper])
+        XCTAssertEqual(unknownToWhisper, [.apple])
+    }
+
     func testWhenTheReaderStopsTheInnerStreamIsCancelled() async {
         let innerCancelled = expectation(description: "the Whisper stream lost its reader")
         let whisper = ScriptedWhisper(updates: [.started], staysOpen: true, onCancel: { innerCancelled.fulfill() })

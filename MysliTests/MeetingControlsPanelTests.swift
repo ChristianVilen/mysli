@@ -10,6 +10,22 @@ private final class TestScreens: Screens {
     init(_ all: [ScreenGeometry]) { self.all = all }
 }
 
+private final class InertRemoteRecognizer: LiveRemoteRecognizing, @unchecked Sendable {
+    func isAvailable() async -> Bool { false }
+    func loadSession() async throws -> any LiveRemoteSession {
+        throw MeetingStepError("Unused in test")
+    }
+}
+
+private final class ImmediateWhisperLiveTranscriber: AutomaticLiveTranscribing, @unchecked Sendable {
+    func updates(audio: [MeetingTrack: AsyncStream<WrittenAudio>],
+                 languageOverride: @escaping @Sendable () -> String?) -> AsyncStream<LiveUpdate> {
+        AsyncStream { continuation in
+            continuation.yield(.started)
+        }
+    }
+}
+
 @MainActor
 final class MeetingControlsPanelTests: XCTestCase {
     private static let suite = "MeetingControlsPanelTests"
@@ -623,5 +639,63 @@ final class MeetingControlsPanelTests: XCTestCase {
         recorder.dismissControls()
         await startMeeting()
         XCTAssertFalse(transcriptIsShown)
+    }
+
+    func testLiveRemoteWhisperWorkerRunsOnlyWhenAppleDrivesTheLiveTranscript() async {
+        func runCase(appleHasModel: Bool) async -> Int {
+            var workerStarts = 0
+            let worker = LiveRemoteWhisperWorker(
+                recognizer: InertRemoteRecognizer(),
+                frameCount: { _ in
+                    workerStarts += 1
+                    return 0
+                },
+                readSamples: { _, _ in [] },
+                wait: {}
+            )
+            let localRecorder = MeetingRecorder(
+                permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+                                                microphoneAccess: { .granted }),
+                root: { [unowned self] in root },
+                language: { .locale(Locale(identifier: "fi")) },
+                capture: FakeMeetingAudioCapture(),
+                liveTranscriber: FixedLanguageLiveTranscriber(apple: FakeLiveTranscriber(),
+                                                              whisper: ImmediateWhisperLiveTranscriber(),
+                                                              appleHasModel: { _ in appleHasModel }),
+                notifier: FakeNotifier(),
+                sleepPreventer: FakeSleepPreventer(),
+                alertStartFailure: { _, _ in false },
+                hostNow: { [unowned self] in hostTime },
+                closeSavedNoticeLater: { _ in })
+            settings.liveTranslationTarget = Locale.Language(identifier: "en")
+            let panel = MeetingControlsPanel(
+                recorder: localRecorder, settings: settings, screens: screens, liveTranslator: FakeLiveTranslator(),
+                liveRemoteWorker: worker,
+                announce: { _, _ in },
+                displayOptions: { (true, false) },
+                mouseLocation: { .zero },
+                constrainFrame: { $0 })
+            panel.bindRecorder()
+            defer {
+                panel.close()
+                localRecorder.shutDown()
+            }
+
+            await localRecorder.toggleRecording()
+            panel.openTranscript()
+            if appleHasModel {
+                await waitUntil { localRecorder.usesAppleLiveTranscript }
+            } else {
+                await waitUntil { localRecorder.livePreview?.status == .live }
+                panel.reload()
+            }
+            return workerStarts
+        }
+
+        let whisperDrivenStarts = await runCase(appleHasModel: false)
+        let appleDrivenStarts = await runCase(appleHasModel: true)
+
+        XCTAssertEqual(whisperDrivenStarts, 0)
+        XCTAssertEqual(appleDrivenStarts, 1)
     }
 }

@@ -35,6 +35,7 @@ struct WhisperLiveTranscriber: AutomaticLiveTranscribing {
     private let minFlushDuration: TimeInterval
     private let draftInterval: TimeInterval
     private let silenceRMSThreshold: Float
+    private let maxBufferedFinals: Int
 
     init(recognizer: any LiveRemoteRecognizing,
          minSpeechDuration: TimeInterval = 0.8,
@@ -42,7 +43,8 @@ struct WhisperLiveTranscriber: AutomaticLiveTranscribing {
          maxChunkDuration: TimeInterval = 6.0,
          minFlushDuration: TimeInterval = 0.5,
          draftInterval: TimeInterval = 2.0,
-         silencePeakThreshold: Float = WhisperLiveTranscriber.defaultSilencePeakThreshold) {
+         silencePeakThreshold: Float = WhisperLiveTranscriber.defaultSilencePeakThreshold,
+         maxBufferedFinals: Int = PendingChunks.maxBufferedFinals) {
         self.recognizer = recognizer
         self.minSpeechDuration = minSpeechDuration
         self.pauseGapDuration = pauseGapDuration
@@ -50,6 +52,7 @@ struct WhisperLiveTranscriber: AutomaticLiveTranscribing {
         self.minFlushDuration = minFlushDuration
         self.draftInterval = draftInterval
         self.silenceRMSThreshold = silencePeakThreshold
+        self.maxBufferedFinals = maxBufferedFinals
     }
 
     func updates(audio: [MeetingTrack: AsyncStream<WrittenAudio>],
@@ -71,21 +74,42 @@ struct WhisperLiveTranscriber: AutomaticLiveTranscribing {
 
     /// The chunks that wait while Whisper works, so a slow chunk never stalls `LiveAudioFeed`. A final chunk
     /// never drops out, because its draft row would stay and the next draft would keep its words as final.
-    /// A new chunk replaces the waiting draft of its track, which covers less of the same audio.
+    /// When queued finals exceed `maxBufferedFinals`, the oldest final's samples are cleared so memory stays
+    /// bounded while the empty final still flows through to end its draft. A new chunk replaces the waiting
+    /// draft of its track, which covers less of the same audio.
     final class PendingChunks: Sendable {
+        static let maxBufferedFinals = 16
+
+        private let maxBufferedFinals: Int
         private let waiting = OSAllocatedUnfairLock(initialState: [PendingChunk]())
         /// One element after each `add`, at most one waiting.
         let added: AsyncStream<Void>
         private let addedContinuation: AsyncStream<Void>.Continuation
 
-        init() {
+        init(maxBufferedFinals: Int = PendingChunks.maxBufferedFinals) {
+            self.maxBufferedFinals = max(1, maxBufferedFinals)
             (added, addedContinuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         }
 
         func add(_ chunk: PendingChunk) {
-            waiting.withLock { chunks in
+            let dropped: PendingChunk? = waiting.withLock { chunks in
                 chunks.removeAll { !$0.isFinal && $0.track == chunk.track }
                 chunks.append(chunk)
+                guard chunk.isFinal, !chunk.samples.isEmpty else { return nil }
+                var bufferedFinals = 0
+                var oldestIndex: Int?
+                for index in chunks.indices where chunks[index].isFinal && !chunks[index].samples.isEmpty {
+                    if oldestIndex == nil { oldestIndex = index }
+                    bufferedFinals += 1
+                }
+                guard bufferedFinals > maxBufferedFinals, let index = oldestIndex else { return nil }
+                let oldest = chunks[index]
+                chunks[index] = PendingChunk(track: oldest.track, start: oldest.start, end: oldest.end,
+                                             samples: [], isFinal: true)
+                return oldest
+            }
+            if let dropped {
+                Log.meeting.notice("Whisper live transcript dropped lagging chunk audio (\(String(describing: dropped.track), privacy: .public), \(String(format: "%.1f", dropped.end - dropped.start), privacy: .public) s): queue reached \(maxBufferedFinals) finals")
             }
             addedContinuation.yield()
         }
@@ -119,16 +143,16 @@ struct WhisperLiveTranscriber: AutomaticLiveTranscribing {
             return
         } catch {
             if !Task.isCancelled {
-                Log.meeting.notice("Automatic live Whisper load failed: \(error.localizedDescription)")
+                Log.meeting.notice("Whisper live transcript load failed (\(ErrorTag(error))): \(error.localizedDescription)")
                 updates.yield(.failed(error.localizedDescription))
             }
             return
         }
         guard !Task.isCancelled else { return }
-        Log.meeting.info("Automatic live Whisper ready")
+        Log.meeting.info("Whisper live transcript ready")
         updates.yield(.started)
 
-        let pending = PendingChunks()
+        let pending = PendingChunks(maxBufferedFinals: maxBufferedFinals)
 
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
@@ -150,8 +174,9 @@ struct WhisperLiveTranscriber: AutomaticLiveTranscribing {
         }
     }
 
-    /// A pinned language wins. Otherwise each final chunk is measured, and a draft, which covers the
-    /// same audio as its final, is not. A failed detection skips its chunk without a vote.
+    /// A pinned language wins. Otherwise each final chunk with speech above `LanguageSampleWindows.speechPeak`
+    /// is measured, and a draft, which covers the same audio as its final, is not. A failed detection skips
+    /// its chunk without a vote.
     @concurrent
     private func transcribeLoop(pending: PendingChunks,
                                 session: any LiveRemoteSession,
@@ -161,13 +186,25 @@ struct WhisperLiveTranscriber: AutomaticLiveTranscribing {
         for await _ in pending.added {
             while let chunk = pending.next() {
                 if Task.isCancelled { return }
+                if chunk.isFinal && chunk.samples.isEmpty {
+                    updates.yield(.result(LiveResult(track: chunk.track, start: chunk.start, end: chunk.end,
+                                                     phrases: [], isFinal: true, finalizedThrough: chunk.end)))
+                    continue
+                }
                 var heard: SampleTranscription?
                 do {
                     let language: String
                     if let pinned = languageOverride() {
                         language = pinned
                     } else {
-                        if chunk.isFinal { majority.add(try await session.detectLanguage(samples: chunk.samples)) }
+                        if chunk.isFinal, LanguageSampleWindows.hasSpeech(chunk.samples) {
+                            let previous = majority.language
+                            majority.add(try await session.detectLanguage(samples: chunk.samples))
+                            let next = majority.language
+                            if next != previous {
+                                Log.meeting.notice("Live transcript language switched: \(previous, privacy: .public) -> \(next, privacy: .public) (\(majority.summary, privacy: .public))")
+                            }
+                        }
                         language = majority.language
                     }
                     heard = try await session.transcribeLive(samples: chunk.samples, languageCode: language)
@@ -176,12 +213,12 @@ struct WhisperLiveTranscriber: AutomaticLiveTranscribing {
                     return
                 } catch {
                     if Task.isCancelled { return }
-                    Log.meeting.notice("Automatic live Whisper chunk failed: \(error.localizedDescription)")
+                    Log.meeting.notice("Whisper live transcript chunk failed (\(ErrorTag(error))): \(error.localizedDescription)")
                 }
                 if chunk.isFinal, let heard {
-                    Log.meeting.info("Automatic live Whisper chunk (\(String(describing: chunk.track), privacy: .public), \(String(format: "%.1f", chunk.end - chunk.start), privacy: .public) s, lang=\(heard.languageCode ?? "unknown", privacy: .public))")
+                    Log.meeting.info("Whisper live transcript chunk (\(String(describing: chunk.track), privacy: .public), \(String(format: "%.1f", chunk.end - chunk.start), privacy: .public) s, lang=\(heard.languageCode ?? "unknown", privacy: .public))")
                 } else if chunk.isFinal {
-                    Log.meeting.info("Automatic live Whisper chunk empty (\(String(describing: chunk.track), privacy: .public), \(String(format: "%.1f", chunk.end - chunk.start), privacy: .public) s)")
+                    Log.meeting.info("Whisper live transcript chunk empty (\(String(describing: chunk.track), privacy: .public), \(String(format: "%.1f", chunk.end - chunk.start), privacy: .public) s)")
                 }
                 // A final without text still goes out, so that `LiveTranscript` ends the draft of its audio.
                 guard heard != nil || chunk.isFinal else { continue }

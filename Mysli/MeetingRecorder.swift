@@ -84,6 +84,7 @@ final class MeetingRecorder {
             /// The only clock that changes. `handle` gets a copy after each change.
             var clock: RecordingClock
             var live = LiveTranscript()
+            var liveEngine: LiveEngine?
             var isHidden = false
         }
 
@@ -207,6 +208,12 @@ final class MeetingRecorder {
         return meeting.isAutomaticLiveLanguage
     }
 
+    /// True when Apple Speech drives the live transcript of the active recording.
+    var usesAppleLiveTranscript: Bool {
+        guard case .active(let meeting) = state else { return false }
+        return meeting.state.liveEngine == .apple
+    }
+
     /// Current live-only language override (Whisper code such as `"fi"`), or `nil` for Automatic.
     var liveLanguageOverride: String? {
         guard case .active(let meeting) = state else { return nil }
@@ -223,7 +230,10 @@ final class MeetingRecorder {
             current = next
             return true
         }
-        if changed { onControlsChange?() }
+        if changed {
+            Log.meeting.notice("Live language pin changed: \(next ?? "auto", privacy: .public)")
+            onControlsChange?()
+        }
     }
 
     /// Built only when a caller needs it. Available even when the controls are hidden.
@@ -376,6 +386,7 @@ final class MeetingRecorder {
                     case .automatic:
                         isAutoLive = automaticLiveTranscriber != nil
                         if let automaticLiveTranscriber {
+                            activeState.liveEngine = .whisper
                             let updates = automaticLiveTranscriber.updates(
                                 audio: handle.writtenAudio,
                                 languageOverride: { [liveOverride] in liveOverride.withLock { $0 } }
@@ -391,10 +402,29 @@ final class MeetingRecorder {
                         }
                     case .locale(let meetingLocale):
                         isAutoLive = false
-                        let updates = liveTranscriber.updates(locale: meetingLocale, audio: handle.writtenAudio)
+                        let engineSync = OSAllocatedUnfairLock(initialState: (started: false, initial: nil as LiveEngine?))
+                        let updates = liveTranscriber.updates(locale: meetingLocale, audio: handle.writtenAudio) { [weak self] engine in
+                            let capturedBeforeStart = engineSync.withLock { sync -> Bool in
+                                guard !sync.started else { return false }
+                                sync.initial = engine
+                                return true
+                            }
+                            guard !capturedBeforeStart else { return }
+                            Task { @MainActor [weak self] in
+                                self?.setLiveEngine(engine, for: meeting)
+                            }
+                        }
+                        activeState.liveEngine = engineSync.withLock { sync in
+                            sync.started = true
+                            return sync.initial
+                        }
                         liveTask = Task { [weak self] in
                             for await update in updates { self?.applyLive(update, to: meeting) }
                         }
+                    }
+                    let liveLabel: String = switch activeState.liveEngine {
+                    case .some(let engine): engine.rawValue
+                    case nil: meetingLanguage == .automatic ? "off" : "pending"
                     }
                     let early = earlyTranscript?(meeting, meetingLanguage)
                     early?.start()
@@ -403,6 +433,7 @@ final class MeetingRecorder {
                                                   isAutomaticLiveLanguage: isAutoLive,
                                                   liveLanguageOverride: liveOverride, speakers: speakers, early: early,
                                                   state: activeState))
+                    Log.meeting.notice("Meeting recording started: language=\(meetingLanguage.rawValue, privacy: .public), live=\(liveLabel, privacy: .public)")
                     return session.id
                 }
             } catch {
@@ -432,11 +463,13 @@ final class MeetingRecorder {
     /// The one Stop, for the menu and the meeting controls. Never starts a meeting.
     func stopRecording() {
         guard case .active(let meeting) = state else { return }
+        let recordedSeconds = meeting.state.clock.recordedTime(at: hostNow())
         let speakers = meeting.speakers?.finish(clock: meeting.state.clock, endingAt: hostNow()) ?? .empty
         meeting.endBackgroundWork()
         // Not `meeting`: it holds the folder lock, which processing needs now.
         let folder = meeting.folder
         state = .idle(notice: .saved(folder))
+        Log.meeting.notice("Meeting recording stopped: recorded=\(Int(recordedSeconds)) s")
         meeting.handle.stop()
         closeSavedNoticeLater { [weak self] in self?.closeNotice(ifSavedFor: folder) }
         onEnded?(RecordedMeeting(folder: folder, speakers: speakers))
@@ -506,6 +539,10 @@ final class MeetingRecorder {
         updateActive(of: meeting) { $0.live.apply(update, now: hostNow(), clock: $0.clock) }
     }
 
+    private func setLiveEngine(_ engine: LiveEngine, for meeting: MeetingFolder) {
+        updateActive(of: meeting) { $0.liveEngine = engine }
+    }
+
     /// With `meeting`, only while it is the active meeting. A change that leaves the state as it
     /// was, such as a Pause the clock refuses, tells no one. A changed clock goes to the recording.
     private func updateActive(of meeting: MeetingFolder? = nil, _ change: (inout ActiveMeeting.State) -> Void) {
@@ -519,13 +556,16 @@ final class MeetingRecorder {
 
     private func handleInterruption(of meeting: MeetingFolder, reason: String) {
         guard case .active(let active) = state, active.folder == meeting else { return }
+        let recordedSeconds = active.state.clock.recordedTime(at: hostNow())
         let speakers = active.speakers?.finish(clock: active.state.clock, endingAt: hostNow()) ?? .empty
         active.endBackgroundWork()
-        endRecording(meeting, interruptedBecause: reason, speakers: speakers)
+        endRecording(meeting, interruptedBecause: reason, recordedSeconds: recordedSeconds, speakers: speakers)
     }
 
     private func endRecording(_ meeting: MeetingFolder, interruptedBecause reason: String,
+                              recordedSeconds: TimeInterval = 0,
                               speakers: TeamsSpeakerEvidence = .empty) {
+        Log.meeting.notice("Meeting recording stopped (interrupted): recorded=\(Int(recordedSeconds)) s")
         state = .idle(notice: .interrupted(reason: reason))
         notifier.post(title: "Recording Stopped", body: MeetingPanelCopy.interruptedNote(reason), onClick: nil)
         onEnded?(RecordedMeeting(folder: meeting, speakers: speakers))

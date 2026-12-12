@@ -25,25 +25,33 @@ struct FixedLanguageLiveTranscriber: LiveTranscribing {
     }
 
     func updates(locale: Locale, audio: [MeetingTrack: AsyncStream<WrittenAudio>]) -> AsyncStream<LiveUpdate> {
+        updates(locale: locale, audio: audio, onEngine: { _ in })
+    }
+
+    func updates(locale: Locale, audio: [MeetingTrack: AsyncStream<WrittenAudio>],
+                 onEngine: @escaping @Sendable (LiveEngine) -> Void) -> AsyncStream<LiveUpdate> {
         let (updates, continuation) = AsyncStream.makeStream(of: LiveUpdate.self)
         let config = self
-        let task = Task { await config.run(locale: locale, audio: audio, into: continuation) }
+        let task = Task { await config.run(locale: locale, audio: audio, onEngine: onEngine, into: continuation) }
         continuation.onTermination = { _ in task.cancel() }
         return updates
     }
 
     @concurrent
     private func run(locale: Locale, audio: [MeetingTrack: AsyncStream<WrittenAudio>],
+                     onEngine: @escaping @Sendable (LiveEngine) -> Void,
                      into updates: AsyncStream<LiveUpdate>.Continuation) async {
         defer { updates.finish() }
         let pinnedCode = await whisperCodeToPin(for: locale)
         guard !Task.isCancelled else { return }
         if let whisper, let pinnedCode {
+            onEngine(.whisper)
             Log.meeting.notice("Live transcript uses Whisper for \(pinnedCode, privacy: .public): no Apple speech model is installed.")
             for await update in whisper.updates(audio: audio, languageOverride: { pinnedCode }) {
                 updates.yield(update.withoutLanguageCode)
             }
         } else {
+            onEngine(.apple)
             for await update in apple.updates(locale: locale, audio: audio) {
                 updates.yield(update)
             }

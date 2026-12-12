@@ -1,4 +1,5 @@
 import AVFAudio
+import os
 import XCTest
 @testable import Mysli
 
@@ -304,6 +305,45 @@ final class MeetingRecorderTests: XCTestCase {
             status: .live, rows: [LiveRow(at: 1, content: .speech(.me, text: "Moro", isFinal: true))],
             behind: nil))
         recorder.shutDown()
+    }
+
+    func testUsesAppleLiveTranscriptReflectsTheChosenLiveEngine() async {
+        func makeFixedRecorder(language: MeetingLanguage, appleHasModel: Bool,
+                               whisper: FakeAutomaticLiveTranscriber) -> MeetingRecorder {
+            MeetingRecorder(
+                permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+                                                microphoneAccess: { .granted }),
+                root: { self.root }, language: { language }, capture: capture,
+                liveTranscriber: FixedLanguageLiveTranscriber(apple: FakeLiveTranscriber(),
+                                                              whisper: whisper,
+                                                              appleHasModel: { _ in appleHasModel }),
+                automaticLiveTranscriber: whisper,
+                notifier: FakeNotifier(), sleepPreventer: FakeSleepPreventer())
+        }
+
+        let appleRecorder = makeFixedRecorder(language: .locale(Locale(identifier: "en-US")),
+                                              appleHasModel: true, whisper: FakeAutomaticLiveTranscriber())
+        await appleRecorder.toggleRecording()
+        await waitUntil { appleRecorder.usesAppleLiveTranscript }
+        XCTAssertTrue(appleRecorder.usesAppleLiveTranscript)
+        appleRecorder.stopRecording()
+        XCTAssertFalse(appleRecorder.usesAppleLiveTranscript)
+
+        let fallbackWhisper = FakeAutomaticLiveTranscriber()
+        let whisperRecorder = makeFixedRecorder(language: .locale(Locale(identifier: "fi")),
+                                                appleHasModel: false, whisper: fallbackWhisper)
+        await whisperRecorder.toggleRecording()
+        await waitUntil { fallbackWhisper.starts == 1 }
+        fallbackWhisper.send(.started)
+        await waitUntil { whisperRecorder.livePreview?.status == .live }
+        XCTAssertFalse(whisperRecorder.usesAppleLiveTranscript)
+        whisperRecorder.shutDown()
+
+        let autoRecorder = makeFixedRecorder(language: .automatic,
+                                             appleHasModel: true, whisper: FakeAutomaticLiveTranscriber())
+        await autoRecorder.toggleRecording()
+        XCTAssertFalse(autoRecorder.usesAppleLiveTranscript)
+        autoRecorder.shutDown()
     }
 
     func testLiveTextReachesThePreview() async {
@@ -648,19 +688,23 @@ private final class DelayedCapture: FakeMeetingAudioCapture {
     }
 }
 
-private final class FakeAutomaticLiveTranscriber: AutomaticLiveTranscribing {
-    private(set) var starts = 0
-    private var continuation: AsyncStream<LiveUpdate>.Continuation?
+private final class FakeAutomaticLiveTranscriber: AutomaticLiveTranscribing, @unchecked Sendable {
+    private let state = OSAllocatedUnfairLock(initialState: (starts: 0, continuation: nil as AsyncStream<LiveUpdate>.Continuation?))
+
+    var starts: Int { state.withLock { $0.starts } }
 
     func updates(audio: [MeetingTrack: AsyncStream<WrittenAudio>],
                  languageOverride: @escaping @Sendable () -> String?) -> AsyncStream<LiveUpdate> {
-        starts += 1
         let (stream, continuation) = AsyncStream.makeStream(of: LiveUpdate.self)
-        self.continuation = continuation
+        state.withLock {
+            $0.starts += 1
+            $0.continuation = continuation
+        }
         return stream
     }
 
     func send(_ update: LiveUpdate) {
+        let continuation = state.withLock { $0.continuation }
         continuation?.yield(update)
     }
 }
