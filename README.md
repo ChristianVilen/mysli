@@ -228,7 +228,7 @@ Mysli asks the summary tool to name an action owner only when the transcript or 
 
 ### What leaves your Mac
 
-Mysli keeps audio on your Mac. Before it asks for a summary, it moves the audio files to the Trash. It keeps them if it found no speech and you wrote no notes.
+Mysli keeps audio on your Mac, in the `audio` folder of each meeting. It never deletes the audio. To free space, delete that folder yourself after the summary is done.
 
 The summary tool gets:
 
@@ -313,7 +313,7 @@ Treat the names as best effort. Names can be missing or wrong. The video gallery
 
 - If a step fails, the meeting folder gets an `error.md` with the reason. Click the notification, or select the meeting in the [meeting window](#read-a-meeting), to read the reason. **Retry** in the toolbar of that window tries that meeting again. **Retry Failed Meeting** in the menu tries every failed meeting again. Retry continues from the failed step.
 - If Mysli quits or crashes, it resumes pending work at the next launch if **Meetings** is on and the recording is in the selected meetings folder.
-- If nobody spoke and you typed no notes, Mysli reports that it found no speech and keeps the audio. A silent meeting with notes still gets a summary.
+- If nobody spoke and you typed no notes, Mysli reports that it found no speech. A silent meeting with notes still gets a summary.
 - If a model download fails, that meeting uses Apple speech recognition or keeps "Me", and the next meeting tries again. The AI page of Settings shows the failure, and **Try Again** starts the download again.
 - To give up on a meeting, delete its folder. **Open Meetings Folder** opens the folder that holds them.
 

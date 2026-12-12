@@ -86,7 +86,8 @@ Keep this file short. Add a rule only when an agent would break it without being
 - Processing, Retry, Update Notes, and Update summary run one at a time in the queue of `MeetingNotesController`. A quit is never a failure, and nothing is written after a cancellation.
 - These parameters have no default value, so that no caller can forget them: the summary engines of a job, the key store and the HTTP transport of `Summarizer`, the `shellPaths` of `Summarizer`, the `launch` closure of `DictationPolisher`, `roomLabeller`, `knownWords`, `wordsToCheck`, `isOrdinary`, and the `teams` argument of `Transcript.markdown`. Forgotten summary engines would send a transcript to a provider that the user turned off.
 - A change of the meetings folder moves no files. Active recordings and queued jobs finish in their original folders.
-- Decide "no speech" in the summary step, before the audio goes to the Trash. A silent meeting with typed notes gets a summary. A silent meeting without notes keeps its audio.
+- Decide "no speech" in the summary step. A silent meeting with typed notes gets a summary.
+- Mysli never deletes meeting audio by itself. Only the user deletes it, or confirms a cleanup that Mysli offers (decided by the user, 2026-12-12).
 - Install every downloaded model through `ModelInstall`. Give every WhisperKit or SpeakerKit call that can reach the network an explicit folder, because their default is `~/Documents`, which iCloud can sync.
 - Mysli deletes a model only when the user clicks Remove, and only a model that no tool that is on needs (decided by the user, 2026-12-04).
 

@@ -169,7 +169,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         menuItem !== recordItem || recorder.phase != .starting
     }
 
-    /// Takes only folders that Mysli named. Processing rewrites the transcript and trashes the audio,
+    /// Takes only folders that Mysli named. Processing rewrites the transcript,
     /// so it never starts by itself on a folder that the user put in the meetings folder.
     func resumeUnfinished() {
         for (meeting, stage) in MeetingFolder.all(in: root()) where meeting.hasRecordingName && !isHandledHere(meeting) {

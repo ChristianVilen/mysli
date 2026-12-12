@@ -2,8 +2,7 @@ import XCTest
 @testable import Mysli
 
 /// Runs the real Whisper model, and SpeakerKit when MYSLI_SPEAKER_MODELS is set, on real audio.
-/// Skipped unless MYSLI_MEETING_AUDIO names a folder with me.caf and them.caf. The audio of a
-/// processed meeting is in the Trash, so take it back from there first. xcodebuild passes the
+/// Skipped unless MYSLI_MEETING_AUDIO names a folder with me.caf and them.caf. xcodebuild passes the
 /// MYSLI_ variables to the tests only with a TEST_RUNNER_ prefix:
 ///
 ///     TEST_RUNNER_MYSLI_MEETING_AUDIO="$HOME/Meetings/<meeting folder>/audio" \

@@ -68,7 +68,7 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
                        "**[00:00:01] Them:** Let's ship on Friday\n\n**[00:00:04] Me:** Sounds good\n")
     }
 
-    func testFirstRunWritesTranscriptAndSummaryAndTrashesTheAudio() async throws {
+    func testFirstRunWritesTranscriptAndSummaryAndKeepsTheAudio() async throws {
         let meeting = try makeMeeting()
 
         let outcome = await process(meeting)
@@ -96,7 +96,8 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
         Ship Friday.
 
         """)
-        XCTAssertEqual(trashed, ["me.caf", "them.caf"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: meeting.audioURL(.microphone).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: meeting.audioURL(.system).path))
         XCTAssertEqual(meeting.stage(), .done)
     }
 
@@ -213,7 +214,6 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
         XCTAssertTrue(try meeting.read(.failure).contains("\n\nWhisper could not transcribe them.caf: Out of memory.\n\n"))
         XCTAssertEqual(meeting.stage(), .failed(.transcribe))
         XCTAssertTrue(audioExists(meeting))
-        XCTAssertEqual(trashed, [])
         XCTAssertEqual(runner.calls.count, 0)
         XCTAssertEqual(whisper.loads, ["en-US"])
         XCTAssertEqual(apple.loads, [])
@@ -246,7 +246,6 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
 
         """)
         XCTAssertTrue(audioExists(meeting))
-        XCTAssertEqual(trashed, [])
         XCTAssertEqual(runner.calls.count, 0)
     }
 
@@ -306,7 +305,6 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
 
         """)
         XCTAssertTrue(FileManager.default.fileExists(atPath: meeting.url(for: .transcript).path))
-        XCTAssertEqual(trashed, ["me.caf", "them.caf"])
     }
 
     func testWithoutAnInstalledSummaryToolTheSummaryStepFailsWithEveryNotInstalledFailure() async throws {
@@ -369,24 +367,20 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
     }
 
     func testRecoveryAfterAStopAtEachPointRunsOnlyTheMissingSteps() async throws {
-        let cases: [(name: String, files: [MeetingDocument], keepAudio: Bool, steps: [MeetingStep], trashed: [String])] = [
-            ("stopped before the transcript", [], true, [.transcribe, .summarize], ["me.caf", "them.caf"]),
-            ("stopped before the audio went to the Trash", [.transcript], true, [.summarize], ["me.caf", "them.caf"]),
-            ("stopped while summarizing", [.transcript], false, [.summarize], []),
-            ("already done", [.transcript, .summary], false, [], []),
+        let cases: [(name: String, files: [MeetingDocument], steps: [MeetingStep])] = [
+            ("stopped before the transcript", [], [.transcribe, .summarize]),
+            ("stopped while summarizing", [.transcript], [.summarize]),
+            ("already done", [.transcript, .summary], []),
         ]
         for row in cases {
             let meeting = try makeMeeting()
             for document in row.files { try meeting.write("# \(document.rawValue)", to: document) }
-            if !row.keepAudio { try FileManager.default.removeItem(at: meeting.audioURL(.system).deletingLastPathComponent()) }
             progress = []
-            trashed = []
 
             let outcome = await process(meeting)
 
             XCTAssertEqual(outcome, .done(summary: meeting.url(for: .summary)), row.name)
             XCTAssertEqual(progress, row.steps.map { .step($0) }, row.name)
-            XCTAssertEqual(trashed, row.trashed, row.name)
         }
     }
 

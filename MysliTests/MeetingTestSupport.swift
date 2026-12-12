@@ -65,7 +65,7 @@ extension WordReview {
 }
 
 /// The processor of the meeting tests: fake engines, a fake CLI runner that finds every CLI unless
-/// `isExecutable` says otherwise, no API key, a trash that deletes, and a fixed clock. By default it
+/// `isExecutable` says otherwise, no API key, and a fixed clock. By default it
 /// has no ordinary-words check.
 @MainActor
 func makeMeetingProcessor(transcribers: [Transcribing] = [FakeTranscriber()],
@@ -76,8 +76,7 @@ func makeMeetingProcessor(transcribers: [Transcribing] = [FakeTranscriber()],
                           transport: HTTPTransport = FakeHTTPTransport(),
                           knownWords: @escaping () -> KnownWordsList = { .empty },
                           isOrdinary: @escaping @MainActor (String) -> Bool? = { _ in nil },
-                          language: MeetingLanguage = .default,
-                          trash: @escaping (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) })
+                          language: MeetingLanguage = .default)
     -> MeetingProcessor {
     MeetingProcessor(
         transcribers: transcribers,
@@ -87,7 +86,6 @@ func makeMeetingProcessor(transcribers: [Transcribing] = [FakeTranscriber()],
         knownWords: knownWords,
         isOrdinary: isOrdinary,
         language: { language },
-        trash: trash,
         now: { localDate(2026, 10, 23, 15, 0) })
 }
 
@@ -113,7 +111,6 @@ class MeetingProcessorTestCase: XCTestCase {
     var apple: FakeTranscriber!
     var labeller: FakeRoomLabeller!
     var runner: FakeCommandRunner!
-    var trashed: [String] = []
     var progress: [MeetingProgress] = []
     /// Read by the processor at each use, so a test can change the list between two runs.
     var knownWords = KnownWordsList.empty
@@ -125,7 +122,6 @@ class MeetingProcessorTestCase: XCTestCase {
         labeller = FakeRoomLabeller()
         runner = FakeCommandRunner()
         runner.results["agy"] = .reply(defaultNotes)
-        trashed = []
         progress = []
         knownWords = .empty
     }
@@ -144,11 +140,7 @@ class MeetingProcessorTestCase: XCTestCase {
             transcribers: transcribers ?? [whisper, apple],
             roomLabeller: labeller,
             runner: runner ?? self.runner,
-            knownWords: { [unowned self] in knownWords },
-            trash: { [unowned self] url in
-                trashed.append(url.lastPathComponent)
-                try FileManager.default.removeItem(at: url)
-            })
+            knownWords: { [unowned self] in knownWords })
     }
 
     func makeMeeting() throws -> MeetingFolder {

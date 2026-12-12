@@ -36,7 +36,6 @@ struct MeetingProcessor {
     private let knownWords: () -> KnownWordsList
     private let isOrdinary: @MainActor (String) -> Bool?
     private let language: () -> MeetingLanguage
-    private let trash: (URL) throws -> Void
     private let now: () -> Date
 
     /// Reads the known-words list once per summary; the list is never cached. `isOrdinary` is the
@@ -47,7 +46,6 @@ struct MeetingProcessor {
          knownWords: @escaping () -> KnownWordsList,
          isOrdinary: @escaping @MainActor (String) -> Bool?,
          language: @escaping () -> MeetingLanguage = { .default },
-         trash: @escaping (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
          now: @escaping () -> Date = { Date() }) {
         self.transcribers = transcribers
         self.roomLabeller = roomLabeller
@@ -55,7 +53,6 @@ struct MeetingProcessor {
         self.knownWords = knownWords
         self.isOrdinary = isOrdinary
         self.language = language
-        self.trash = trash
         self.now = now
     }
 
@@ -314,14 +311,6 @@ struct MeetingProcessor {
         if isSilent, typedNotes.forTool.isEmpty {
             try meeting.write(SummaryDocument.noSpeech(title: meeting.title), to: .summary)
             return .noSpeech
-        }
-        // Trash the audio here, not right after writing transcript.md: this
-        // step runs only once transcript.md exists, so it also cleans up after
-        // a crash between the two.
-        do {
-            try meeting.discardAudio(trash: trash)
-        } catch {
-            Log.meeting.error("Could not move meeting audio to the Trash (code \((error as NSError).code)): \(error.localizedDescription)")
         }
         let result = try await summarizeContent(content, in: meeting, list: list, typedNotes: typedNotes,
                                                 engines: engines, style: style, summaryLanguage: summaryLanguage,

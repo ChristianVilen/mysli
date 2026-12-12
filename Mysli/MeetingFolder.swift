@@ -323,14 +323,6 @@ struct MeetingFolder: Hashable {
         url.appendingPathComponent(".room-labels-started")
     }
 
-    func discardAudio(trash: (URL) throws -> Void) throws {
-        for track in MeetingTrack.allCases where FileManager.default.fileExists(atPath: audioURL(track).path) {
-            try trash(audioURL(track))
-        }
-        // `rmdir` fails on a folder that is not empty, so a file that Mysli did not write stays.
-        rmdir(audioFolder.path)
-    }
-
     /// Throws `MeetingLockError.held` when a recorder or processor already
     /// holds the folder, in this process or another Mysli, and `.failed`
     /// when the folder cannot be locked at all: it is gone, read-only, or

@@ -39,7 +39,7 @@ final class MeetingTypedNotesProcessorTests: MeetingProcessorTestCase {
         let outcome = await process(meeting)
 
         XCTAssertEqual(outcome, .noSpeech)
-        XCTAssertEqual(trashed, [])
+        XCTAssertTrue(audioExists(meeting))
         XCTAssertTrue(runner.calls.isEmpty)
     }
 
