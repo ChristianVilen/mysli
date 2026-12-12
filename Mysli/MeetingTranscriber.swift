@@ -33,9 +33,13 @@ protocol SampleTranscriptionSession {
     func transcribe(samples: [Float], languageCode: String?, priority: Bool) async throws -> SampleTranscription
     /// Translates `samples` directly to English on-device when supported by the backend.
     func translateToEnglish(samples: [Float]) async throws -> SampleTranscription
+    /// The spoken language of `samples` with its log probability, or `nil` when the backend cannot tell.
+    func detectLanguage(samples: [Float], priority: Bool) async throws -> LanguageDetection?
 }
 
 extension SampleTranscriptionSession {
+    func detectLanguage(samples: [Float], priority: Bool) async throws -> LanguageDetection? { nil }
+
     func transcribe(samples: [Float], languageCode: String?) async throws -> SampleTranscription {
         try await transcribe(samples: samples, languageCode: languageCode, priority: true)
     }

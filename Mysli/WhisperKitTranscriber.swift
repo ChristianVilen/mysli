@@ -210,6 +210,15 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
         }
 
         @concurrent
+        func detectLanguage(samples: [Float], priority: Bool) async throws -> LanguageDetection? {
+            try Task.checkCancellation()
+            guard !samples.isEmpty else { return nil }
+            let detection = try await lease.model.detectLanguage(samples: samples, priority: priority)
+            try Task.checkCancellation()
+            return detection
+        }
+
+        @concurrent
         func extend(_ early: EarlyTranscript?, of audio: URL) async throws -> EarlyTranscript {
             let length = try AudioTrackWriter.frameCount(at: audio)
             let (start, rest) = try await startAndRest(of: audio, length: length, after: early)
