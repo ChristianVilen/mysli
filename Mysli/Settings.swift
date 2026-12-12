@@ -289,25 +289,6 @@ final class Settings {
         set { defaults.set(newValue.rawValue, forKey: "meetingLocale") }
     }
 
-    /// Ordered shortlist of Whisper language codes (e.g. `["en", "fi", "sv"]`) preferred when
-    /// `meetingLanguage` is `.automatic`. Empty means all languages are treated equally.
-    var meetingAutoLanguages: [String] {
-        get {
-            guard let raw = defaults.stringArray(forKey: "meetingAutoLanguages") else { return [] }
-            let supported = Set(WhisperKitTranscriber.supportedLanguageCodes)
-            return LanguageShortlistSelector.normalizedPreferred(raw).filter { supported.contains($0) }
-        }
-        set {
-            let supported = Set(WhisperKitTranscriber.supportedLanguageCodes)
-            let cleaned = LanguageShortlistSelector.normalizedPreferred(newValue).filter { supported.contains($0) }
-            if cleaned.isEmpty {
-                defaults.removeObject(forKey: "meetingAutoLanguages")
-            } else {
-                defaults.set(cleaned, forKey: "meetingAutoLanguages")
-            }
-        }
-    }
-
     /// The meeting pill's top-right corner in global NS coordinates, stored as [x, y]. Nil
     /// means the default corner.
     var meetingControlsTopRight: CGPoint? {

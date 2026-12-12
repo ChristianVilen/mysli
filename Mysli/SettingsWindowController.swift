@@ -25,8 +25,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     let summaryLanguage = NSPopUpButton()
     let thumbnailDuration = NSPopUpButton()
     let meetingLanguage: MeetingLanguagePopUp
-    let meetingAutoLanguages: MeetingAutoLanguagesView
-    private var meetingAutoLanguagesRow: NSView?
     let chooseMeetingsFolder = NSButton(title: "Choose…", target: nil, action: nil)
     let chooseBackground = NSButton(title: "Choose…", target: nil, action: nil)
     let clearBackground = NSButton(title: "Clear", target: nil, action: nil)
@@ -138,7 +136,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         self.apiKeys = apiKeys
         self.shellPaths = shellPaths
         meetingLanguage = MeetingLanguagePopUp(settings: settings, languages: meetingLanguages)
-        meetingAutoLanguages = MeetingAutoLanguagesView(settings: settings)
         dictationLanguage = DictationLanguagePopUp(settings: settings)
         self.chooseFolder = chooseFolder
         self.chooseContext = chooseContext
@@ -365,8 +362,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         }
         thumbnailDuration.select(thumbnailDuration.itemArray.first { $0.representedObject as? Double == duration })
         meetingLanguage.selectCurrent()
-        meetingAutoLanguages.refresh()
-        meetingAutoLanguagesRow?.isHidden = settings.meetingLanguage != .automatic
         summaryStyle.select(summaryStyle.itemArray.first { $0.representedObject as? SummaryStyle == settings.summaryStyle })
         summaryLanguage.select(summaryLanguage.itemArray.first { $0.representedObject as? SummaryLanguage == settings.summaryLanguage })
         ai.made?.refresh()
@@ -535,12 +530,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         let language = row(.meetings, "Language",
                            detail: "The language spoken in your meetings, or Automatic to detect it. A change applies to the next transcript.",
                            control: meetingLanguage, keywords: ["meeting locale transcription speech whisper english automatic detect"])
-        let autoLanguages = row(.meetings, "Preferred languages",
-                                detail: "Order languages you use most in Automatic mode. Other clearly spoken languages are still detected.",
-                                control: meetingAutoLanguages,
-                                keywords: ["multilingual bilingual shortlist preferred automatic english finnish swedish"])
-        meetingAutoLanguagesRow = autoLanguages.value
-        autoLanguages.value.isHidden = settings.meetingLanguage != .automatic
         let teams = row(.meetings, "Teams speaker names", detail: "Final remote lines can show Teams names during recording and in the saved transcript. Applies from the next recording.",
                         control: teamsSpeakerNames, keywords: ["people participants identify recognition"])
         let reminders = row(.meetings, "Calendar reminders", detail: "Calendar events offer recording reminders. Mysli never starts or stops recording automatically.",
@@ -564,7 +553,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                               keywords: ["tasks", "follow-ups", "checklist", "todo", "experimental"])
         destinations += pages.registerToolPage(.meetings) { [unowned self] in [
             SettingsLayout.sectionTitle("Recording"),
-            SettingsLayout.group([meetings.value, folder.value, column([language.value, meetingLanguage.noteLabel, autoLanguages.value]), teams.value]),
+            SettingsLayout.group([meetings.value, folder.value, column([language.value, meetingLanguage.noteLabel]), teams.value]),
             SettingsLayout.sectionTitle("Calendar reminders"),
             SettingsLayout.group([column([reminders.value, calendarStatus]), remindMe.value, remindFor.value]),
             SettingsLayout.sectionTitle("Summary"),
@@ -617,8 +606,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         sidebar.onSearchChanged = { [weak self] in self?.updateKeyViewLoop() }
         meetingLanguage.onChoose = { [weak self] in
             guard let self else { return }
-            self.meetingAutoLanguagesRow?.isHidden = self.settings.meetingLanguage != .automatic
-            self.meetingAutoLanguages.refresh()
             self.onMeetingLanguageChanged?()
         }
         let detail = NSViewController()
@@ -663,8 +650,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         if scroll.superview !== pageContainer { SettingsLayout.fill(scroll, in: pageContainer) }
         if page == .meetings {
             meetingLanguage.refresh()
-            meetingAutoLanguages.refresh()
-            meetingAutoLanguagesRow?.isHidden = settings.meetingLanguage != .automatic
         }
         if page == .dictation {
             dictationLanguage.prepareAndSelect()

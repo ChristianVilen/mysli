@@ -86,8 +86,9 @@ final class RealEarlyTranscriptTests: XCTestCase {
 
         var report: [String] = []
         var start = clock.now
-        let session = try await transcriber.load(for: language)
-        let earlySession = try await transcriber.loadEarly(for: language)
+        let recorded = [MeetingTrack.system, .microphone].map { audio.appendingPathComponent($0.fileName) }
+        let session = try await transcriber.load(for: language).fixingLanguage(from: recorded).session
+        let earlySession = try await transcriber.loadEarly(for: language).fixingLanguage(from: recorded)
         report.append("load: \(seconds(since: start)) s")
         for track in [MeetingTrack.system, .microphone] {
             let original = audio.appendingPathComponent(track.fileName)

@@ -81,7 +81,7 @@ struct WhisperLiveRemoteRecognizer: LiveRemoteRecognizing {
 
     @concurrent
     func loadSession() async throws -> any LiveRemoteSession {
-        RetainedSession(session: try await transcriber.loadMeetingSamples(for: .automatic))
+        RetainedSession(session: try await transcriber.loadSamples(for: .automatic))
     }
 }
 
@@ -97,8 +97,6 @@ final class LiveRemoteWhisperWorker {
     static let maximumChunkFrames: Int64 = 12 * sampleRate
     /// When the user turns Live Translation on mid-meeting, look back 6 s to catch what was just said.
     static let catchUpFrames: Int64 = 6 * sampleRate
-    /// Peak amplitude threshold below which a chunk is treated as silence and skipped.
-    static let silencePeakThreshold: Float = 0.015
 
     private let recognizer: any LiveRemoteRecognizing
     private let frameCount: @MainActor (URL) throws -> Int64
@@ -167,7 +165,7 @@ final class LiveRemoteWhisperWorker {
 
                 let samples = try await Self.loadSamples(url: audioURL, frames: startFrame..<endFrame, reader: readSamples)
                 try Task.checkCancellation()
-                guard Self.peakAmplitude(of: samples) >= Self.silencePeakThreshold else { continue }
+                guard LanguageSampleWindows.hasSpeech(samples) else { continue }
 
                 let activeSession: any LiveRemoteSession
                 if let existing = session {
@@ -217,14 +215,5 @@ final class LiveRemoteWhisperWorker {
     private static func loadSamples(url: URL, frames: Range<Int64>,
                                     reader: @Sendable (URL, Range<Int64>) throws -> [Float]) async throws -> [Float] {
         try reader(url, frames)
-    }
-
-    private static func peakAmplitude(of samples: [Float]) -> Float {
-        var peak: Float = 0
-        for sample in samples {
-            let mag = abs(sample)
-            if mag > peak { peak = mag }
-        }
-        return peak
     }
 }

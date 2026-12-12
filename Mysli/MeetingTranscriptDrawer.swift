@@ -33,7 +33,7 @@ final class MeetingTranscriptDrawer: NSView {
     private let messageBody = NSTextField.makeWrappingLabel(size: 12.5, color: .secondaryLabelColor)
     private let messageStack = NSStackView()
     private let translationNotice = NSTextField.makeWrappingLabel(size: 11.5, color: .secondaryLabelColor)
-    private var renderedLiveLanguage: (visible: Bool, override: String?, detected: String?, preferred: [String])?
+    private var renderedLiveLanguage: (visible: Bool, override: String?, detected: String?)?
     private var renderedTranslation: (targetTag: String?, supportedTags: [String], status: LiveTranslationStatus)?
     private let transcriptView = NSTextView()
     private let scrollView = NSScrollView()
@@ -103,13 +103,12 @@ final class MeetingTranscriptDrawer: NSView {
         updateScrollTopConstraint()
     }
 
-    func showLiveLanguage(visible: Bool, override: String?, detected: String?, preferred: [String]) {
-        let next = (visible: visible, override: override, detected: detected, preferred: preferred)
+    func showLiveLanguage(visible: Bool, override: String?, detected: String?) {
+        let next = (visible: visible, override: override, detected: detected)
         if let rendered = renderedLiveLanguage,
            rendered.visible == next.visible,
            rendered.override == next.override,
            rendered.detected == next.detected,
-           rendered.preferred == next.preferred,
            liveLanguagePopUp.numberOfItems > 0 {
             return
         }
@@ -126,18 +125,8 @@ final class MeetingTranscriptDrawer: NSView {
         autoItem.representedObject = nil
         liveLanguagePopUp.menu?.addItem(autoItem)
 
-        let preferredCodes = LanguageShortlistSelector.normalizedPreferred(preferred)
-        let preferredSet = Set(preferredCodes)
-        if !preferredCodes.isEmpty {
-            liveLanguagePopUp.menu?.addItem(.separator())
-            for code in preferredCodes {
-                let item = NSMenuItem(title: WhisperLanguages.displayName(for: code), action: nil, keyEquivalent: "")
-                item.representedObject = code
-                liveLanguagePopUp.menu?.addItem(item)
-            }
-        }
         liveLanguagePopUp.menu?.addItem(.separator())
-        for choice in WhisperLanguages.choices where !preferredSet.contains(choice.code) {
+        for choice in WhisperLanguages.choices {
             let item = NSMenuItem(title: choice.title, action: nil, keyEquivalent: "")
             item.representedObject = choice.code
             liveLanguagePopUp.menu?.addItem(item)

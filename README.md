@@ -201,7 +201,7 @@ Click the transcript button in the panel to open a drawer with a rough live draf
 - The drawer tells you when the draft is 4 seconds or more behind the call.
 - Choose a target language in **Translate** at the top of the drawer to show on-device translations inline below remote speech in other languages. Mysli uses Apple's installed translation packs on your Mac (plus rolling on-device Whisper language detection on the remote track when the Whisper model is already installed, falling back to Whisper's English translation if an Apple pack is missing). A Whisper line replaces the live text of the meeting language only when Whisper is sure that the speech is in another language and the words it heard are in that language too. Otherwise the live text stays as it is. Mysli never downloads packs or models or makes cloud calls during a recording, and never saves live translations to disk.
 
-For a fixed language, the live draft uses Apple speech recognition when that Apple model is already on your Mac. Otherwise it uses Whisper in that language when the Whisper model is already downloaded. For **Automatic**, the live draft uses Whisper in pause-split chunks when the Whisper model is already downloaded, shows the detected language on each line, and lets you pin a live language for the current recording in the drawer header. Mysli never downloads a model for the live draft. The recording and the full transcript are not affected.
+For a fixed language, the live draft uses Apple speech recognition when that Apple model is already on your Mac. Otherwise it uses Whisper in that language when the Whisper model is already downloaded. For **Automatic**, the live draft uses Whisper when the Whisper model is already downloaded. It writes in English until Whisper is sure of one other language in more than half of what it heard, shows the language on each line, and lets you pin a live language for the current recording in the drawer header. Mysli never downloads a model for the live draft. The recording and the full transcript are not affected.
 
 ### Transcript and summary
 
@@ -213,7 +213,7 @@ The **Summary tool** setting on the AI page selects the AI tool. **Automatic**, 
 
 With **Claude API** or **Gemini API**, Mysli sends one request to that provider with your key. **Summary model** selects the model: Sonnet 5.5 is the default for Claude, and Gemini 4 Hydrogen is the default for Gemini. If the request fails, the meeting shows the reason and you can retry. Mysli does not try a different tool.
 
-The **Summary style** setting on the Meetings page chooses the default format for `summary.md`. **Automatic** (the default) adapts the section structure to the type of call and omits sections that do not apply. Built-in templates (**Standard**, **Brief / Slack**, **1:1**, and **Talk / Notes**) give a fixed structure. All styles keep the same evidence, action-owner, and word-review rules. **Summary language** chooses whether notes match the transcript or are always written in a fixed language (noting when parts were spoken in another language and translated). When **Language** is **Automatic**, **Preferred languages** lets you list the languages you use most in priority order while still detecting other clearly spoken languages.
+The **Summary style** setting on the Meetings page chooses the default format for `summary.md`. **Automatic** (the default) adapts the section structure to the type of call and omits sections that do not apply. Built-in templates (**Standard**, **Brief / Slack**, **1:1**, and **Talk / Notes**) give a fixed structure. All styles keep the same evidence, action-owner, and word-review rules. **Summary language** chooses whether notes match the transcript or are always written in a fixed language (noting when parts were spoken in another language and translated).
 
 In the transcript, "Them" is everyone else on the call, taken from the sound that your Mac plays. Your microphone hears you and anyone in your room:
 
@@ -253,7 +253,7 @@ To keep new meetings in another folder, click **Choose…** beside **Meetings fo
 
 Mysli transcribes US English by default. To change the language, choose **Automatic** or any Whisper-supported language in **Language** on the Meetings page of Settings. A change applies to the next transcript.
 
-When you choose **Automatic**, live transcript uses the already-downloaded Whisper model in rolling drafts (updating every ~2 s while you speak and finalizing on pauses, auto-detecting the spoken language on both tracks without downloading anything during the call). When you choose a fixed language without an Apple speech model on your Mac (such as Finnish), the live transcript uses the downloaded Whisper model in that language, and Settings shows a note that says so. The summary uses the language of the transcript.
+When you choose **Automatic**, Mysli uses one language for the whole meeting. After Stop, Whisper listens to up to 12 parts of the recording on both tracks. Mysli uses English unless Whisper is sure of one other language in more than half of them, and the transcript says which language it chose. A short part in another language then comes out in the meeting language, often as a rough translation. The live transcript uses the already-downloaded Whisper model in rolling drafts (updating every ~2 s while you speak and finalizing on pauses) with the same rule for the meeting so far, and downloads nothing during the call. When you choose a fixed language without an Apple speech model on your Mac (such as Finnish), the live transcript uses the downloaded Whisper model in that language, and Settings shows a note that says so. The summary uses the language of the transcript.
 
 ### Fix names and terms
 
@@ -328,7 +328,7 @@ Hold a key, speak, and release the key. Mysli transcribes your words on your Mac
 1. Turn on **Dictation** on its Settings page.
 2. Allow Microphone and Accessibility access.
 3. Choose the key in **Hold to dictate**. Fn is the default and also needs Input Monitoring access. Control + Option + D does not.
-4. Choose **Language** on the Dictation page: English (default), **Automatic**, or any other language supported by Whisper. **Automatic** detects one language for each dictation, from its first 30 seconds.
+4. Choose **Language** on the Dictation page: English (default), **Automatic**, or any other language supported by Whisper. **Automatic** detects one language for each dictation, from its first 30 seconds, and uses it only when Whisper is sure. Otherwise it uses English.
 5. For Fn, open **Keyboard Settings** and set **Press 🌐 key to** to **Do Nothing**. Mysli never changes macOS settings.
 
 Dictation needs the Whisper model (about 1.5 GB). When you turn on Dictation, Mysli downloads it in the background if it is missing, and then loads it. The pill stays hidden in that time. If you hold the key before the model is ready, the pill says "Downloading the speech model…" or "Preparing dictation…", Mysli records nothing, and the pill goes away when you release the key.

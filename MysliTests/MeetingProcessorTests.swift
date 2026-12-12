@@ -127,6 +127,19 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
         XCTAssertEqual(apple.downloads, [])
     }
 
+    func testAutomaticFixesOneLanguageFromEveryTrackBeforeItTranscribesAndTheBylineSaysSo() async throws {
+        let meeting = try makeMeeting()
+        whisper.automaticChoice = "fi"
+        let processor = makeMeetingProcessor(transcribers: [whisper, apple], roomLabeller: labeller, runner: runner,
+                                             language: .automatic)
+
+        _ = await process(meeting, with: processor)
+
+        XCTAssertEqual(whisper.languageChoices, [["me.caf", "them.caf"]])
+        XCTAssertEqual(whisper.transcribedIn, ["fi", "fi"])
+        XCTAssertTrue(try meeting.read(.transcript).contains("\n\nTranscript by Whisper in Finnish, chosen by Automatic.\n\n"))
+    }
+
     func testAppleTranscribesWhenWhisperCannotStartAndTheTranscriptSaysWhy() async throws {
         let rows: [(stage: TranscriberFailure.Stage, error: String, bullet: String, whisperDownloads: [String])] = [
             (.unavailable, "Whisper does not support eo.",

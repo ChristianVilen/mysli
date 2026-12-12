@@ -74,12 +74,16 @@ final class EarlyTranscriptWorker {
     }
 
     /// The passes of one tick share one session, which ends with them. So between ticks the model
-    /// stays in memory only while something else holds it, such as dictation.
+    /// stays in memory only while something else holds it, such as dictation. Each tick fixes the
+    /// language again from all of the audio so far. When Automatic changes it, `extend` starts the
+    /// tracks again in the new language.
     private func runPasses(_ due: [MeetingTrack]) async throws {
         guard !due.isEmpty else { return }
         let loadStart = ContinuousClock.now
-        let session = try await transcriber.loadEarly(for: language)
+        let loaded = try await transcriber.loadEarly(for: language)
         Log.meeting.notice("Early text: Whisper ready after \(Self.seconds(since: loadStart)) s")
+        let recorded = MeetingTrack.allCases.map { meeting.audioURL($0) }.filter { (try? frameCount($0)) != nil }
+        let session = try await loaded.fixingLanguage(from: recorded)
         for track in due {
             let passStart = ContinuousClock.now
             let covered = transcripts[track]?.covered ?? 0

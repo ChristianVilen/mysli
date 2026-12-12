@@ -92,6 +92,72 @@ final class WhisperLiveTranscriberTests: XCTestCase {
         XCTAssertEqual(results[1].phrases.first?.text, "We are talking about the release plan.")
     }
 
+    func testWithoutAPinEachFinalChunkIsMeasuredAndTranscribedInTheLiveMajorityLanguage() async throws {
+        let recognizer = FakeAutomaticRecognizer(available: true)
+        recognizer.session.detections = Array(repeating: .success(finnish), count: 4)
+
+        _ = try await finals(4, from: recognizer)
+
+        XCTAssertEqual(recognizer.session.detectCount, 4)
+        XCTAssertEqual(recognizer.session.requestedLanguages, ["en", "en", "fi", "fi"])
+    }
+
+    func testAFailedDetectionSkipsOnlyItsChunk() async throws {
+        let recognizer = FakeAutomaticRecognizer(available: true)
+        recognizer.session.detections = [.failure(MeetingStepError("Detection failed."))]
+            + Array(repeating: .success(finnish), count: 3)
+
+        let results = try await finals(4, from: recognizer)
+
+        XCTAssertEqual(results.map(\.phrases.isEmpty), [true, false, false, false])
+        XCTAssertEqual(recognizer.session.requestedLanguages, ["en", "en", "fi"])
+    }
+
+    func testAPinnedLanguageWinsAndNothingIsMeasured() async throws {
+        let recognizer = FakeAutomaticRecognizer(available: true)
+
+        _ = try await finals(2, from: recognizer, pinned: "sv")
+
+        XCTAssertEqual(recognizer.session.detectCount, 0)
+        XCTAssertEqual(recognizer.session.requestedLanguages, ["sv", "sv"])
+    }
+
+    func testADraftIsNotMeasured() async throws {
+        let recognizer = FakeAutomaticRecognizer(available: true)
+        recognizer.session.replies = [SampleTranscription(text: "We are", languageCode: "en"),
+                                      SampleTranscription(text: "We are here.", languageCode: "en")]
+        let sut = WhisperLiveTranscriber(recognizer: recognizer, minSpeechDuration: 0.4, pauseGapDuration: 0.4,
+                                         maxChunkDuration: 4.0, minFlushDuration: 0.3, draftInterval: 1.0)
+
+        let results = try await draftThenFinal(sut)
+
+        XCTAssertEqual(results.map(\.isFinal), [false, true])
+        XCTAssertEqual(recognizer.session.detectCount, 1)
+    }
+
+    private let finnish = LanguageDetection(topLanguage: "fi", logProbabilities: ["fi": log(0.99)])
+
+    /// `count` final chunks of 0.5 s of speech on the microphone, one each second, and every result.
+    private func finals(_ count: Int, from recognizer: FakeAutomaticRecognizer,
+                        pinned: String? = nil) async throws -> [LiveResult] {
+        recognizer.session.replies = Array(repeating: SampleTranscription(text: "Hello", languageCode: nil), count: count)
+        let sut = WhisperLiveTranscriber(recognizer: recognizer, minSpeechDuration: 0.4, pauseGapDuration: 0.2,
+                                         maxChunkDuration: 2.0, minFlushDuration: 0.3)
+        let mic = LiveAudioFeed()
+        let stream = sut.updates(audio: [.microphone: mic.audio], languageOverride: { pinned })
+        for index in 0..<count {
+            let start = Double(index)
+            mic.offer(WrittenAudio(buffer: try makeInt16Buffer(seconds: 0.5, amplitude: 0.25), filePosition: start, rms: 0.25))
+            mic.offer(WrittenAudio(buffer: try makeInt16Buffer(seconds: 0.25, amplitude: 0), filePosition: start + 0.5, rms: 0))
+        }
+        mic.finish()
+        var results: [LiveResult] = []
+        for await update in stream {
+            if case .result(let result) = update { results.append(result) }
+        }
+        return results
+    }
+
     func testAFinalChunkWithoutTextStillSendsAnEmptyFinalSoItsDraftEnds() async throws {
         let recognizer = FakeAutomaticRecognizer(available: true)
         recognizer.session.replies = [SampleTranscription(text: "We are talking about", languageCode: "en")]
@@ -193,12 +259,22 @@ final class WhisperLiveTranscriberTests: XCTestCase {
 private final class FakeAutomaticSession: LiveRemoteSession, @unchecked Sendable {
     private let lock = NSLock()
     var replies: [SampleTranscription] = []
+    /// What each `detectLanguage` returns or throws, in order. Nil when it runs out.
+    var detections: [Result<LanguageDetection?, Error>] = []
+    private(set) var detectCount = 0
+    private(set) var requestedLanguages: [String?] = []
     private var index = 0
 
-    func detectLanguage(samples: [Float]) async throws -> LanguageDetection? { nil }
+    func detectLanguage(samples: [Float]) async throws -> LanguageDetection? {
+        try lock.withLock {
+            detectCount += 1
+            return try detections.isEmpty ? nil : detections.removeFirst().get()
+        }
+    }
 
     func transcribeLive(samples: [Float], languageCode: String?) async throws -> SampleTranscription? {
         lock.withLock {
+            requestedLanguages.append(languageCode)
             guard index < replies.count else { return nil }
             let reply = replies[index]
             index += 1

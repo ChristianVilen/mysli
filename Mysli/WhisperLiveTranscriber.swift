@@ -19,10 +19,12 @@ extension AutomaticLiveTranscribing {
 /// Rolling on-device Whisper live transcriber (see `AutomaticLiveTranscribing`).
 /// Preloads the already-installed Whisper model while in `.preparing`, buffers non-silent speech
 /// per track in memory without blocking audio capture during inference, and emits final
-/// `LiveResult` chunks with detected (or user-overridden) language codes.
+/// `LiveResult` chunks in the pinned language, or else in the `LanguageMajority` of the chunks so far.
 struct WhisperLiveTranscriber: AutomaticLiveTranscribing {
     static let sampleRate: Double = 16_000
     static let defaultSilencePeakThreshold: Float = 0.002
+    /// Live leaves English only after this many measured chunks.
+    static let minimumMeasuredChunks = 3
     /// Pre-roll kept before speech crosses the threshold so the first syllable is never clipped.
     private static let preRollSamples = Int(0.4 * sampleRate)
 
@@ -148,17 +150,27 @@ struct WhisperLiveTranscriber: AutomaticLiveTranscribing {
         }
     }
 
+    /// A pinned language wins. Otherwise each final chunk is measured, and a draft, which covers the
+    /// same audio as its final, is not. A failed detection skips its chunk without a vote.
     @concurrent
     private func transcribeLoop(pending: PendingChunks,
                                 session: any LiveRemoteSession,
                                 languageOverride: @escaping @Sendable () -> String?,
                                 into updates: AsyncStream<LiveUpdate>.Continuation) async {
+        var majority = LanguageMajority(minimumMeasured: Self.minimumMeasuredChunks)
         for await _ in pending.added {
             while let chunk = pending.next() {
                 if Task.isCancelled { return }
                 var heard: SampleTranscription?
                 do {
-                    heard = try await session.transcribeLive(samples: chunk.samples, languageCode: languageOverride())
+                    let language: String
+                    if let pinned = languageOverride() {
+                        language = pinned
+                    } else {
+                        if chunk.isFinal { majority.add(try await session.detectLanguage(samples: chunk.samples)) }
+                        language = majority.language
+                    }
+                    heard = try await session.transcribeLive(samples: chunk.samples, languageCode: language)
                     try Task.checkCancellation()
                 } catch is CancellationError {
                     return

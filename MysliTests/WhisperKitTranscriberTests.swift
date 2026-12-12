@@ -73,16 +73,24 @@ final class WhisperKitTranscriberTests: XCTestCase {
         XCTAssertEqual(client.loads.count, 2)
     }
 
-    func testLongAutomaticSampleDictationLocksOneDetectedLanguageFromOpeningWindow() async throws {
+    func testAnAutomaticDictationUsesTheLanguageOfItsFirstWindowOnlyWhenWhisperIsSure() async throws {
         client.windowSamples = 4
-        client.detectedLanguage = LanguageDetection(topLanguage: "en", logProbabilities: ["en": -0.05])
-        client.segments = [TranscriptionSegment(start: 0, end: 1, text: "Long English dictation.")]
-        let session = try await sut.loadSamples(for: english)
-        let samples: [Float] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
-        let result = try await session.transcribe(samples: samples, languageCode: nil)
-        XCTAssertEqual(result, SampleTranscription(text: "Long English dictation.", languageCode: "en"))
-        XCTAssertEqual(client.detectInputs, [4])
-        XCTAssertEqual(client.sampleLanguageCodes, ["en"])
+        client.segments = [TranscriptionSegment(start: 0, end: 1, text: "Dictation.")]
+        let session = try await sut.loadSamples(for: .automatic)
+        let rows: [(name: String, samples: Int, heard: LanguageDetection, language: String)] = [
+            ("long and sure", 6, LanguageDetection(topLanguage: "en", logProbabilities: ["en": -0.05]), "en"),
+            ("short and unsure", 3, LanguageDetection(topLanguage: "fi", logProbabilities: ["fi": log(0.6)]), "en"),
+            ("short and sure", 3, LanguageDetection(topLanguage: "fi", logProbabilities: ["fi": log(0.95)]), "fi"),
+        ]
+        for row in rows {
+            client.detections = [row.heard]
+            let result = try await session.transcribe(samples: Array(repeating: 0.1, count: row.samples), languageCode: nil)
+            XCTAssertEqual(result, SampleTranscription(text: "Dictation.", languageCode: row.language), row.name)
+        }
+        _ = try await session.transcribe(samples: [0.1], languageCode: "sv")
+
+        XCTAssertEqual(client.detectInputs, [4, 3, 3])
+        XCTAssertEqual(client.sampleLanguageCodes, ["en", "en", "fi", "sv"])
     }
 
     func testConcurrentAcquisitionCoalescesAndCancelledLoadDoesNotPoisonRetry() async throws {
@@ -214,22 +222,46 @@ final class WhisperKitTranscriberTests: XCTestCase {
                                                    duration: 2))
     }
 
-    func testAutomaticLanguagePassesNilToWhisperAndUsesAutoForEarlyTranscripts() async throws {
-        let neededBefore = try await sut.needsDownload(for: .automatic)
-        XCTAssertTrue(neededBefore)
-        try await download()
-        let audio = try makeAudioFile(named: "me.caf", seconds: 240)
-        client.chunks = [chunk(endingAt: 30, " Hello")]
+    func testAnAutomaticSessionHearsTheSpeechWindowsOfEveryTrackAndTranscribesThemAllInOneLanguage() async throws {
+        let me = try makeAudioFile(named: "me.caf", seconds: 60, sample: 1_000)
+        let them = try makeAudioFile(named: "them.caf", seconds: 30)
+        let finnish = LanguageDetection(topLanguage: "fi", logProbabilities: ["fi": log(0.99)])
+        client.detections = Array(repeating: finnish, count: 4)
 
-        let earlySession = try await sut.loadEarly(for: .automatic)
-        let early = try await earlySession.extend(nil, of: audio)
-        XCTAssertEqual(early.source, EarlyTranscriptSource(transcriber: sut.name, language: "auto"))
+        let (session, automatic) = try await sut.load(for: .automatic).fixingLanguage(from: [me, them])
+        _ = try await session.transcribe(me)
+        _ = try await session.transcribe(them)
+        let early = try await sut.loadEarly(for: .automatic).fixingLanguage(from: [me, them]).extend(nil, of: me)
 
+        XCTAssertEqual(automatic, "fi")
+        XCTAssertEqual(client.detectInputs, [480_000, 480_000, 480_000, 480_000])
+        XCTAssertEqual(client.transcriptions, ["me.caf 0..<960000 in fi", "them.caf 0..<480000 in fi", "me.caf 0..<960000 in fi"])
+        XCTAssertEqual(early.source, EarlyTranscriptSource(transcriber: sut.name, language: "fi"))
+    }
+
+    func testAFixedLanguageSessionNeverDetects() async throws {
+        let me = try makeAudioFile(named: "me.caf", seconds: 30, sample: 1_000)
+
+        let (session, automatic) = try await sut.load(for: english).fixingLanguage(from: [me])
+        _ = try await session.transcribe(me)
+        _ = try await sut.loadEarly(for: english).fixingLanguage(from: [me]).extend(nil, of: me)
+
+        XCTAssertNil(automatic)
+        XCTAssertEqual(client.detectInputs, [])
+        XCTAssertEqual(client.transcriptions, ["me.caf 0..<480000 in en", "me.caf 0..<480000 in en"])
+    }
+
+    func testAnAutomaticSessionThatDidNotFixItsLanguageNeverTranscribes() async throws {
+        let me = try makeAudioFile(named: "me.caf", seconds: 30, sample: 1_000)
         let session = try await sut.load(for: .automatic)
-        client.chunks = [chunk(endingAt: 240, " World")]
-        let transcript = try await session.transcribe(audio, after: early)
-        XCTAssertEqual(transcript.segments.map(\.text), [" Hello", " World"])
-        XCTAssertEqual(client.transcriptions, ["me.caf 0..<3840000 in auto", "me.caf 480000..<3840000 in auto"])
+        let earlySession = try await sut.loadEarly(for: .automatic)
+
+        let transcribing = await errorMessage { _ = try await session.transcribe(me) }
+        let extending = await errorMessage { _ = try await earlySession.extend(nil, of: me) }
+
+        XCTAssertNotNil(transcribing)
+        XCTAssertNotNil(extending)
+        XCTAssertEqual(client.transcriptions, [])
     }
 
     func testAppleLocaleResolutionMatchesExactTagAndLanguageOnlyTags() {
@@ -437,7 +469,8 @@ private final class FakeWhisperKitClient: WhisperKitClient {
     var sampleInputs: [[Float]] = []
     var sampleLanguageCodes: [String?] = []
     var detectInputs: [Int] = []
-    var detectedLanguage: LanguageDetection?
+    /// What each `detectLanguage` returns, in order. Nil when it runs out.
+    var detections: [LanguageDetection?] = []
     var windowSamples = 480_000
 
     func download(model: String, into base: URL) async throws {
@@ -461,7 +494,7 @@ private final class FakeWhisperKitClient: WhisperKitClient {
 
         func detectLanguage(samples: [Float], priority: Bool) async throws -> LanguageDetection? {
             client.detectInputs.append(samples.count)
-            return client.detectedLanguage
+            return client.detections.isEmpty ? nil : client.detections.removeFirst()
         }
 
         var windowSamples: Int { client.windowSamples }

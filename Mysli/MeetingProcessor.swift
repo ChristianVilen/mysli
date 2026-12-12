@@ -202,18 +202,24 @@ struct MeetingProcessor {
     private func transcribeTracks(_ meeting: MeetingFolder, progress: (MeetingProgress) -> Void)
         async throws -> (tracks: [MeetingTrack: TrackTranscript], transcriber: String, failures: [TranscriberFailure]) {
         let loadStart = now()
-        let (session, transcriber, failures) = try await startTranscriber(progress: progress)
+        let (loaded, transcriber, failures) = try await startTranscriber(progress: progress)
         Log.meeting.notice("Step time: transcriber ready after \(seconds(since: loadStart)) s")
         try Task.checkCancellation()
+        let recorded = MeetingTrack.allCases.filter { FileManager.default.fileExists(atPath: meeting.audioURL($0).path) }
+        let choiceStart = now()
+        let (session, automatic) = try await loaded.fixingLanguage(from: recorded.map { meeting.audioURL($0) })
+        if automatic != nil { Log.meeting.notice("Step time: Automatic chose the language in \(seconds(since: choiceStart)) s") }
+        try Task.checkCancellation()
         var tracks: [MeetingTrack: TrackTranscript] = [:]
-        for track in MeetingTrack.allCases where FileManager.default.fileExists(atPath: meeting.audioURL(track).path) {
+        for track in recorded {
             let trackStart = now()
             let transcript = try await session.transcribe(meeting.audioURL(track), after: meeting.earlyTranscript(track))
             tracks[track] = transcript
             Log.meeting.notice("Step time: \(String(describing: track), privacy: .public) track of \(Int(transcript.duration)) s transcribed in \(seconds(since: trackStart)) s")
             try Task.checkCancellation()
         }
-        return (tracks, transcriber, failures)
+        let byline = automatic.map { "\(transcriber) in \(WhisperLanguages.displayName(for: $0)), chosen by Automatic" }
+        return (tracks, byline ?? transcriber, failures)
     }
 
     /// Skips downloading and diarization when no microphone segment passes the text and segment-echo filters.

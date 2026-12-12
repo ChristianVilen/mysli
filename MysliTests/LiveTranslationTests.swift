@@ -289,7 +289,7 @@ final class LiveTranslationTests: XCTestCase {
 
     func testRollingWhisperWorkerNeverTranscribesASliceInTheMeetingLanguageOrBelowTheLimit() async {
         let fakeRecognizer = FakeRemoteRecognizer()
-        let belowLimit = ForeignSpeechGate.minimumProbability - 0.1
+        let belowLimit = LanguageDetection.confidentProbability - 0.1
         fakeRecognizer.session.detections = [
             .confident("en"),
             LanguageDetection(topLanguage: "fi", logProbabilities: ["fi": log(belowLimit)]),

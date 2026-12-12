@@ -416,6 +416,13 @@ class FakeTranscriber: Transcribing {
     private(set) var transcribed: [String] = []
     /// The early transcript that each track came with, by file name.
     private(set) var earlyTranscripts: [String: EarlyTranscript] = [:]
+    /// The language that `fixingLanguage` chooses, as Automatic does. Nil: the session keeps its
+    /// language, as a session of a fixed language does.
+    var automaticChoice: String?
+    /// The file names of each `fixingLanguage` call.
+    private(set) var languageChoices: [[String]] = []
+    /// The language that `fixingLanguage` chose for each transcribed track, nil without a choice.
+    private(set) var transcribedIn: [String?] = []
 
     init(name: String = "Fake") {
         self.name = name
@@ -446,9 +453,17 @@ class FakeTranscriber: Transcribing {
 
     private struct Session: TranscriptionSession {
         let transcriber: FakeTranscriber
+        var chosen: String?
+
+        func fixingLanguage(from tracks: [URL]) async throws -> (session: any TranscriptionSession, automatic: String?) {
+            transcriber.languageChoices.append(tracks.map(\.lastPathComponent))
+            guard let choice = transcriber.automaticChoice else { return (self, nil) }
+            return (Session(transcriber: transcriber, chosen: choice), choice)
+        }
 
         func transcribe(_ audio: URL, after early: EarlyTranscript?) async throws -> TrackTranscript {
             if let early { transcriber.earlyTranscripts[audio.lastPathComponent] = early }
+            transcriber.transcribedIn.append(chosen)
             return try await transcriber.transcribe(audio)
         }
     }

@@ -35,8 +35,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let clipboardHistory = ClipboardHistoryController()
     private lazy var clipboardPanel = ClipboardPanel(controller: clipboardHistory)
     private lazy var knownWords = KnownWordsFile(url: { [settings] in settings.knownWordsFile })
-    private lazy var whisperTranscriber = WhisperKitTranscriber(
-        meetingPreferredLanguages: { [settings] in settings.meetingAutoLanguages })
+    private lazy var whisperTranscriber = WhisperKitTranscriber()
     private lazy var dictationKeys = SystemDictationKeyInput(manager: hotkeyManager, mode: settings.dictationKeyMode)
     private lazy var dictationContext = DictationContext(knownWords: knownWords,
         nearbyText: { [settings] in settings.dictationNearbyText },

@@ -10,19 +10,7 @@ final class ForeignSpeechGateTests: XCTestCase {
         XCTAssertNil(ForeignSpeechGate.foreignLanguage(in: detection("en", 0.99), meetingLanguage: "en-US"))
     }
 
-    func testAnotherLanguageBelowTheLimitIsNotForeign() {
-        let below = ForeignSpeechGate.minimumProbability - 0.01
-        XCTAssertNil(ForeignSpeechGate.foreignLanguage(in: detection("fi", below), meetingLanguage: "en"))
-    }
-
-    func testAnotherLanguageAtTheLimitIsForeign() {
-        let atLimit = detection("ko", ForeignSpeechGate.minimumProbability)
-        XCTAssertEqual(ForeignSpeechGate.foreignLanguage(in: atLimit, meetingLanguage: "en"), "ko")
-    }
-
-    func testNoDetectionOrNoProbabilityIsNotForeign() {
-        let withoutProbability = LanguageDetection(topLanguage: "ko", logProbabilities: [:])
-        XCTAssertNil(ForeignSpeechGate.foreignLanguage(in: nil, meetingLanguage: "en"))
-        XCTAssertNil(ForeignSpeechGate.foreignLanguage(in: withoutProbability, meetingLanguage: "en"))
+    func testAConfidentOtherLanguageIsForeign() {
+        XCTAssertEqual(ForeignSpeechGate.foreignLanguage(in: detection("ko", 0.99), meetingLanguage: "en"), "ko")
     }
 }

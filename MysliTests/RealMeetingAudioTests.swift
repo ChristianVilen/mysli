@@ -36,8 +36,9 @@ final class RealMeetingAudioTests: XCTestCase {
                 timings.append("download: none, the model was installed")
             }
             start = clock.now
-            let session = try await transcriber.load(for: language)
-            timings.append("load: \(seconds(clock.now - start)) s")
+            let recorded = [MeetingTrack.system, .microphone].map { audio.appendingPathComponent($0.fileName) }
+            let (session, automatic) = try await transcriber.load(for: language).fixingLanguage(from: recorded)
+            timings.append("load: \(seconds(clock.now - start)) s, language chosen by Automatic: \(automatic ?? "none")")
             for track in [MeetingTrack.system, .microphone] {
                 start = clock.now
                 let transcript = try await session.transcribe(audio.appendingPathComponent(track.fileName))

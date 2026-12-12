@@ -18,8 +18,18 @@ extension Transcribing {
 }
 
 protocol TranscriptionSession {
+    /// Call once, with every track of the meeting, before `transcribe`. A session of Automatic hears
+    /// the tracks and returns a session fixed to the one language of the meeting, with its Whisper
+    /// code. A session of a fixed language returns itself and nil.
+    func fixingLanguage(from tracks: [URL]) async throws -> (session: any TranscriptionSession, automatic: String?)
     /// A session uses `early` for the start of the track only when it made it and it fits the file.
     func transcribe(_ audio: URL, after early: EarlyTranscript?) async throws -> TrackTranscript
+}
+
+extension TranscriptionSession {
+    func fixingLanguage(from tracks: [URL]) async throws -> (session: any TranscriptionSession, automatic: String?) {
+        (self, nil)
+    }
 }
 
 struct SampleTranscription: Equatable, Sendable {
@@ -29,7 +39,8 @@ struct SampleTranscription: Equatable, Sendable {
 }
 
 protocol SampleTranscriptionSession {
-    /// `languageCode` is a Whisper language code (such as `"en"` or `"fi"`), or `nil` for auto-detection.
+    /// `languageCode` is a Whisper language code (such as `"en"` or `"fi"`). With `nil`, the language
+    /// comes from the first window: the detected one when Whisper is sure of it, otherwise English.
     func transcribe(samples: [Float], languageCode: String?, priority: Bool) async throws -> SampleTranscription
     /// Translates `samples` directly to English on-device when supported by the backend.
     func translateToEnglish(samples: [Float]) async throws -> SampleTranscription
@@ -56,6 +67,10 @@ protocol EarlyTranscribing {
 }
 
 protocol EarlyTranscriptionSession {
+    /// Call once, with every track of the meeting, before `extend`. A session of Automatic hears the
+    /// tracks and returns a session fixed to the one language of the meeting. A session of a fixed
+    /// language returns itself.
+    func fixingLanguage(from tracks: [URL]) async throws -> any EarlyTranscriptionSession
     /// `early` and every part of the track after it that more audio cannot change, made by this
     /// session. An `early` that another session made counts as none.
     func extend(_ early: EarlyTranscript?, of audio: URL) async throws -> EarlyTranscript

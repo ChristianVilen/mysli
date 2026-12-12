@@ -11,19 +11,16 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
     private let client: WhisperKitClient
     private let install: ModelInstall
     private let owner: ModelOwner
-    private let meetingPreferredLanguages: () -> [String]
 
     var pendingLoads: Int { get async { await owner.pendingCount } }
     func waitForPendingLoads(_ count: Int) async { await owner.waitForPendingCount(count) }
     var modelFiles: ModelInstall? { install }
 
     init(client: WhisperKitClient = WhisperKitLibrary(),
-         modelsFolder: URL = URL.applicationSupportDirectory.appendingPathComponent("Mysli/whisper-models", isDirectory: true),
-         meetingPreferredLanguages: @escaping () -> [String] = { [] }) {
+         modelsFolder: URL = URL.applicationSupportDirectory.appendingPathComponent("Mysli/whisper-models", isDirectory: true)) {
         self.client = client
         install = ModelInstall(root: modelsFolder, name: Self.model, label: "Whisper", downloadBytes: Self.downloadBytes)
         owner = ModelOwner()
-        self.meetingPreferredLanguages = meetingPreferredLanguages
     }
 
     @concurrent
@@ -41,30 +38,24 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
 
     @concurrent
     func load(for language: MeetingLanguage) async throws -> any TranscriptionSession {
-        try await session(for: language, preferredLanguages: language == .automatic ? meetingPreferredLanguages() : [])
+        try await session(for: language)
     }
 
     @concurrent
     func loadSamples(for language: MeetingLanguage) async throws -> any SampleTranscriptionSession {
-        try await session(for: language, preferredLanguages: [])
-    }
-
-    @concurrent
-    func loadMeetingSamples(for language: MeetingLanguage) async throws -> any SampleTranscriptionSession {
-        try await session(for: language, preferredLanguages: language == .automatic ? meetingPreferredLanguages() : [])
+        try await session(for: language)
     }
 
     @concurrent
     func loadEarly(for language: MeetingLanguage) async throws -> any EarlyTranscriptionSession {
-        try await session(for: language, preferredLanguages: language == .automatic ? meetingPreferredLanguages() : [])
+        try await session(for: language)
     }
 
-    private func session(for language: MeetingLanguage, preferredLanguages: [String]) async throws -> Session {
+    private func session(for language: MeetingLanguage) async throws -> Session {
         let languageCode = try Self.supportedLanguageCode(for: language)
         install.excludeFromBackup()
         return Session(lease: try await owner.acquire(client: client, folder: install.folder), name: name,
-                       languageCode: languageCode,
-                       preferredLanguages: LanguageShortlistSelector.normalizedPreferred(preferredLanguages))
+                       languageCode: languageCode)
     }
 
     private final class Lease {
@@ -163,41 +154,24 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
     private struct Session: TranscriptionSession, SampleTranscriptionSession, EarlyTranscriptionSession {
         let lease: Lease
         let name: String
+        /// Nil for Automatic until `fixingLanguage(from:)` chooses the language of the meeting.
         let languageCode: String?
-        let preferredLanguages: [String]
-
-        private var source: EarlyTranscriptSource {
-            let tag: String
-            if let languageCode {
-                tag = languageCode
-            } else if preferredLanguages.isEmpty {
-                tag = "auto"
-            } else {
-                tag = "auto:" + preferredLanguages.joined(separator: ",")
-            }
-            return EarlyTranscriptSource(transcriber: name, language: tag)
-        }
 
         @concurrent
         func transcribe(samples: [Float], languageCode: String?, priority: Bool) async throws -> SampleTranscription {
             try Task.checkCancellation()
             guard !samples.isEmpty else { return SampleTranscription(text: "", languageCode: languageCode) }
-            let effectiveLanguage: String?
+            let language: String
             if let languageCode {
-                effectiveLanguage = languageCode
-            } else if !preferredLanguages.isEmpty,
-                      let detection = try await lease.model.detectLanguage(samples: samples, priority: priority) {
-                effectiveLanguage = LanguageShortlistSelector.select(from: detection, preferred: preferredLanguages)
-            } else if samples.count > lease.model.windowSamples,
-                      let detection = try await lease.model.detectLanguage(samples: Array(samples.prefix(lease.model.windowSamples)), priority: priority) {
-                effectiveLanguage = detection.topLanguage
+                language = languageCode
             } else {
-                effectiveLanguage = nil
+                let opening = Array(samples.prefix(lease.model.windowSamples))
+                let detection = try await lease.model.detectLanguage(samples: opening, priority: priority)
+                language = detection?.confidentLanguage ?? LanguageMajority.english
             }
-            let result = try await lease.model.transcribe(samples: samples, languageCode: effectiveLanguage, priority: priority)
+            let result = try await lease.model.transcribe(samples: samples, languageCode: language, priority: priority)
             try Task.checkCancellation()
-            return SampleTranscription(text: result.segments.map(\.text).joined(),
-                                       languageCode: effectiveLanguage ?? result.languageCode)
+            return SampleTranscription(text: result.segments.map(\.text).joined(), languageCode: language)
         }
 
         @concurrent
@@ -219,13 +193,65 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
         }
 
         @concurrent
+        func fixingLanguage(from tracks: [URL]) async throws -> (session: any TranscriptionSession, automatic: String?) {
+            guard languageCode == nil else { return (self, nil) }
+            let chosen = try await meetingLanguage(of: tracks)
+            return (Session(lease: lease, name: name, languageCode: chosen), chosen)
+        }
+
+        @concurrent
+        func fixingLanguage(from tracks: [URL]) async throws -> any EarlyTranscriptionSession {
+            guard languageCode == nil else { return self }
+            return Session(lease: lease, name: name, languageCode: try await meetingLanguage(of: tracks))
+        }
+
+        /// Measures at most `LanguageSampleWindows.maximumCount` windows with speech, spread over the
+        /// whole meeting, and gives the language of their `LanguageMajority`.
+        private func meetingLanguage(of tracks: [URL]) async throws -> String {
+            var speech: [(track: Int, frames: Range<Int64>)] = []
+            for (index, track) in tracks.enumerated() {
+                let length = try AudioTrackWriter.frameCount(at: track)
+                for start in stride(from: Int64(0), to: length, by: Int(LanguageSampleWindows.frames)) {
+                    let frames = start..<min(start + LanguageSampleWindows.frames, length)
+                    if LanguageSampleWindows.hasSpeech(try AudioTrackWriter.readSamples(from: track, frames: frames)) {
+                        speech.append((index, frames))
+                    }
+                    try Task.checkCancellation()
+                }
+            }
+            speech.sort { ($0.frames.lowerBound, $0.track) < ($1.frames.lowerBound, $1.track) }
+            var majority = LanguageMajority(minimumMeasured: 1)
+            for window in LanguageSampleWindows.spread(speech, maximum: LanguageSampleWindows.maximumCount) {
+                let samples = try AudioTrackWriter.readSamples(from: tracks[window.track], frames: window.frames)
+                // A detection that fails still counts as measured, which leans to English.
+                majority.add(try? await lease.model.detectLanguage(samples: samples, priority: false))
+                try Task.checkCancellation()
+            }
+            Log.meeting.notice("Automatic chose \(majority.language, privacy: .public) for the meeting: \(majority.summary, privacy: .public)")
+            return majority.language
+        }
+
+        /// Without one language for the whole meeting, Whisper would choose a language for each chunk.
+        private func fixedLanguage() throws -> String {
+            guard let languageCode else {
+                throw MeetingStepError("Automatic did not choose the language of the meeting before it transcribed.")
+            }
+            return languageCode
+        }
+
+        private func source(in language: String) -> EarlyTranscriptSource {
+            EarlyTranscriptSource(transcriber: name, language: language)
+        }
+
+        @concurrent
         func extend(_ early: EarlyTranscript?, of audio: URL) async throws -> EarlyTranscript {
+            let language = try fixedLanguage()
             let length = try AudioTrackWriter.frameCount(at: audio)
-            let (start, rest) = try await startAndRest(of: audio, length: length, after: early)
+            let (start, rest) = try await startAndRest(of: audio, length: length, after: early, in: language)
             // A chunk that ends one window before the end of the audio was placed and decoded from
             // audio that is all there, so more audio cannot change it.
             let settled = rest.prefix { $0.end <= length - Int64(lease.model.windowSamples) }
-            return EarlyTranscript(source: source, covered: settled.last?.end ?? start?.covered ?? 0,
+            return EarlyTranscript(source: source(in: language), covered: settled.last?.end ?? start?.covered ?? 0,
                                    segments: (start?.segments ?? [])
                                        + settled.flatMap { chunk in
                                            chunk.segments.map { WhisperKitTranscriber.trackSegment($0, language: chunk.language) }
@@ -237,9 +263,10 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
         /// and times as decoding it in one go.
         @concurrent
         func transcribe(_ audio: URL, after early: EarlyTranscript?) async throws -> TrackTranscript {
+            let language = try fixedLanguage()
             let length = try AudioTrackWriter.frameCount(at: audio)
             guard length > 0 else { return TrackTranscript(segments: [], duration: 0) }
-            let (start, rest) = try await startAndRest(of: audio, length: length, after: early)
+            let (start, rest) = try await startAndRest(of: audio, length: length, after: early, in: language)
             let name = audio.lastPathComponent
             let perSecond = EarlyTranscript.framesPerSecond
             if let start {
@@ -254,13 +281,12 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
         }
 
         /// `early` when it fits the first `length` frames of `audio`, and the chunks after it.
-        private func startAndRest(of audio: URL, length: Int64, after early: EarlyTranscript?) async throws
-            -> (start: EarlyTranscript?, rest: [WhisperChunk]) {
-            let start = early.flatMap { fits($0, length: length) ? $0 : nil }
+        private func startAndRest(of audio: URL, length: Int64, after early: EarlyTranscript?,
+                                  in language: String) async throws -> (start: EarlyTranscript?, rest: [WhisperChunk]) {
+            let start = early.flatMap { fits($0, length: length, in: language) ? $0 : nil }
             do {
                 let rest = try await lease.model.transcribe(audio, frames: (start?.covered ?? 0)..<length,
-                                                            languageCode: languageCode,
-                                                            preferredLanguages: preferredLanguages)
+                                                            languageCode: language)
                 try Task.checkCancellation()
                 return (start, rest)
             } catch {
@@ -271,8 +297,8 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
 
         /// Only an early transcript that this session made, and that ends inside the file, can stand
         /// in for the start of it.
-        private func fits(_ early: EarlyTranscript, length: Int64) -> Bool {
-            early.source == source && (0...length).contains(early.covered)
+        private func fits(_ early: EarlyTranscript, length: Int64, in language: String) -> Bool {
+            early.source == source(in: language) && (0...length).contains(early.covered)
         }
     }
 }
@@ -288,17 +314,12 @@ protocol WhisperModel {
     /// `frames` of a 16 kHz mono file, in the chunks that Whisper decoded one by one. Chunk ends
     /// are frames of the file, and segment times are absolute in it. `languageCode` is `nil` for auto-detect.
     func transcribe(_ audio: URL, frames: Range<Int64>, languageCode: String?) async throws -> [WhisperChunk]
-    func transcribe(_ audio: URL, frames: Range<Int64>, languageCode: String?, preferredLanguages: [String]) async throws -> [WhisperChunk]
     func transcribe(samples: [Float], languageCode: String?, priority: Bool) async throws -> WhisperSampleResult
     func translateToEnglish(samples: [Float]) async throws -> WhisperSampleResult
     func detectLanguage(samples: [Float], priority: Bool) async throws -> LanguageDetection?
 }
 
 extension WhisperModel {
-    func transcribe(_ audio: URL, frames: Range<Int64>, languageCode: String?, preferredLanguages: [String]) async throws -> [WhisperChunk] {
-        try await transcribe(audio, frames: frames, languageCode: languageCode)
-    }
-
     func transcribe(samples: [Float], languageCode: String?) async throws -> WhisperSampleResult {
         try await transcribe(samples: samples, languageCode: languageCode, priority: true)
     }
@@ -390,17 +411,10 @@ struct WhisperKitLibrary: WhisperKitClient {
         /// or less is one chunk too, as the end of a whole file is.
         @concurrent
         func transcribe(_ audio: URL, frames: Range<Int64>, languageCode: String?) async throws -> [WhisperChunk] {
-            try await transcribe(audio, frames: frames, languageCode: languageCode, preferredLanguages: [])
-        }
-
-        @concurrent
-        func transcribe(_ audio: URL, frames: Range<Int64>, languageCode: String?,
-                        preferredLanguages: [String]) async throws -> [WhisperChunk] {
             try Task.checkCancellation()
             let samples = try AudioTrackWriter.readSamples(from: audio, frames: frames)
             let offset = Int(frames.lowerBound)
-            return try await decodeChunks(samples, languageCode: languageCode,
-                                          preferredLanguages: preferredLanguages, priority: false).map { chunk in
+            return try await decodeChunks(samples, languageCode: languageCode, priority: false).map { chunk in
                 WhisperChunk(end: frames.lowerBound + chunk.end, segments: chunk.segments.map {
                     TranscriptionUtilities.updateSegmentTimings(segment: $0, seekOffsetIndex: offset)
                 }, language: chunk.language)
@@ -434,8 +448,7 @@ struct WhisperKitLibrary: WhisperKitClient {
             try Task.checkCancellation()
             guard !samples.isEmpty else { return WhisperSampleResult(segments: [], languageCode: languageCode) }
             guard samples.count <= windowSamples else {
-                let chunks = try await decodeChunks(samples, languageCode: languageCode,
-                                                    splitAutomaticUtterances: false, priority: priority)
+                let chunks = try await decodeChunks(samples, languageCode: languageCode, priority: priority)
                 let detected = languageCode ?? chunks.compactMap(\.language).first(where: { !$0.isEmpty })
                 return WhisperSampleResult(segments: chunks.flatMap(\.segments), languageCode: detected)
             }
@@ -453,15 +466,9 @@ struct WhisperKitLibrary: WhisperKitClient {
 
         /// Chunk ends are indexes of `samples`.
         @concurrent
-        private func decodeChunks(_ samples: [Float], languageCode: String?,
-                                  preferredLanguages: [String] = [],
-                                  splitAutomaticUtterances: Bool = true,
-                                  priority: Bool) async throws -> [WhisperChunk] {
+        private func decodeChunks(_ samples: [Float], languageCode: String?, priority: Bool) async throws -> [WhisperChunk] {
             try Task.checkCancellation()
             guard !samples.isEmpty else { return [] }
-            if languageCode == nil && splitAutomaticUtterances {
-                return try await decodeAutomaticUtterances(samples, preferredLanguages: preferredLanguages, priority: priority)
-            }
             let options = WhisperKitLibrary.decodingOptions(languageCode: languageCode)
             let chunker = VADAudioChunker(vad: whisperKit.voiceActivityDetector)
             let chunks = try await inference.run(priority: priority) {
@@ -488,52 +495,6 @@ struct WhisperKitLibrary: WhisperKitClient {
                     let segments = chunker.updateSeekOffsetsForResults(chunkedResults: [result], audioChunks: [chunk])
                     decoded.append(WhisperChunk(end: Int64(chunk.seekOffsetIndex + chunk.audioSamples.count),
                                                 segments: segments.flatMap(\.segments), language: detected))
-                }
-            }
-            return decoded
-        }
-
-        /// In Automatic mode, split on speech pauses into utterance-sized chunks so language switches
-        /// within 30 s get their own language detection and never translate neighboring speech.
-        @concurrent
-        private func decodeAutomaticUtterances(_ samples: [Float], preferredLanguages: [String],
-                                               priority: Bool) async throws -> [WhisperChunk] {
-            let ranges = UtteranceChunker.chunk(samples, maxSamples: windowSamples)
-            guard !ranges.isEmpty else { return [] }
-            let baseOptions = WhisperKitLibrary.decodingOptions(languageCode: nil)
-            let shortlist = LanguageShortlistSelector.normalizedPreferred(preferredLanguages)
-            var decoded: [WhisperChunk] = []
-            for start in stride(from: 0, to: ranges.count, by: baseOptions.concurrentWorkerCount) {
-                let batchRanges = Array(ranges[start..<min(start + baseOptions.concurrentWorkerCount, ranges.count)])
-                let audioArrays = batchRanges.map { Array(samples[$0]) }
-                var optionsArray: [DecodingOptions] = []
-                optionsArray.reserveCapacity(batchRanges.count)
-                for chunkSamples in audioArrays {
-                    let chosen: String?
-                    if !shortlist.isEmpty, let detection = try await detectLanguage(samples: chunkSamples, priority: priority) {
-                        chosen = LanguageShortlistSelector.select(from: detection, preferred: shortlist)
-                    } else {
-                        chosen = nil
-                    }
-                    var chunkOptions = WhisperKitLibrary.decodingOptions(languageCode: chosen)
-                    chunkOptions.clipTimestamps = []
-                    optionsArray.append(chunkOptions)
-                }
-                let results = try await inference.run(priority: priority) {
-                    await whisperKit.transcribeWithOptions(
-                        audioArrays: audioArrays,
-                        decodeOptionsArray: optionsArray,
-                        seekOffsets: batchRanges.map(\.lowerBound))
-                }
-                try Task.checkCancellation()
-                for result in results { _ = try result.get() }
-                for ((range, chunkOptions), result) in zip(zip(batchRanges, optionsArray), results) {
-                    let chunkResults = try result.get()
-                    let detected = chunkOptions.language ?? chunkResults.first(where: { !$0.language.isEmpty })?.language
-                    let segments = chunkResults.flatMap(\.segments).map {
-                        TranscriptionUtilities.updateSegmentTimings(segment: $0, seekOffsetIndex: range.lowerBound)
-                    }
-                    decoded.append(WhisperChunk(end: Int64(range.upperBound), segments: segments, language: detected))
                 }
             }
             return decoded

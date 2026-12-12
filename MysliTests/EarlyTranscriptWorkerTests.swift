@@ -44,6 +44,19 @@ final class EarlyTranscriptWorkerTests: XCTestCase {
         await worker.waitUntilEnded()
     }
 
+    func testEachPassFixesTheLanguageFromEveryTrackBeforeItExtends() async throws {
+        whisper.results = [early(covered: 205, [segment(10, 20, "One")])]
+        let worker = makeWorker(for: meeting)
+        worker.start()
+        ticks.tick()
+        await waitUntil { meeting.earlyTranscript(.microphone) != nil }
+
+        XCTAssertEqual(whisper.languageChoices, [["me.caf", "them.caf"]])
+        XCTAssertEqual(whisper.calls, ["me.caf from 0"])
+        worker.cancel()
+        await worker.waitUntilEnded()
+    }
+
     func testWithoutAReadyWhisperModelARecordingGetsNoEarlyText() async throws {
         let rows: [(name: String, prepare: (FakeEarlyWhisper) -> Void)] = [
             ("model not installed", { $0.modelIsMissing = true }),
@@ -118,8 +131,11 @@ private final class FakeEarlyWhisper: EarlyTranscribing {
     var results: [EarlyTranscript] = []
     let passStarted = AudioTestSignal()
     var passRelease: AudioTestSignal?
-    /// Each `extend`: the file and the frame that the given early transcript covers.
+    /// Each `extend`: the file and the frame that the given early transcript covers, and a note when
+    /// the session did not fix its language first.
     private(set) var calls: [String] = []
+    /// The file names of each `fixingLanguage` call.
+    private(set) var languageChoices: [[String]] = []
 
     func needsDownload(for language: MeetingLanguage) async throws -> Bool {
         if let unavailable { throw unavailable }
@@ -133,9 +149,15 @@ private final class FakeEarlyWhisper: EarlyTranscribing {
 
     private struct Session: EarlyTranscriptionSession {
         let whisper: FakeEarlyWhisper
+        var isFixed = false
+
+        func fixingLanguage(from tracks: [URL]) async throws -> any EarlyTranscriptionSession {
+            whisper.languageChoices.append(tracks.map(\.lastPathComponent))
+            return Session(whisper: whisper, isFixed: true)
+        }
 
         func extend(_ early: EarlyTranscript?, of audio: URL) async throws -> EarlyTranscript {
-            whisper.calls.append("\(audio.lastPathComponent) from \(early?.covered ?? 0)")
+            whisper.calls.append("\(audio.lastPathComponent) from \(early?.covered ?? 0)" + (isFixed ? "" : " without a fixed language"))
             await whisper.passStarted.send()
             if let release = whisper.passRelease { await release.value() }
             return whisper.results.removeFirst()

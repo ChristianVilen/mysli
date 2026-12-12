@@ -38,7 +38,6 @@ final class RealLanguageDetectionProbeTests: XCTestCase {
             .filter { $0.pathExtension.lowercased() == "caf" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
 
-        let silenceLimit = await MainActor.run { LiveRemoteWhisperWorker.silencePeakThreshold }
         var lines: [String] = []
         var totalMeasured = 0
         for file in files {
@@ -56,7 +55,7 @@ final class RealLanguageDetectionProbeTests: XCTestCase {
                 var silent = 0
                 var missingProbability = 0
                 for (start, window) in Self.windows(of: samples, seconds: seconds) {
-                    if (window.lazy.map { abs($0) }.max() ?? 0) < silenceLimit {
+                    if !LanguageSampleWindows.hasSpeech(window) {
                         silent += 1
                         continue
                     }

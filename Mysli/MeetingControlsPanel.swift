@@ -293,8 +293,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         if shape.content.showsTranscript {
             drawer.showLiveLanguage(visible: recorder.isAutomaticLiveLanguage,
                                     override: recorder.liveLanguageOverride,
-                                    detected: preview?.latestDetectedLanguage,
-                                    preferred: settings.meetingAutoLanguages)
+                                    detected: preview?.latestDetectedLanguage)
             drawer.showTranslation(target: liveTranslation.targetLanguage,
                                    supported: liveTranslation.supportedLanguages,
                                    status: liveTranslation.status)
