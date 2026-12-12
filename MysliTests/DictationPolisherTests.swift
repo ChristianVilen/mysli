@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import Mysli
 
@@ -401,6 +402,48 @@ final class DictationPolisherTests: XCTestCase {
         XCTAssertEqual(DictationPolishFailure(LLMError.invalidKey as any Error), .keyRejected(.anthropic))
         XCTAssertEqual(DictationPolishFailure(LLMError.invalidKey, provider: .google), .keyRejected(.google))
         XCTAssertEqual(DictationPolishFailure(LLMError.timedOut as any Error), .timedOut)
+    }
+
+    func testFinishLogsToolCharsElapsedAndDeadlineWithoutDictatedText() async {
+        let lines = OSAllocatedUnfairLock(initialState: [LogLine]())
+        let log = Log(category: "dictation", output: LogOutput(unified: { line in
+            lines.withLock { $0.append(line) }
+        }))
+        var currentTime: TimeInterval = 100.0
+        let children = [Child(), Child()]
+        var launches = 0
+        let clock = DictationTestClock()
+        let polisher = DictationPolisher(
+            launch: { defer { launches += 1 }; return children[launches] },
+            schedule: clock.schedule,
+            tool: { .geminiAPI },
+            now: { currentTime },
+            log: log)
+        await polisher.prepare()
+
+        let req = self.request("Confidential project Zephyr update")
+        let polishedTask = Task { await polisher.polish(req) }
+        await children[0].waitForSend()
+        currentTime = 100.42
+        children[0].receive?(.success("Confidential project Zephyr update."))
+        guard case .polished = await polishedTask.value else { return XCTFail("Expected polished text") }
+
+        await polisher.prepare()
+        currentTime = 200.0
+        let timedOutTask = Task { await polisher.polish(req) }
+        await children[1].waitForSend()
+        currentTime = 202.5
+        clock.advance(to: 2.5)
+        assertUnavailable(await timedOutTask.value, because: .timedOut)
+        polisher.stop()
+
+        let logged = lines.withLock { $0 }
+        XCTAssertEqual(logged.count, 2)
+        XCTAssertEqual(logged[0].level, .info)
+        XCTAssertEqual(logged[0].message, "Polished dictation: tool=gemini-api, chars=\(req.localText.value.count), elapsed=420 ms, deadline=2.5 s")
+        XCTAssertEqual(logged[1].level, .info)
+        XCTAssertEqual(logged[1].message, "Polish finished without result: tool=gemini-api, chars=\(req.localText.value.count), elapsed=2500 ms, deadline=2.5 s, outcome=timed out")
+        XCTAssertFalse(logged.contains { $0.message.contains("Zephyr") })
     }
 
     private func assertUnavailable(_ result: DictationPolishResult, because expected: DictationPolishFailure? = nil,

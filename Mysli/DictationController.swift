@@ -390,7 +390,7 @@ final class DictationController {
             }
         } catch {
             guard owns(work) else { return }
-            Log.dictation.error("Failed before the paste (\(String(describing: type(of: error)), privacy: .public)): \(String(describing: error))")
+            Log.dictation.error("Failed before the paste (\(ErrorTag(error))): \(error.localizedDescription)")
             showNotice(.error, ready: ready)
         }
     }

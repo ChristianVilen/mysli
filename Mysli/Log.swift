@@ -1,3 +1,5 @@
+import Foundation
+
 /// Mysli's logging: one subsystem, one category for each area of the app.
 struct Log: Sendable {
     static let subsystem = "io.github.christianvilen.mysli"
@@ -37,6 +39,22 @@ enum LogPrivacy {
 
 /// A value whose text never holds meeting content, so a log shows it by default.
 protocol PublicLogValue: CustomStringConvertible {}
+
+/// A privacy-safe error identifier for logs: Swift error type or NSError domain and numeric code,
+/// never `localizedDescription`, `userInfo`, or associated values that could hold content.
+struct ErrorTag: PublicLogValue, Equatable, Sendable {
+    let description: String
+
+    init(_ error: any Error) {
+        let nsError = error as NSError
+        let typeName = String(describing: type(of: error))
+        if nsError.domain == typeName || nsError.domain.hasSuffix(".\(typeName)") {
+            description = "\(typeName) (\(nsError.code))"
+        } else {
+            description = "\(nsError.domain) (\(nsError.code))"
+        }
+    }
+}
 
 /// Numbers, Booleans, and PublicLogValue default to public. Other values are private unless
 /// marked public. Composed LogMessages preserve their original privacy choices.

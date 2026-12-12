@@ -17,15 +17,24 @@ final class DictationPolisher: DictationPolishing {
         let child: any DictationClaudeChild
         let baseline: PasteText
         let isEnglish: Bool
+        let chars: Int
+        let toolName: String
+        let startedAt: TimeInterval
+        let deadline: TimeInterval
         let continuation: CheckedContinuation<DictationPolishResult, Never>
         let cancelled: OSAllocatedUnfairLock<Bool>
         var cancelDeadline: (() -> Void)?
 
         init(child: any DictationClaudeChild, baseline: PasteText, isEnglish: Bool,
+             toolName: String, startedAt: TimeInterval, deadline: TimeInterval,
              continuation: CheckedContinuation<DictationPolishResult, Never>, cancelled: OSAllocatedUnfairLock<Bool>) {
             self.child = child
             self.baseline = baseline
             self.isEnglish = isEnglish
+            self.chars = baseline.value.count
+            self.toolName = toolName
+            self.startedAt = startedAt
+            self.deadline = deadline
             self.continuation = continuation
             self.cancelled = cancelled
         }
@@ -33,6 +42,9 @@ final class DictationPolisher: DictationPolishing {
 
     private let launch: () async throws -> any DictationClaudeChild
     private let schedule: DictationSchedule
+    private let tool: @MainActor () -> DictationPolishTool?
+    private let now: () -> TimeInterval
+    private let log: Log
     private var enabled = false
     private var preparation: Preparation?
     private var idle: (any DictationClaudeChild)?
@@ -42,9 +54,15 @@ final class DictationPolisher: DictationPolishing {
     private var launchFailure: DictationPolishFailure?
 
     init(launch: @escaping () async throws -> any DictationClaudeChild,
-         schedule: @escaping DictationSchedule = { DictationTimer.schedule($0, $1) }) {
+         schedule: @escaping DictationSchedule = { DictationTimer.schedule($0, $1) },
+         tool: @escaping @MainActor () -> DictationPolishTool? = { nil },
+         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         log: Log = .dictation) {
         self.launch = launch
         self.schedule = schedule
+        self.tool = tool
+        self.now = now
+        self.log = log
     }
 
     static func deadline(for text: PasteText) -> TimeInterval {
@@ -96,13 +114,16 @@ final class DictationPolisher: DictationPolishing {
             return .unavailable(DictationPolishFailure(error))
         }
         idle = nil
+        let startedAt = now()
+        let deadline = Self.deadline(for: request.localText)
+        let toolName = tool()?.rawValue ?? "unknown"
         let cancelled = OSAllocatedUnfairLock(initialState: false)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 let pending = Request(child: child, baseline: request.localText, isEnglish: request.isEnglish,
+                                      toolName: toolName, startedAt: startedAt, deadline: deadline,
                                       continuation: continuation, cancelled: cancelled)
                 active = pending
-                let deadline = Self.deadline(for: request.localText)
                 pending.cancelDeadline = schedule(deadline) { [weak self, weak pending] in
                     guard let pending else { return }
                     self?.finish(pending, .unavailable(.timedOut))
@@ -154,7 +175,16 @@ final class DictationPolisher: DictationPolishing {
         guard active === pending else { return }
         active = nil
         pending.cancelDeadline?()
-        pending.continuation.resume(returning: pending.cancelled.withLock { $0 } ? .unavailable(.cancelled) : result)
+        let finalResult: DictationPolishResult = pending.cancelled.withLock { $0 } ? .unavailable(.cancelled) : result
+        let elapsedMs = max(0, Int(((now() - pending.startedAt) * 1000).rounded()))
+        let deadlineText = String(format: "%.1f", pending.deadline)
+        switch finalResult {
+        case .polished:
+            log.info("Polished dictation: tool=\(pending.toolName, privacy: .public), chars=\(pending.chars), elapsed=\(elapsedMs) ms, deadline=\(deadlineText, privacy: .public) s")
+        case .unavailable(let failure):
+            log.info("Polish finished without result: tool=\(pending.toolName, privacy: .public), chars=\(pending.chars), elapsed=\(elapsedMs) ms, deadline=\(deadlineText, privacy: .public) s, outcome=\(failure)")
+        }
+        pending.continuation.resume(returning: finalResult)
         retire(pending.child)
         startSuccessor()
     }

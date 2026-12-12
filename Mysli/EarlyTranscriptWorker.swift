@@ -52,7 +52,7 @@ final class EarlyTranscriptWorker {
                 return
             }
         } catch {
-            if !Task.isCancelled { Log.meeting.notice("Early text is off for this recording: \(error.localizedDescription)") }
+            if !Task.isCancelled { Log.meeting.notice("Early text is off for this recording (\(ErrorTag(error))): \(error.localizedDescription)") }
             return
         }
         while true {
@@ -60,7 +60,7 @@ final class EarlyTranscriptWorker {
                 try await wait()
                 try await runPasses(dueTracks())
             } catch {
-                if !Task.isCancelled { Log.meeting.error("Early text stopped for this recording: \(error.localizedDescription)") }
+                if !Task.isCancelled { Log.meeting.error("Early text stopped for this recording (\(ErrorTag(error))): \(error.localizedDescription)") }
                 return
             }
         }

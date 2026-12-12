@@ -87,7 +87,7 @@ export const tools: Tool[] = [
 		description: "Hold a key and speak. Let go, and Mysli pastes the words.",
 		note: "Speak your mind.",
 		pitch:
-			"Hold a key and say what you mean. Your Mac writes it down, Claude tidies the words, and they land where you were typing.",
+			"Hold a key and say what you mean. Your Mac writes it down, your chosen AI tidies the words, and they land where you were typing.",
 		shortcut: "Hold Fn, or hold Control Option D",
 		keys: [["fn"], ["⌃", "⌥", "D"]],
 		limit:

@@ -50,7 +50,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         geminiModel: { [settings] in settings.dictationGeminiModel },
         launchProcess: { try await DictationClaudeProcess.launch() })
     private lazy var dictationPolisher: DictationPolisher = {
-        let polisher = DictationPolisher(launch: { [dictationPolishLauncher] in try await dictationPolishLauncher.launch() })
+        let polisher = DictationPolisher(
+            launch: { [dictationPolishLauncher] in try await dictationPolishLauncher.launch() },
+            tool: { [dictationPolishLauncher] in dictationPolishLauncher.tool })
         dictationPolishLauncher.onPathChange = { [weak polisher] in polisher?.replaceIdleChild() }
         return polisher
     }()

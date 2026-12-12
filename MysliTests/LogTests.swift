@@ -18,6 +18,16 @@ final class LogTests: XCTestCase {
         XCTAssertEqual(message.text, "<private>")
     }
 
+    func testErrorTagLogsOnlyTypeOrDomainAndCodeWithoutSensitiveMessage() {
+        let nsError = NSError(domain: NSCocoaErrorDomain, code: 260,
+                              userInfo: [NSLocalizedDescriptionKey: "secret meeting title"])
+        let swiftError = MeetingStepError("secret transcript text")
+        let message: LogMessage = "\(ErrorTag(nsError)); \(ErrorTag(swiftError))"
+
+        XCTAssertEqual(message.text, "NSCocoaErrorDomain (260); MeetingStepError (1)")
+        XCTAssertFalse(message.text.contains("secret"))
+    }
+
     func testEveryCategoryUsesTheAppSubsystem() {
         XCTAssertEqual(Log.subsystem, "io.github.christianvilen.mysli")
         XCTAssertEqual([Log.app, Log.capture, Log.tiling, Log.hotkeys, Log.permissions, Log.keepAwake,
