@@ -64,20 +64,40 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
     }
 
     private actor ModelOwner {
+        private struct PendingWaiter {
+            let id: UUID
+            let target: Int
+            let continuation: CheckedContinuation<Void, Never>
+        }
+
         private weak var loaded: Lease?
         private var loading: (id: UUID, task: Task<Lease, Error>)?
         private(set) var pendingCount = 0
-        private var pendingWaiters: [(target: Int, continuation: CheckedContinuation<Void, Never>)] = []
+        private var pendingWaiters: [PendingWaiter] = []
 
         func waitForPendingCount(_ target: Int) async {
-            if pendingCount >= target { return }
-            await withCheckedContinuation { continuation in
-                pendingWaiters.append((target, continuation))
+            if pendingCount >= target || Task.isCancelled { return }
+            let id = UUID()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    if pendingCount >= target || Task.isCancelled {
+                        continuation.resume()
+                        return
+                    }
+                    pendingWaiters.append(PendingWaiter(id: id, target: target, continuation: continuation))
+                }
+            } onCancel: {
+                Task { await self.cancelPendingWaiter(id) }
             }
         }
 
+        private func cancelPendingWaiter(_ id: UUID) {
+            guard let index = pendingWaiters.firstIndex(where: { $0.id == id }) else { return }
+            pendingWaiters.remove(at: index).continuation.resume()
+        }
+
         private func notifyPendingWaiters() {
-            var remaining: [(target: Int, continuation: CheckedContinuation<Void, Never>)] = []
+            var remaining: [PendingWaiter] = []
             for waiter in pendingWaiters {
                 if pendingCount >= waiter.target {
                     waiter.continuation.resume()
@@ -168,6 +188,9 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
                 let opening = Array(samples.prefix(lease.model.windowSamples))
                 let detection = try await lease.model.detectLanguage(samples: opening, priority: priority)
                 language = detection?.confidentLanguage ?? LanguageMajority.english
+                let top = detection?.topLanguage ?? "none"
+                let probability = detection?.topProbability.map { String(format: "%.2f", Double($0)) } ?? "none"
+                Log.dictation.info("Automatic language detection: top=\(top, privacy: .public) (p=\(probability, privacy: .public)) -> \(language, privacy: .public)")
             }
             let result = try await lease.model.transcribe(samples: samples, languageCode: language, priority: priority)
             try Task.checkCancellation()
@@ -205,19 +228,19 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
             return Session(lease: lease, name: name, languageCode: try await meetingLanguage(of: tracks))
         }
 
+        /// Trailing windows shorter than 5 s after a full window are skipped so a tiny tail cannot
+        /// dilute the meeting's language vote.
+        private static let minimumTailFrames: Int64 = 5 * EarlyTranscript.framesPerSecond
+
         /// Measures at most `LanguageSampleWindows.maximumCount` windows with speech, spread over the
         /// whole meeting, and gives the language of their `LanguageMajority`.
         private func meetingLanguage(of tracks: [URL]) async throws -> String {
             var speech: [(track: Int, frames: Range<Int64>)] = []
             for (index, track) in tracks.enumerated() {
-                let length = try AudioTrackWriter.frameCount(at: track)
-                for start in stride(from: Int64(0), to: length, by: Int(LanguageSampleWindows.frames)) {
-                    let frames = start..<min(start + LanguageSampleWindows.frames, length)
-                    if LanguageSampleWindows.hasSpeech(try AudioTrackWriter.readSamples(from: track, frames: frames)) {
-                        speech.append((index, frames))
-                    }
-                    try Task.checkCancellation()
-                }
+                let windows = try AudioTrackWriter.speechWindows(
+                    in: track, windowFrames: LanguageSampleWindows.frames,
+                    minimumTailFrames: Self.minimumTailFrames, speechPeak: LanguageSampleWindows.speechPeak)
+                speech.append(contentsOf: windows.map { (index, $0) })
             }
             speech.sort { ($0.frames.lowerBound, $0.track) < ($1.frames.lowerBound, $1.track) }
             var majority = LanguageMajority(minimumMeasured: 1)
@@ -270,9 +293,9 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
             let name = audio.lastPathComponent
             let perSecond = EarlyTranscript.framesPerSecond
             if let start {
-                Log.meeting.notice("Step time: early text covered \(start.covered / perSecond) s of \(length / perSecond) s of \(name)")
+                Log.meeting.notice("Step time: early text covered \(start.covered / perSecond) s of \(length / perSecond) s of \(name, privacy: .public)")
             } else if early != nil {
-                Log.meeting.notice("Early text of \(name) does not fit this transcript, so the whole track is transcribed")
+                Log.meeting.notice("Early text of \(name, privacy: .public) does not fit this transcript, so the whole track is transcribed")
             }
             let segments = (start?.segments ?? []) + rest.flatMap { chunk in
                 chunk.segments.map { WhisperKitTranscriber.trackSegment($0, language: chunk.language) }

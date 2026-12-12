@@ -292,6 +292,55 @@ final class AudioTrackWriter {
         return samples
     }
 
+    /// Scans a 16 kHz mono track once for `windowFrames`-sized windows that contain speech
+    /// (at least one sample with `abs(sample) >= speechPeak`). Drops a trailing window shorter
+    /// than `minimumTailFrames` when there is already a full window before it, while keeping a
+    /// short file whose only window starts at frame 0.
+    nonisolated static func speechWindows(in url: URL, windowFrames: Int64, minimumTailFrames: Int64,
+                                          speechPeak: Float = LanguageSampleWindows.speechPeak) throws -> [Range<Int64>] {
+        try Task.checkCancellation()
+        let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+        guard file.fileFormat.sampleRate == fileFormat.sampleRate, file.fileFormat.channelCount == 1 else {
+            throw MeetingStepError("The audio file is not 16 kHz mono.")
+        }
+        let length = file.length
+        guard windowFrames > 0, length > 0 else { return [] }
+        let chunk = AVAudioFrameCount(min(min(windowFrames, length), Int64(fileFormat.sampleRate) * 30))
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: chunk) else {
+            throw MeetingStepError("Could not make an audio buffer.")
+        }
+        var windows: [Range<Int64>] = []
+        var start: Int64 = 0
+        while start < length {
+            try Task.checkCancellation()
+            let end = min(start + windowFrames, length)
+            let count = end - start
+            if start > 0 && count < minimumTailFrames { break }
+            var remaining = count
+            var foundSpeech = false
+            while remaining > 0 {
+                let toRead = AVAudioFrameCount(min(Int64(chunk), remaining))
+                try file.read(into: buffer, frameCount: toRead)
+                guard buffer.frameLength > 0, let channel = buffer.floatChannelData?[0] else {
+                    throw MeetingStepError("The audio file ended after \(end - remaining) of \(length) frames.")
+                }
+                let readFrames = Int64(buffer.frameLength)
+                remaining -= min(remaining, readFrames)
+                if !foundSpeech {
+                    let samples = UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))
+                    if samples.contains(where: { abs($0) >= speechPeak }) {
+                        foundSpeech = true
+                    }
+                }
+            }
+            if foundSpeech {
+                windows.append(start..<end)
+            }
+            start = end
+        }
+        return windows
+    }
+
     /// Writes the frames of `sampleBuffer` that `clock` keeps, each at its file position, and
     /// pads gaps with silence, so each resume leaves the clock's gap. Returns each converted
     /// buffer it wrote; a buffer inside a pause returns none.

@@ -114,6 +114,21 @@ final class WhisperKitTranscriberTests: XCTestCase {
         session = nil
     }
 
+    func testCancellingWaitForPendingLoadsFinishesWithoutHanging() async {
+        let transcriber = WhisperKitTranscriber(client: ControlledWhisperClient(), modelsFolder: root)
+        let started = AudioTestSignal()
+        let waiter = Task {
+            await started.send()
+            await transcriber.waitForPendingLoads(1)
+        }
+        await started.value()
+        for _ in 0..<10 { await Task.yield() }
+        waiter.cancel()
+        await waiter.value
+        let pending = await transcriber.pendingLoads
+        XCTAssertEqual(pending, 0)
+    }
+
     func testFailedSharedLoadCanBeRetried() async throws {
         let loading = ControlledWhisperClient()
         await loading.setFailure(true)
@@ -237,6 +252,19 @@ final class WhisperKitTranscriberTests: XCTestCase {
         XCTAssertEqual(client.detectInputs, [480_000, 480_000, 480_000, 480_000])
         XCTAssertEqual(client.transcriptions, ["me.caf 0..<960000 in fi", "them.caf 0..<480000 in fi", "me.caf 0..<960000 in fi"])
         XCTAssertEqual(early.source, EarlyTranscriptSource(transcriber: sut.name, language: "fi"))
+    }
+
+    func testAnAutomaticSessionSkipsAShortTrailingWindowSoItCannotDiluteTheLanguageVote() async throws {
+        let me = try makeAudioFile(named: "me.caf", seconds: 31, sample: 1_000)
+        client.detections = [
+            LanguageDetection(topLanguage: "fi", logProbabilities: ["fi": log(0.99)]),
+            LanguageDetection(topLanguage: "en", logProbabilities: ["en": log(0.6)]),
+        ]
+
+        let (_, automatic) = try await sut.load(for: .automatic).fixingLanguage(from: [me])
+
+        XCTAssertEqual(automatic, "fi")
+        XCTAssertEqual(client.detectInputs, [480_000])
     }
 
     func testAFixedLanguageSessionNeverDetects() async throws {

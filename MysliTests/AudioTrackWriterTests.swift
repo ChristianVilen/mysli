@@ -269,6 +269,66 @@ final class AudioTrackWriterTests: XCTestCase {
         XCTAssertNil(firstDifference(try samples(in: url), runZero))
     }
 
+    func testSpeechWindowsFindsSpeechSkipsSilenceAndDropsShortTailAfterFullWindow() throws {
+        let withShortTail = try makeTrackFile(runs: [
+            (16_000, 1_000),  // window 0: speech
+            (16_000, 100),    // window 1: below speechPeak (~0.003 < 0.015)
+            (15_990, 0),      // window 2: mostly silence, speech at the end
+            (10, -1_000),
+            (2_000, 1_000),   // short tail (< 4_000 minimumTailFrames) with speech -> dropped
+        ])
+        XCTAssertEqual(
+            try AudioTrackWriter.speechWindows(in: withShortTail, windowFrames: 16_000, minimumTailFrames: 4_000),
+            [0..<16_000, 32_000..<48_000]
+        )
+
+        let withFullTail = try makeTrackFile(runs: [
+            (16_000, 1_000),
+            (16_000, 0),
+            (4_000, 1_000),   // tail == minimumTailFrames -> kept
+        ])
+        XCTAssertEqual(
+            try AudioTrackWriter.speechWindows(in: withFullTail, windowFrames: 16_000, minimumTailFrames: 4_000),
+            [0..<16_000, 32_000..<36_000]
+        )
+    }
+
+    func testSpeechWindowsKeepsAShortFileWhenItIsTheOnlyWindow() throws {
+        let shortSpeech = try makeTrackFile(runs: [(32_000, 1_000)])
+        XCTAssertEqual(
+            try AudioTrackWriter.speechWindows(in: shortSpeech, windowFrames: 30 * 16_000, minimumTailFrames: 5 * 16_000),
+            [0..<32_000]
+        )
+
+        let shortSilence = try makeTrackFile(runs: [(32_000, 0)])
+        XCTAssertEqual(
+            try AudioTrackWriter.speechWindows(in: shortSilence, windowFrames: 30 * 16_000, minimumTailFrames: 5 * 16_000),
+            []
+        )
+
+        let empty = try makeTrackFile(runs: [])
+        XCTAssertEqual(
+            try AudioTrackWriter.speechWindows(in: empty, windowFrames: 30 * 16_000, minimumTailFrames: 5 * 16_000),
+            []
+        )
+    }
+
+    private func makeTrackFile(runs: [(frames: Int, sample: Int16)]) throws -> URL {
+        let url = try makeTemporaryDirectory().appendingPathComponent("track.caf")
+        let format = AudioTrackWriter.fileFormat
+        let file = try AVAudioFile(forWriting: url, settings: format.settings,
+                                   commonFormat: .pcmFormatInt16, interleaved: true)
+        for run in runs where run.frames > 0 {
+            let frames = AVAudioFrameCount(run.frames)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+            buffer.frameLength = frames
+            try XCTUnwrap(buffer.int16ChannelData?[0]).initialize(repeating: run.sample, count: run.frames)
+            try file.write(from: buffer)
+        }
+        file.close()
+        return url
+    }
+
     /// Never started: tests call the recording's sample callback on its queue themselves.
     private lazy var stream = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: nil)
 
