@@ -90,7 +90,7 @@ final class WordReviewWindowTests: XCTestCase {
         guard let button = button(title), button.isEnabled else {
             return XCTFail("no enabled \(title) button", file: file, line: line)
         }
-        button.performClick(nil)
+        button.sendAction(button.action, to: button.target)
     }
 
     /// Text typed into the field, as the field's delegate hears of it.

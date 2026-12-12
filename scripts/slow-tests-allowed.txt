@@ -5,5 +5,6 @@ SettingsWindowControllerTests/testEveryPageKeepsItsControlsInsideTheCompactViewp
 SettingsWindowControllerTests/testEachPageCyclesTheKeyboardThroughNavigationAndItsLabelledControls() Shows all ten pages of the Mysli window to build and verify each page's controls and key-view loop.
 SettingsWindowControllerTests/testEveryPageUsesOneMysliWindowWithoutChangingPreferences() Shows all ten pages of the Mysli window to build each page and verify no preferences are written.
 SettingsWindowControllerTests/testSearchFindsKeyboardSetupAndItsInstructionsWithoutOpeningSystemSettings() Opens the Mysli window three times, and each time searches it and moves to another page. Measures 0.10 to 0.12 s.
-AppLaunchModeTests/testPreviewOpensItsSettingsWindowAndWritesOnlyIsolatedPreferencesWithInertLogin() Builds the preview app with its menu and the Mysli window. Measures 0.09 to 0.11 s.
 OnboardingWindowTests/testAIStepInDictationOnlyModeAndSwitchingToolsOnBack() Opens the setup window, walks to the AI step two times, and clicks through the dictation choices. Measures 0.11 s alone and up to 0.29 s in a full run.
+WordReviewWindowTests/testANilScreenClosesTheWindowAndTheAppIsRegularOnlyWhileItIsOpen() Opens the word review window, advances through a question, and closes it. Measures 0.13 s alone and up to 0.30 s in a full run.
+MeetingViewerNavigationTests/testCommandFMenuItemOpensNativeFindBarOnFocusedPane() Opens the meeting viewer window and toggles the native find bar across Summary, Transcript, and Notes. Measures 0.15 to 0.20 s.

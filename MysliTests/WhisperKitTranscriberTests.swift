@@ -79,10 +79,7 @@ final class WhisperKitTranscriberTests: XCTestCase {
         let first = Task { try await transcriber.loadSamples(for: english) }
         await loading.entered.value()
         let second = Task { try await transcriber.load(for: english) }
-        for _ in 0..<1_000 {
-            if await transcriber.pendingLoads == 2 { break }
-            await Task.yield()
-        }
+        await transcriber.waitForPendingLoads(2)
         let pending = await transcriber.pendingLoads
         XCTAssertEqual(pending, 2)
         first.cancel()

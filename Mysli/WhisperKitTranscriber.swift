@@ -14,6 +14,7 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
     private let meetingPreferredLanguages: () -> [String]
 
     var pendingLoads: Int { get async { await owner.pendingCount } }
+    func waitForPendingLoads(_ count: Int) async { await owner.waitForPendingCount(count) }
     var modelFiles: ModelInstall? { install }
 
     init(client: WhisperKitClient = WhisperKitLibrary(),
@@ -75,11 +76,32 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
         private weak var loaded: Lease?
         private var loading: (id: UUID, task: Task<Lease, Error>)?
         private(set) var pendingCount = 0
+        private var pendingWaiters: [(target: Int, continuation: CheckedContinuation<Void, Never>)] = []
+
+        func waitForPendingCount(_ target: Int) async {
+            if pendingCount >= target { return }
+            await withCheckedContinuation { continuation in
+                pendingWaiters.append((target, continuation))
+            }
+        }
+
+        private func notifyPendingWaiters() {
+            var remaining: [(target: Int, continuation: CheckedContinuation<Void, Never>)] = []
+            for waiter in pendingWaiters {
+                if pendingCount >= waiter.target {
+                    waiter.continuation.resume()
+                } else {
+                    remaining.append(waiter)
+                }
+            }
+            pendingWaiters = remaining
+        }
 
         func acquire(client: any WhisperKitClient, folder: URL) async throws -> Lease {
             try Task.checkCancellation()
             if let loaded { return loaded }
             pendingCount += 1
+            notifyPendingWaiters()
             defer { pendingCount -= 1 }
             let pending: (id: UUID, task: Task<Lease, Error>)
             if let loading { pending = loading }

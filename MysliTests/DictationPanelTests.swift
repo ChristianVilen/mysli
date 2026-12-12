@@ -107,13 +107,13 @@ final class DictationPanelTests: XCTestCase {
         XCTAssertFalse(panel.switchButton.isHidden)
         let wideWidth = panel.frame.width
 
-        panel.switchButton.performClick(nil)
+        panel.switchButton.sendAction(panel.switchButton.action, to: panel.switchButton.target)
         XCTAssertEqual(menuOpens, 1)
         XCTAssertEqual(selected, [builtIn])
         XCTAssertEqual(menuCloses, 1)
 
         pickUID = nil
-        panel.switchButton.performClick(nil)
+        panel.switchButton.sendAction(panel.switchButton.action, to: panel.switchButton.target)
         XCTAssertEqual(menuOpens, 2)
         XCTAssertEqual(selected.count, 1)
         XCTAssertEqual(menuCloses, 2)
