@@ -89,17 +89,17 @@ final class Settings {
         set { defaults.set(newValue, forKey: "dictationNearbyText") }
     }
 
-    /// Saved as `"auto"` or a Whisper language code such as `"en"` or `"fi"`. Nothing saved means Automatic.
+    /// Saved as `"auto"` or a Whisper language code such as `"en"` or `"fi"`. Nothing saved means English.
     var dictationLanguage: DictationLanguage {
         get {
             guard let raw = defaults.string(forKey: "dictationLanguage"), !raw.isEmpty else {
-                return .automatic
+                return .language("en")
             }
             let parsed = DictationLanguage(rawValue: raw)
             switch parsed {
             case .automatic: return .automatic
             case .language(let code):
-                return WhisperKitTranscriber.supportedLanguageCodes.contains(code) ? parsed : .automatic
+                return WhisperKitTranscriber.supportedLanguageCodes.contains(code) ? parsed : .language("en")
             }
         }
         set { defaults.set(newValue.rawValue, forKey: "dictationLanguage") }

@@ -109,11 +109,11 @@ final class SettingsTests: XCTestCase {
         }
     }
 
-    func testDictationLanguageDefaultsToAutomaticRejectsUnsupportedCodesWithoutWritingAndPersists() {
-        XCTAssertEqual(sut.dictationLanguage, .automatic)
+    func testDictationLanguageDefaultsToEnglishRejectsUnsupportedCodesWithoutWritingAndPersists() {
+        XCTAssertEqual(sut.dictationLanguage, .language("en"))
         XCTAssertNil(defaults.object(forKey: "dictationLanguage"))
         defaults.set("eo", forKey: "dictationLanguage")
-        XCTAssertEqual(sut.dictationLanguage, .automatic)
+        XCTAssertEqual(sut.dictationLanguage, .language("en"))
         XCTAssertEqual(defaults.string(forKey: "dictationLanguage"), "eo")
         for choice in [DictationLanguage.language("fi"), .language("en"), .automatic] {
             sut.dictationLanguage = choice

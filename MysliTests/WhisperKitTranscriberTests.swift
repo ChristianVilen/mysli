@@ -73,6 +73,18 @@ final class WhisperKitTranscriberTests: XCTestCase {
         XCTAssertEqual(client.loads.count, 2)
     }
 
+    func testLongAutomaticSampleDictationLocksOneDetectedLanguageFromOpeningWindow() async throws {
+        client.windowSamples = 4
+        client.detectedLanguage = LanguageDetection(topLanguage: "en", logProbabilities: ["en": -0.05])
+        client.segments = [TranscriptionSegment(start: 0, end: 1, text: "Long English dictation.")]
+        let session = try await sut.loadSamples(for: english)
+        let samples: [Float] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+        let result = try await session.transcribe(samples: samples, languageCode: nil)
+        XCTAssertEqual(result, SampleTranscription(text: "Long English dictation.", languageCode: "en"))
+        XCTAssertEqual(client.detectInputs, [4])
+        XCTAssertEqual(client.sampleLanguageCodes, ["en"])
+    }
+
     func testConcurrentAcquisitionCoalescesAndCancelledLoadDoesNotPoisonRetry() async throws {
         let loading = ControlledWhisperClient()
         let transcriber = WhisperKitTranscriber(client: loading, modelsFolder: root)
@@ -423,6 +435,10 @@ private final class FakeWhisperKitClient: WhisperKitClient {
     private(set) var loads: [String] = []
     private(set) var transcriptions: [String] = []
     var sampleInputs: [[Float]] = []
+    var sampleLanguageCodes: [String?] = []
+    var detectInputs: [Int] = []
+    var detectedLanguage: LanguageDetection?
+    var windowSamples = 480_000
 
     func download(model: String, into base: URL) async throws {
         downloads.append(base.path)
@@ -439,10 +455,16 @@ private final class FakeWhisperKitClient: WhisperKitClient {
 
         func transcribe(samples: [Float], languageCode: String?, priority: Bool) async throws -> WhisperSampleResult {
             client.sampleInputs.append(samples)
+            client.sampleLanguageCodes.append(languageCode)
             return WhisperSampleResult(segments: client.segments, languageCode: languageCode ?? "en")
         }
 
-        var windowSamples: Int { 480_000 }
+        func detectLanguage(samples: [Float], priority: Bool) async throws -> LanguageDetection? {
+            client.detectInputs.append(samples.count)
+            return client.detectedLanguage
+        }
+
+        var windowSamples: Int { client.windowSamples }
 
         func transcribe(_ audio: URL, frames: Range<Int64>, languageCode: String?) async throws -> [WhisperChunk] {
             client.transcriptions.append("\(audio.lastPathComponent) \(frames) in \(languageCode ?? "auto")")

@@ -188,6 +188,9 @@ struct WhisperKitTranscriber: Transcribing, EarlyTranscribing {
             } else if !preferredLanguages.isEmpty,
                       let detection = try await lease.model.detectLanguage(samples: samples, priority: priority) {
                 effectiveLanguage = LanguageShortlistSelector.select(from: detection, preferred: preferredLanguages)
+            } else if samples.count > lease.model.windowSamples,
+                      let detection = try await lease.model.detectLanguage(samples: Array(samples.prefix(lease.model.windowSamples)), priority: priority) {
+                effectiveLanguage = detection.topLanguage
             } else {
                 effectiveLanguage = nil
             }
@@ -422,7 +425,8 @@ struct WhisperKitLibrary: WhisperKitClient {
             try Task.checkCancellation()
             guard !samples.isEmpty else { return WhisperSampleResult(segments: [], languageCode: languageCode) }
             guard samples.count <= windowSamples else {
-                let chunks = try await decodeChunks(samples, languageCode: languageCode, priority: priority)
+                let chunks = try await decodeChunks(samples, languageCode: languageCode,
+                                                    splitAutomaticUtterances: false, priority: priority)
                 let detected = languageCode ?? chunks.compactMap(\.language).first(where: { !$0.isEmpty })
                 return WhisperSampleResult(segments: chunks.flatMap(\.segments), languageCode: detected)
             }
@@ -441,10 +445,12 @@ struct WhisperKitLibrary: WhisperKitClient {
         /// Chunk ends are indexes of `samples`.
         @concurrent
         private func decodeChunks(_ samples: [Float], languageCode: String?,
-                                  preferredLanguages: [String] = [], priority: Bool) async throws -> [WhisperChunk] {
+                                  preferredLanguages: [String] = [],
+                                  splitAutomaticUtterances: Bool = true,
+                                  priority: Bool) async throws -> [WhisperChunk] {
             try Task.checkCancellation()
             guard !samples.isEmpty else { return [] }
-            if languageCode == nil {
+            if languageCode == nil && splitAutomaticUtterances {
                 return try await decodeAutomaticUtterances(samples, preferredLanguages: preferredLanguages, priority: priority)
             }
             let options = WhisperKitLibrary.decodingOptions(languageCode: languageCode)

@@ -328,7 +328,7 @@ Hold a key, speak, and release the key. Mysli transcribes your words on your Mac
 1. Turn on **Dictation** on its Settings page.
 2. Allow Microphone and Accessibility access.
 3. Choose the key in **Hold to dictate**. Fn is the default and also needs Input Monitoring access. Control + Option + D does not.
-4. Choose **Language** on the Dictation page: **Automatic** (default, detects the spoken language) or any language supported by Whisper.
+4. Choose **Language** on the Dictation page: English (default), **Automatic**, or any other language supported by Whisper. **Automatic** detects one language for each dictation, from its first 30 seconds.
 5. For Fn, open **Keyboard Settings** and set **Press 🌐 key to** to **Do Nothing**. Mysli never changes macOS settings.
 
 Dictation needs the Whisper model (about 1.5 GB). When you turn on Dictation, Mysli downloads it in the background if it is missing, and then loads it. The pill stays hidden in that time. If you hold the key before the model is ready, the pill says "Downloading the speech model…" or "Preparing dictation…", Mysli records nothing, and the pill goes away when you release the key.

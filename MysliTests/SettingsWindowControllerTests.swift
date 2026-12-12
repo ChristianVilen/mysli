@@ -368,7 +368,7 @@ final class SettingsWindowControllerTests: XCTestCase {
     func testTheDictationLanguagePickerShowsAutomaticAndWhisperLanguagesAndPersistsChoices() throws {
         sut.show(.dictation)
         XCTAssertNil(defaults.object(forKey: "dictationLanguage"))
-        XCTAssertEqual(sut.dictationLanguage.selectedItem?.representedObject as? DictationLanguage, .automatic)
+        XCTAssertEqual(sut.dictationLanguage.selectedItem?.representedObject as? DictationLanguage, .language("en"))
         let finnish = try XCTUnwrap(sut.dictationLanguage.itemArray.first {
             $0.representedObject as? DictationLanguage == .language("fi")
         })
