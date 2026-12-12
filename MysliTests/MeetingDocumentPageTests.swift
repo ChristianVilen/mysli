@@ -136,6 +136,22 @@ final class MeetingDocumentPageTests: XCTestCase {
         XCTAssertEqual(Transcript.place(of: "jatketaan suomeksi", in: markdown), "Them at 00:00:04")
     }
 
+    func testNonLanguageBracketedPrefixStaysPartOfSpokenText() {
+        let markdown = Transcript.markdown([
+            TranscriptLine(speaker: .me, start: 1, text: "[OK] Ship on Friday."),
+            TranscriptLine(speaker: .them, start: 4, text: "[TBD] Final date."),
+            TranscriptLine(speaker: .them, start: 8, text: "[FYI] Notes are shared."),
+        ], title: title, duration: 60, by: whisper, after: [], rooms: .notDiarized, teams: .empty)
+
+        let page = TranscriptPage(markdown: markdown)
+
+        XCTAssertEqual(page.entries, [
+            .speech(TranscriptPage.Line(time: "00:00:01", speaker: "Me", text: "[OK] Ship on Friday.", language: nil)),
+            .speech(TranscriptPage.Line(time: "00:00:04", speaker: "Them", text: "[TBD] Final date.", language: nil)),
+            .speech(TranscriptPage.Line(time: "00:00:08", speaker: "Them", text: "[FYI] Notes are shared.", language: nil)),
+        ])
+    }
+
     private func speech(_ time: String, _ speaker: String, _ text: String) -> TranscriptPage.Entry {
         .speech(TranscriptPage.Line(time: time, speaker: speaker, text: text))
     }

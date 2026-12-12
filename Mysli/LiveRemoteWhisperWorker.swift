@@ -180,8 +180,18 @@ final class LiveRemoteWhisperWorker {
                 let detection = try await activeSession.detectLanguage(samples: samples)
                 try Task.checkCancellation()
                 guard let language = ForeignSpeechGate.foreignLanguage(in: detection, meetingLanguage: meetingLanguage) else {
+                    if let detection {
+                        let top = LanguageDetection.baseCode(detection.topLanguage)
+                        if !top.isEmpty, top != LanguageDetection.baseCode(meetingLanguage), let probability = detection.topProbability {
+                            let formatted = String(format: "%.2f", probability)
+                            Log.meeting.info("Live multilingual Whisper skipped slice: detected=\(top, privacy: .public), p=\(formatted, privacy: .public)")
+                        }
+                    }
                     continue
                 }
+                let duration = String(format: "%.1f", Double(endFrame - startFrame) / Double(Self.sampleRate))
+                let probability = detection?.topProbability.map { String(format: "%.2f", $0) } ?? "unknown"
+                Log.meeting.info("Live multilingual Whisper detected foreign speech: lang=\(language, privacy: .public), p=\(probability, privacy: .public), duration=\(duration, privacy: .public)s")
                 let heard = try await activeSession.transcribeLive(samples: samples, languageCode: language)
                 try Task.checkCancellation()
                 guard activeURL == audioURL else { return }
@@ -205,7 +215,7 @@ final class LiveRemoteWhisperWorker {
                 return
             } catch {
                 if !Task.isCancelled {
-                    Log.meeting.notice("Live multilingual Whisper pass failed: \(error.localizedDescription)")
+                    Log.meeting.notice("Live multilingual Whisper pass failed (\(ErrorTag(error))): \(error.localizedDescription)")
                 }
             }
         }

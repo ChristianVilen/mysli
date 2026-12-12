@@ -76,4 +76,21 @@ final class MultilingualMeetingTests: XCTestCase {
         let codes = Set(WhisperLanguages.choices.map(\.code))
         XCTAssertEqual(codes, ["de", "el", "en", "es", "fi", "fr", "hu", "ko", "nl", "sv"])
     }
+
+    func testWhisperLanguagesNormalizesLegacySpellingsForLocalesAndLanguages() {
+        let pairs: [(input: String, expected: String)] = [
+            ("nb", "no"),
+            ("nb-NO", "no"),
+            ("nn", "no"),
+            ("nn-NO", "no"),
+            ("jv", "jw"),
+            ("fil", "tl"),
+            ("fil-PH", "tl"),
+            ("en-US", "en"),
+        ]
+        for (input, expected) in pairs {
+            XCTAssertEqual(WhisperLanguages.normalizedCode(for: Locale.Language(identifier: input)), expected, input)
+            XCTAssertEqual(WhisperLanguages.normalizedCode(for: Locale(identifier: input)), expected, input)
+        }
+    }
 }

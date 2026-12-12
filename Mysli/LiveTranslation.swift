@@ -209,8 +209,8 @@ final class LiveTranslationController {
         }
         loadSupportedLanguagesIfNeeded()
         if let target = targetLanguage, let remoteAudioURL, let fallbackSource {
-            remoteWorker?.start(audioURL: remoteAudioURL, meetingLanguage: Self.whisperBaseCode(fallbackSource),
-                                targetIsEnglish: Self.baseLanguageCode(target) == "en")
+            remoteWorker?.start(audioURL: remoteAudioURL, meetingLanguage: WhisperLanguages.normalizedCode(for: fallbackSource),
+                                targetIsEnglish: WhisperLanguages.normalizedCode(for: target) == "en")
         } else {
             remoteWorker?.stop()
         }
@@ -254,7 +254,7 @@ final class LiveTranslationController {
             cancelInFlight()
             return
         }
-        let targetCode = Self.baseLanguageCode(target)
+        let targetCode = WhisperLanguages.normalizedCode(for: target)
         for row in rows {
             guard case .speech(let speaker, let text, let isFinal) = row.content,
                   isFinal, speaker.track == .system else { continue }
@@ -266,7 +266,7 @@ final class LiveTranslationController {
                 outcomes[key] = .skipped
                 continue
             }
-            guard Self.baseLanguageCode(source) != targetCode else {
+            guard WhisperLanguages.normalizedCode(for: source) != targetCode else {
                 outcomes[key] = .skipped
                 continue
             }
@@ -325,13 +325,17 @@ final class LiveTranslationController {
 
     private func handleRemoteUtterance(_ utterance: LiveRemoteUtterance) {
         guard let target = targetLanguage else { return }
-        let targetCode = Self.baseLanguageCode(target)
+        let targetCode = WhisperLanguages.normalizedCode(for: target)
         let sourceCode = utterance.languageCode.lowercased()
         guard sourceCode != targetCode else { return }
         // Whisper can be sure of a wrong language, such as Finnish for accented English. Its text then
         // stays in the spoken language, so the Apple rows stay.
-        guard let written = translator.detectLanguage(of: utterance.text),
-              Self.whisperBaseCode(written) == sourceCode else { return }
+        let writtenCode = translator.detectLanguage(of: utterance.text).map { WhisperLanguages.normalizedCode(for: $0) }
+        guard writtenCode == sourceCode else {
+            let detected = writtenCode ?? "none"
+            Log.meeting.info("Live translation kept meeting rows: whisper=\(sourceCode, privacy: .public), written=\(detected, privacy: .public)")
+            return
+        }
 
         let source = Locale.Language(identifier: sourceCode)
         let sourceName = Self.displayName(for: source)
@@ -366,6 +370,7 @@ final class LiveTranslationController {
                 let fallback = await translateToEnglish()
                 guard !Task.isCancelled, self.generation == runGeneration else { return }
                 if let fallback {
+                    Log.meeting.info("Live translation used Whisper English fallback for \(sourceCode, privacy: .public)")
                     self.appendRemoteEntry(entry(fallback))
                     return
                 }
@@ -438,7 +443,7 @@ final class LiveTranslationController {
             return .unavailable(.needsDownload)
         } catch {
             guard !Task.isCancelled, generation == runGeneration else { return .cancelled }
-            Log.meeting.notice("Live translation failed for \(pair.source, privacy: .public) -> \(pair.target, privacy: .public) (code \((error as NSError).code)): \(error.localizedDescription)")
+            Log.meeting.notice("Live translation failed for \(pair.source, privacy: .public) -> \(pair.target, privacy: .public) (\(ErrorTag(error))): \(error.localizedDescription)")
             return .failed
         }
     }
@@ -457,16 +462,6 @@ final class LiveTranslationController {
     static func displayName(for language: Locale.Language) -> String {
         let id = language.minimalIdentifier
         return Locale(identifier: "en").localizedString(forIdentifier: id) ?? id
-    }
-
-    private static func baseLanguageCode(_ language: Locale.Language) -> String {
-        language.languageCode?.identifier.lowercased() ?? language.minimalIdentifier.lowercased()
-    }
-
-    /// Whisper says `no` for Norwegian, where locales and NaturalLanguage say `nb` or `nn`.
-    private static func whisperBaseCode(_ language: Locale.Language) -> String {
-        let code = baseLanguageCode(language)
-        return code == "nb" || code == "nn" ? "no" : code
     }
 
     private static func availabilityLabel(_ availability: LiveTranslationAvailability) -> String {

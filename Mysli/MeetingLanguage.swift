@@ -28,13 +28,19 @@ enum WhisperLanguages {
         return locale.localizedString(forLanguageCode: localeID) ?? code
     }
 
-    /// Normalizes a locale's language code to Whisper's spelling (`nb` -> `no`, `jv` -> `jw`, `fil` -> `tl`).
-    static func normalizedCode(for locale: Locale) -> String? {
-        guard let code = locale.language.languageCode?.identifier.lowercased() else { return nil }
+    /// Normalizes a language's code to Whisper's spelling (`nb`/`nn` -> `no`, `jv` -> `jw`, `fil` -> `tl`).
+    static func normalizedCode(for language: Locale.Language) -> String {
+        let code = language.languageCode?.identifier.lowercased() ?? language.minimalIdentifier.lowercased()
         return legacySpellings[code] ?? code
     }
 
-    private static let legacySpellings = ["nb": "no", "jv": "jw", "fil": "tl"]
+    /// Normalizes a locale's language code to Whisper's spelling (`nb`/`nn` -> `no`, `jv` -> `jw`, `fil` -> `tl`).
+    static func normalizedCode(for locale: Locale) -> String? {
+        guard locale.language.languageCode != nil else { return nil }
+        return normalizedCode(for: locale.language)
+    }
+
+    private static let legacySpellings = ["nb": "no", "nn": "no", "jv": "jw", "fil": "tl"]
 }
 
 /// The spoken language for meetings, stored in UserDefaults under `"meetingLocale"`.

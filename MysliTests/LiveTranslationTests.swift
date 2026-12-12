@@ -413,6 +413,62 @@ final class LiveTranslationTests: XCTestCase {
         XCTAssertEqual(controller.decorated([]).first?.translation, "Korean → Hello")
         XCTAssertEqual(fakeSession.fallbackCalls, 0, "Whisper fallback must not run when Apple pack succeeds")
     }
+
+    func testNorwegianTargetSkipsWhisperNoUtterance() async {
+        let norwegian = "Vi tar det på fredag."
+        let korean = "금요일에 합시다."
+        for targetID in ["nb", "nn"] {
+            let localTranslator = FakeLiveTranslator()
+            localTranslator.detected = [
+                norwegian: Locale.Language(identifier: targetID),
+                korean: Locale.Language(identifier: "ko"),
+            ]
+            let worker = LiveRemoteWhisperWorker(recognizer: FakeRemoteRecognizer())
+            let controller = LiveTranslationController(
+                translator: localTranslator,
+                targetLanguage: Locale.Language(identifier: targetID),
+                remoteWorker: worker
+            )
+
+            worker.onUtterance?(LiveRemoteUtterance(start: 1, end: 3, text: norwegian, languageCode: "no",
+                                                    translateToEnglishFallback: nil))
+            worker.onUtterance?(LiveRemoteUtterance(start: 10, end: 12, text: korean, languageCode: "ko",
+                                                    translateToEnglishFallback: nil))
+            await waitUntil { controller.decorated([]).count == 1 }
+
+            XCTAssertEqual(localTranslator.translateCalls.map(\.text), [korean], "Target \(targetID) should skip Whisper 'no'")
+        }
+    }
+
+    func testLegacyWhisperLanguageCodesAgreeWithDetectedModernCodes() async {
+        let tagalog = "Kamusta ka na?"
+        let javanese = "Sugeng enjang."
+        translator.detected = [
+            tagalog: Locale.Language(identifier: "fil"),
+            javanese: Locale.Language(identifier: "jv"),
+        ]
+        translator.translations = [
+            tagalog: "How are you?",
+            javanese: "Good morning.",
+        ]
+        let worker = LiveRemoteWhisperWorker(recognizer: FakeRemoteRecognizer())
+        let controller = LiveTranslationController(
+            translator: translator,
+            targetLanguage: Locale.Language(identifier: "en"),
+            remoteWorker: worker
+        )
+
+        worker.onUtterance?(LiveRemoteUtterance(start: 1, end: 3, text: tagalog, languageCode: "tl",
+                                                translateToEnglishFallback: nil))
+        worker.onUtterance?(LiveRemoteUtterance(start: 5, end: 7, text: javanese, languageCode: "jw",
+                                                translateToEnglishFallback: nil))
+        await waitUntil { controller.decorated([]).count == 2 }
+
+        let rows = controller.decorated([])
+        XCTAssertEqual(Set(translator.translateCalls.map(\.text)), [tagalog, javanese])
+        XCTAssertTrue(rows[0].translation?.hasSuffix(" → How are you?") == true)
+        XCTAssertTrue(rows[1].translation?.hasSuffix(" → Good morning.") == true)
+    }
 }
 
 private extension LanguageDetection {

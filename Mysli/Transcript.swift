@@ -339,13 +339,20 @@ enum Transcript {
         return summed
     }
 
+    private static let knownLanguageCodes = Set(WhisperKitTranscriber.supportedLanguageCodes)
+
     /// `language` is the tag that `markdown` writes after the label in a transcript with more than one
     /// language, such as "FI". It is not part of `label` or `text`.
     static func spokenLine(_ line: Substring)
         -> (time: Substring, label: Substring, language: Substring?, text: Substring)? {
-        guard let prefix = line.prefixMatch(of: #/\*\*\[(\d{2,}:\d{2}:\d{2})\] ([^*\n]+):\*\* (?:\[([A-Z]{2,3})\] )?/#)
+        guard let prefix = line.prefixMatch(of: #/\*\*\[(\d{2,}:\d{2}:\d{2})\] ([^*\n]+):\*\* /#)
         else { return nil }
-        return (prefix.1, prefix.2, prefix.3, line[prefix.range.upperBound...])
+        let remainder = line[prefix.range.upperBound...]
+        if let tag = remainder.prefixMatch(of: #/\[([A-Z]{2,3})\] /#),
+           knownLanguageCodes.contains(tag.1.lowercased()) {
+            return (prefix.1, prefix.2, tag.1, remainder[tag.range.upperBound...])
+        }
+        return (prefix.1, prefix.2, nil, remainder)
     }
 
     static func markdown(_ lines: [TranscriptLine], title: String, duration: TimeInterval,
