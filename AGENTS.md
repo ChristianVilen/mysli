@@ -68,6 +68,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 
 ## Meeting recording
 
+- A multilingual feature must never make an English meeting worse. Most meetings are in English (decided by the user, 2026-12-12).
 - Only `RecordingClock` maps host times to file positions. Never rebuild pause runs or add resume gaps anywhere else.
 - Keep `@concurrent` on long async work. The sample queue and the main actor share state only through short `OSAllocatedUnfairLock` copies, and neither waits for the other.
 - The Apple live transcript never goes to disk. Show meeting text only when the user expands the panel, because macOS cannot hide it from screen sharing.
