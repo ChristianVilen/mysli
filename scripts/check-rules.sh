@@ -22,7 +22,7 @@ check_imports() {
     local module=$1
     shift
     local allowed_pattern=$1
-    if hits=$(grep -rnE "^[[:space:]]*import[[:space:]]+$module\\b" Mysli/ MysliTests/ 2>/dev/null | grep -vE "^($allowed_pattern):"); then
+    if hits=$(grep -rnE "^[[:space:]]*(@[[:alnum:]_]+[[:space:]]+)*((public|internal|fileprivate|private|package)[[:space:]]+)?import[[:space:]]+$module\\b" Mysli/ MysliTests/ 2>/dev/null | grep -vE "^($allowed_pattern):"); then
         echo "Forbidden import of $module (allowed only in $allowed_pattern):"
         echo "$hits"
         failed=1
@@ -32,6 +32,7 @@ check_imports() {
 check_imports "WhisperKit" "Mysli/WhisperKitTranscriber\.swift|Mysli/SpeakerKitRoomLabeller\.swift|MysliTests/WhisperKitTranscriberTests\.swift|MysliTests/SpeakerKitRoomLabellerTests\.swift"
 check_imports "SpeakerKit" "Mysli/WhisperKitTranscriber\.swift|Mysli/SpeakerKitRoomLabeller\.swift|MysliTests/WhisperKitTranscriberTests\.swift|MysliTests/SpeakerKitRoomLabellerTests\.swift"
 check_imports "Sparkle" "Mysli/SparkleUpdater\.swift"
+check_imports "CSpeexDSP" "Mysli/SpeexEchoCanceller\.swift"
 
 if hits=$(grep -nE 'DEVELOPMENT_TEAM|CODE_SIGN_IDENTITY|ENABLE_HARDENED_RUNTIME' Mysli.xcodeproj/project.pbxproj 2>/dev/null); then
     echo "Signing/Hardened Runtime settings belong in scripts/build-release.sh, not project.pbxproj:"

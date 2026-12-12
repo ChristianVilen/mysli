@@ -316,6 +316,7 @@ class FakeActiveRecording: ActiveRecording {
         appliedClocks.append(clock)
     }
 
+    @MainActor
     func stop() {
         stopCount += 1
         for feed in feeds.values { feed.finish() }

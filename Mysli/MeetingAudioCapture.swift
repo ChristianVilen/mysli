@@ -25,7 +25,7 @@ protocol ActiveRecording: AnyObject {
     /// the click time and calls this in one main-actor step. A buffer reaches the queue only
     /// after its audio was captured, so no buffer already written holds audio from after it.
     @MainActor func apply(_ clock: RecordingClock)
-    func stop()
+    @MainActor func stop()
 }
 
 final class ScreenCaptureMeetingAudio: MeetingAudioCapturing {
@@ -105,11 +105,12 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
     private static let firstBufferOffsets: ClosedRange<TimeInterval> = -1...60
 
     let queue = DispatchQueue(label: "mysli.meeting-audio")
-    var stream: SCStream?
+    @MainActor var stream: SCStream?
     private(set) var endReason: String?
     private let onInterrupted: @MainActor (String) -> Void
     private let writers: [MeetingTrack: AudioTrackWriter]
     private let feeds: [MeetingTrack: LiveAudioFeed]
+    private let echoCanceller = MeetingEchoCanceller()
     /// The latest clock from the controller. Both outputs stamp buffers on the host clock
     /// (measured), so one clock cuts both tracks on one timeline. The queue copies it once
     /// per buffer and never changes it.
@@ -158,13 +159,68 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
             }
         }
         do {
-            for audio in try writers[track]?.append(sampleBuffer, clock: clock) ?? [] {
-                let receivedAt = ProcessInfo.processInfo.systemUptime
-                meter.withLock { $0.record(rms: audio.rms, for: track, at: receivedAt) }
-                feeds[track]?.offer(audio)
-            }
+            try process(sampleBuffer, track: track, clock: clock)
         } catch {
             interrupt(reason: "Mysli could not write the audio file (\(error.localizedDescription)).")
+        }
+    }
+
+    private func process(_ sampleBuffer: CMSampleBuffer, track: MeetingTrack, clock: RecordingClock) throws {
+        guard let writer = writers[track] else { return }
+        let converted = try writer.convert(sampleBuffer, clock: clock)
+        switch track {
+        case .system:
+            for piece in converted.pieces {
+                if piece.isDrained {
+                    try writer.write(piece.buffer, at: piece.startSample)
+                } else {
+                    let audio = try writer.writeAndPublish(piece.buffer, at: piece.startSample)
+                    publish(audio, for: .system)
+                }
+                let samples = UnsafeBufferPointer(start: piece.buffer.int16ChannelData![0],
+                                                  count: Int(piece.buffer.frameLength))
+                let cleaned = echoCanceller.feedSystem(samples, at: piece.startSample, run: piece.run)
+                try publishCleanedMicrophone(cleaned)
+            }
+        case .microphone:
+            if converted.formatChanged {
+                try publishCleanedMicrophone(echoCanceller.flush())
+                echoCanceller.reset()
+            }
+            for piece in converted.pieces {
+                if piece.isDrained {
+                    // Flush live audio of `piece.run` before writing its trailing converter drain
+                    // frames, without disturbing a newer run if `.system` already advanced.
+                    try publishCleanedMicrophone(echoCanceller.finishRun(piece.run))
+                    try writer.write(piece.buffer, at: piece.startSample)
+                } else {
+                    let samples = UnsafeBufferPointer(start: piece.buffer.int16ChannelData![0],
+                                                      count: Int(piece.buffer.frameLength))
+                    let cleaned = echoCanceller.feedMicrophone(samples, at: piece.startSample, run: piece.run)
+                    try publishCleanedMicrophone(cleaned)
+                }
+            }
+            if let closedRun = converted.closedRun {
+                try publishCleanedMicrophone(echoCanceller.finishRun(closedRun))
+            }
+        }
+    }
+
+    private func publish(_ audio: WrittenAudio, for track: MeetingTrack) {
+        let receivedAt = ProcessInfo.processInfo.systemUptime
+        meter.withLock { $0.record(rms: audio.rms, for: track, at: receivedAt) }
+        feeds[track]?.offer(audio)
+    }
+
+    private func publishCleanedMicrophone(_ chunks: [CleanedAudioChunk], updateMeter: Bool = true) throws {
+        guard let writer = writers[.microphone] else { return }
+        for chunk in chunks {
+            guard let audio = try writer.writeCleaned(chunk) else { continue }
+            if updateMeter {
+                publish(audio, for: .microphone)
+            } else {
+                feeds[.microphone]?.offer(audio)
+            }
         }
     }
 
@@ -174,6 +230,7 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
         queue.async { self.interrupt(reason: error.localizedDescription) }
     }
 
+    @MainActor
     func stop() {
         stopStream()
         queue.sync { closeFiles() }
@@ -192,11 +249,18 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
     private func closeFiles() {
         guard !isClosed else { return }
         isClosed = true
+        do {
+            try publishCleanedMicrophone(echoCanceller.flush(), updateMeter: false)
+        } catch {
+            Log.meeting.error("Failed to flush microphone echo canceller on close: \(error.localizedDescription)")
+        }
+        echoCanceller.reset()
         for writer in writers.values { writer.close() }
         for feed in feeds.values { feed.finish() }
         meter.withLock { $0 = RecordingAudioMeter() }
     }
 
+    @MainActor
     private func stopStream() {
         stream?.stopCapture { _ in }
         stream = nil
@@ -245,12 +309,32 @@ final class AudioTrackWriter {
     static let fileFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000,
                                           channels: 1, interleaved: true)!
     private let file: AVAudioFile
+    struct ConvertedAudio {
+        struct Piece {
+            let run: Int
+            let startSample: Int64
+            let buffer: AVAudioPCMBuffer
+            /// Converter drain output at a pause or run boundary: written to the file only,
+            /// never emitted as `WrittenAudio`.
+            let isDrained: Bool
+        }
+
+        let pieces: [Piece]
+        /// Set on the single transition where a run closes into a pause (even if the converter
+        /// drained 0 frames, as at 16 kHz). Nil on subsequent buffers inside the same pause.
+        let closedRun: Int?
+        /// True when a mid-call device/format change replaced an active `AVAudioConverter`.
+        let formatChanged: Bool
+    }
+
     /// Built from each buffer's own format and rebuilt when it changes: the
     /// microphone's format depends on the device (24 kHz for AirPods, 48 kHz
     /// built in), and the device can change in the middle of a call.
     private var converter: AVAudioConverter?
     /// The run the converter last took input for. Nil after a drain.
     private var openRun: Int?
+    /// Expected 16 kHz file sample position after all converted pieces emitted so far.
+    private var convertedFramePosition: AVAudioFramePosition = 0
 
     init(url: URL) throws {
         file = try AVAudioFile(forWriting: url, settings: Self.fileFormat.settings,
@@ -345,25 +429,88 @@ final class AudioTrackWriter {
     /// pads gaps with silence, so each resume leaves the clock's gap. Returns each converted
     /// buffer it wrote; a buffer inside a pause returns none.
     func append(_ sampleBuffer: CMSampleBuffer, clock: RecordingClock) throws -> [WrittenAudio] {
+        let converted = try convert(sampleBuffer, clock: clock)
+        var written: [WrittenAudio] = []
+        for piece in converted.pieces {
+            if piece.isDrained {
+                try write(piece.buffer, at: piece.startSample)
+            } else {
+                written.append(try writeAndPublish(piece.buffer, at: piece.startSample))
+            }
+        }
+        return written
+    }
+
+    /// Cuts and converts `sampleBuffer` to 16 kHz mono Int16 pieces tagged with their target
+    /// file sample positions without writing to disk yet.
+    func convert(_ sampleBuffer: CMSampleBuffer, clock: RecordingClock) throws -> ConvertedAudio {
         let frameCount = sampleBuffer.numSamples
-        guard frameCount > 0 else { return [] }
+        guard frameCount > 0 else { return ConvertedAudio(pieces: [], closedRun: nil, formatChanged: false) }
         guard var description = sampleBuffer.formatDescription?.audioStreamBasicDescription,
               let inputFormat = AVAudioFormat(streamDescription: &description) else {
             throw MeetingCaptureError.unsupportedAudioFormat
         }
         let cut = clock.cut(start: HostTime(sampleBuffer.presentationTimeStamp), frameCount: frameCount,
                             sampleRate: inputFormat.sampleRate)
-        var written: [WrittenAudio] = []
+        var pieces: [ConvertedAudio.Piece] = []
+        var formatChanged = false
         for piece in cut.pieces {
-            if let openRun, openRun != piece.run { try drain() }
+            if let openRun, openRun != piece.run {
+                pieces.append(contentsOf: try drainConverted(forRun: openRun))
+            }
             let input = try copy(piece.frames, of: sampleBuffer, format: inputFormat)
-            try writeSilence(frames: AudioTimeline.silenceFrames(
-                written: file.framePosition, bufferStart: piece.filePosition, sampleRate: Self.fileFormat.sampleRate))
-            if let audio = try convertAndWrite(input) { written.append(audio) }
+            let silence = AudioTimeline.silenceFrames(
+                written: convertedFramePosition, bufferStart: piece.filePosition, sampleRate: Self.fileFormat.sampleRate)
+            convertedFramePosition += Int64(silence)
+            if let current = converter, current.inputFormat != input.format {
+                formatChanged = true
+            }
+            if let output = try convertBuffer(input) {
+                pieces.append(ConvertedAudio.Piece(run: piece.run, startSample: convertedFramePosition,
+                                                   buffer: output, isDrained: false))
+                convertedFramePosition += Int64(output.frameLength)
+            }
             openRun = piece.run
         }
-        if cut.endsInPause, openRun != nil { try drain() }
-        return written
+        var closedRun: Int?
+        if cut.endsInPause, let run = openRun {
+            closedRun = run
+            pieces.append(contentsOf: try drainConverted(forRun: run))
+        }
+        return ConvertedAudio(pieces: pieces, closedRun: closedRun, formatChanged: formatChanged)
+    }
+
+    func write(_ buffer: AVAudioPCMBuffer, at startSample: Int64) throws {
+        guard buffer.frameLength > 0 else { return }
+        assert(startSample >= file.framePosition, "Track writes must never move backward in the CAF file.")
+        if startSample > file.framePosition {
+            try writeSilence(frames: AVAudioFrameCount(clamping: startSample - file.framePosition))
+        }
+        try file.write(from: buffer)
+    }
+
+    func writeAndPublish(_ buffer: AVAudioPCMBuffer, at startSample: Int64) throws -> WrittenAudio {
+        assert(startSample >= file.framePosition, "Track writes must never move backward in the CAF file.")
+        if startSample > file.framePosition {
+            try writeSilence(frames: AVAudioFrameCount(clamping: startSample - file.framePosition))
+        }
+        let writtenStart = file.framePosition
+        try file.write(from: buffer)
+        let position = Double(writtenStart) / Self.fileFormat.sampleRate
+        return WrittenAudio(buffer: buffer, filePosition: position, rms: Self.rms(of: buffer))
+    }
+
+    func writeCleaned(_ chunk: CleanedAudioChunk) throws -> WrittenAudio? {
+        guard !chunk.samples.isEmpty else { return nil }
+        let frameCount = AVAudioFrameCount(chunk.samples.count)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: Self.fileFormat, frameCapacity: frameCount) else {
+            throw MeetingCaptureError.unsupportedAudioFormat
+        }
+        buffer.frameLength = frameCount
+        chunk.samples.withUnsafeBufferPointer { src in
+            buffer.int16ChannelData![0].update(from: src.baseAddress!, count: chunk.samples.count)
+        }
+        return try writeAndPublish(buffer, at: chunk.startSample)
     }
 
     private func copy(_ frames: Range<Int>, of sampleBuffer: CMSampleBuffer,
@@ -378,7 +525,7 @@ final class AudioTrackWriter {
         return input
     }
 
-    private func convertAndWrite(_ input: AVAudioPCMBuffer) throws -> WrittenAudio? {
+    private func convertBuffer(_ input: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer? {
         if converter?.inputFormat != input.format {
             converter = AVAudioConverter(from: input.format, to: Self.fileFormat)
         }
@@ -404,18 +551,17 @@ final class AudioTrackWriter {
         }
         if result == .error { throw conversionError ?? NSError(domain: NSOSStatusErrorDomain, code: -1) }
         guard output.frameLength > 0 else { return nil }
-        let position = Double(file.framePosition) / Self.fileFormat.sampleRate
-        try file.write(from: output)
-        return WrittenAudio(buffer: output, filePosition: position, rms: Self.rms(of: output))
+        return output
     }
 
-    /// Writes the frames the converter still holds back (6 at 48 kHz, measured) and resets
+    /// Collects the frames the converter still holds back (6 at 48 kHz, measured) and resets
     /// it, so no pre-pause frame comes out after the resume gap. The drained frames go to the
     /// file only, not into a `WrittenAudio`.
-    private func drain() throws {
+    private func drainConverted(forRun run: Int) throws -> [ConvertedAudio.Piece] {
         openRun = nil
-        guard let converter else { return }
+        guard let converter else { return [] }
         defer { converter.reset() }
+        var drained: [ConvertedAudio.Piece] = []
         // `convert` reports .endOfStream only on a call that returns no frames.
         var status = AVAudioConverterOutputStatus.haveData
         while status == .haveData {
@@ -429,8 +575,11 @@ final class AudioTrackWriter {
             }
             if status == .error { throw conversionError ?? NSError(domain: NSOSStatusErrorDomain, code: -1) }
             guard output.frameLength > 0 else { break }
-            try file.write(from: output)
+            drained.append(ConvertedAudio.Piece(run: run, startSample: convertedFramePosition,
+                                                buffer: output, isDrained: true))
+            convertedFramePosition += Int64(output.frameLength)
         }
+        return drained
     }
 
     private static func rms(of buffer: AVAudioPCMBuffer) -> Double {
@@ -450,7 +599,9 @@ final class AudioTrackWriter {
         var remaining = frames
         while remaining > 0 {
             let chunk = min(remaining, 16_000)
-            guard let silence = AVAudioPCMBuffer(pcmFormat: Self.fileFormat, frameCapacity: chunk) else { return }
+            guard let silence = AVAudioPCMBuffer(pcmFormat: Self.fileFormat, frameCapacity: chunk) else {
+                throw MeetingCaptureError.unsupportedAudioFormat
+            }
             silence.frameLength = chunk
             for buffer in UnsafeMutableAudioBufferListPointer(silence.mutableAudioBufferList) {
                 memset(buffer.mData, 0, Int(buffer.mDataByteSize))

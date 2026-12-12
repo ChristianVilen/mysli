@@ -10,8 +10,8 @@ final class AudioTrackWriterTests: XCTestCase {
         let meeting = try MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: Date())
         let recording = try makeRecording(into: meeting, clock: RecordingClock(origin: HostTime(seconds: 0)))
         defer { recording.stop() }
-        let microphone = try buffer([16_384, -16_384, 16_384, -16_384], at: 0)
-        let system = try buffer([8_192, -8_192, 8_192, -8_192], at: 0)
+        let microphone = try buffer(tone(frequency: 440, amplitude: 16_384, count: 320), at: 0)
+        let system = try buffer(tone(frequency: 1_000, amplitude: 8_192, count: 320), at: 0)
 
         recording.queue.sync {
             recording.stream(stream, didOutputSampleBuffer: microphone, of: .microphone)
@@ -116,8 +116,9 @@ final class AudioTrackWriterTests: XCTestCase {
         let recording = try makeRecording(into: meeting, clock: RecordingClock(origin: HostTime(seconds: 0)))
         var paused = RecordingClock(origin: HostTime(seconds: 0))
         paused.pause(at: HostTime(seconds: 0.5))
-        let afterPause = try buffer([8_192, -8_192, 8_192, -8_192], at: 1)
-        let beforePause = try buffer([8_192, -8_192, 8_192, -8_192], at: 0)
+        let afterPause = try buffer(tone(frequency: 440, amplitude: 8_192, count: 320), at: 1)
+        let beforePause = try buffer(tone(frequency: 440, amplitude: 8_192, count: 320), at: 0)
+        let beforePauseSystem = try buffer(tone(frequency: 1_000, amplitude: 8_192, count: 320), at: 0)
 
         recording.apply(paused)
         // The buffers after the pause go first, so no reading can be left over from earlier ones.
@@ -128,7 +129,7 @@ final class AudioTrackWriterTests: XCTestCase {
         XCTAssertEqual(recording.audioLevels(), .silent, "after the pause")
         recording.queue.sync {
             recording.stream(stream, didOutputSampleBuffer: beforePause, of: .microphone)
-            recording.stream(stream, didOutputSampleBuffer: beforePause, of: .audio)
+            recording.stream(stream, didOutputSampleBuffer: beforePauseSystem, of: .audio)
         }
         let levels = recording.audioLevels()
         XCTAssertGreaterThan(levels.microphone, 0, "before the pause")
@@ -138,7 +139,8 @@ final class AudioTrackWriterTests: XCTestCase {
         for (track, audio) in recording.writtenAudio {
             var positions: [TimeInterval] = []
             for await written in audio { positions.append(written.filePosition) }
-            XCTAssertEqual(positions, [0], "\(track): only the buffer before the pause")
+            XCTAssertEqual(positions.first, 0, "\(track): starts at the buffer before the pause")
+            XCTAssertTrue(positions.allSatisfy { $0 < 0.5 }, "\(track): only audio before the pause")
         }
     }
 
@@ -311,6 +313,149 @@ final class AudioTrackWriterTests: XCTestCase {
             try AudioTrackWriter.speechWindows(in: empty, windowFrames: 30 * 16_000, minimumTailFrames: 5 * 16_000),
             []
         )
+    }
+
+    @MainActor
+    func testRecordingCancelsAcousticEchoBeforeWritingMicrophoneFileMeterAndLiveFeed() async throws {
+        let meeting = try MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: Date())
+        let recording = try makeRecording(into: meeting, clock: RecordingClock(origin: HostTime(seconds: 0)))
+        let total = 32_000 // 2 seconds at 16 kHz
+        let delay = 800 // 50 ms speaker-to-mic delay
+
+        var state: UInt64 = 42
+        var systemSamples = [Int16](repeating: 0, count: total)
+        var lowpass = 0.0, prevLowpass = 0.0, highpass = 0.0
+        for i in 0..<total {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            let white = (Double((state >> 11) & ((1 << 53) - 1)) / Double(1 << 53)) * 2.0 - 1.0
+            lowpass = 0.55 * lowpass + 0.45 * white
+            highpass = 0.90 * (highpass + lowpass - prevLowpass)
+            prevLowpass = lowpass
+            let t = Double(i) / 16_000
+            let sample = 14_000 * (0.4 * sin(2 * .pi * 190 * t) + 0.8 * highpass)
+            systemSamples[i] = Int16(clamping: Int32(sample.rounded()))
+        }
+        var micSamples = [Int16](repeating: 0, count: total)
+        for i in delay..<total {
+            micSamples[i] = Int16(clamping: Int32((0.5 * Double(systemSamples[i - delay])).rounded()))
+        }
+
+        for start in stride(from: 0, to: total, by: 320) {
+            let time = Double(start) / 16_000
+            let sysBuf = try buffer(Array(systemSamples[start..<start + 320]), at: time)
+            let micBuf = try buffer(Array(micSamples[start..<start + 320]), at: time)
+            recording.queue.sync {
+                recording.stream(stream, didOutputSampleBuffer: sysBuf, of: .audio)
+                recording.stream(stream, didOutputSampleBuffer: micBuf, of: .microphone)
+            }
+        }
+        let levelsAfterConvergence = recording.audioLevels()
+        recording.stop()
+
+        let writtenSystem = try samples(in: meeting.audioURL(.system))
+        let writtenMic = try samples(in: meeting.audioURL(.microphone))
+        XCTAssertEqual(writtenSystem, systemSamples, "System track must be written zero-latency untouched")
+        XCTAssertEqual(writtenMic.count, total, "Cleaned mic track must keep exact length")
+
+        // Second half (1.0..2.0 s) after convergence must show strong echo attenuation on disk,
+        // in the live feed, and on the mic audio meter.
+        let evalRange = 16_000..<total
+        let rawPower = micSamples[evalRange].reduce(0.0) { $0 + Double($1) * Double($1) }
+        let cleanedPower = writtenMic[evalRange].reduce(0.0) { $0 + Double($1) * Double($1) }
+        let erle = 10.0 * log10(rawPower / max(cleanedPower, 1e-9))
+        XCTAssertGreaterThan(erle, 15.0, "me.caf should have echo strongly cancelled (got \(String(format: "%.1f", erle)) dB)")
+        XCTAssertLessThan(levelsAfterConvergence.microphone, levelsAfterConvergence.system * 0.65,
+                          "Live mic level meter should reflect strongly echo-cancelled audio")
+
+        var liveMicRMS: [Double] = []
+        for await chunk in try XCTUnwrap(recording.writtenAudio[.microphone]) where chunk.filePosition >= 1.0 {
+            liveMicRMS.append(chunk.rms)
+        }
+        XCTAssertFalse(liveMicRMS.isEmpty)
+        let avgLiveMicRMS = liveMicRMS.reduce(0, +) / Double(liveMicRMS.count)
+        let rawMicRMS = sqrt(rawPower / Double(evalRange.count)) / 32_768
+        XCTAssertLessThan(avgLiveMicRMS, rawMicRMS * 0.25, "LiveAudioFeed should receive cleaned mic audio")
+    }
+
+    @MainActor
+    func testRecordingAt48kHzAcrossPauseResumeWithStaggeredDeliveryWritesCleanAudioAndNoPrePauseBleed() throws {
+        let meeting = try MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: Date())
+        var clock = RecordingClock(origin: HostTime(seconds: 0))
+        let recording = try makeRecording(into: meeting, clock: clock)
+        let rate = 48_000.0
+        let chunk = 960 // 20 ms at 48 kHz
+
+        // Run 0: 0..0.5 s active echo at 48 kHz; pause at 0.5 s, resume at 1.0 s; run 1: 1.0..1.5 s solo mic.
+        let pauseTime = 0.5
+        let resumeTime = 1.0
+        let run1End = 1.5
+        let totalFrames48 = Int(run1End * rate)
+        var sys48 = [Int16](repeating: 0, count: totalFrames48)
+        var mic48 = [Int16](repeating: 0, count: totalFrames48)
+        var state: UInt64 = 77
+        for i in 0..<totalFrames48 {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            let white = Double(Int32(bitPattern: UInt32(truncatingIfNeeded: state >> 32))) / 2_147_483_648.0
+            let t = Double(i) / rate
+            if t < pauseTime {
+                sys48[i] = Int16(clamping: Int32((12_000 * (0.5 * sin(2 * .pi * 220 * t) + 0.5 * white)).rounded()))
+                if i >= 2_400 { mic48[i] = Int16(clamping: Int32((0.5 * Double(sys48[i - 2_400])).rounded())) }
+            } else if t >= resumeTime {
+                // Solo local tone in run 1 while system stays silent.
+                mic48[i] = Int16(clamping: Int32((8_000 * sin(2 * .pi * 300 * t)).rounded()))
+            }
+        }
+
+        // Feed run 0 at 48 kHz.
+        for start in stride(from: 0, to: Int(pauseTime * rate), by: chunk) {
+            let t = Double(start) / rate
+            let sBuf = try buffer(Array(sys48[start..<start + chunk]), at: t, sampleRate: rate)
+            let mBuf = try buffer(Array(mic48[start..<start + chunk]), at: t, sampleRate: rate)
+            recording.queue.sync {
+                recording.stream(stream, didOutputSampleBuffer: sBuf, of: .audio)
+                recording.stream(stream, didOutputSampleBuffer: mBuf, of: .microphone)
+            }
+        }
+
+        // Apply pause and deliver several in-pause buffers (triggers drainConverted on first, no-op on rest).
+        clock.pause(at: HostTime(seconds: pauseTime))
+        recording.apply(clock)
+        for offset in 0..<3 {
+            let t = pauseTime + Double(offset * chunk) / rate
+            let pausedBuf = try buffer([Int16](repeating: 10_000, count: chunk), at: t, sampleRate: rate)
+            recording.queue.sync {
+                recording.stream(stream, didOutputSampleBuffer: pausedBuf, of: .microphone)
+                recording.stream(stream, didOutputSampleBuffer: pausedBuf, of: .audio)
+            }
+        }
+
+        // Resume and deliver run 1 at 48 kHz.
+        clock.resume(at: HostTime(seconds: resumeTime))
+        recording.apply(clock)
+        for start in stride(from: Int(resumeTime * rate), to: totalFrames48, by: chunk) {
+            let t = Double(start) / rate
+            let mBuf = try buffer(Array(mic48[start..<start + chunk]), at: t, sampleRate: rate)
+            recording.queue.sync {
+                recording.stream(stream, didOutputSampleBuffer: mBuf, of: .microphone)
+            }
+        }
+        recording.stop()
+
+        let micSamples = try samples(in: meeting.audioURL(.microphone))
+        // Run 0 (~8,000 frames) + 3 s resume gap (48,000 frames) + Run 1 (~8,000 frames).
+        let gapStart = 8_050 // allow ~6 drained converter samples after 0.5 s
+        let gapEnd = 56_000   // 0.5 s + 3.0 s resume gap at 16 kHz
+        XCTAssertGreaterThan(micSamples.count, gapEnd + 7_500)
+        XCTAssertEqual(Set(micSamples[gapStart..<gapEnd]), [0], "Resume gap must stay exact silence")
+        let run1RMS = sqrt(micSamples[gapEnd...].reduce(0.0) { $0 + Double($1) * Double($1) } / Double(micSamples.count - gapEnd))
+        XCTAssertGreaterThan(run1RMS, 4_000, "Run 1 solo speech after 48 kHz pause/resume must be preserved")
+    }
+
+    private func tone(frequency: Double, amplitude: Double, count: Int) -> [Int16] {
+        (0..<count).map { index in
+            let sample = amplitude * sin(2 * .pi * frequency * Double(index) / 16_000)
+            return Int16(clamping: Int32(sample.rounded()))
+        }
     }
 
     private func makeTrackFile(runs: [(frames: Int, sample: Int16)]) throws -> URL {

@@ -10,6 +10,7 @@
 		C30000011 /* WhisperKit in Frameworks */ = {isa = PBXBuildFile; productRef = C30000010 /* WhisperKit */; };
 		C30000013 /* SpeakerKit in Frameworks */ = {isa = PBXBuildFile; productRef = C30000012 /* SpeakerKit */; };
 		C30000015 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = C30000014 /* Sparkle */; };
+		C30000017 /* CSpeexDSP in Frameworks */ = {isa = PBXBuildFile; productRef = C30000016 /* CSpeexDSP */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -61,6 +62,7 @@
 				C30000011 /* WhisperKit in Frameworks */,
 				C30000013 /* SpeakerKit in Frameworks */,
 				C30000015 /* Sparkle in Frameworks */,
+				C30000017 /* CSpeexDSP in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -116,6 +118,7 @@
 				C30000010 /* WhisperKit */,
 				C30000012 /* SpeakerKit */,
 				C30000014 /* Sparkle */,
+				C30000016 /* CSpeexDSP */,
 			);
 			productName = Mysli;
 			productReference = A10000010 /* Mysli.app */;
@@ -163,6 +166,7 @@
 			packageReferences = (
 				C30000001 /* XCRemoteSwiftPackageReference "argmax-oss-swift" */,
 				C30000002 /* XCRemoteSwiftPackageReference "Sparkle" */,
+				C30000003 /* XCLocalSwiftPackageReference "Packages/CSpeexDSP" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A10000032 /* Products */;
@@ -444,6 +448,13 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		C30000003 /* XCLocalSwiftPackageReference "Packages/CSpeexDSP" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/CSpeexDSP;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
 		C30000001 /* XCRemoteSwiftPackageReference "argmax-oss-swift" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -478,6 +489,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = C30000002 /* XCRemoteSwiftPackageReference "Sparkle" */;
 			productName = Sparkle;
+		};
+		C30000016 /* CSpeexDSP */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C30000003 /* XCLocalSwiftPackageReference "Packages/CSpeexDSP" */;
+			productName = CSpeexDSP;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
