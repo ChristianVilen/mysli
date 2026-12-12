@@ -11,24 +11,12 @@ struct LiveRemoteUtterance {
     let translateToEnglishFallback: (() async -> String?)?
 }
 
-struct LiveRemoteTranscription: Equatable, Sendable {
-    let text: String
-    let languageCode: String
-}
-
 /// Retained on-device recognition session held for the duration of a live-translation run so the
 /// Whisper model stays loaded in memory instead of reloading on every rolling chunk.
 protocol LiveRemoteSession: AnyObject {
-    func transcribe(samples: [Float]) async throws -> LiveRemoteTranscription?
+    func detectLanguage(samples: [Float]) async throws -> LanguageDetection?
     func transcribeLive(samples: [Float], languageCode: String?) async throws -> SampleTranscription?
     func translateToEnglish(samples: [Float]) async throws -> String?
-}
-
-extension LiveRemoteSession {
-    func transcribeLive(samples: [Float], languageCode: String?) async throws -> SampleTranscription? {
-        guard let result = try await transcribe(samples: samples) else { return nil }
-        return SampleTranscription(text: result.text, languageCode: result.languageCode)
-    }
 }
 
 protocol LiveRemoteRecognizing {
@@ -49,18 +37,8 @@ struct WhisperLiveRemoteRecognizer: LiveRemoteRecognizing {
         }
 
         @concurrent
-        func transcribe(samples: [Float]) async throws -> LiveRemoteTranscription? {
-            guard !samples.isEmpty else { return nil }
-            let heard = try await session.transcribe(samples: samples, languageCode: nil, priority: false)
-            try Task.checkCancellation()
-            let text = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty, text.rangeOfCharacter(from: .alphanumerics) != nil,
-                  let rawCode = heard.languageCode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-                  !rawCode.isEmpty else {
-                return nil
-            }
-            let code = rawCode.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? rawCode
-            return LiveRemoteTranscription(text: text, languageCode: code)
+        func detectLanguage(samples: [Float]) async throws -> LanguageDetection? {
+            try await session.detectLanguage(samples: samples, priority: false)
         }
 
         @concurrent
@@ -108,8 +86,8 @@ struct WhisperLiveRemoteRecognizer: LiveRemoteRecognizing {
 }
 
 /// Reads rolling slices of the remote meeting audio track (`them.caf`) while Live Translation is on,
-/// running on-device Whisper language detection so non-English speech (such as Korean during an English
-/// meeting) is transcribed in its true language instead of English phonetic gibberish.
+/// running on-device Whisper language detection so speech in another language than the meeting (such as
+/// Korean during an English meeting) is transcribed in its true language instead of phonetic gibberish.
 @MainActor
 final class LiveRemoteWhisperWorker {
     static let sampleRate: Int64 = 16_000
@@ -147,7 +125,9 @@ final class LiveRemoteWhisperWorker {
         task?.cancel()
     }
 
-    func start(audioURL: URL, targetIsEnglish: Bool) {
+    /// `meetingLanguage` is the Whisper base code of the fixed meeting language. Only a slice that
+    /// `ForeignSpeechGate` finds in another language is transcribed.
+    func start(audioURL: URL, meetingLanguage: String, targetIsEnglish: Bool) {
         self.targetIsEnglish = targetIsEnglish
         if activeURL == audioURL, task != nil { return }
         stop()
@@ -155,7 +135,7 @@ final class LiveRemoteWhisperWorker {
         let existing = (try? frameCount(audioURL)) ?? 0
         cursorFrame = max(0, existing - Self.catchUpFrames)
         task = Task { [weak self] in
-            await self?.run(audioURL: audioURL)
+            await self?.run(audioURL: audioURL, meetingLanguage: meetingLanguage)
         }
     }
 
@@ -166,7 +146,7 @@ final class LiveRemoteWhisperWorker {
         cursorFrame = 0
     }
 
-    private func run(audioURL: URL) async {
+    private func run(audioURL: URL, meetingLanguage: String) async {
         guard await recognizer.isAvailable() else {
             Log.meeting.notice("Live multilingual Whisper worker off: Whisper model is not installed.")
             return
@@ -199,25 +179,30 @@ final class LiveRemoteWhisperWorker {
                     activeSession = loaded
                 }
 
-                if let result = try await activeSession.transcribe(samples: samples) {
-                    try Task.checkCancellation()
-                    guard activeURL == audioURL else { return }
-                    let fallback: (() async -> String?)? = (targetIsEnglish && result.languageCode != "en")
-                        ? { [activeSession, samples, original = result.text] in
-                            guard let candidate = try? await activeSession.translateToEnglish(samples: samples),
-                                  candidate.caseInsensitiveCompare(original) != .orderedSame else { return nil }
-                            return candidate
-                        }
-                        : nil
-                    let utterance = LiveRemoteUtterance(
-                        start: Double(startFrame) / Double(Self.sampleRate),
-                        end: Double(endFrame) / Double(Self.sampleRate),
-                        text: result.text,
-                        languageCode: result.languageCode,
-                        translateToEnglishFallback: fallback
-                    )
-                    onUtterance?(utterance)
+                let detection = try await activeSession.detectLanguage(samples: samples)
+                try Task.checkCancellation()
+                guard let language = ForeignSpeechGate.foreignLanguage(in: detection, meetingLanguage: meetingLanguage) else {
+                    continue
                 }
+                let heard = try await activeSession.transcribeLive(samples: samples, languageCode: language)
+                try Task.checkCancellation()
+                guard activeURL == audioURL else { return }
+                guard let heard, !heard.text.isEmpty else { continue }
+                let fallback: (() async -> String?)? = (targetIsEnglish && language != "en")
+                    ? { [activeSession, samples, original = heard.text] in
+                        guard let candidate = try? await activeSession.translateToEnglish(samples: samples),
+                              candidate.caseInsensitiveCompare(original) != .orderedSame else { return nil }
+                        return candidate
+                    }
+                    : nil
+                let utterance = LiveRemoteUtterance(
+                    start: Double(startFrame) / Double(Self.sampleRate),
+                    end: Double(endFrame) / Double(Self.sampleRate),
+                    text: heard.text,
+                    languageCode: language,
+                    translateToEnglishFallback: fallback
+                )
+                onUtterance?(utterance)
             } catch is CancellationError {
                 return
             } catch {

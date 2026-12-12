@@ -231,36 +231,12 @@ final class LiveTranslationTests: XCTestCase {
     }
 
     func testRollingWhisperWorkerReplacesGibberishAndFallsBackToWhisperEnglishWhenPackMissing() async {
-        final class FakeRemoteSession: LiveRemoteSession {
-            var transcription: LiveRemoteTranscription?
-            var fallbackText: String?
-            var transcribeCalls = 0
-            var fallbackCalls = 0
-            func transcribe(samples: [Float]) async throws -> LiveRemoteTranscription? {
-                transcribeCalls += 1
-                return transcription
-            }
-            func translateToEnglish(samples: [Float]) async throws -> String? {
-                fallbackCalls += 1
-                return fallbackText
-            }
-        }
-
-        final class FakeRemoteRecognizer: LiveRemoteRecognizing {
-            let session: FakeRemoteSession
-            var loadCalls = 0
-            init(session: FakeRemoteSession) { self.session = session }
-            func isAvailable() async -> Bool { true }
-            func loadSession() async throws -> any LiveRemoteSession {
-                loadCalls += 1
-                return session
-            }
-        }
-
-        let fakeSession = FakeRemoteSession()
-        fakeSession.transcription = LiveRemoteTranscription(text: "내일 오전 열 시에 다시 이야기합시다.", languageCode: "ko")
+        let korean = "내일 오전 열 시에 다시 이야기합시다."
+        let fakeRecognizer = FakeRemoteRecognizer()
+        let fakeSession = fakeRecognizer.session
+        fakeSession.detections = [.confident("ko")]
+        fakeSession.transcription = SampleTranscription(text: korean, languageCode: "ko")
         fakeSession.fallbackText = "Let's talk again tomorrow at 10 AM."
-        let fakeRecognizer = FakeRemoteRecognizer(session: fakeSession)
 
         var ticks = 0
         let worker = LiveRemoteWhisperWorker(
@@ -276,6 +252,7 @@ final class LiveTranslationTests: XCTestCase {
 
         // Apple Translation pack is missing (.needsDownload), so controller must fall back lazily to Whisper's English translation.
         let translator = FakeLiveTranslator()
+        translator.detected[korean] = Locale.Language(identifier: "ko")
         translator.availabilities["ko->en"] = .needsDownload
         let controller = LiveTranslationController(
             translator: translator,
@@ -306,8 +283,39 @@ final class LiveTranslationTests: XCTestCase {
         XCTAssertEqual(result?.rows[0].translation, "Korean → Let's talk again tomorrow at 10 AM.")
         XCTAssertEqual(result?.rows[1], localLine)
         XCTAssertEqual(fakeRecognizer.loadCalls, 1)
-        XCTAssertEqual(fakeSession.transcribeCalls, 1)
+        XCTAssertEqual(fakeSession.transcribedLanguages, ["ko"])
         XCTAssertEqual(fakeSession.fallbackCalls, 1)
+    }
+
+    func testRollingWhisperWorkerNeverTranscribesASliceInTheMeetingLanguageOrBelowTheLimit() async {
+        let fakeRecognizer = FakeRemoteRecognizer()
+        let belowLimit = ForeignSpeechGate.minimumProbability - 0.1
+        fakeRecognizer.session.detections = [
+            .confident("en"),
+            LanguageDetection(topLanguage: "fi", logProbabilities: ["fi": log(belowLimit)]),
+        ]
+        fakeRecognizer.session.transcription = SampleTranscription(text: "Hyvää huomenta", languageCode: "fi")
+        var ticks = 0
+        let worker = LiveRemoteWhisperWorker(
+            recognizer: fakeRecognizer,
+            frameCount: { _ in Int64(ticks + 1) * 5 * LiveRemoteWhisperWorker.sampleRate },
+            readSamples: { _, _ in [Float](repeating: 0.25, count: 1600) },
+            wait: {
+                ticks += 1
+                if ticks > 2 { throw CancellationError() }
+                await Task.yield()
+            }
+        )
+        var utterances: [LiveRemoteUtterance] = []
+        worker.onUtterance = { utterances.append($0) }
+
+        worker.start(audioURL: URL(fileURLWithPath: "/tmp/them.caf"), meetingLanguage: "en", targetIsEnglish: true)
+        // The third wait comes only after the worker is done with the second slice.
+        await waitUntil { ticks > 2 }
+
+        XCTAssertEqual(fakeRecognizer.session.detectCalls, 2)
+        XCTAssertEqual(fakeRecognizer.session.transcribedLanguages, [])
+        XCTAssertTrue(utterances.isEmpty)
     }
 
     func testAResetDuringTheWhisperFallbackChangesNoStatusAndCallsNoOnChange() async {
@@ -316,6 +324,7 @@ final class LiveTranslationTests: XCTestCase {
             func loadSession() async throws -> any LiveRemoteSession { throw CancellationError() }
         }
         let worker = LiveRemoteWhisperWorker(recognizer: UnusedRecognizer())
+        translator.detected["안녕하세요"] = Locale.Language(identifier: "ko")
         translator.availabilities["ko->en"] = .needsDownload
         var controller: LiveTranslationController? = LiveTranslationController(
             translator: translator, targetLanguage: Locale.Language(identifier: "en"), remoteWorker: worker)
@@ -340,28 +349,35 @@ final class LiveTranslationTests: XCTestCase {
         XCTAssertEqual(changes, 0)
     }
 
-    func testRollingWhisperWorkerSkipsWhisperFallbackWhenApplePackIsInstalled() async {
-        final class FakeRemoteSession: LiveRemoteSession {
-            var fallbackCalls = 0
-            func transcribe(samples: [Float]) async throws -> LiveRemoteTranscription? {
-                LiveRemoteTranscription(text: "안녕하세요", languageCode: "ko")
-            }
-            func translateToEnglish(samples: [Float]) async throws -> String? {
-                fallbackCalls += 1
-                return "Whisper fallback"
-            }
-        }
-        final class FakeRemoteRecognizer: LiveRemoteRecognizing {
-            let session: FakeRemoteSession
-            init(session: FakeRemoteSession) { self.session = session }
-            func isAvailable() async -> Bool { true }
-            func loadSession() async throws -> any LiveRemoteSession { session }
-        }
+    func testARemoteUtteranceWhoseTextIsNotInItsLanguageKeepsTheAppleRows() async {
+        let worker = LiveRemoteWhisperWorker(recognizer: FakeRemoteRecognizer())
+        let controller = LiveTranslationController(
+            translator: translator, targetLanguage: Locale.Language(identifier: "en"), remoteWorker: worker)
+        let english = "We should ship it on Monday."
+        let korean = "월요일에 출시합시다."
+        translator.detected = [english: Locale.Language(identifier: "en"), korean: Locale.Language(identifier: "ko")]
+        let appleRow = LiveRow(at: 1.5, content: .speech(MeetingTrack.system.speaker, text: english, isFinal: true))
 
-        let fakeSession = FakeRemoteSession()
+        worker.onUtterance?(LiveRemoteUtterance(start: 1, end: 3, text: english, languageCode: "fi",
+                                                translateToEnglishFallback: nil))
+        // A later Korean utterance far from the Apple row: when it is in, the controller is done with the first one.
+        worker.onUtterance?(LiveRemoteUtterance(start: 20, end: 22, text: korean, languageCode: "ko",
+                                                translateToEnglishFallback: nil))
+        await waitUntil { controller.decorated([appleRow]).count == 2 }
+
+        XCTAssertEqual(controller.decorated([appleRow]).first, appleRow)
+        XCTAssertEqual(translator.translateCalls.map(\.text), [korean])
+    }
+
+    func testRollingWhisperWorkerSkipsWhisperFallbackWhenApplePackIsInstalled() async {
+        let fakeRecognizer = FakeRemoteRecognizer()
+        let fakeSession = fakeRecognizer.session
+        fakeSession.detections = [.confident("ko")]
+        fakeSession.transcription = SampleTranscription(text: "안녕하세요", languageCode: "ko")
+        fakeSession.fallbackText = "Whisper fallback"
         var ticks = 0
         let worker = LiveRemoteWhisperWorker(
-            recognizer: FakeRemoteRecognizer(session: fakeSession),
+            recognizer: fakeRecognizer,
             frameCount: { _ in 5 * LiveRemoteWhisperWorker.sampleRate },
             readSamples: { _, _ in [Float](repeating: 0.25, count: 1600) },
             wait: {
@@ -372,6 +388,7 @@ final class LiveTranslationTests: XCTestCase {
         )
 
         let translator = FakeLiveTranslator()
+        translator.detected["안녕하세요"] = Locale.Language(identifier: "ko")
         translator.availabilities["ko->en"] = .installed
         translator.translations["안녕하세요"] = "Hello"
         let controller = LiveTranslationController(
@@ -395,5 +412,48 @@ final class LiveTranslationTests: XCTestCase {
 
         XCTAssertEqual(controller.decorated([]).first?.translation, "Korean → Hello")
         XCTAssertEqual(fakeSession.fallbackCalls, 0, "Whisper fallback must not run when Apple pack succeeds")
+    }
+}
+
+private extension LanguageDetection {
+    static func confident(_ language: String) -> LanguageDetection {
+        LanguageDetection(topLanguage: language, logProbabilities: [language: log(0.95)])
+    }
+}
+
+/// Gives `detections` in order, one for each slice, and nil after the last one.
+private final class FakeRemoteSession: LiveRemoteSession {
+    var detections: [LanguageDetection?] = []
+    var transcription: SampleTranscription?
+    var fallbackText: String?
+    private(set) var detectCalls = 0
+    private(set) var transcribedLanguages: [String?] = []
+    private(set) var fallbackCalls = 0
+
+    func detectLanguage(samples: [Float]) async throws -> LanguageDetection? {
+        defer { detectCalls += 1 }
+        return detectCalls < detections.count ? detections[detectCalls] : nil
+    }
+
+    func transcribeLive(samples: [Float], languageCode: String?) async throws -> SampleTranscription? {
+        transcribedLanguages.append(languageCode)
+        return transcription
+    }
+
+    func translateToEnglish(samples: [Float]) async throws -> String? {
+        fallbackCalls += 1
+        return fallbackText
+    }
+}
+
+private final class FakeRemoteRecognizer: LiveRemoteRecognizing {
+    let session = FakeRemoteSession()
+    private(set) var loadCalls = 0
+
+    func isAvailable() async -> Bool { true }
+
+    func loadSession() async throws -> any LiveRemoteSession {
+        loadCalls += 1
+        return session
     }
 }

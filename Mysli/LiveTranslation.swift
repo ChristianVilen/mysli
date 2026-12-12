@@ -208,8 +208,9 @@ final class LiveTranslationController {
             return nil
         }
         loadSupportedLanguagesIfNeeded()
-        if let target = targetLanguage, let remoteAudioURL {
-            remoteWorker?.start(audioURL: remoteAudioURL, targetIsEnglish: Self.baseLanguageCode(target) == "en")
+        if let target = targetLanguage, let remoteAudioURL, let fallbackSource {
+            remoteWorker?.start(audioURL: remoteAudioURL, meetingLanguage: Self.whisperBaseCode(fallbackSource),
+                                targetIsEnglish: Self.baseLanguageCode(target) == "en")
         } else {
             remoteWorker?.stop()
         }
@@ -327,6 +328,10 @@ final class LiveTranslationController {
         let targetCode = Self.baseLanguageCode(target)
         let sourceCode = utterance.languageCode.lowercased()
         guard sourceCode != targetCode else { return }
+        // Whisper can be sure of a wrong language, such as Finnish for accented English. Its text then
+        // stays in the spoken language, so the Apple rows stay.
+        guard let written = translator.detectLanguage(of: utterance.text),
+              Self.whisperBaseCode(written) == sourceCode else { return }
 
         let source = Locale.Language(identifier: sourceCode)
         let sourceName = Self.displayName(for: source)
@@ -456,6 +461,12 @@ final class LiveTranslationController {
 
     private static func baseLanguageCode(_ language: Locale.Language) -> String {
         language.languageCode?.identifier.lowercased() ?? language.minimalIdentifier.lowercased()
+    }
+
+    /// Whisper says `no` for Norwegian, where locales and NaturalLanguage say `nb` or `nn`.
+    private static func whisperBaseCode(_ language: Locale.Language) -> String {
+        let code = baseLanguageCode(language)
+        return code == "nb" || code == "nn" ? "no" : code
     }
 
     private static func availabilityLabel(_ availability: LiveTranslationAvailability) -> String {

@@ -139,7 +139,7 @@ final class MultilingualMeetingTests: XCTestCase {
     func testWhisperLiveTranscriberPreloadsSessionFlushesShortUtteranceAndHonorsOverride() async {
         final class FakeSession: LiveRemoteSession {
             var requestedLanguages: [String?] = []
-            func transcribe(samples: [Float]) async throws -> LiveRemoteTranscription? { nil }
+            func detectLanguage(samples: [Float]) async throws -> LanguageDetection? { nil }
             func transcribeLive(samples: [Float], languageCode: String?) async throws -> SampleTranscription? {
                 requestedLanguages.append(languageCode)
                 return SampleTranscription(text: "Moi kaikki", languageCode: languageCode ?? "fi")

@@ -6,6 +6,32 @@ struct LanguageDetection: Equatable, Sendable {
     let topLanguage: String
     /// Map of Whisper language code to log probability (`<= 0`).
     let logProbabilities: [String: Float]
+
+    /// The probability of `topLanguage`, or nil when `logProbabilities` does not have it.
+    var topProbability: Float? {
+        logProbabilities[topLanguage].map { exp($0) }
+    }
+}
+
+/// Decides when Whisper is sure enough that a slice of remote speech is not in the meeting language.
+enum ForeignSpeechGate {
+    /// `RealLanguageDetectionProbeTests` measures this limit on real recordings.
+    static let minimumProbability: Float = 0.85
+
+    /// The base code of the detected language when it is not the meeting language and its probability
+    /// is at least `minimumProbability`, otherwise nil.
+    static func foreignLanguage(in detection: LanguageDetection?, meetingLanguage: String) -> String? {
+        guard let detection, let probability = detection.topProbability,
+              probability >= minimumProbability else { return nil }
+        let language = baseCode(detection.topLanguage)
+        guard !language.isEmpty, language != baseCode(meetingLanguage) else { return nil }
+        return language
+    }
+
+    private static func baseCode(_ code: String) -> String {
+        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return trimmed.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? trimmed
+    }
 }
 
 /// Chooses the decoding language for an Automatic-mode chunk using the user's ordered

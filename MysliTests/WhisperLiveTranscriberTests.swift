@@ -25,8 +25,8 @@ final class WhisperLiveTranscriberTests: XCTestCase {
     func testSkipsSilenceEmitsSpeechOnPauseAndRetainsSingleSessionAcrossTracks() async throws {
         let recognizer = FakeAutomaticRecognizer(available: true)
         recognizer.session.replies = [
-            LiveRemoteTranscription(text: "Moi kaikille", languageCode: "fi"),
-            LiveRemoteTranscription(text: "Good morning", languageCode: "en"),
+            SampleTranscription(text: "Moi kaikille", languageCode: "fi"),
+            SampleTranscription(text: "Good morning", languageCode: "en"),
         ]
         let sut = WhisperLiveTranscriber(
             recognizer: recognizer,
@@ -71,8 +71,8 @@ final class WhisperLiveTranscriberTests: XCTestCase {
     func testEmitsRollingDraftDuringContinuousSpeechBeforeFinalizing() async throws {
         let recognizer = FakeAutomaticRecognizer(available: true)
         recognizer.session.replies = [
-            LiveRemoteTranscription(text: "We are talking about", languageCode: "en"),
-            LiveRemoteTranscription(text: "We are talking about the release plan.", languageCode: "en"),
+            SampleTranscription(text: "We are talking about", languageCode: "en"),
+            SampleTranscription(text: "We are talking about the release plan.", languageCode: "en"),
         ]
         let sut = WhisperLiveTranscriber(
             recognizer: recognizer,
@@ -94,7 +94,7 @@ final class WhisperLiveTranscriberTests: XCTestCase {
 
     func testAFinalChunkWithoutTextStillSendsAnEmptyFinalSoItsDraftEnds() async throws {
         let recognizer = FakeAutomaticRecognizer(available: true)
-        recognizer.session.replies = [LiveRemoteTranscription(text: "We are talking about", languageCode: "en")]
+        recognizer.session.replies = [SampleTranscription(text: "We are talking about", languageCode: "en")]
         let sut = WhisperLiveTranscriber(recognizer: recognizer, minSpeechDuration: 0.4, pauseGapDuration: 0.4,
                                          maxChunkDuration: 4.0, minFlushDuration: 0.3, draftInterval: 1.0)
 
@@ -107,8 +107,8 @@ final class WhisperLiveTranscriberTests: XCTestCase {
 
     func testAFinalChunkThatIsQuietOverallStillGoesOutWhenItsDraftWasSent() async throws {
         let recognizer = FakeAutomaticRecognizer(available: true)
-        recognizer.session.replies = [LiveRemoteTranscription(text: "We are talking about", languageCode: "en"),
-                                      LiveRemoteTranscription(text: "We are talking about it.", languageCode: "en")]
+        recognizer.session.replies = [SampleTranscription(text: "We are talking about", languageCode: "en"),
+                                      SampleTranscription(text: "We are talking about it.", languageCode: "en")]
         let sut = WhisperLiveTranscriber(recognizer: recognizer, minSpeechDuration: 0.4, pauseGapDuration: 4.4,
                                          maxChunkDuration: 10.0, minFlushDuration: 0.3, draftInterval: 1.0,
                                          silencePeakThreshold: 0.24)
@@ -192,10 +192,12 @@ final class WhisperLiveTranscriberTests: XCTestCase {
 
 private final class FakeAutomaticSession: LiveRemoteSession, @unchecked Sendable {
     private let lock = NSLock()
-    var replies: [LiveRemoteTranscription] = []
+    var replies: [SampleTranscription] = []
     private var index = 0
 
-    func transcribe(samples: [Float]) async throws -> LiveRemoteTranscription? {
+    func detectLanguage(samples: [Float]) async throws -> LanguageDetection? { nil }
+
+    func transcribeLive(samples: [Float], languageCode: String?) async throws -> SampleTranscription? {
         lock.withLock {
             guard index < replies.count else { return nil }
             let reply = replies[index]
