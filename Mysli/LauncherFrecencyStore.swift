@@ -23,8 +23,8 @@ enum LauncherFrecencyKind: String, Codable, CaseIterable, Sendable {
 
 /// Persistent frecency and short-prefix usage store for Launcher ranking and Top-N suggestions.
 ///
-/// Writes only when `recordPick(itemID:kind:rawQuery:)` is explicitly called (never on init or read)
-/// and stores compact JSON atomically at `~/Library/Application Support/<Bundle.appName>/launcher-history.json`.
+/// Updates in-memory state synchronously and dispatches atomic disk persistence onto a private
+/// serial queue so `@MainActor` picks never block on filesystem I/O. Never writes on init or read.
 final class LauncherFrecencyStore: @unchecked Sendable {
     static let fileName = "launcher-history.json"
     static let maxEntriesPerPrefix = 5
@@ -36,15 +36,14 @@ final class LauncherFrecencyStore: @unchecked Sendable {
     private static let maxStoredPrefixes = 1_000
     private static let itemBoostWeight: Double = 10.0
     private static let prefixBoostWeight: Double = 20.0
-    private static let log = Log(category: "launcher")
 
-    private struct ItemRecord: Codable, Equatable, Sendable {
+    fileprivate struct ItemRecord: Codable, Equatable, Sendable {
         var kind: LauncherFrecencyKind
         var score: Double
         var lastUsedAt: Date
     }
 
-    private struct PrefixEntry: Codable, Equatable, Sendable {
+    fileprivate struct PrefixEntry: Codable, Equatable, Sendable {
         var itemID: String
         var score: Double
         var lastUsedAt: Date
@@ -56,10 +55,40 @@ final class LauncherFrecencyStore: @unchecked Sendable {
         var prefixes: [String: [PrefixEntry]] = [:]
     }
 
+    /// Query-scoped frecency snapshot that folds the prefix key and reads `now()` and `stateLock`
+    /// once so ranking loops can score hundreds of candidates without lock or folding overhead.
+    struct BoostLookup: Sendable {
+        private let items: [String: ItemRecord]
+        private let prefixEntries: [PrefixEntry]?
+        private let timestamp: Date
+
+        fileprivate init(
+            items: [String: ItemRecord],
+            prefixEntries: [PrefixEntry]?,
+            timestamp: Date
+        ) {
+            self.items = items
+            self.prefixEntries = prefixEntries
+            self.timestamp = timestamp
+        }
+
+        func boost(for itemID: String) -> Double {
+            LauncherFrecencyStore.computeBoost(
+                itemID: itemID,
+                items: items,
+                prefixEntries: prefixEntries,
+                at: timestamp
+            )
+        }
+    }
+
     let fileURL: URL
     private let now: @Sendable () -> Date
     private let stateLock: OSAllocatedUnfairLock<StoredHistory>
-    private let ioLock = NSLock()
+    private let writeQueue = DispatchQueue(
+        label: "io.github.christianvilen.mysli.launcher-frecency",
+        qos: .utility
+    )
 
     static func defaultFileURL(appName: String = Bundle.main.appName) -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -80,7 +109,7 @@ final class LauncherFrecencyStore: @unchecked Sendable {
         self.stateLock = OSAllocatedUnfairLock(initialState: loaded)
     }
 
-    /// Records a user pick for `itemID` and atomically persists updated history to disk.
+    /// Records a user pick for `itemID` in memory immediately and persists asynchronously to disk.
     ///
     /// Short-prefix learning updates only when `kind.allowsShortPrefixLearning` is true and
     /// the folded trimmed `rawQuery` has 1...3 characters.
@@ -89,10 +118,7 @@ final class LauncherFrecencyStore: @unchecked Sendable {
         let timestamp = now()
         let prefixKey = kind.allowsShortPrefixLearning ? Self.shortPrefixKey(for: rawQuery) : nil
 
-        ioLock.lock()
-        defer { ioLock.unlock() }
-
-        let snapshot: StoredHistory = stateLock.withLock { state in
+        stateLock.withLock { state in
             let previousScore = state.items[itemID].map {
                 Self.decayedScore($0.score, from: $0.lastUsedAt, to: timestamp)
             } ?? 0
@@ -104,34 +130,25 @@ final class LauncherFrecencyStore: @unchecked Sendable {
             Self.pruneItemsIfNeeded(&state.items, at: timestamp)
 
             if let prefixKey {
-                var entries = (state.prefixes[prefixKey] ?? []).map { entry in
-                    PrefixEntry(
-                        itemID: entry.itemID,
-                        score: Self.decayedScore(entry.score, from: entry.lastUsedAt, to: timestamp),
-                        lastUsedAt: entry.lastUsedAt
-                    )
-                }
+                var entries = state.prefixes[prefixKey] ?? []
                 if let existingIndex = entries.firstIndex(where: { $0.itemID == itemID }) {
-                    entries[existingIndex].score += 1.0
+                    let decayed = Self.decayedScore(
+                        entries[existingIndex].score,
+                        from: entries[existingIndex].lastUsedAt,
+                        to: timestamp
+                    )
+                    entries[existingIndex].score = decayed + 1.0
                     entries[existingIndex].lastUsedAt = timestamp
                 } else {
                     // When the bounded bucket is full, displace the weakest entry so newly
                     // picked items can enter and accumulate rather than being starved forever.
                     if entries.count >= Self.maxEntriesPerPrefix {
-                        entries.sort { lhs, rhs in
-                            if lhs.score != rhs.score { return lhs.score > rhs.score }
-                            if lhs.lastUsedAt != rhs.lastUsedAt { return lhs.lastUsedAt > rhs.lastUsedAt }
-                            return lhs.itemID < rhs.itemID
-                        }
+                        Self.sortPrefixEntries(&entries, at: timestamp)
                         entries.removeSubrange((Self.maxEntriesPerPrefix - 1)...)
                     }
                     entries.append(PrefixEntry(itemID: itemID, score: 1.0, lastUsedAt: timestamp))
                 }
-                entries.sort { lhs, rhs in
-                    if lhs.score != rhs.score { return lhs.score > rhs.score }
-                    if lhs.lastUsedAt != rhs.lastUsedAt { return lhs.lastUsedAt > rhs.lastUsedAt }
-                    return lhs.itemID < rhs.itemID
-                }
+                Self.sortPrefixEntries(&entries, at: timestamp)
                 if entries.count > Self.maxEntriesPerPrefix {
                     entries.removeSubrange(Self.maxEntriesPerPrefix...)
                 }
@@ -139,10 +156,25 @@ final class LauncherFrecencyStore: @unchecked Sendable {
                 Self.prunePrefixesIfNeeded(&state.prefixes, at: timestamp)
             }
 
-            return state
+            let snapshot = state
+            let targetURL = fileURL
+            writeQueue.async {
+                Self.saveHistory(snapshot, to: targetURL)
+            }
         }
+    }
 
-        Self.saveHistory(snapshot, to: fileURL)
+    /// Returns a query-scoped lookup that folds `query` and acquires `stateLock` once.
+    func boostLookup(for query: String) -> BoostLookup {
+        let timestamp = now()
+        let prefixKey = Self.shortPrefixKey(for: query)
+        return stateLock.withLock { state in
+            BoostLookup(
+                items: state.items,
+                prefixEntries: prefixKey.flatMap { state.prefixes[$0] },
+                timestamp: timestamp
+            )
+        }
     }
 
     /// Returns the combined decayed item frecency boost and (for 1...3 folded chars) short-prefix boost.
@@ -151,27 +183,12 @@ final class LauncherFrecencyStore: @unchecked Sendable {
         let prefixKey = Self.shortPrefixKey(for: query)
 
         return stateLock.withLock { state in
-            var boost = 0.0
-            let record = state.items[itemID]
-            if let record {
-                let decayed = Self.decayedScore(record.score, from: record.lastUsedAt, to: timestamp)
-                if decayed > 0 {
-                    boost += log2(1.0 + decayed) * Self.itemBoostWeight
-                }
-            }
-
-            let allowsPrefix = record?.kind.allowsShortPrefixLearning ?? true
-            if allowsPrefix,
-               let prefixKey,
-               let entries = state.prefixes[prefixKey],
-               let entry = entries.first(where: { $0.itemID == itemID })
-            {
-                let decayed = Self.decayedScore(entry.score, from: entry.lastUsedAt, to: timestamp)
-                if decayed > 0 {
-                    boost += log2(1.0 + decayed) * Self.prefixBoostWeight
-                }
-            }
-            return boost
+            Self.computeBoost(
+                itemID: itemID,
+                items: state.items,
+                prefixEntries: prefixKey.flatMap { state.prefixes[$0] },
+                at: timestamp
+            )
         }
     }
 
@@ -200,22 +217,20 @@ final class LauncherFrecencyStore: @unchecked Sendable {
         }
     }
 
-    /// Clears all in-memory history and removes the JSON file from disk.
+    /// Clears all in-memory history immediately and removes the JSON file asynchronously.
     func clear() {
-        ioLock.lock()
-        defer { ioLock.unlock() }
-
         stateLock.withLock { state in
             state = StoredHistory()
+            let targetURL = fileURL
+            writeQueue.async {
+                Self.removeHistory(at: targetURL)
+            }
         }
+    }
 
-        do {
-            try FileManager.default.removeItem(at: fileURL)
-        } catch CocoaError.fileNoSuchFile, POSIXError.ENOENT {
-            // Already absent.
-        } catch {
-            Self.log.error("Could not remove launcher history: \(ErrorTag(error))")
-        }
+    /// Blocks until all previously enqueued disk writes and deletes complete.
+    func flush() {
+        writeQueue.sync(flags: .barrier) {}
     }
 
     // MARK: - Helpers
@@ -229,6 +244,33 @@ final class LauncherFrecencyStore: @unchecked Sendable {
         return folded
     }
 
+    private static func computeBoost(
+        itemID: String,
+        items: [String: ItemRecord],
+        prefixEntries: [PrefixEntry]?,
+        at timestamp: Date
+    ) -> Double {
+        var boost = 0.0
+        let record = items[itemID]
+        if let record {
+            let decayed = decayedScore(record.score, from: record.lastUsedAt, to: timestamp)
+            if decayed > 0 {
+                boost += log2(1.0 + decayed) * itemBoostWeight
+            }
+        }
+
+        if record?.kind.allowsShortPrefixLearning == true,
+           let prefixEntries,
+           let entry = prefixEntries.first(where: { $0.itemID == itemID })
+        {
+            let decayed = decayedScore(entry.score, from: entry.lastUsedAt, to: timestamp)
+            if decayed > 0 {
+                boost += log2(1.0 + decayed) * prefixBoostWeight
+            }
+        }
+        return boost
+    }
+
     private static func decayedScore(_ score: Double, from lastUsedAt: Date, to now: Date) -> Double {
         guard score.isFinite, score > 0 else { return 0 }
         let elapsed = max(0, now.timeIntervalSince(lastUsedAt))
@@ -236,10 +278,23 @@ final class LauncherFrecencyStore: @unchecked Sendable {
         return score * pow(0.5, elapsed / halfLifeSeconds)
     }
 
+    private static func sortPrefixEntries(_ entries: inout [PrefixEntry], at timestamp: Date) {
+        entries.sort { lhs, rhs in
+            let lhsScore = decayedScore(lhs.score, from: lhs.lastUsedAt, to: timestamp)
+            let rhsScore = decayedScore(rhs.score, from: rhs.lastUsedAt, to: timestamp)
+            if lhsScore != rhsScore { return lhsScore > rhsScore }
+            if lhs.lastUsedAt != rhs.lastUsedAt { return lhs.lastUsedAt > rhs.lastUsedAt }
+            return lhs.itemID < rhs.itemID
+        }
+    }
+
     private static func pruneItemsIfNeeded(_ items: inout [String: ItemRecord], at timestamp: Date) {
         guard items.count > maxStoredItems else { return }
         let ranked = items.map { (key: $0.key, score: decayedScore($0.value.score, from: $0.value.lastUsedAt, to: timestamp)) }
-            .sorted { $0.score < $1.score }
+            .sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score < rhs.score }
+                return lhs.key < rhs.key
+            }
         let toRemove = items.count - maxStoredItems
         for entry in ranked.prefix(toRemove) {
             items.removeValue(forKey: entry.key)
@@ -251,7 +306,10 @@ final class LauncherFrecencyStore: @unchecked Sendable {
         let ranked = prefixes.map { key, entries in
             let best = entries.map { decayedScore($0.score, from: $0.lastUsedAt, to: timestamp) }.max() ?? 0
             return (key: key, score: best)
-        }.sorted { $0.score < $1.score }
+        }.sorted { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score < rhs.score }
+            return lhs.key < rhs.key
+        }
         let toRemove = prefixes.count - maxStoredPrefixes
         for entry in ranked.prefix(toRemove) {
             prefixes.removeValue(forKey: entry.key)
@@ -267,26 +325,28 @@ final class LauncherFrecencyStore: @unchecked Sendable {
         } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile, POSIXError.ENOENT {
             return StoredHistory()
         } catch {
-            log.error("Could not open launcher history: \(ErrorTag(error))")
+            Log.launcher.error("Could not open launcher history: \(ErrorTag(error))")
             return StoredHistory()
         }
         defer { try? handle.close() }
 
         do {
-            guard let data = try handle.read(upToCount: maxFileBytes + 1), data.count <= maxFileBytes else {
-                log.error("Launcher history exceeded size limit")
+            let data = try handle.read(upToCount: maxFileBytes + 1) ?? Data()
+            guard !data.isEmpty else { return StoredHistory() }
+            guard data.count <= maxFileBytes else {
+                Log.launcher.error("Launcher history exceeded size limit")
                 return StoredHistory()
             }
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .secondsSince1970
             let decoded = try decoder.decode(StoredHistory.self, from: data)
             guard decoded.version == schemaVersion else {
-                log.notice("Ignoring launcher history with unsupported version \(decoded.version)")
+                Log.launcher.notice("Ignoring launcher history with unsupported version \(decoded.version)")
                 return StoredHistory()
             }
             return sanitize(decoded)
         } catch {
-            log.error("Could not decode launcher history: \(ErrorTag(error))")
+            Log.launcher.error("Could not decode launcher history: \(ErrorTag(error))")
             return StoredHistory()
         }
     }
@@ -300,7 +360,7 @@ final class LauncherFrecencyStore: @unchecked Sendable {
             guard let canonical = shortPrefixKey(for: prefix), canonical == prefix else { continue }
             let filtered = entries.filter { entry in
                 guard !entry.itemID.isEmpty, entry.score.isFinite, entry.score > 0 else { return false }
-                if let item = clean.items[entry.itemID], !item.kind.allowsShortPrefixLearning {
+                guard let item = clean.items[entry.itemID], item.kind.allowsShortPrefixLearning else {
                     return false
                 }
                 return true
@@ -322,7 +382,17 @@ final class LauncherFrecencyStore: @unchecked Sendable {
             let data = try encoder.encode(history)
             try data.write(to: url, options: .atomic)
         } catch {
-            log.error("Could not save launcher history: \(ErrorTag(error))")
+            Log.launcher.error("Could not save launcher history: \(ErrorTag(error))")
+        }
+    }
+
+    private static func removeHistory(at url: URL) {
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch CocoaError.fileNoSuchFile, POSIXError.ENOENT {
+            // Already absent.
+        } catch {
+            Log.launcher.error("Could not remove launcher history: \(ErrorTag(error))")
         }
     }
 }

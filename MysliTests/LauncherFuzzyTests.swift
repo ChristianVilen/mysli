@@ -129,6 +129,31 @@ final class LauncherFuzzyTests: XCTestCase {
         XCTAssertTrue(unicodeCamel.wordBoundaries[4])
     }
 
+    func testLeadingStandaloneCombiningMarkPreservesStartOfStringBoundary() {
+        let input = "\u{0308}abc"
+        let folded = FoldedText(input)
+
+        XCTAssertEqual(String(decoding: folded.bytes, as: UTF8.self), "abc")
+        XCTAssertEqual(
+            folded.boundaryKinds,
+            [
+                LauncherTextFolding.BoundaryKind.startOfString,
+                LauncherTextFolding.BoundaryKind.none,
+                LauncherTextFolding.BoundaryKind.none,
+            ]
+        )
+        XCTAssertEqual(folded.wordBoundaries, [true, false, false])
+        XCTAssertEqual(folded.originalUTF16Indices, [1, 2, 3])
+        XCTAssertEqual(folded.originalUTF16EndIndices, [2, 3, 4])
+        XCTAssertEqual(LauncherTextFolding.foldedString(input), "abc")
+        XCTAssertEqual(LauncherTextFolding.foldedString("\u{0308}Ääkköset"), "aakkoset")
+
+        let match = LauncherFuzzyMatcher.match(query: LauncherFuzzyQuery("a"), candidate: folded)
+        let plainMatch = LauncherFuzzyMatcher.match(query: LauncherFuzzyQuery("a"), candidate: FoldedText("abc"))
+        XCTAssertEqual(match?.score, plainMatch?.score)
+        XCTAssertEqual(match?.matchedUTF16Ranges, [NSRange(location: 1, length: 1)])
+    }
+
     // MARK: - Ranking & Alignment
 
     func testExactBeatsPrefixBeatsWordBoundary() {
@@ -261,6 +286,56 @@ final class LauncherFuzzyTests: XCTestCase {
         XCTAssertEqual(
             wideMatch?.matchedUTF16Ranges,
             [NSRange(location: 0, length: 1), NSRange(location: 307, length: 1)]
+        )
+    }
+
+    func testExactStackCapBoundariesMatchAndAgreeWithScoreOnly() {
+        // Exact query stack cap: 64 bytes (non-prefix so DP stack path runs)
+        let query64Text = String(repeating: "abcd", count: 16) // 64 bytes
+        XCTAssertEqual(query64Text.utf8.count, 64)
+        let candidateFor64 = FoldedText("zz_" + query64Text + "_tail")
+        let query64 = LauncherFuzzyQuery(query64Text)
+        let match64 = LauncherFuzzyMatcher.match(query: query64, candidate: candidateFor64)
+        XCTAssertNotNil(match64)
+        XCTAssertEqual(match64?.score, LauncherFuzzyMatcher.scoreOnly(query: query64, candidate: candidateFor64))
+        XCTAssertEqual(match64?.matchedUTF16Ranges, [NSRange(location: 3, length: 64)])
+
+        // Exact window stack cap: 256 bytes ("p" + 254 "x" + "q", offset inside candidate)
+        let window256Candidate = FoldedText("zz_p" + String(repeating: "x", count: 254) + "q_yy")
+        let pqQuery = LauncherFuzzyQuery("pq")
+        let match256 = LauncherFuzzyMatcher.match(query: pqQuery, candidate: window256Candidate)
+        XCTAssertNotNil(match256)
+        XCTAssertEqual(match256?.score, LauncherFuzzyMatcher.scoreOnly(query: pqQuery, candidate: window256Candidate))
+        XCTAssertEqual(
+            match256?.matchedUTF16Ranges,
+            [NSRange(location: 3, length: 1), NSRange(location: 258, length: 1)]
+        )
+
+        // Exact simultaneous cap: query.count == 64 and window.count == 256
+        let bothCapCandidate = FoldedText(
+            "zz_" + String(query64Text.prefix(32)) + String(repeating: "x", count: 192) + String(query64Text.suffix(32)) + "_yy"
+        )
+        let bothMatch = LauncherFuzzyMatcher.match(query: query64, candidate: bothCapCandidate)
+        XCTAssertNotNil(bothMatch)
+        XCTAssertEqual(bothMatch?.score, LauncherFuzzyMatcher.scoreOnly(query: query64, candidate: bothCapCandidate))
+        XCTAssertEqual(
+            bothMatch?.matchedUTF16Ranges,
+            [NSRange(location: 3, length: 32), NSRange(location: 227, length: 32)]
+        )
+
+        // One byte past each cap (query == 65, window == 257) exercises heap fallback cleanly
+        let query65 = LauncherFuzzyQuery(query64Text + "z")
+        let candidateFor65 = FoldedText("yy_" + query64Text + "z_end")
+        let match65 = LauncherFuzzyMatcher.match(query: query65, candidate: candidateFor65)
+        XCTAssertEqual(match65?.score, LauncherFuzzyMatcher.scoreOnly(query: query65, candidate: candidateFor65))
+        XCTAssertEqual(match65?.matchedUTF16Ranges, [NSRange(location: 3, length: 65)])
+
+        let window257Candidate = FoldedText("zz_p" + String(repeating: "x", count: 255) + "q_yy")
+        let match257 = LauncherFuzzyMatcher.match(query: pqQuery, candidate: window257Candidate)
+        XCTAssertEqual(match257?.score, LauncherFuzzyMatcher.scoreOnly(query: pqQuery, candidate: window257Candidate))
+        XCTAssertEqual(
+            match257?.matchedUTF16Ranges,
+            [NSRange(location: 3, length: 1), NSRange(location: 259, length: 1)]
         )
     }
 

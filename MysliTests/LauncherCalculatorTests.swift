@@ -73,6 +73,9 @@ final class LauncherCalculatorTests: XCTestCase {
             "13pm in London",
             "days until 2026-02-30",
             "days until 2026-02-29",
+            "days until +202-12-15",
+            "days until +2026-12-15",
+            "days until +1.12.2026",
             "days until notadate",
             "today + 5 bananas",
             "2e",
@@ -136,6 +139,29 @@ final class LauncherCalculatorTests: XCTestCase {
         XCTAssertEqual(calc.evaluate("12,5 * 2")?.copyValue, "25")
         XCTAssertEqual(calc.evaluate("0,1 + 0,2")?.copyValue, "0.3")
         XCTAssertEqual(calc.evaluate("0.1 + 0.2")?.copyValue, "0.3")
+    }
+
+    func testSmallNumberScientificThresholdAndUnicodeMinus() throws {
+        let calc = makeCalculator()
+
+        // B3: values in [1e-9, 1e-8) must switch to scientific notation rather than rounding down to "0"
+        let oneByteInGB = try XCTUnwrap(calc.evaluate("1 B in GB"))
+        XCTAssertNotEqual(oneByteInGB.formattedValue, "0 GB")
+        XCTAssertEqual(oneByteInGB.copyValue, "1e-09")
+        XCTAssertEqual(oneByteInGB.formattedValue, "1e-09 GB")
+
+        let fourNano = try XCTUnwrap(calc.evaluate("4 / 1000000000"))
+        XCTAssertNotEqual(fourNano.copyValue, "0")
+        XCTAssertEqual(fourNano.copyValue, "4e-09")
+
+        XCTAssertEqual(calc.evaluate("1 / 100000000")?.copyValue, "0.00000001")
+
+        // C7: Unicode minus "−" in base conversions and scientific exponents
+        XCTAssertEqual(calc.evaluate("−0xff")?.formattedValue, "-255")
+        XCTAssertEqual(calc.evaluate("−255 in hex")?.formattedValue, "-0xFF")
+        XCTAssertEqual(calc.evaluate("−42 in bin")?.formattedValue, "-0b101010")
+        XCTAssertEqual(calc.evaluate("1e−3 * 1000")?.copyValue, "1")
+        XCTAssertEqual(calc.evaluate("2 * 5e−2")?.copyValue, "0.1")
     }
 
     // MARK: - Percentages
@@ -319,6 +345,52 @@ final class LauncherCalculatorTests: XCTestCase {
         XCTAssertEqual(fallbackCity.copyValue, "12:00")
     }
 
+    func testTimezonesFixedAbbreviationsVsSeasonalCities() throws {
+        // Winter instant: 2026-12-15 12:00 UTC (Helsinki = UTC+2, New York = UTC-5, London = UTC+0)
+        let winterCalc = makeCalculator()
+        let helsinkiWinterAbbr = try XCTUnwrap(Self.helsinki.abbreviation(for: Self.fixedDate))
+
+        let edtInHelsinkiWinter = try XCTUnwrap(winterCalc.evaluate("14:00 EDT in Helsinki"))
+        XCTAssertEqual(edtInHelsinkiWinter.copyValue, "20:00")
+        XCTAssertEqual(edtInHelsinkiWinter.formattedValue, "20:00 \(helsinkiWinterAbbr)")
+
+        let estInEdt = try XCTUnwrap(winterCalc.evaluate("14:00 EST in EDT"))
+        XCTAssertEqual(estInEdt.formattedValue, "15:00 EDT")
+        XCTAssertEqual(estInEdt.copyValue, "15:00")
+
+        let edtInEet = try XCTUnwrap(winterCalc.evaluate("14:00 EDT in EET"))
+        XCTAssertEqual(edtInEet.formattedValue, "20:00 EET")
+        XCTAssertEqual(edtInEet.copyValue, "20:00")
+
+        let bstInHelsinkiWinter = try XCTUnwrap(winterCalc.evaluate("14:00 BST in Helsinki"))
+        XCTAssertEqual(bstInHelsinkiWinter.copyValue, "15:00")
+        XCTAssertEqual(bstInHelsinkiWinter.formattedValue, "15:00 \(helsinkiWinterAbbr)")
+
+        let bstInEet = try XCTUnwrap(winterCalc.evaluate("14:00 BST in EET"))
+        XCTAssertEqual(bstInEet.formattedValue, "15:00 EET")
+        XCTAssertEqual(bstInEet.copyValue, "15:00")
+
+        // Summer instant: 2026-07-15 12:00 UTC (Helsinki = UTC+3, New York = UTC-4, London = UTC+1)
+        let utcCal = LauncherCalculator.gregorianCalendar(in: .gmt)
+        let summerDate = utcCal.date(from: DateComponents(year: 2026, month: 7, day: 15, hour: 12, minute: 0, second: 0))!
+        let summerCalc = makeCalculator(now: summerDate)
+        let helsinkiSummerAbbr = try XCTUnwrap(Self.helsinki.abbreviation(for: summerDate))
+        let london = try XCTUnwrap(TimeZone(identifier: "Europe/London"))
+        let londonSummerAbbr = try XCTUnwrap(london.abbreviation(for: summerDate))
+
+        let nycToHelsinkiSummer = try XCTUnwrap(summerCalc.evaluate("14:00 New York in Helsinki"))
+        XCTAssertEqual(nycToHelsinkiSummer.copyValue, "21:00")
+        XCTAssertEqual(nycToHelsinkiSummer.formattedValue, "21:00 \(helsinkiSummerAbbr)")
+
+        let estInHelsinkiSummer = try XCTUnwrap(summerCalc.evaluate("14:00 EST in Helsinki"))
+        XCTAssertEqual(estInHelsinkiSummer.copyValue, "22:00")
+        XCTAssertEqual(estInHelsinkiSummer.formattedValue, "22:00 \(helsinkiSummerAbbr)")
+
+        let timeInLondonSummer = try XCTUnwrap(summerCalc.evaluate("time in London"))
+        XCTAssertEqual(timeInLondonSummer.copyValue, "13:00")
+        XCTAssertEqual(timeInLondonSummer.formattedValue, "13:00 \(londonSummerAbbr)")
+    }
+
     // MARK: - Date Math
 
     func testDateMathWithFixedDate() {
@@ -353,6 +425,16 @@ final class LauncherCalculatorTests: XCTestCase {
         let oneDay = calc.evaluate("days until 2026-12-16")
         XCTAssertEqual(oneDay?.formattedValue, "1 day")
         XCTAssertEqual(oneDay?.copyValue, "1")
+
+        // Finnish D.M.YYYY format
+        let finnishUntil = calc.evaluate("days until 24.12.2026")
+        XCTAssertEqual(finnishUntil?.kind, .dateMath)
+        XCTAssertEqual(finnishUntil?.formattedValue, "9 days")
+        XCTAssertEqual(finnishUntil?.copyValue, "9")
+
+        let finnishSince = calc.evaluate("days since 1.12.2026")
+        XCTAssertEqual(finnishSince?.formattedValue, "14 days")
+        XCTAssertEqual(finnishSince?.copyValue, "14")
 
         let weekNumber = calc.evaluate("week number")
         XCTAssertEqual(weekNumber?.kind, .dateMath)

@@ -5,6 +5,7 @@ final class LauncherFrecencyStoreTests: XCTestCase {
     private var tempDir: URL!
     private var historyURL: URL!
     private var currentTime: Date!
+    private var createdStores: [LauncherFrecencyStore] = []
 
     override func setUp() {
         super.setUp()
@@ -12,9 +13,14 @@ final class LauncherFrecencyStoreTests: XCTestCase {
             .appendingPathComponent("mysli-launcher-frecency-\(UUID().uuidString)", isDirectory: true)
         historyURL = tempDir.appendingPathComponent("nested/launcher-history.json", isDirectory: false)
         currentTime = Date(timeIntervalSince1970: 1_700_000_000)
+        createdStores = []
     }
 
     override func tearDown() {
+        for store in createdStores {
+            store.flush()
+        }
+        createdStores = []
         try? FileManager.default.removeItem(at: tempDir)
         tempDir = nil
         historyURL = nil
@@ -23,7 +29,9 @@ final class LauncherFrecencyStoreTests: XCTestCase {
     }
 
     private func makeStore() -> LauncherFrecencyStore {
-        LauncherFrecencyStore(fileURL: historyURL, now: { [unowned self] in self.currentTime })
+        let store = LauncherFrecencyStore(fileURL: historyURL, now: { [unowned self] in self.currentTime })
+        createdStores.append(store)
+        return store
     }
 
     // MARK: - Default Path & No-Write-On-Read
@@ -53,6 +61,7 @@ final class LauncherFrecencyStoreTests: XCTestCase {
         store.recordPick(itemID: "com.apple.Safari", kind: .app, rawQuery: "Saf")
         store.recordPick(itemID: "com.apple.Safari", kind: .app, rawQuery: "Saf")
         store.recordPick(itemID: "com.apple.Terminal", kind: .app, rawQuery: "t")
+        store.flush()
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: historyURL.path))
 
@@ -68,16 +77,19 @@ final class LauncherFrecencyStoreTests: XCTestCase {
     func testClearEmptiesMemoryAndRemovesFileFromDisk() {
         let store = makeStore()
         store.recordPick(itemID: "com.apple.Safari", kind: .app, rawQuery: "s")
+        store.flush()
         XCTAssertTrue(FileManager.default.fileExists(atPath: historyURL.path))
 
         store.clear()
-
-        XCTAssertFalse(FileManager.default.fileExists(atPath: historyURL.path))
         XCTAssertEqual(store.frecencyBoost(for: "com.apple.Safari", query: "s"), 0)
         XCTAssertEqual(store.topItemIDs(for: .app, limit: 10), [])
+        store.flush()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: historyURL.path))
 
         // Calling clear again when absent is a safe no-op.
         store.clear()
+        store.flush()
         XCTAssertFalse(FileManager.default.fileExists(atPath: historyURL.path))
     }
 
@@ -158,6 +170,7 @@ final class LauncherFrecencyStoreTests: XCTestCase {
         )
 
         // Inspect on-disk JSON to verify only folded 1...3 char keys exist (never raw "Ä"/"Öl"/"Awk"/"Note").
+        store.flush()
         let data = try Data(contentsOf: historyURL)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let prefixes = try XCTUnwrap(json["prefixes"] as? [String: Any])
@@ -190,6 +203,7 @@ final class LauncherFrecencyStoreTests: XCTestCase {
         )
 
         // Verify the JSON on disk has zero prefix entries.
+        store.flush()
         let data = try Data(contentsOf: historyURL)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let prefixes = try XCTUnwrap(json["prefixes"] as? [String: Any])
@@ -206,6 +220,7 @@ final class LauncherFrecencyStoreTests: XCTestCase {
         }
         // Pick app.7 once more so it cleanly outranks earlier entries.
         store.recordPick(itemID: "app.7", kind: .app, rawQuery: "s")
+        store.flush()
 
         let data = try Data(contentsOf: historyURL)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -255,6 +270,7 @@ final class LauncherFrecencyStoreTests: XCTestCase {
 
         // A subsequent user pick cleanly recovers and persists valid history.
         store.recordPick(itemID: "com.apple.Safari", kind: .app, rawQuery: "s")
+        store.flush()
         let reloaded = makeStore()
         XCTAssertEqual(reloaded.topItemIDs(for: .app, limit: 5), ["com.apple.Safari"])
     }
@@ -296,5 +312,109 @@ final class LauncherFrecencyStoreTests: XCTestCase {
         let withPrefix = store.frecencyBoost(for: "meeting-secret", query: "sec")
         XCTAssertGreaterThan(base, 0)
         XCTAssertEqual(withPrefix, base, accuracy: 1e-9)
+    }
+
+    // MARK: - Regression Tests (B5, B2, C8)
+
+    func testSiblingPicksDoNotDoubleDecayUntouchedPrefixEntries() {
+        let store = makeStore()
+        store.recordPick(itemID: "com.example.Alpha", kind: .app, rawQuery: "s")
+
+        // Advance exactly one half-life (14 days): Alpha's decayed score is 0.5 for both item and prefix.
+        currentTime = currentTime.addingTimeInterval(LauncherFrecencyStore.halfLifeSeconds)
+        let expectedAlphaBoost = log2(1.5) * 10.0 + log2(1.5) * 20.0
+        XCTAssertEqual(store.frecencyBoost(for: "com.example.Alpha", query: "s"), expectedAlphaBoost, accuracy: 1e-9)
+
+        // Pick a sibling item 5 times under the same prefix on day 14.
+        for _ in 0..<5 {
+            store.recordPick(itemID: "com.example.Beta", kind: .app, rawQuery: "s")
+        }
+
+        // Alpha must retain exact 1-half-life decay (never re-decayed on each sibling pick).
+        XCTAssertEqual(store.frecencyBoost(for: "com.example.Alpha", query: "s"), expectedAlphaBoost, accuracy: 1e-9)
+
+        // Same after persisting and reloading from disk.
+        store.flush()
+        let reloaded = makeStore()
+        XCTAssertEqual(reloaded.frecencyBoost(for: "com.example.Alpha", query: "s"), expectedAlphaBoost, accuracy: 1e-9)
+    }
+
+    func testOrphanedPrefixEntryFailsClosedAndIsPrunedOnSanitize() throws {
+        try FileManager.default.createDirectory(
+            at: historyURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        let tampered = Data(
+            """
+            {
+              "version": 1,
+              "items": {},
+              "prefixes": {
+                "sec": [{ "itemID": "ghost-meeting-id", "score": 5.0, "lastUsedAt": 1700000000 }]
+              }
+            }
+            """.utf8
+        )
+        try tampered.write(to: historyURL)
+
+        let store = makeStore()
+        XCTAssertEqual(store.frecencyBoost(for: "ghost-meeting-id", query: "sec"), 0)
+        XCTAssertEqual(store.boostLookup(for: "sec").boost(for: "ghost-meeting-id"), 0)
+
+        // Trigger a clean write and confirm the orphaned prefix entry was pruned during sanitize.
+        store.recordPick(itemID: "com.apple.Safari", kind: .app, rawQuery: "saf")
+        store.flush()
+        let data = try Data(contentsOf: historyURL)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let prefixes = try XCTUnwrap(json["prefixes"] as? [String: Any])
+        XCTAssertNil(prefixes["sec"])
+        XCTAssertNotNil(prefixes["saf"])
+    }
+
+    func testZeroByteHistoryFileLoadsCleanlyAsEmpty() throws {
+        try FileManager.default.createDirectory(
+            at: historyURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data().write(to: historyURL)
+
+        let store = makeStore()
+        XCTAssertEqual(store.frecencyBoost(for: "com.apple.Safari", query: "s"), 0)
+        XCTAssertEqual(store.topItemIDs(for: .app, limit: 5), [])
+
+        store.recordPick(itemID: "com.apple.Safari", kind: .app, rawQuery: "s")
+        store.flush()
+        let reloaded = makeStore()
+        XCTAssertEqual(reloaded.topItemIDs(for: .app, limit: 5), ["com.apple.Safari"])
+    }
+
+    func testBoostLookupMatchesFrecencyBoostAcrossQueriesAndKinds() {
+        let store = makeStore()
+        store.recordPick(itemID: "com.apple.Safari", kind: .app, rawQuery: "Ä")
+        store.recordPick(itemID: "com.apple.Safari", kind: .app, rawQuery: "saf")
+        store.recordPick(itemID: "mysli.keepAwake", kind: .mysliAction, rawQuery: "awk")
+        store.recordPick(itemID: "meeting-1", kind: .meeting, rawQuery: "saf")
+        store.recordPick(itemID: "/tmp/file.pdf", kind: .file, rawQuery: "saf")
+
+        let itemIDs = [
+            "com.apple.Safari",
+            "mysli.keepAwake",
+            "meeting-1",
+            "/tmp/file.pdf",
+            "unknown.item",
+        ]
+        let queries = ["", "a", "Ä", "saf", "SAF", "awk", "safari"]
+
+        for query in queries {
+            let lookup = store.boostLookup(for: query)
+            for id in itemIDs {
+                XCTAssertEqual(
+                    lookup.boost(for: id),
+                    store.frecencyBoost(for: id, query: query),
+                    accuracy: 1e-12,
+                    "Mismatch for query='\(query)' item='\(id)'"
+                )
+            }
+        }
     }
 }

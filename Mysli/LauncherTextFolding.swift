@@ -12,10 +12,13 @@ struct FoldedText: Equatable, Sendable {
     let originalUTF16Indices: [Int]
     /// Maps each folded byte index in `bytes` to the exclusive ending UTF-16 offset of its source grapheme in `original`.
     let originalUTF16EndIndices: [Int]
-    /// True at folded byte indices that begin a word (start of string, after a separator, or camelCase transition).
-    let wordBoundaries: [Bool]
     /// Fine-grained boundary classification per folded byte for scoring (0 none, 1 camelCase, 2 separator, 3 start).
     let boundaryKinds: [UInt8]
+
+    /// True at folded byte indices that begin a word (start of string, after a separator, or camelCase transition).
+    var wordBoundaries: [Bool] {
+        boundaryKinds.map { $0 != LauncherTextFolding.BoundaryKind.none }
+    }
 
     init(_ text: String) {
         self = LauncherTextFolding.fold(text)
@@ -27,7 +30,6 @@ struct FoldedText: Equatable, Sendable {
         bitmask: UInt64,
         originalUTF16Indices: [Int],
         originalUTF16EndIndices: [Int],
-        wordBoundaries: [Bool],
         boundaryKinds: [UInt8]
     ) {
         self.original = original
@@ -35,7 +37,6 @@ struct FoldedText: Equatable, Sendable {
         self.bitmask = bitmask
         self.originalUTF16Indices = originalUTF16Indices
         self.originalUTF16EndIndices = originalUTF16EndIndices
-        self.wordBoundaries = wordBoundaries
         self.boundaryKinds = boundaryKinds
     }
 
@@ -61,7 +62,6 @@ enum LauncherTextFolding {
                 bitmask: 0,
                 originalUTF16Indices: [],
                 originalUTF16EndIndices: [],
-                wordBoundaries: [],
                 boundaryKinds: []
             )
         }
@@ -72,10 +72,35 @@ enum LauncherTextFolding {
         return foldUnicode(text)
     }
 
-    /// Returns only the canonical folded string (convenience for keys such as short-prefix buckets).
+    /// Returns only the canonical folded string (convenience for keys such as short-prefix buckets)
+    /// without allocating UTF-16 offset or boundary metadata arrays.
     static func foldedString(_ text: String) -> String {
-        let folded = fold(text)
-        return String(decoding: folded.bytes, as: UTF8.self)
+        guard !text.isEmpty else { return "" }
+
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(text.utf8.count)
+
+        if isPureASCII(text) {
+            for raw in text.utf8 {
+                bytes.append(lowercaseASCII(raw))
+            }
+            return String(decoding: bytes, as: UTF8.self)
+        }
+
+        var idx = text.startIndex
+        while idx < text.endIndex {
+            let next = text.index(after: idx)
+            let slice = text[idx..<next]
+            if isPureASCII(slice) {
+                for raw in slice.utf8 {
+                    bytes.append(lowercaseASCII(raw))
+                }
+            } else if let folded = foldNonASCIIGrapheme(slice) {
+                bytes.append(contentsOf: folded.utf8)
+            }
+            idx = next
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     /// Returns the bitmask contribution of one folded UTF-8 byte, or 0 for unmapped/non-ASCII bytes.
@@ -101,7 +126,7 @@ enum LauncherTextFolding {
     // MARK: - Private
 
     @inline(__always)
-    private static func isPureASCII(_ text: String) -> Bool {
+    private static func isPureASCII<S: StringProtocol>(_ text: S) -> Bool {
         for byte in text.utf8 where byte >= 0x80 {
             return false
         }
@@ -134,7 +159,21 @@ enum LauncherTextFolding {
     }
 
     private static func foldASCII(_ text: String) -> FoldedText {
-        let utf8 = Array(text.utf8)
+        if let folded = text.utf8.withContiguousStorageIfAvailable({ buffer in
+            foldASCIIBuffer(buffer, original: text)
+        }) {
+            return folded
+        }
+        let fallback = Array(text.utf8)
+        return fallback.withUnsafeBufferPointer { buffer in
+            foldASCIIBuffer(buffer, original: text)
+        }
+    }
+
+    private static func foldASCIIBuffer(
+        _ utf8: UnsafeBufferPointer<UInt8>,
+        original text: String
+    ) -> FoldedText {
         let count = utf8.count
 
         var bytes: [UInt8] = []
@@ -143,8 +182,6 @@ enum LauncherTextFolding {
         utf16Starts.reserveCapacity(count)
         var utf16Ends: [Int] = []
         utf16Ends.reserveCapacity(count)
-        var boundaries: [Bool] = []
-        boundaries.reserveCapacity(count)
         var kinds: [UInt8] = []
         kinds.reserveCapacity(count)
         var mask: UInt64 = 0
@@ -174,7 +211,6 @@ enum LauncherTextFolding {
                 }
             }
             kinds.append(kind)
-            boundaries.append(kind != BoundaryKind.none)
         }
 
         return FoldedText(
@@ -183,7 +219,6 @@ enum LauncherTextFolding {
             bitmask: mask,
             originalUTF16Indices: utf16Starts,
             originalUTF16EndIndices: utf16Ends,
-            wordBoundaries: boundaries,
             boundaryKinds: kinds
         )
     }
@@ -197,9 +232,23 @@ enum LauncherTextFolding {
         let isLower: Bool
     }
 
+    private static func foldNonASCIIGrapheme(_ slice: Substring) -> String? {
+        let nfd = String(slice).decomposedStringWithCanonicalMapping
+        var stripped = String.UnicodeScalarView()
+        for scalar in nfd.unicodeScalars {
+            if scalar.properties.generalCategory == .nonspacingMark {
+                continue
+            }
+            stripped.append(scalar)
+        }
+        guard !stripped.isEmpty else { return nil }
+        return String(stripped).lowercased()
+    }
+
     private static func foldUnicode(_ text: String) -> FoldedText {
+        let utf8Count = text.utf8.count
         var graphemes: [GraphemeInfo] = []
-        graphemes.reserveCapacity(text.count)
+        graphemes.reserveCapacity(utf8Count)
 
         var idx = text.startIndex
         var utf16Offset = 0
@@ -208,17 +257,14 @@ enum LauncherTextFolding {
             let slice = text[idx..<next]
             let utf16Len = slice.utf16.count
             let char = slice[idx]
-            let isSep = isSeparatorCharacter(char)
-            let isUpper = char.isUppercase
-            let isLower = char.isLowercase
             graphemes.append(
                 GraphemeInfo(
                     slice: slice,
                     utf16Start: utf16Offset,
                     utf16End: utf16Offset + utf16Len,
-                    isSeparator: isSep,
-                    isUpper: isUpper,
-                    isLower: isLower
+                    isSeparator: isSeparatorCharacter(char),
+                    isUpper: char.isUppercase,
+                    isLower: char.isLowercase
                 )
             )
             utf16Offset += utf16Len
@@ -226,26 +272,24 @@ enum LauncherTextFolding {
         }
 
         var bytes: [UInt8] = []
-        bytes.reserveCapacity(text.utf8.count)
+        bytes.reserveCapacity(utf8Count)
         var utf16Starts: [Int] = []
-        utf16Starts.reserveCapacity(text.utf8.count)
+        utf16Starts.reserveCapacity(utf8Count)
         var utf16Ends: [Int] = []
-        utf16Ends.reserveCapacity(text.utf8.count)
-        var boundaries: [Bool] = []
-        boundaries.reserveCapacity(text.utf8.count)
+        utf16Ends.reserveCapacity(utf8Count)
         var kinds: [UInt8] = []
-        kinds.reserveCapacity(text.utf8.count)
+        kinds.reserveCapacity(utf8Count)
         var mask: UInt64 = 0
 
+        var prevEmitted: GraphemeInfo?
         let gCount = graphemes.count
         for i in 0..<gCount {
             let g = graphemes[i]
 
             let kind: UInt8
-            if i == 0 {
+            if bytes.isEmpty {
                 kind = BoundaryKind.startOfString
-            } else {
-                let prev = graphemes[i - 1]
+            } else if let prev = prevEmitted {
                 if !g.isSeparator && prev.isSeparator {
                     kind = BoundaryKind.afterSeparator
                 } else if prev.isLower && g.isUpper {
@@ -255,55 +299,40 @@ enum LauncherTextFolding {
                 } else {
                     kind = BoundaryKind.none
                 }
+            } else {
+                kind = BoundaryKind.none
             }
 
             // Fast path for ASCII graphemes inside a mixed Unicode string.
-            let sliceUTF8 = g.slice.utf8
-            var allASCII = true
-            for b in sliceUTF8 where b >= 0x80 {
-                allASCII = false
-                break
-            }
-
-            if allASCII {
+            if isPureASCII(g.slice) {
                 var isFirst = true
-                for raw in sliceUTF8 {
+                for raw in g.slice.utf8 {
                     let folded = lowercaseASCII(raw)
                     bytes.append(folded)
                     mask |= bit(for: folded)
                     utf16Starts.append(g.utf16Start)
                     utf16Ends.append(g.utf16End)
-                    let byteKind = isFirst ? kind : BoundaryKind.none
-                    kinds.append(byteKind)
-                    boundaries.append(byteKind != BoundaryKind.none)
+                    kinds.append(isFirst ? kind : BoundaryKind.none)
                     isFirst = false
                 }
+                prevEmitted = g
                 continue
             }
 
-            // Decompose to NFD, strip combining diacritics (nonspacing marks), and lowercase.
-            let nfd = String(g.slice).decomposedStringWithCanonicalMapping
-            var stripped = String.UnicodeScalarView()
-            for scalar in nfd.unicodeScalars {
-                if scalar.properties.generalCategory == .nonspacingMark {
-                    continue
-                }
-                stripped.append(scalar)
+            guard let folded = foldNonASCIIGrapheme(g.slice), !folded.isEmpty else {
+                continue
             }
-            guard !stripped.isEmpty else { continue }
 
-            let foldedString = String(stripped).lowercased()
             var isFirst = true
-            for foldedByte in foldedString.utf8 {
+            for foldedByte in folded.utf8 {
                 bytes.append(foldedByte)
                 mask |= bit(for: foldedByte)
                 utf16Starts.append(g.utf16Start)
                 utf16Ends.append(g.utf16End)
-                let byteKind = isFirst ? kind : BoundaryKind.none
-                kinds.append(byteKind)
-                boundaries.append(byteKind != BoundaryKind.none)
+                kinds.append(isFirst ? kind : BoundaryKind.none)
                 isFirst = false
             }
+            prevEmitted = g
         }
 
         return FoldedText(
@@ -312,7 +341,6 @@ enum LauncherTextFolding {
             bitmask: mask,
             originalUTF16Indices: utf16Starts,
             originalUTF16EndIndices: utf16Ends,
-            wordBoundaries: boundaries,
             boundaryKinds: kinds
         )
     }
