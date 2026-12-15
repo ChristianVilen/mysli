@@ -36,6 +36,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var clipboardPanel = ClipboardPanel(controller: clipboardHistory)
     private lazy var launcherAppIndex = LauncherAppIndex()
     private lazy var launcherFrecency = LauncherFrecencyStore()
+    private lazy var launcherEmojiIndex = LauncherEmojiIndex()
     private var launcherController: LauncherController?
     private var launcherPanel: LauncherPanel?
     private lazy var knownWords = KnownWordsFile(url: { [settings] in settings.knownWordsFile })
@@ -572,7 +573,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func makeLauncherController() -> LauncherController {
-        LauncherController(
+        let emojiInserter = LauncherEmojiInserter(
+            pasteboard: dictationPasteboard,
+            copyToPasteboard: LauncherEmojiInserter.systemCopyToPasteboard
+        )
+        return LauncherController(
             appIndex: launcherAppIndex,
             mysliState: { [weak self] in self?.currentLauncherMysliState() ?? LauncherMysliState() },
             appName: appName,
@@ -581,7 +586,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             actions: .live(
                 runMysliAction: { [weak self] in self?.runLauncherMysliAction($0) },
                 openMeeting: { [weak self] in self?.viewMeeting(MeetingFolder(url: $0)) }
-            )
+            ),
+            emojiIndex: launcherEmojiIndex,
+            emojiInserter: emojiInserter,
+            emojiSkinTone: { [settings] in settings.launcherEmojiSkinTone }
         )
     }
 
@@ -602,8 +610,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func toggleEmojiPickerPanel() {
-        // Phase 2 integration wires toggle(mode: .emoji)
-        toggleLauncherPanel()
+        guard settings.launcherEnabled else { return }
+        ensureLauncherPanel().toggle(mode: .emoji)
     }
 
     private func runLauncherMysliAction(_ actionID: LauncherMysliActionID) {
