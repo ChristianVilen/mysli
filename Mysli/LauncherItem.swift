@@ -1,5 +1,31 @@
 import Foundation
 
+enum LauncherMode: String, CaseIterable, Sendable, Equatable, Hashable {
+    case all
+    case emoji
+
+    var title: String {
+        switch self {
+        case .all: "All"
+        case .emoji: "Emoji & Symbols"
+        }
+    }
+
+    var badgeTitle: String {
+        switch self {
+        case .all: "All"
+        case .emoji: "Emoji"
+        }
+    }
+
+    var prefixHint: String? {
+        switch self {
+        case .all: nil
+        case .emoji: ":"
+        }
+    }
+}
+
 enum LauncherItemCategory: String, Sendable, Equatable, Hashable {
     case app
     case systemSetting
@@ -12,6 +38,7 @@ enum LauncherPrimaryAction: Sendable, Equatable, Hashable {
     case openSystemSetting(url: URL)
     case runMysliAction(LauncherMysliActionID)
     case openMeeting(folderURL: URL)
+    case switchMode(LauncherMode)
 }
 
 enum LauncherSecondaryActionKind: String, Sendable, Equatable, Hashable {
@@ -112,5 +139,179 @@ struct LauncherItem: Sendable, Equatable, Identifiable {
         self.primaryAction = primaryAction
         self.secondaryActions = secondaryActions
         self.allowInEmptySuggestions = category == .meeting ? false : allowInEmptySuggestions
+    }
+
+    static let emojiModeEntry = LauncherItem(
+        id: "mysli.mode.emoji",
+        category: .mysliAction,
+        title: "Emoji & Symbols",
+        subtitle: "Search emoji and symbols (shortcut : or ⌃⌘Space)",
+        searchAliases: ["emoji", "symbols", "emoticons", "unicode", "glyphs", "icons", ":"],
+        symbolName: "face.smiling",
+        primaryAction: .switchMode(.emoji),
+        allowInEmptySuggestions: true
+    )
+
+    static let modeEntries: [LauncherItem] = [
+        .emojiModeEntry,
+    ]
+}
+
+struct LauncherMatchedItem: Equatable, Sendable {
+    let item: LauncherItem
+    let matchedUTF16Ranges: [NSRange]
+    let score: Double
+}
+
+enum LauncherRow: Equatable, Sendable {
+    case sectionHeader(String)
+    case item(LauncherMatchedItem)
+
+    var isSelectable: Bool {
+        if case .item = self { return true }
+        return false
+    }
+
+    var matchedItem: LauncherMatchedItem? {
+        if case .item(let matched) = self { return matched }
+        return nil
+    }
+}
+
+struct LauncherActionMenuItem: Equatable, Sendable, Identifiable {
+    enum Execution: Equatable, Sendable {
+        case primary(LauncherItem)
+        case secondary(LauncherSecondaryAction, LauncherItem)
+        case copyCalculation(value: String)
+        case insertEmoji(entry: LauncherEmojiEntry, tone: LauncherEmojiSkinTone)
+        case copyEmoji(entry: LauncherEmojiEntry, tone: LauncherEmojiSkinTone)
+        case copyText(String)
+    }
+
+    let id: String
+    let title: String
+    let symbolName: String
+    let shortcutHint: String?
+    let execution: Execution
+
+    static func items(for calc: LauncherCalculationResult) -> [LauncherActionMenuItem] {
+        var items = [
+            LauncherActionMenuItem(
+                id: "calc.copy",
+                title: "Copy Result",
+                symbolName: "doc.on.doc",
+                shortcutHint: "↵",
+                execution: .copyCalculation(value: calc.copyValue)
+            )
+        ]
+        if calc.formattedValue != calc.copyValue {
+            items.append(LauncherActionMenuItem(
+                id: "calc.copyFormatted",
+                title: "Copy Formatted (\(calc.formattedValue))",
+                symbolName: "doc.on.clipboard",
+                shortcutHint: nil,
+                execution: .copyCalculation(value: calc.formattedValue)
+            ))
+        }
+        return items
+    }
+
+    static func items(for item: LauncherItem) -> [LauncherActionMenuItem] {
+        let (primaryTitle, primarySymbol): (String, String) = switch item.primaryAction {
+        case .switchMode:
+            ("Open \(item.title)", item.symbolName ?? "arrow.right.circle")
+        default:
+            switch item.category {
+            case .app: ("Open \(item.title)", "arrow.up.forward.app")
+            case .systemSetting: ("Open Settings Pane", "gearshape")
+            case .mysliAction: ("Run Action", "play")
+            case .meeting: ("Open Meeting", "doc.text")
+            }
+        }
+
+        var result = [
+            LauncherActionMenuItem(
+                id: "primary.\(item.id)",
+                title: primaryTitle,
+                symbolName: primarySymbol,
+                shortcutHint: "↵",
+                execution: .primary(item)
+            )
+        ]
+        for secondary in item.secondaryActions {
+            result.append(LauncherActionMenuItem(
+                id: "secondary.\(secondary.kind.rawValue)",
+                title: secondary.title,
+                symbolName: secondary.symbolName,
+                shortcutHint: secondary.shortcutHint,
+                execution: .secondary(secondary, item)
+            ))
+        }
+        return result
+    }
+
+    static func items(
+        for entry: LauncherEmojiEntry,
+        tone: LauncherEmojiSkinTone,
+        canInsertDirectly: Bool
+    ) -> [LauncherActionMenuItem] {
+        let glyph = entry.glyph(for: tone)
+        var items: [LauncherActionMenuItem] = []
+        if canInsertDirectly {
+            items.append(LauncherActionMenuItem(
+                id: "emoji.insert",
+                title: "Insert \(glyph)",
+                symbolName: "text.cursor",
+                shortcutHint: "↵",
+                execution: .insertEmoji(entry: entry, tone: tone)
+            ))
+            items.append(LauncherActionMenuItem(
+                id: "emoji.copy",
+                title: "Copy \(glyph)",
+                symbolName: "doc.on.doc",
+                shortcutHint: "⌘↵",
+                execution: .copyEmoji(entry: entry, tone: tone)
+            ))
+        } else {
+            items.append(LauncherActionMenuItem(
+                id: "emoji.copy",
+                title: "Copy \(glyph)",
+                symbolName: "doc.on.doc",
+                shortcutHint: "↵",
+                execution: .copyEmoji(entry: entry, tone: tone)
+            ))
+        }
+
+        items.append(LauncherActionMenuItem(
+            id: "emoji.copyName",
+            title: "Copy Name",
+            symbolName: "textformat",
+            shortcutHint: nil,
+            execution: .copyText(entry.name)
+        ))
+        items.append(LauncherActionMenuItem(
+            id: "emoji.copyUnicode",
+            title: "Copy Unicode",
+            symbolName: "number",
+            shortcutHint: nil,
+            execution: .copyText(entry.unicodeDescription(for: tone))
+        ))
+
+        if entry.supportsSkinTone {
+            let verb = canInsertDirectly ? "Insert" : "Copy"
+            for overrideTone in LauncherEmojiSkinTone.allCases where overrideTone != tone {
+                let overrideGlyph = entry.glyph(for: overrideTone)
+                items.append(LauncherActionMenuItem(
+                    id: "emoji.tone.\(overrideTone.rawValue)",
+                    title: "\(verb) \(overrideGlyph) \(overrideTone.title)",
+                    symbolName: "hand.raised",
+                    shortcutHint: nil,
+                    execution: canInsertDirectly
+                        ? .insertEmoji(entry: entry, tone: overrideTone)
+                        : .copyEmoji(entry: entry, tone: overrideTone)
+                ))
+            }
+        }
+        return items
     }
 }

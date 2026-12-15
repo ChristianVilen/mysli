@@ -21,9 +21,11 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
 
     private let rootStack = NSStackView()
     private let capsuleSurface: LauncherGlassSurface
+    private let modeBadge: LauncherModeBadgeView
     private let searchGlyph = NSImageView()
     let searchField = NSTextField()
     private let calcPill = LauncherCalcPillButton()
+    private let modeRail: LauncherModeRailView
     private let drawerSurface: LauncherGlassSurface
     private let tableView = NSTableView()
     private let selectionHighlightView = SlidingSelectionHighlightView(style: .init(
@@ -34,17 +36,27 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         springBounce: LauncherMetrics.selectionSpringBounce
     ))
     private let scrollView = NSScrollView()
+    private let emojiGridView: LauncherEmojiGridView
     private let actionMenuOverlay: LauncherActionMenuOverlay
 
     private var drawerHeightConstraint: NSLayoutConstraint!
+    private var actionMenuBottomConstraint: NSLayoutConstraint!
     private var tableFrameObserver: NSObjectProtocol?
     private var displayObserver: NSObjectProtocol?
     private var anchoredTopLeft: NSPoint?
     private var anchoredVisibleFrame: NSRect?
     private var isDismissing = false
 
-    private let searchPlaceholder = NSAttributedString(
+    private let allSearchPlaceholder = NSAttributedString(
         string: "Search apps, settings, actions, or calculate…",
+        attributes: [
+            .font: NSFont.systemFont(ofSize: LauncherMetrics.searchFontSize),
+            .foregroundColor: NSColor.secondaryLabelColor,
+        ]
+    )
+
+    private let emojiSearchPlaceholder = NSAttributedString(
+        string: "Search emoji & symbols…",
         attributes: [
             .font: NSFont.systemFont(ofSize: LauncherMetrics.searchFontSize),
             .foregroundColor: NSColor.secondaryLabelColor,
@@ -68,11 +80,17 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
+        self.modeBadge = LauncherModeBadgeView(increaseContrast: increaseContrast)
+        self.modeRail = LauncherModeRailView(
+            reduceTransparency: reduceTransparency,
+            increaseContrast: increaseContrast
+        )
         self.drawerSurface = LauncherGlassSurface(
             cornerRadius: LauncherMetrics.drawerCornerRadius,
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
+        self.emojiGridView = LauncherEmojiGridView(increaseContrast: increaseContrast)
         self.actionMenuOverlay = LauncherActionMenuOverlay(
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
@@ -80,7 +98,10 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
 
         super.init(contentRect: NSRect(
             origin: .zero,
-            size: NSSize(width: LauncherMetrics.width, height: LauncherMetrics.capsuleHeight + LauncherMetrics.surfaceGap + 240)
+            size: NSSize(
+                width: LauncherMetrics.width,
+                height: LauncherMetrics.capsuleHeight + LauncherMetrics.surfaceGap + LauncherMetrics.modeRailHeight + LauncherMetrics.surfaceGap + 240
+            )
         ))
 
         hidesOnDeactivate = false
@@ -138,13 +159,13 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
 
     // MARK: - Presentation
 
-    func show() {
+    func show(mode: LauncherMode = .all) {
         assert(controller.onStateChanged != nil, "call bindController() before show()")
         if let anchor = targetAnchor(mouseLocation: NSEvent.mouseLocation) {
             anchoredTopLeft = anchor.topLeft
             anchoredVisibleFrame = anchor.visibleFrame
         }
-        controller.prepareForPresentation()
+        controller.prepareForPresentation(initialMode: mode)
 
         let animateEntrance = !reduceMotion()
         let wasVisible = isVisible
@@ -181,11 +202,20 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         isDismissing = false
     }
 
-    func toggle() {
+    func toggle(mode: LauncherMode = .all) {
         if isVisible {
-            dismiss()
+            if mode == .emoji && controller.mode != .emoji {
+                controller.prepareForPresentation(initialMode: .emoji)
+                makeKeyAndOrderFront(nil)
+                makeFirstResponder(searchField)
+                if controller.consumeSelectAllFlag() {
+                    searchField.selectText(nil)
+                }
+            } else {
+                dismiss()
+            }
         } else {
-            show()
+            show(mode: mode)
         }
     }
 
@@ -194,37 +224,59 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     func reload() {
         if searchField.stringValue != controller.query {
             searchField.stringValue = controller.query
+            if let editor = searchField.currentEditor() as? NSTextView {
+                editor.selectedRange = NSRange(location: (controller.query as NSString).length, length: 0)
+            }
         }
+        let isEmoji = controller.mode == .emoji
+        searchField.placeholderAttributedString = isEmoji ? emojiSearchPlaceholder : allSearchPlaceholder
+        searchField.setAccessibilityLabel(isEmoji ? "Search Emoji and Symbols" : "Search Launcher")
+        modeRail.configure(selectedMode: controller.mode)
+        modeBadge.configure(mode: controller.mode)
         calcPill.configure(result: controller.calculation, selected: controller.isCalculationSelected)
-        prewarmVisibleIcons()
 
         let showDrawer = shouldShowDrawer
         drawerSurface.isHidden = !showDrawer
-        scrollView.isHidden = isCalcOnlyActionMenu
+        scrollView.isHidden = isEmoji || isCalcOnlyActionMenu
+        emojiGridView.isHidden = !isEmoji
         actionMenuOverlay.update(
             items: controller.actionMenuItems,
             selectedIndex: controller.actionMenuSelectionIndex,
             visible: controller.isActionMenuOpen
         )
+        actionMenuBottomConstraint.constant = isEmoji ? -40 : -10
         if showDrawer {
-            let targetDrawerHeight = desiredDrawerHeight()
-            drawerHeightConstraint.constant = targetDrawerHeight
+            drawerHeightConstraint.constant = desiredDrawerHeight()
         }
 
         updatePanelFrameForCurrentHeight()
         contentView?.layoutSubtreeIfNeeded()
-        tableView.reloadData()
-        syncSelection(animated: false)
-        if controller.selectedRowIndex == controller.rows.firstIndex(where: \.isSelectable) {
-            tableView.scrollRowToVisible(0)
+
+        if isEmoji {
+            emojiGridView.update(
+                sections: controller.emojiSections,
+                selectedCategory: controller.emojiCategory,
+                selectedIndexPath: controller.selectedEmojiIndexPath,
+                skinTone: controller.currentSkinTone,
+                canInsertDirectly: controller.canInsertEmojiDirectly
+            )
+            emojiGridView.layoutSubtreeIfNeeded()
+        } else {
+            prewarmVisibleIcons()
+            tableView.reloadData()
+            syncSelection(animated: false)
+            if controller.selectedRowIndex == controller.rows.firstIndex(where: \.isSelectable) {
+                tableView.scrollRowToVisible(0)
+            }
         }
     }
 
     private var isCalcOnlyActionMenu: Bool {
-        controller.rows.isEmpty && controller.calculation != nil && controller.isActionMenuOpen
+        controller.mode == .all && controller.rows.isEmpty && controller.calculation != nil && controller.isActionMenuOpen
     }
 
     private var shouldShowDrawer: Bool {
+        if controller.mode == .emoji { return true }
         if controller.isActionMenuOpen { return true }
         if !controller.rows.isEmpty { return true }
         // In Direction B, when an inline calc answer is shown and there are no list matches,
@@ -233,6 +285,13 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     }
 
     private func desiredDrawerHeight() -> CGFloat {
+        if controller.mode == .emoji {
+            var height = LauncherMetrics.emojiDrawerHeight
+            if controller.isActionMenuOpen {
+                height = max(height, actionMenuOverlay.desiredHeight + 20)
+            }
+            return height
+        }
         if isCalcOnlyActionMenu {
             return actionMenuOverlay.desiredHeight + 20
         }
@@ -255,10 +314,11 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     }
 
     private func desiredPanelHeight() -> CGFloat {
+        let headerHeight = LauncherMetrics.capsuleHeight + LauncherMetrics.surfaceGap + LauncherMetrics.modeRailHeight
         if drawerSurface.isHidden {
-            return LauncherMetrics.capsuleHeight
+            return headerHeight
         }
-        return LauncherMetrics.capsuleHeight + LauncherMetrics.surfaceGap + drawerHeightConstraint.constant
+        return headerHeight + LauncherMetrics.surfaceGap + drawerHeightConstraint.constant
     }
 
     private func updatePanelFrameForCurrentHeight() {
@@ -284,10 +344,19 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     }
 
     private func syncSelection(animated: Bool) {
-        calcPill.configure(result: controller.calculation, selected: controller.isCalculationSelected)
         if controller.isActionMenuOpen {
             actionMenuOverlay.syncSelection(controller.actionMenuSelectionIndex)
         }
+        if controller.mode == .emoji {
+            emojiGridView.syncSelection(
+                controller.selectedEmojiIndexPath,
+                selectedEntry: controller.selectedEmojiEntry,
+                skinTone: controller.currentSkinTone,
+                canInsertDirectly: controller.canInsertEmojiDirectly
+            )
+            return
+        }
+        calcPill.configure(result: controller.calculation, selected: controller.isCalculationSelected)
         if !controller.isCalculationSelected,
            let row = controller.selectedRowIndex,
            row >= 0,
@@ -339,7 +408,10 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
 
     private func applyDisplayOptions() {
         capsuleSurface.applyDisplayOptions()
+        modeBadge.applyDisplayOptions()
+        modeRail.applyDisplayOptions()
         drawerSurface.applyDisplayOptions()
+        emojiGridView.applyDisplayOptions()
         actionMenuOverlay.applyDisplayOptions()
     }
 
@@ -350,6 +422,9 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         root.wantsLayer = true
 
         configureCapsule()
+        modeRail.onSelectMode = { [weak self] mode in
+            self?.controller.setMode(mode, query: "")
+        }
         configureDrawer()
 
         rootStack.orientation = .vertical
@@ -358,6 +433,7 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         rootStack.detachesHiddenViews = true
         rootStack.translatesAutoresizingMaskIntoConstraints = false
         rootStack.addArrangedSubview(capsuleSurface)
+        rootStack.addArrangedSubview(modeRail)
         rootStack.addArrangedSubview(drawerSurface)
 
         root.addSubview(rootStack)
@@ -374,12 +450,20 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
             capsuleSurface.widthAnchor.constraint(equalToConstant: LauncherMetrics.width),
             capsuleSurface.heightAnchor.constraint(equalToConstant: LauncherMetrics.capsuleHeight),
 
+            modeRail.widthAnchor.constraint(equalToConstant: LauncherMetrics.width),
+            modeRail.heightAnchor.constraint(equalToConstant: LauncherMetrics.modeRailHeight),
+
             drawerSurface.widthAnchor.constraint(equalToConstant: LauncherMetrics.width),
             drawerHeightConstraint,
         ])
     }
 
     private func configureCapsule() {
+        modeBadge.onExitMode = { [weak self] in
+            self?.controller.setMode(.all, query: "")
+        }
+        modeBadge.isHidden = true
+
         searchGlyph.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
         searchGlyph.contentTintColor = .secondaryLabelColor
         searchGlyph.imageScaling = .scaleProportionallyUpOrDown
@@ -395,7 +479,7 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         searchField.cell?.usesSingleLineMode = true
         searchField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         searchField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        searchField.placeholderAttributedString = searchPlaceholder
+        searchField.placeholderAttributedString = allSearchPlaceholder
         searchField.delegate = self
         searchField.setAccessibilityLabel("Search Launcher")
         searchField.translatesAutoresizingMaskIntoConstraints = false
@@ -406,7 +490,7 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         calcPill.setContentCompressionResistancePriority(.required, for: .horizontal)
         calcPill.translatesAutoresizingMaskIntoConstraints = false
 
-        let row = NSStackView(views: [searchGlyph, searchField, calcPill])
+        let row = NSStackView(views: [modeBadge, searchGlyph, searchField, calcPill])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = LauncherMetrics.searchIconGap
@@ -463,6 +547,14 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         scrollView.contentView.drawsBackground = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
+        emojiGridView.onSelectCategory = { [weak self] category in
+            self?.controller.setEmojiCategory(category)
+        }
+        emojiGridView.onActivateIndexPath = { [weak self] indexPath in
+            self?.controller.activateEmoji(at: indexPath)
+        }
+        emojiGridView.isHidden = true
+
         actionMenuOverlay.onSelectIndex = { [weak self] index in
             self?.controller.selectActionMenuRow(index)
         }
@@ -472,7 +564,13 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         actionMenuOverlay.translatesAutoresizingMaskIntoConstraints = false
 
         drawerSurface.content.addSubview(scrollView)
+        drawerSurface.content.addSubview(emojiGridView)
         drawerSurface.content.addSubview(actionMenuOverlay)
+
+        actionMenuBottomConstraint = actionMenuOverlay.bottomAnchor.constraint(
+            equalTo: drawerSurface.content.bottomAnchor,
+            constant: -10
+        )
 
         NSLayoutConstraint.activate([
             scrollView.leadingAnchor.constraint(equalTo: drawerSurface.content.leadingAnchor, constant: LauncherMetrics.tableHorizontalInset),
@@ -480,8 +578,13 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
             scrollView.topAnchor.constraint(equalTo: drawerSurface.content.topAnchor, constant: LauncherMetrics.tableVerticalInset),
             scrollView.bottomAnchor.constraint(equalTo: drawerSurface.content.bottomAnchor, constant: -LauncherMetrics.tableVerticalInset),
 
+            emojiGridView.leadingAnchor.constraint(equalTo: drawerSurface.content.leadingAnchor),
+            emojiGridView.trailingAnchor.constraint(equalTo: drawerSurface.content.trailingAnchor),
+            emojiGridView.topAnchor.constraint(equalTo: drawerSurface.content.topAnchor),
+            emojiGridView.bottomAnchor.constraint(equalTo: drawerSurface.content.bottomAnchor),
+
             actionMenuOverlay.trailingAnchor.constraint(equalTo: drawerSurface.content.trailingAnchor, constant: -10),
-            actionMenuOverlay.bottomAnchor.constraint(equalTo: drawerSurface.content.bottomAnchor, constant: -10),
+            actionMenuBottomConstraint,
         ])
     }
 
@@ -514,18 +617,45 @@ extension LauncherPanel: NSTextFieldDelegate {
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         switch commandSelector {
+        case #selector(NSResponder.insertTab(_:)):
+            controller.cycleMode(forward: true)
+            return true
+        case #selector(NSResponder.insertBacktab(_:)):
+            controller.cycleMode(forward: false)
+            return true
+        case #selector(NSResponder.deleteBackward(_:)):
+            return controller.handleBackspaceOnEmptyQuery()
         case #selector(NSResponder.moveUp(_:)):
-            controller.moveSelectionUp()
+            if controller.mode == .emoji {
+                controller.moveEmojiUp()
+            } else {
+                controller.moveSelectionUp()
+            }
+            return true
         case #selector(NSResponder.moveDown(_:)):
-            controller.moveSelectionDown()
+            if controller.mode == .emoji {
+                controller.moveEmojiDown()
+            } else {
+                controller.moveSelectionDown()
+            }
+            return true
+        case #selector(NSResponder.moveLeft(_:)):
+            guard controller.mode == .emoji, !controller.isActionMenuOpen else { return false }
+            controller.moveEmojiLeft()
+            return true
+        case #selector(NSResponder.moveRight(_:)):
+            guard controller.mode == .emoji, !controller.isActionMenuOpen else { return false }
+            controller.moveEmojiRight()
+            return true
         case #selector(NSResponder.insertNewline(_:)):
             controller.enterPressed()
+            return true
         case #selector(NSResponder.cancelOperation(_:)):
             controller.escapePressed()
+            return true
         default:
             return false
         }
-        return true
     }
 }
 

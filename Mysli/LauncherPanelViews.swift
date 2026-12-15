@@ -6,7 +6,10 @@ enum LauncherMetrics {
     static let width: CGFloat = 660
     static let capsuleHeight: CGFloat = 54
     static let capsuleCornerRadius: CGFloat = 26
+    static let modeRailHeight: CGFloat = 34
+    static let modeRailCornerRadius: CGFloat = 15
     static let drawerCornerRadius: CGFloat = 18
+    static let emojiDrawerHeight: CGFloat = 368
     static let surfaceGap: CGFloat = 8
     static let capsuleHorizontalInset: CGFloat = 18
     static let searchGlyphSize: CGFloat = 18
