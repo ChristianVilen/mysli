@@ -33,6 +33,12 @@ final class KeepAwakeController: NSObject {
         wakeManager.isActive || (rekku?.state.isActive(now: now()) ?? false)
     }
 
+    /// Label for Mysli's own active keep-awake session, or `nil` when Mysli has no active session
+    /// (including when only Rekku is keeping the Mac awake).
+    var activeSessionLabel: String? {
+        sessionLabel(at: now())
+    }
+
     init(wakeManager: WakeManager = WakeManager(),
          now: @escaping () -> Date = { Date() },
          keepDisplayAwake: Bool,
@@ -77,7 +83,7 @@ final class KeepAwakeController: NSObject {
         wakeManager.deactivate()
     }
 
-    /// Does not ask for notification permission; the chip-click path does.
+    /// Does not ask for notification permission; `select(_:)` does.
     func activate(_ duration: WakeDuration) {
         wakeManager.activate(duration)
     }
@@ -120,9 +126,9 @@ final class KeepAwakeController: NSObject {
         }
     }
 
-    private func select(_ duration: WakeDuration) {
-        // Only timed sessions post an expiry notification, so request
-        // permission only for them.
+    /// User-initiated duration selection (menu chip or Launcher). Requests notification permission
+    /// for timed sessions because only timed sessions post an expiry notification.
+    func select(_ duration: WakeDuration) {
         if case .timed = duration {
             notifier.requestPermission()
         }
@@ -160,12 +166,8 @@ final class KeepAwakeController: NSObject {
         let session = wakeManager.session
         turnOffItem.isHidden = session == nil
 
-        if let session {
-            if let remaining = session.remaining(now: currentTime) {
-                headerItem.title = "Awake · \(Self.formatRemaining(remaining))"
-            } else {
-                headerItem.title = "Awake · On"
-            }
+        if let label = sessionLabel(at: currentTime) {
+            headerItem.title = "Awake · \(label)"
         } else {
             headerItem.title = "Keep Awake"
         }
@@ -180,6 +182,14 @@ final class KeepAwakeController: NSObject {
         }
 
         panelView.showSelection(session?.duration)
+    }
+
+    private func sessionLabel(at time: Date) -> String? {
+        guard let session = wakeManager.session else { return nil }
+        if let remaining = session.remaining(now: time) {
+            return Self.formatRemaining(remaining)
+        }
+        return "On"
     }
 
     private func notifyEnded() {

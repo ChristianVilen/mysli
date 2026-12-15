@@ -343,6 +343,28 @@ final class HotkeyManagerTests: XCTestCase {
         manager.refresh()
         XCTAssertTrue(manager.issues.isEmpty)
     }
+
+    func testLauncherSwitchGatesOpenLauncherShortcut() {
+        let system = FakeHotkeySystem()
+        let manager = HotkeyManager(registrar: CarbonHotkeyRegistrar(api: system.api))
+        manager.screenshotsEnabled = false
+        manager.tilingEnabled = false
+        manager.clipboardHistoryEnabled = false
+        defer { manager.stop() }
+        var actions: [HotkeyAction] = []
+        manager.onAction = { actions.append($0) }
+
+        manager.start()
+        XCTAssertTrue(system.reservedShortcuts.isEmpty)
+
+        manager.launcherEnabled = true
+        XCTAssertEqual(system.reservedShortcuts, [.openLauncher])
+        system.press(.openLauncher)
+        XCTAssertEqual(actions, [.toggleLauncher])
+
+        manager.launcherEnabled = false
+        XCTAssertTrue(system.reservedShortcuts.isEmpty)
+    }
 }
 
 @MainActor

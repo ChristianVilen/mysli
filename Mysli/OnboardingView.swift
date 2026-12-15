@@ -40,7 +40,7 @@ final class OnboardingView: NSView {
     /// Built when the flow first shows the step, so that opening setup lays out only the pages it shows.
     private(set) var meetingsStep: OnboardingMeetingsStep?
     private(set) var aiStep: OnboardingAIStep?
-    private(set) var screenshotGuide: ScreenshotShortcutGuide?
+    private(set) var screenshotGuide: SystemShortcutConflictGuide?
     var onChange: (() -> Void)?
     /// Set by the owner of the window. The screenshot guide checks macOS again and again only while it is on screen.
     var isOnScreen = false {
@@ -252,7 +252,7 @@ final class OnboardingView: NSView {
             SettingsLayout.add(step, to: ai)
             aiStep = step
         case .screenshots where screenshotGuide == nil:
-            let guide = ScreenshotShortcutGuide(openKeyboardSettings: openKeyboardSettings)
+            let guide = SystemShortcutConflictGuide(spec: .screenshots, openKeyboardSettings: openKeyboardSettings)
             SettingsLayout.add(SettingsLayout.page(title: "Screenshot shortcuts", subtitle: "macOS uses Shift + Command + 3 or 4 for its own screenshots. Turn off its shortcuts so that Mysli can use them. You can also continue and do this later on the Screenshots page in Settings."), to: screenshots)
             SettingsLayout.add(guide, to: screenshots)
             screenshotGuide = guide
@@ -371,7 +371,7 @@ final class OnboardingView: NSView {
             case .keepAwake: "Keep the Mac awake for a set time."
             case .meetings: "Record calls on this Mac. The summary tool you choose gets the transcript and your typed notes."
             case .dictation: "Hold a key to dictate. Send the words to Claude, then paste them."
-            case .launcher: "Launch apps, run offline calculations, and trigger Mysli actions with Command + Space."
+            case .launcher: "Launch apps, run offline calculations, and trigger \(appName) actions with Command + Space."
             }
             let button = OnboardingCheckmarkButton(title: tool.title, accent: tool.onboardingTint, target: self, action: #selector(toolChanged(_:)))
             button.tag = index

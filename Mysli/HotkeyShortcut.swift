@@ -252,9 +252,16 @@ enum HotkeyShortcut: String, CaseIterable {
     var isLauncher: Bool { self == .openLauncher }
 
     var modifiers: UInt32 {
-        if self == .dictationEscape { return 0 }
-        if self == .openLauncher { return UInt32(cmdKey) }
-        return UInt32(isTiling || self == .dictation ? controlKey | optionKey : cmdKey | shiftKey)
+        switch self {
+        case .dictationEscape:
+            return 0
+        case .openLauncher:
+            return UInt32(cmdKey)
+        case .tileLeft, .tileRight, .tileTop, .tileBottom, .maximize, .center, .dictation:
+            return UInt32(controlKey | optionKey)
+        case .captureFullScreen, .captureArea, .clipboardHistory:
+            return UInt32(cmdKey | shiftKey)
+        }
     }
 
     /// Short description used in parenthetical menu warnings and logs.
@@ -349,4 +356,8 @@ struct HotkeyRegistrationIssue: Equatable {
     }
 
     var label: String { shortcut.label(for: combination) }
+
+    var isDefaultSystemConflict: Bool {
+        combination == shortcut.defaultCombination && failure == .systemConflict
+    }
 }

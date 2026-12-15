@@ -1,17 +1,97 @@
 import Cocoa
 
-/// The Spotlight rows in macOS Keyboard Settings, in order. `mysli` marks the shortcut that shares keys.
-private let keyboardSettingsSpotlight: [(name: String, keys: String, mysli: HotkeyShortcut?)] = [
-    ("Show Spotlight search", "⌘Space", .openLauncher),
-    ("Show Finder search window", "⌥⌘Space", nil)
-]
+/// Data describing one macOS Keyboard Settings shortcut section that can conflict with Mysli.
+/// Owns the sidebar rows, shortcut rows, steps, footer note, and Settings search metadata so
+/// `SystemShortcutConflictGuide`, `SystemShortcutConflictSection`, and Settings search share one source of truth.
+struct SystemShortcutConflictSpec {
+    struct Row {
+        let name: String
+        let keys: String
+        let mysli: HotkeyShortcut?
+    }
 
-/// Explains how to free macOS's Spotlight shortcut when it conflicts with Launcher's Command + Space.
+    let sectionTitle: String
+    let sidebarSections: [String]
+    let selectedSection: String
+    let rows: [Row]
+    let allReadyText: String
+    let stepsText: String
+    let footerNote: String
+    let buttonAccessibilityLabel: String?
+    let pictureAccessibilityLabel: String
+    let pictureRowSpacing: CGFloat
+    let pictureKeysWidth: CGFloat
+    let searchItem: SettingsSearchItem
+
+    var shortcuts: [HotkeyShortcut] { rows.compactMap(\.mysli) }
+
+    static let screenshots = SystemShortcutConflictSpec(
+        sectionTitle: "macOS shortcuts",
+        sidebarSections: ["Mission Control", "Keyboard", "Input Sources", "Screenshots", "Presenter Overlay", "Services"],
+        selectedSection: "Screenshots",
+        rows: [
+            Row(name: "Save picture of screen as a file", keys: "⇧⌘3", mysli: .captureFullScreen),
+            Row(name: "Copy picture of screen to the clipboard", keys: "⌃⇧⌘3", mysli: nil),
+            Row(name: "Save picture of selected area as a file", keys: "⇧⌘4", mysli: .captureArea),
+            Row(name: "Copy picture of selected area to the clipboard", keys: "⌃⇧⌘4", mysli: nil),
+            Row(name: "Screenshot and recording options", keys: "⇧⌘5", mysli: nil)
+        ],
+        allReadyText: "macOS no longer uses these shortcuts. Mysli can use them now.",
+        stepsText: """
+            1. Click Open Keyboard Settings.
+            2. Click the Keyboard Shortcuts… button.
+            3. In the list on the left, click Screenshots.
+            4. Clear the checkbox of each shortcut that macOS uses. The picture shows them.
+            5. Click Done.
+            """,
+        footerNote: "The rows above change a few seconds after you clear a checkbox. If you quit Mysli, turn these shortcuts on again to use the macOS screenshot tool.",
+        buttonAccessibilityLabel: nil,
+        pictureAccessibilityLabel: "Picture of the Screenshots shortcuts in Keyboard Settings. The checkboxes of Save picture of screen as a file and Save picture of selected area as a file are marked to clear.",
+        pictureRowSpacing: 26,
+        pictureKeysWidth: 44,
+        searchItem: SettingsSearchItem(
+            page: .screenshots,
+            title: "macOS shortcuts",
+            detail: "Turn off the macOS screenshot shortcuts that Mysli uses.",
+            keywords: ["screenshot shortcuts keyboard conflict system settings"]
+        )
+    )
+
+    static let spotlight = SystemShortcutConflictSpec(
+        sectionTitle: "macOS Spotlight shortcut",
+        sidebarSections: ["Mission Control", "Keyboard", "Input Sources", "Screenshots", "Spotlight", "Services"],
+        selectedSection: "Spotlight",
+        rows: [
+            Row(name: "Show Spotlight search", keys: "⌘Space", mysli: .openLauncher),
+            Row(name: "Show Finder search window", keys: "⌥⌘Space", mysli: nil)
+        ],
+        allReadyText: "macOS no longer uses Command + Space. Mysli can use it now.",
+        stepsText: """
+            1. Click Open Keyboard Settings.
+            2. Click the Keyboard Shortcuts… button.
+            3. In the list on the left, click Spotlight.
+            4. Clear the checkbox for “Show Spotlight search”. The picture shows it.
+            5. Click Done.
+            """,
+        footerNote: "The row above updates a few seconds after you clear the checkbox. You can also bind a different Launcher shortcut below, or turn Spotlight back on in Keyboard Settings at any time.",
+        buttonAccessibilityLabel: "Open Keyboard Settings for Spotlight",
+        pictureAccessibilityLabel: "Picture of the Spotlight shortcuts in Keyboard Settings. The checkbox for Show Spotlight search is marked to clear.",
+        pictureRowSpacing: 28,
+        pictureKeysWidth: 60,
+        searchItem: SettingsSearchItem(
+            page: .launcher,
+            title: "macOS Spotlight shortcut",
+            detail: "Turn off macOS's Spotlight shortcut so Launcher can use Command + Space.",
+            keywords: ["spotlight command space shortcut conflict keyboard settings"]
+        )
+    )
+}
+
+/// How to turn off macOS shortcuts that Mysli also uses, with one live row per conflicting shortcut.
 /// Mysli never changes macOS keyboard preferences itself.
 @MainActor
-final class LauncherShortcutGuide: NSStackView {
-    static let shortcuts = keyboardSettingsSpotlight.compactMap { $0.mysli }
-
+final class SystemShortcutConflictGuide: NSStackView {
+    let spec: SystemShortcutConflictSpec
     let keyboardSettings = NSButton(title: "Open Keyboard Settings…", target: nil, action: nil)
     private(set) var rows: [(shortcut: HotkeyShortcut, status: NSTextField, icon: NSImageView)] = []
     private let allReady = NSStackView()
@@ -19,7 +99,8 @@ final class LauncherShortcutGuide: NSStackView {
 
     var controls: [NSView] { [keyboardSettings] }
 
-    init(openKeyboardSettings: @escaping () -> Void) {
+    init(spec: SystemShortcutConflictSpec, openKeyboardSettings: @escaping () -> Void) {
+        self.spec = spec
         self.openKeyboardSettings = openKeyboardSettings
         super.init(frame: .zero)
         orientation = .vertical
@@ -28,9 +109,10 @@ final class LauncherShortcutGuide: NSStackView {
         keyboardSettings.target = self
         keyboardSettings.action = #selector(keyboardSettingsClicked)
         keyboardSettings.bezelStyle = .rounded
-        keyboardSettings.setAccessibilityLabel("Open Keyboard Settings for Spotlight")
-
-        let statusRows = keyboardSettingsSpotlight.compactMap { macOS -> NSView? in
+        if let label = spec.buttonAccessibilityLabel {
+            keyboardSettings.setAccessibilityLabel(label)
+        }
+        let statusRows = spec.rows.compactMap { macOS -> NSView? in
             guard let shortcut = macOS.mysli else { return nil }
             let status = SettingsLayout.label("", size: 12)
             let icon = NSImageView()
@@ -54,27 +136,16 @@ final class LauncherShortcutGuide: NSStackView {
             row.edgeInsets = NSEdgeInsets(top: 3, left: 0, bottom: 3, right: 0)
             return row
         }
-
         let readyIcon = NSImageView(image: NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)!)
         readyIcon.contentTintColor = .systemGreen
-        allReady.setViews([readyIcon, SettingsLayout.label("macOS no longer uses Command + Space. Mysli can use it now.", size: 12)],
-                          in: .leading)
+        allReady.setViews([readyIcon, SettingsLayout.label(spec.allReadyText, size: 12)], in: .leading)
         allReady.spacing = 8
         allReady.alignment = .firstBaseline
-
-        let steps = SettingsLayout.label("""
-            1. Click Open Keyboard Settings.
-            2. Click the Keyboard Shortcuts… button.
-            3. In the list on the left, click Spotlight.
-            4. Clear the checkbox for “Show Spotlight search”. The picture shows it.
-            5. Click Done.
-            """, size: 12)
-
+        let steps = SettingsLayout.label(spec.stepsText, size: 12)
         for view in [
             SettingsLayout.group(statusRows), allReady, steps, SettingsLayout.trailing(keyboardSettings),
-            SpotlightShortcutsPicture(),
-            SettingsLayout.label("The row above updates a few seconds after you clear the checkbox. You can also bind a different Launcher shortcut below, or turn Spotlight back on in Keyboard Settings at any time.",
-                                 size: 11, secondary: true)
+            KeyboardSettingsShortcutsPicture(spec: spec),
+            SettingsLayout.label(spec.footerNote, size: 11, secondary: true)
         ] {
             SettingsLayout.add(view, to: self)
         }
@@ -91,72 +162,66 @@ final class LauncherShortcutGuide: NSStackView {
                                      accessibilityDescription: nil)
             row.icon.contentTintColor = taken ? .systemOrange : .systemGreen
         }
-        allReady.isHidden = !conflicts.isDisjoint(with: Self.shortcuts)
+        allReady.isHidden = !conflicts.isDisjoint(with: spec.shortcuts)
     }
 
     @objc private func keyboardSettingsClicked() { openKeyboardSettings() }
 }
 
-/// The "macOS shortcut" section of the Launcher page in Settings. Shows while Launcher is on and
-/// macOS owns Command + Space, and stays visible while the Launcher page remains selected so the user
-/// sees the status flip to Ready.
+/// Inline Settings section showing a `SystemShortcutConflictGuide`. It shows while its tool is on
+/// and macOS uses a conflicting shortcut, and stays visible while its page stays selected after the
+/// conflict clears so the user sees every row turn Ready.
 @MainActor
-final class LauncherShortcutSection: NSStackView {
-    private static let title = "macOS Spotlight shortcut"
-
-    let guide: LauncherShortcutGuide
+final class SystemShortcutConflictSection: NSView {
+    let spec: SystemShortcutConflictSpec
+    let guide: SystemShortcutConflictGuide
     private var conflicts: Set<HotkeyShortcut> = []
     private var pageWasSelected = false
 
     var controls: [NSView] { isHidden ? [] : guide.controls }
 
-    var searchDestination: SettingsSearchDestination {
-        .init(item: .init(page: .launcher, title: Self.title,
-                          detail: "Turn off macOS's Spotlight shortcut so Launcher can use Command + Space.",
-                          keywords: ["spotlight command space shortcut conflict keyboard settings"]),
-              view: self, control: guide.keyboardSettings, isAvailable: { [weak self] in self?.isHidden == false })
-    }
-
-    init(openKeyboardSettings: @escaping () -> Void) {
-        guide = LauncherShortcutGuide(openKeyboardSettings: openKeyboardSettings)
+    init(spec: SystemShortcutConflictSpec, openKeyboardSettings: @escaping () -> Void) {
+        self.spec = spec
+        guide = SystemShortcutConflictGuide(spec: spec, openKeyboardSettings: openKeyboardSettings)
         super.init(frame: .zero)
-        orientation = .vertical
-        alignment = .leading
-        spacing = 8
-        SettingsLayout.add(SettingsLayout.sectionTitle(Self.title), to: self)
-        SettingsLayout.add(guide, to: self)
+        let stack = SettingsLayout.stack(spacing: 8)
+        SettingsLayout.add(SettingsLayout.sectionTitle(spec.sectionTitle), to: stack)
+        SettingsLayout.add(guide, to: stack)
+        SettingsLayout.fill(stack, in: self)
         isHidden = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     /// Without `conflicts`, keeps the last set. Returns true when visibility changes.
-    func update(conflicts: Set<HotkeyShortcut>?, launcherOn: Bool, pageSelected: Bool) -> Bool {
+    func update(conflicts: Set<HotkeyShortcut>?, toolOn: Bool, pageSelected: Bool) -> Bool {
         if let conflicts {
             self.conflicts = conflicts
             guide.show(conflicts: conflicts)
         }
         let keepShown = pageSelected && pageWasSelected
         pageWasSelected = pageSelected
-        let shown = launcherOn && (!self.conflicts.isEmpty || (keepShown && !isHidden))
+        let shown = toolOn && (!self.conflicts.isEmpty || (keepShown && !isHidden))
         guard isHidden == shown else { return false }
         isHidden = !shown
         return true
     }
 }
 
-/// Drawn diagram of the Spotlight list in macOS Keyboard Settings, matching `ScreenshotShortcutsPicture`.
-final class SpotlightShortcutsPicture: NSView {
-    private static let sections = ["Mission Control", "Keyboard", "Input Sources", "Screenshots", "Spotlight", "Services"]
+/// Drawn diagram of a Keyboard Shortcuts pane in macOS System Settings with conflicting checkboxes
+/// highlighted. System colours follow light and dark mode; VoiceOver reads it as one picture.
+final class KeyboardSettingsShortcutsPicture: NSView {
+    private let spec: SystemShortcutConflictSpec
 
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 196) }
 
-    init() {
+    init(spec: SystemShortcutConflictSpec) {
+        self.spec = spec
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
-        setAccessibilityLabel("Picture of the Spotlight shortcuts in Keyboard Settings. The checkbox for Show Spotlight search is marked to clear.")
+        setAccessibilityLabel(spec.pictureAccessibilityLabel)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -177,9 +242,9 @@ final class SpotlightShortcutsPicture: NSView {
         NSColor.separatorColor.setStroke()
         outline.stroke()
 
-        for (index, section) in Self.sections.enumerated() {
+        for (index, section) in spec.sidebarSections.enumerated() {
             let item = NSRect(x: sidebar.minX + 8, y: sheet.minY + 14 + CGFloat(index) * 26, width: sidebar.width - 16, height: 22)
-            let selected = section == "Spotlight"
+            let selected = section == spec.selectedSection
             if selected {
                 NSColor.controlAccentColor.setFill()
                 NSBezierPath(roundedRect: item, xRadius: 5, yRadius: 5).fill()
@@ -189,8 +254,9 @@ final class SpotlightShortcutsPicture: NSView {
         }
 
         let content = NSRect(x: sidebar.maxX + 12, y: sheet.minY + 12, width: sheet.maxX - sidebar.maxX - 24, height: sheet.height - 24)
-        for (index, row) in keyboardSettingsSpotlight.enumerated() {
-            let line = NSRect(x: content.minX, y: content.minY + CGFloat(index) * 28, width: content.width, height: 26)
+        for (index, row) in spec.rows.enumerated() {
+            let line = NSRect(x: content.minX, y: content.minY + CGFloat(index) * spec.pictureRowSpacing,
+                              width: content.width, height: 26)
             let marked = row.mysli != nil
             if marked {
                 NSColor.systemOrange.withAlphaComponent(0.14).setFill()
@@ -208,7 +274,8 @@ final class SpotlightShortcutsPicture: NSView {
             check.lineJoinStyle = .round
             NSColor.white.setStroke()
             check.stroke()
-            let keys = NSRect(x: line.maxX - 66, y: line.minY, width: 60, height: line.height)
+            let keys = NSRect(x: line.maxX - (spec.pictureKeysWidth + 6), y: line.minY,
+                              width: spec.pictureKeysWidth, height: line.height)
             var titleEnd = keys.minX - 6
             if marked {
                 let ring = NSBezierPath(roundedRect: box.insetBy(dx: -3, dy: -3), xRadius: 6, yRadius: 6)

@@ -36,7 +36,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var clipboardPanel = ClipboardPanel(controller: clipboardHistory)
     private lazy var launcherAppIndex = LauncherAppIndex()
     private lazy var launcherFrecency = LauncherFrecencyStore()
-    private var launcherAppIndexStarted = false
     private var launcherController: LauncherController?
     private var launcherPanel: LauncherPanel?
     private lazy var knownWords = KnownWordsFile(url: { [settings] in settings.knownWordsFile })
@@ -155,7 +154,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                            isEnabled: { [settings] in settings.dictationEnabled })
     ])
     private lazy var onboarding = Onboarding(settings: settings, defaults: .standard, screenshotConflicts: { [hotkeyManager] in
-        hotkeyManager.systemConflicts(among: Set(ScreenshotShortcutGuide.shortcuts))
+        hotkeyManager.systemConflicts(among: Set(SystemShortcutConflictSpec.screenshots.shortcuts))
     })
     private lazy var updateRelaunch = UpdateRelaunchGate(activity: { [unowned self] in
         UpdateRelaunchGate.Activity(recorder: meetingRecorder.phase, dictation: dictation.presentation,
@@ -244,9 +243,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             keepAwake.deactivate()
             keepAwake.stopObserving()
             clipboardHistory.disable()
-            if launcherAppIndexStarted {
+            if settings.launcherEnabled {
                 launcherAppIndex.stop()
-                launcherAppIndexStarted = false
             }
             launcherPanel?.close()
             calendarReminderStartup?.cancel()
@@ -438,9 +436,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showScreenshotSetupIfNeeded() {
         guard permissionHandlingEnabled, !settings.didShowScreenshotShortcutSetup,
-              hotkeyManager.issues.contains(where: {
-                  $0.shortcut.isScreenshot && $0.combination == $0.shortcut.defaultCombination && $0.failure == .systemConflict
-              }) else { return }
+              hotkeyManager.issues.contains(where: { $0.shortcut.isScreenshot && $0.isDefaultSystemConflict }) else { return }
         settingsWindow.showScreenshotSetupIfNeeded(issues: hotkeyManager.issues)
     }
 
@@ -556,19 +552,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func enableLauncher() {
-        if !launcherAppIndexStarted {
-            launcherAppIndexStarted = true
-            launcherAppIndex.start()
-        }
-        _ = ensureLauncherPanel()
+        launcherAppIndex.start()
     }
 
     private func disableLauncher() {
         launcherPanel?.dismiss()
-        if launcherAppIndexStarted {
-            launcherAppIndex.stop()
-            launcherAppIndexStarted = false
-        }
+        launcherAppIndex.stop()
     }
 
     private func ensureLauncherPanel() -> LauncherPanel {
@@ -596,21 +585,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func currentLauncherMysliState() -> LauncherMysliState {
-        LauncherMysliState(
+        let keepAwakeLabel = keepAwake.activeSessionLabel
+        return LauncherMysliState(
             enabledTools: settings.enabledTools,
             meetingState: MeetingRecordingState(phase: meetingRecorder.phase),
-            keepAwakeActive: keepAwake.isActive,
-            keepAwakeLabel: nil,
+            keepAwakeActive: keepAwakeLabel != nil,
+            keepAwakeLabel: keepAwakeLabel,
             hasLastDictation: dictation.canPasteLast
         )
     }
 
     private func toggleLauncherPanel() {
         guard settings.launcherEnabled else { return }
-        if !launcherAppIndexStarted {
-            launcherAppIndexStarted = true
-            launcherAppIndex.start()
-        }
         ensureLauncherPanel().toggle()
     }
 
@@ -629,7 +615,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         case .openMeetings:
             showMeetings()
         case .keepAwake30m, .keepAwake1h, .keepAwake2h, .keepAwake4h, .keepAwakeIndefinitely:
-            if let duration = actionID.wakeDuration { keepAwake.activate(duration) }
+            if let duration = actionID.wakeDuration { keepAwake.select(duration) }
         case .keepAwakeOff:
             keepAwake.deactivate()
         case .tileLeft, .tileRight, .tileTop, .tileBottom, .tileMaximize, .tileCenter:
@@ -827,13 +813,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             : .healthy
         statusMenu.updateHotkeyHealth(health)
         settingsWindow.showScreenshotConflicts(
-            hotkeyManager.issues.filter {
-                $0.shortcut.isScreenshot && $0.combination == $0.shortcut.defaultCombination && $0.failure == .systemConflict
-            }.map(\.shortcut))
+            hotkeyManager.issues.filter { $0.shortcut.isScreenshot && $0.isDefaultSystemConflict }.map(\.shortcut))
         settingsWindow.showLauncherConflicts(
-            hotkeyManager.issues.filter {
-                $0.shortcut.isLauncher && $0.combination == $0.shortcut.defaultCombination && $0.failure == .systemConflict
-            }.map(\.shortcut))
+            hotkeyManager.issues.filter { $0.shortcut.isLauncher && $0.isDefaultSystemConflict }.map(\.shortcut))
         let warning = StatusWarning(
             health: health,
             screenRecordingMissing: permissionHandlingEnabled

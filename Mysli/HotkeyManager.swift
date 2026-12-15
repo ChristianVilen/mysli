@@ -82,13 +82,14 @@ final class HotkeyManager {
         let current = combinations()
         var desired: [HotkeyShortcut: KeyCombination] = [:]
         for shortcut in HotkeyShortcut.allCases {
-            let enabled: Bool
-            if shortcut == .dictation { enabled = dictationEnabled }
-            else if shortcut == .dictationEscape { enabled = dictationEnabled && dictationCancellable }
-            else if shortcut.isTiling { enabled = tilingEnabled }
-            else if shortcut.isScreenshot { enabled = screenshotsEnabled }
-            else if shortcut.isLauncher { enabled = launcherEnabled }
-            else { enabled = clipboardHistoryEnabled }
+            let enabled: Bool = switch shortcut {
+            case .dictation: dictationEnabled
+            case .dictationEscape: dictationEnabled && dictationCancellable
+            case .tileLeft, .tileRight, .tileTop, .tileBottom, .maximize, .center: tilingEnabled
+            case .captureFullScreen, .captureArea: screenshotsEnabled
+            case .openLauncher: launcherEnabled
+            case .clipboardHistory: clipboardHistoryEnabled
+            }
             if enabled, let combination = current[shortcut] {
                 desired[shortcut] = combination
             }

@@ -108,6 +108,26 @@ final class StatusMenuTests: XCTestCase {
         XCTAssertEqual(opened, 1)
     }
 
+    func testSpotlightConflictShowsSpotlightGuidanceAndRoutesToLauncherShortcuts() throws {
+        var shownLauncher = 0
+        sut.onShowLauncherShortcuts = { shownLauncher += 1 }
+        sut.updateHotkeyHealth(.init(issues: [.init(shortcut: .openLauncher, failure: .systemConflict)]))
+        let warning = try XCTUnwrap(item(titled: "⚠️ ⌘Space (launcher) is used by macOS"))
+        XCTAssertNotNil(item(titled: "In Spotlight, turn off the matching macOS shortcut"))
+        click(warning)
+        XCTAssertEqual(shownLauncher, 1)
+    }
+
+    func testApplicationMenuHasNoTopLevelLauncherMenuAndRoutesLauncherCommandsUnderEdit() throws {
+        let appMenu = sut.applicationMenu()
+        XCTAssertEqual(appMenu.items.map(\.title), ["Mysli", "File", "Edit"])
+        let editItems = try XCTUnwrap(appMenu.items.first { $0.title == "Edit" }?.submenu?.items)
+        let cmdK = try XCTUnwrap(editItems.first { $0.keyEquivalent == "k" && $0.keyEquivalentModifierMask == .command })
+        XCTAssertEqual(cmdK.action, #selector(LauncherCommandHandling.toggleLauncherActions(_:)))
+        let cmdReturn = try XCTUnwrap(editItems.first { $0.keyEquivalent == "\r" && $0.keyEquivalentModifierMask == .command })
+        XCTAssertEqual(cmdReturn.action, #selector(LauncherCommandHandling.runLauncherSecondaryAction(_:)))
+    }
+
     func testMeetingNotesSectionFollowsKeepAwake() throws {
         let keepAwake = try XCTUnwrap(menuItems.firstIndex { $0.view is KeepAwakePanelView })
         let meetingNotes = try XCTUnwrap(menuItems.firstIndex { $0.title == "Meeting Notes" })

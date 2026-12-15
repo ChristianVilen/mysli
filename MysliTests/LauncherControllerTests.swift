@@ -330,20 +330,20 @@ final class LauncherControllerTests: XCTestCase {
 
     func testLauncherShortcutSectionTracksConflictLifecycleWithoutBlamingApps() {
         var openedKeyboardSettings = 0
-        let section = LauncherShortcutSection(openKeyboardSettings: { openedKeyboardSettings += 1 })
+        let section = SystemShortcutConflictSection(spec: .spotlight, openKeyboardSettings: { openedKeyboardSettings += 1 })
         XCTAssertTrue(section.isHidden)
 
-        XCTAssertTrue(section.update(conflicts: [.openLauncher], launcherOn: true, pageSelected: true))
+        XCTAssertTrue(section.update(conflicts: [.openLauncher], toolOn: true, pageSelected: true))
         XCTAssertFalse(section.isHidden)
         XCTAssertEqual(section.guide.rows.first?.status.stringValue, "macOS uses this")
 
         // Conflict clears while Launcher page stays selected -> stays visible showing "Ready".
-        XCTAssertFalse(section.update(conflicts: [], launcherOn: true, pageSelected: true))
+        XCTAssertFalse(section.update(conflicts: [], toolOn: true, pageSelected: true))
         XCTAssertFalse(section.isHidden)
         XCTAssertEqual(section.guide.rows.first?.status.stringValue, "Ready")
 
         // Leaving page hides the resolved section.
-        XCTAssertTrue(section.update(conflicts: nil, launcherOn: true, pageSelected: false))
+        XCTAssertTrue(section.update(conflicts: nil, toolOn: true, pageSelected: false))
         XCTAssertTrue(section.isHidden)
 
         section.guide.keyboardSettings.performClick(nil)

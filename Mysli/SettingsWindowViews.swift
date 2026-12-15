@@ -94,10 +94,7 @@ enum SettingsPage: CaseIterable {
         case .dictation: [
             ("Dictate and paste", "Hold Fn or Control + Option + D for at least 0.3 seconds. Release to transcribe with Whisper and optionally polish with the tool chosen on the AI page (Claude API, Gemini API, Claude Code, or Local only). Choose Automatic or a specific language in Language above; spoken formatting such as comma and new line applies only to English. Escape cancels. A hold stops after two minutes. A triangle means local text was pasted without polish; a cross means an error. A crossed-out microphone means that Mysli heard no speech; choose a different microphone above or in the menu. A raised hand means that the focus moved to another app or field before the paste, so nothing was pasted. Paste last dictation again in the menu uses the last text in memory. Dictation never sends Return. During a meeting, the meeting microphone also records your dictated words.")
         ]
-        case .launcher: [
-            ("Launcher shortcuts and calculator", "Press Command + Space to open or close Launcher. Reopening within 10 seconds restores and selects your last query so typing replaces it immediately. Type to fuzzy-search apps, System Settings panes, enabled Mysli actions, and recent meeting titles (meeting titles never appear when the search field is empty). Offline calculations and conversions appear inline in the search bar—for example 15% of 240, 12,5 * 4, 0xff to dec, 100 km/h in mph, 14:00 Helsinki in NYC, or today + 14 days—and pressing Return copies the answer. Press Command + Return to run an item's secondary action (such as Reveal in Finder), or Command + K to open the full action menu (including Hide, Quit, and Force Quit for running apps). Everything runs offline on this Mac and needs no special permissions.")
-        ]
-        case .general, .ai, .help: []
+        case .general, .ai, .help, .launcher: []
         }
     }
 }
@@ -244,6 +241,18 @@ enum SettingsLayout {
     static func add(_ child: NSView, to stack: NSStackView) {
         stack.addArrangedSubview(child)
         child.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    }
+
+    static func column(_ views: [NSView], spacing: CGFloat = 6) -> NSView {
+        let column = stack(spacing: spacing)
+        for view in views { add(view, to: column) }
+        return column
+    }
+
+    static func setValue(_ text: String, on field: NSTextField) {
+        field.stringValue = text
+        field.toolTip = text
+        field.setAccessibilityValue(text)
     }
 
     /// Resizes the control it is given: small size, and pop-up buttons to one width.
@@ -459,5 +468,34 @@ enum MissingToolNote {
         return "⚠️ No summary tool is installed, \(consequence) "
             + "Install \(clis.map(\.installSource).joined(separator: ", or install ")). "
             + "Then open Terminal, run \(clis.map(\.rawValue).joined(separator: " or ")) once, and log in."
+    }
+
+    static func calendarStatus(for status: CalendarReminderController.Status) -> String {
+        switch status {
+        case .off, .ready: ""
+        case .requestingAccess: "Asking for Calendar access…"
+        case .calendarAccessRequired: "Allow Calendar access for Mysli in System Settings > Privacy & Security > Calendars."
+        case .notificationsRequired: "Allow notifications for Mysli in System Settings > Notifications."
+        case .readFailed: "Mysli could not read your calendars. It tries again every minute."
+        case .notificationFailed: "Mysli could not show a calendar reminder. It tries again every minute."
+        }
+    }
+}
+
+extension NSPopUpButton {
+    func addItems<Value>(_ items: [(String, Value)]) {
+        for (title, value) in items {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.representedObject = value
+            menu?.addItem(item)
+        }
+    }
+
+    /// Selects the item holding `value`. When `customTitle` is set, adds an item if missing.
+    func select<Value: Equatable>(representedObject value: Value, customTitle: String? = nil) {
+        if let customTitle, !itemArray.contains(where: { $0.representedObject as? Value == value }) {
+            addItems([(customTitle, value)])
+        }
+        select(itemArray.first { $0.representedObject as? Value == value })
     }
 }
