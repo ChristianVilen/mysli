@@ -7,7 +7,7 @@ import XCTest
 /// `system.caf`). Skipped unless MYSLI_ECHO_AUDIO is set. xcodebuild passes MYSLI_ variables to
 /// tests only with a TEST_RUNNER_ prefix:
 ///
-///     TEST_RUNNER_MYSLI_ECHO_AUDIO="$HOME/Meetings/<meeting folder>" \
+///     TEST_RUNNER_MYSLI_ECHO_AUDIO="$HOME/mysli-meetings/<meeting folder>" \
 ///     TEST_RUNNER_MYSLI_ECHO_OUT="/tmp/echo-check" \
 ///     xcodebuild -project Mysli.xcodeproj -scheme Mysli test -only-testing:MysliTests/RealEchoCancellationTests
 final class RealEchoCancellationTests: XCTestCase {

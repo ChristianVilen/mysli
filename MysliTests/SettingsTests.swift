@@ -11,7 +11,7 @@ final class SettingsTests: XCTestCase {
         defaults = UserDefaults(suiteName: "SettingsTests")!
         defaults.removePersistentDomain(forName: "SettingsTests")
         loginItem = FakeLoginItem()
-        sut = Settings(defaults: defaults, loginItem: loginItem)
+        sut = Settings(defaults: defaults, loginItem: loginItem, directoryExists: { _ in false })
     }
 
     override func tearDown() {
@@ -226,8 +226,20 @@ final class SettingsTests: XCTestCase {
         }
     }
 
-    func testMeetingsFolderDefaultsToMeetingsInTheHomeFolder() {
-        XCTAssertEqual(sut.meetingsFolder.path, NSHomeDirectory() + "/Meetings")
+    func testMeetingsFolderDefaultsToMysliMeetingsInTheHomeFolderAndPreservesExistingLegacyFolder() {
+        let home = URL(fileURLWithPath: "/Users/test", isDirectory: true)
+        let fresh = Settings(defaults: defaults, loginItem: loginItem, homeDirectory: home, directoryExists: { _ in false })
+        XCTAssertEqual(fresh.meetingsFolder.path, "/Users/test/mysli-meetings")
+        XCTAssertNil(defaults.object(forKey: "meetingsFolder"))
+
+        let upgraded = Settings(defaults: defaults, loginItem: loginItem, homeDirectory: home,
+                                directoryExists: { $0.lastPathComponent == "Meetings" })
+        XCTAssertEqual(upgraded.meetingsFolder.path, "/Users/test/Meetings")
+        XCTAssertEqual(upgraded.knownWordsFile.path, "/Users/test/Meetings/known-words.md")
+        XCTAssertNil(defaults.object(forKey: "meetingsFolder"))
+
+        let bothPresent = Settings(defaults: defaults, loginItem: loginItem, homeDirectory: home, directoryExists: { _ in true })
+        XCTAssertEqual(bothPresent.meetingsFolder.path, "/Users/test/mysli-meetings")
     }
 
     func testChosenMeetingsFolderPersists() {
@@ -246,7 +258,7 @@ final class SettingsTests: XCTestCase {
     }
 
     func testKnownWordsFileDefaultsToKnownWordsMdInTheMeetingsFolderAndFollowsIt() {
-        XCTAssertEqual(sut.knownWordsFile.path, NSHomeDirectory() + "/Meetings/known-words.md")
+        XCTAssertEqual(sut.knownWordsFile.path, NSHomeDirectory() + "/mysli-meetings/known-words.md")
 
         defaults.set("~/Notes", forKey: "meetingsFolder")
         XCTAssertEqual(sut.knownWordsFile.path, NSHomeDirectory() + "/Notes/known-words.md")

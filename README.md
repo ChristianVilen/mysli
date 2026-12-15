@@ -118,7 +118,7 @@ Closing the lid of a laptop still sleeps the Mac, unless the laptop has power an
 
 ## Meeting notes
 
-Mysli records a call, transcribes it on your Mac, and asks an AI tool for a summary. The AI tool is a command-line tool, or the Claude API or the Gemini API with your own API key. Each meeting gets a folder, for example `~/Meetings/2026-10-23_14-02/`, with `transcript.md` and `summary.md`.
+Mysli records a call, transcribes it on your Mac, and asks an AI tool for a summary. The AI tool is a command-line tool, or the Claude API or the Gemini API with your own API key. Each meeting gets a folder, for example `~/mysli-meetings/2026-10-23_14-02/`, with `transcript.md` and `summary.md`.
 
 ### Before the first meeting
 

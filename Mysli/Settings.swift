@@ -21,11 +21,22 @@ struct SystemLoginItem: LoginItemManaging {
 final class Settings {
     private let defaults: UserDefaults
     private let loginItem: LoginItemManaging
+    private let homeDirectory: URL
+    private let directoryExists: (URL) -> Bool
 
     init(defaults: UserDefaults = .standard,
-         loginItem: LoginItemManaging = SystemLoginItem()) {
+         loginItem: LoginItemManaging = SystemLoginItem(),
+         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+         directoryExists: @escaping (URL) -> Bool = Settings.directoryExistsOnDisk) {
         self.defaults = defaults
         self.loginItem = loginItem
+        self.homeDirectory = homeDirectory
+        self.directoryExists = directoryExists
+    }
+
+    private static func directoryExistsOnDisk(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
     var thumbnailDuration: Double {
@@ -235,13 +246,18 @@ final class Settings {
         }
     }
 
-    /// Defaults to ~/Meetings, not ~/Documents or ~/Desktop: with iCloud
-    /// "Desktop & Documents" on, those sync to iCloud, and meeting audio must
-    /// stay on this Mac.
+    /// Defaults to ~/mysli-meetings (preserving an existing ~/Meetings folder for upgraded installs
+    /// when ~/mysli-meetings does not yet exist), not ~/Documents or ~/Desktop: with iCloud
+    /// "Desktop & Documents" on, those sync to iCloud, and meeting audio must stay on this Mac.
     var meetingsFolder: URL {
         get {
             guard let path = defaults.string(forKey: "meetingsFolder"), !path.isEmpty else {
-                return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Meetings", isDirectory: true)
+                let preferred = homeDirectory.appendingPathComponent("mysli-meetings", isDirectory: true)
+                let legacy = homeDirectory.appendingPathComponent("Meetings", isDirectory: true)
+                if directoryExists(legacy), !directoryExists(preferred) {
+                    return legacy
+                }
+                return preferred
             }
             return URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
         }

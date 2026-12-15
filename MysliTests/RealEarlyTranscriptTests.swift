@@ -11,7 +11,7 @@ import XCTest
 /// MYSLI_MEETING_AUDIO names a folder with me.caf and them.caf. It only reads that folder.
 /// Release gives the wall times of the app:
 ///
-///     TEST_RUNNER_MYSLI_MEETING_AUDIO="$HOME/Meetings/<meeting folder>/audio" \
+///     TEST_RUNNER_MYSLI_MEETING_AUDIO="$HOME/mysli-meetings/<meeting folder>/audio" \
 ///     TEST_RUNNER_MYSLI_WHISPER_MODELS="$HOME/Library/Application Support/Mysli/whisper-models" \
 ///     TEST_RUNNER_MYSLI_TRANSCRIPT_OUT="$HOME/early-check" \
 ///     xcodebuild -project Mysli.xcodeproj -scheme Mysli -configuration Release test \

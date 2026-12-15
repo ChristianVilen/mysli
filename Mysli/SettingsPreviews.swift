@@ -71,8 +71,8 @@ enum SettingsPreviews {
     static func page(_ page: SettingsPage, query: String? = nil, openFirstResult: Bool = false) -> NSViewController {
         let defaults = PreviewDefaults()
         let settings = Settings(defaults: defaults.values, loginItem: PreviewLoginItem())
-        settings.meetingsFolder = URL(fileURLWithPath: "/Users/example/Meetings", isDirectory: true)
-        settings.meetingContextFile = URL(fileURLWithPath: "/Users/example/Meetings/background.md")
+        settings.meetingsFolder = URL(fileURLWithPath: "/Users/example/mysli-meetings", isDirectory: true)
+        settings.meetingContextFile = URL(fileURLWithPath: "/Users/example/mysli-meetings/background.md")
         settings.dictationEnabled = true
         settings.calendarRecordingRemindersEnabled = true
         return controller(settings: settings, tools: tools(for: settings))

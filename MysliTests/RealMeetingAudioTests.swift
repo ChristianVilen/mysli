@@ -5,7 +5,7 @@ import XCTest
 /// Skipped unless MYSLI_MEETING_AUDIO names a folder with me.caf and them.caf. xcodebuild passes the
 /// MYSLI_ variables to the tests only with a TEST_RUNNER_ prefix:
 ///
-///     TEST_RUNNER_MYSLI_MEETING_AUDIO="$HOME/Meetings/<meeting folder>/audio" \
+///     TEST_RUNNER_MYSLI_MEETING_AUDIO="$HOME/mysli-meetings/<meeting folder>/audio" \
 ///     TEST_RUNNER_MYSLI_WHISPER_MODELS="$HOME/Library/Application Support/Mysli/whisper-models" \
 ///     TEST_RUNNER_MYSLI_SPEAKER_MODELS="$HOME/Library/Application Support/Mysli/speaker-models" \
 ///     TEST_RUNNER_MYSLI_TRANSCRIPT_OUT="$HOME/whisper-check" \

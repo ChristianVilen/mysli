@@ -8,7 +8,7 @@ import XCTest
 /// MYSLI_ variables to the tests only with a TEST_RUNNER_ prefix:
 ///
 ///     TEST_RUNNER_MYSLI_SPEAKER_MODEL="$HOME/Library/Application Support/Mysli/speaker-models/speakerkit-coreml-556fc52a/models/argmaxinc/speakerkit-coreml" \
-///     TEST_RUNNER_MYSLI_MEETING_AUDIO="$HOME/Meetings/<meeting folder>/audio" \
+///     TEST_RUNNER_MYSLI_MEETING_AUDIO="$HOME/mysli-meetings/<meeting folder>/audio" \
 ///     xcodebuild -project Mysli.xcodeproj -scheme Mysli test -only-testing:MysliTests/RealRoomLabelsTests
 @MainActor
 final class RealRoomLabelsTests: XCTestCase {
