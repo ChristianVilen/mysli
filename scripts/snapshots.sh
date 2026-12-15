@@ -16,6 +16,7 @@ Available snapshot surfaces:
   dictation         MYSLI_DICTATION_SNAPSHOTS        DictationPanelTests/testWritesPictures + SettingsWindowControllerTests/testWritesDictationSettingsPictures
   editor            MYSLI_EDITOR_SNAPSHOTS           EditorWindowTests/testWritesAPictureOfEachEditorState
   keep-awake        MYSLI_KEEP_AWAKE_SNAPSHOTS       KeepAwakeControllerTests/testWritesAPictureOfIdleAndRunning
+  launcher          MYSLI_LAUNCHER_SNAPSHOTS         LauncherControllerTests/testWritesAPictureOfEachPanelState
   log               MYSLI_LOG_SNAPSHOTS              LogWindowControllerTests/testRendersLogWindowStates
   meeting-viewer    MYSLI_MEETING_VIEWER_SNAPSHOTS   MeetingViewerPictureTests
   onboarding        MYSLI_ONBOARDING_SNAPSHOTS       OnboardingWindowTests/testPictures
@@ -65,6 +66,10 @@ case "$surface" in
     keep-awake)
         var=TEST_RUNNER_MYSLI_KEEP_AWAKE_SNAPSHOTS
         targets=(-only-testing:MysliTests/KeepAwakeControllerTests/testWritesAPictureOfIdleAndRunning)
+        ;;
+    launcher)
+        var=TEST_RUNNER_MYSLI_LAUNCHER_SNAPSHOTS
+        targets=(-only-testing:MysliTests/LauncherControllerTests/testWritesAPictureOfEachPanelState)
         ;;
     log)
         var=TEST_RUNNER_MYSLI_LOG_SNAPSHOTS

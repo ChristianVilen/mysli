@@ -637,6 +637,7 @@ final class SettingsWindowControllerTests: XCTestCase {
             case .permissions: sut.permissionsPage.controls + guides(.permissions)
             case .dictation: [sut.dictationEnabled, sut.changePolishTool, sut.dictationKey, sut.dictationLanguage,
                               sut.dictationMicrophone, sut.dictationNearbyText, sut.dictationKeyboard] + shortcuts(.dictation) + guides(.dictation)
+            case .launcher: [sut.launcherEnabled, sut.clearLauncherHistory] + shortcuts(.launcher) + guides(.launcher)
             case .ai: [sut.aiPage.summaryTool, sut.aiPage.dictationPolishTool] + sut.aiPage.apiKeyRows.controls
             case .help: sut.helpPage.controls
             }
@@ -689,8 +690,8 @@ final class SettingsWindowControllerTests: XCTestCase {
         let customizableCount = HotkeyShortcut.allCases.filter(\.isCustomizable).count
         let fixedCount = HotkeyShortcut.allCases.count - customizableCount
         XCTAssertEqual(recorderButtons.count, customizableCount)
-        XCTAssertEqual(staticKeys.count, fixedCount + sut.screenshotSection.guide.rows.count,
-                       "the fixed shortcut rows and the rows of the macOS shortcut guide")
+        XCTAssertEqual(staticKeys.count, fixedCount + sut.screenshotSection.guide.rows.count + sut.launcherSection.guide.rows.count,
+                       "the fixed shortcut rows and the rows of the macOS shortcut guides")
         XCTAssertTrue(recorderButtons.allSatisfy { !($0.accessibilityLabel() ?? "").isEmpty }, "every recorder has a spoken name")
         XCTAssertTrue(staticKeys.allSatisfy { !($0.accessibilityLabel() ?? "").isEmpty }, "every keycap row has a spoken name")
     }

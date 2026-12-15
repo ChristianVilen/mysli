@@ -10,6 +10,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     let keepAwakeEnabled = NSSwitch()
     let meetingsEnabled = NSSwitch()
     let dictationEnabled = NSSwitch()
+    let launcherEnabled = NSSwitch()
+    let clearLauncherHistory = NSButton(title: "Clear Launcher History", target: nil, action: nil)
     let dictationNearbyText = NSSwitch()
     let dictationKey = DictationKeyPopUp()
     let dictationLanguage: DictationLanguagePopUp
@@ -48,7 +50,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     private let speechModels: any SpeechModelDownloading
     private let openURL: (URL) -> Void
     private let repeatingCheck: OnboardingView.RepeatingCheck
-    let screenshotSection: ScreenshotShortcutSection
+    private lazy var screenshotConflictSection = SettingsLazy { [unowned self] in
+        ScreenshotShortcutSection(openKeyboardSettings: permissionActions.keyboardSettings)
+    }
+    var screenshotSection: ScreenshotShortcutSection { screenshotConflictSection.value }
+    private lazy var launcherConflictSection = SettingsLazy { [unowned self] in
+        LauncherShortcutSection(openKeyboardSettings: permissionActions.keyboardSettings)
+    }
+    var launcherSection: LauncherShortcutSection { launcherConflictSection.value }
     /// Read when the Dictation page is shown. A refresh uses this copy and does not read CoreAudio again.
     private var microphoneDevices = DictationInputDevices(all: [], systemDefault: nil)
     private let content = NSViewController()
@@ -105,6 +114,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     var onDictationKeyboardSettings: (() -> Void)?
     var onShortcutsChanged: (() -> Void)?
     var onShortcutRecordingChanged: ((Bool) -> Void)?
+    var onClearLauncherHistory: (() -> Void)?
     private weak var recordingShortcutRow: ShortcutRecorderRow?
 
     init(settings: Settings,
@@ -131,7 +141,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         self.speechModels = speechModels
         self.openURL = openURL
         self.repeatingCheck = repeatingCheck
-        screenshotSection = ScreenshotShortcutSection(openKeyboardSettings: permissionActions.keyboardSettings)
         updatesSection = SettingsUpdatesView(updates: updates)
         self.apiKeys = apiKeys
         self.shellPaths = shellPaths
@@ -304,16 +313,29 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             if selectedPage == .permissions { updateKeyViewLoop() }
         }
         refreshScreenshotSection()
+        refreshLauncherSection()
     }
 
     /// The Mysli screenshot shortcuts that macOS uses now, for the section on the Screenshots page.
     func showScreenshotConflicts(_ shortcuts: [HotkeyShortcut]) { refreshScreenshotSection(conflicts: Set(shortcuts)) }
 
+    /// The Launcher shortcuts that macOS uses now, for the Spotlight section on the Launcher page.
+    func showLauncherConflicts(_ shortcuts: [HotkeyShortcut]) { refreshLauncherSection(conflicts: Set(shortcuts)) }
+
     private func refreshScreenshotSection(conflicts: Set<HotkeyShortcut>? = nil) {
+        if screenshotConflictSection.made == nil, conflicts?.isEmpty ?? true { return }
         guard screenshotSection.update(conflicts: conflicts, screenshotsOn: settings.screenshotShortcutsEnabled,
                                        pageSelected: selectedPage == .screenshots) else { return }
         sidebar.refreshSearchResultsIfAvailabilityChanged()
         if selectedPage == .screenshots { updateKeyViewLoop() }
+    }
+
+    private func refreshLauncherSection(conflicts: Set<HotkeyShortcut>? = nil) {
+        if launcherConflictSection.made == nil, conflicts?.isEmpty ?? true { return }
+        guard launcherSection.update(conflicts: conflicts, launcherOn: settings.launcherEnabled,
+                                     pageSelected: selectedPage == .launcher) else { return }
+        sidebar.refreshSearchResultsIfAvailabilityChanged()
+        if selectedPage == .launcher { updateKeyViewLoop() }
     }
 
     @discardableResult
@@ -342,6 +364,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         keepAwakeEnabled.state = settings.keepAwakeEnabled ? .on : .off
         meetingsEnabled.state = settings.meetingsEnabled ? .on : .off
         dictationEnabled.state = settings.dictationEnabled ? .on : .off
+        launcherEnabled.state = settings.launcherEnabled ? .on : .off
         dictationNearbyText.state = settings.dictationNearbyText ? .on : .off
         dictationKey.setCarbonTitle(settings.dictationCarbonTitle)
         dictationKey.mode = settings.dictationKeyMode
@@ -411,7 +434,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             (changePolishTool, #selector(openAIPage)),
             (dictationEnabled, #selector(dictationChanged)), (dictationNearbyText, #selector(nearbyTextChanged)),
             (dictationKeyboard, #selector(openDictationKeyboard)),
-            (dictationMicrophone, #selector(dictationMicrophoneChanged))
+            (dictationMicrophone, #selector(dictationMicrophoneChanged)),
+            (launcherEnabled, #selector(launcherChanged)),
+            (clearLauncherHistory, #selector(clearLauncherHistoryClicked))
         ] as [(NSControl, Selector)] {
             control.target = self
             control.action = action
@@ -424,6 +449,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         keepAwakeEnabled.setAccessibilityLabel("Enable Keep Awake")
         meetingsEnabled.setAccessibilityLabel("Enable Meetings")
         dictationEnabled.setAccessibilityLabel("Enable Dictation")
+        launcherEnabled.setAccessibilityLabel("Enable Launcher")
+        clearLauncherHistory.setAccessibilityLabel("Clear Launcher History")
+        clearLauncherHistory.bezelStyle = .rounded
         dictationNearbyText.setAccessibilityLabel("Send text near the cursor")
         dictationKey.onChoose = { [weak self] in self?.setDictationKey($0) }
         dictationKeyboard.setAccessibilityLabel("Open Keyboard Settings for Fn")
@@ -487,7 +515,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         loginError.textColor = .systemRed
         loginError.isHidden = true
         calendarStatus.isHidden = true
-        destinations.append(screenshotSection.searchDestination)
+        destinations.append(.init(
+            item: .init(page: .screenshots, title: "macOS shortcuts",
+                        detail: "Turn off the macOS screenshot shortcuts that Mysli uses.",
+                        keywords: ["screenshot shortcuts keyboard conflict system settings"]),
+            isAvailable: { [weak self] in self?.screenshotConflictSection.made?.isHidden == false },
+            target: { [unowned self] in .init(view: screenshotSection, control: screenshotSection.guide.keyboardSettings) }
+        ))
+        destinations.append(.init(
+            item: .init(page: .launcher, title: "macOS Spotlight shortcut",
+                        detail: "Turn off macOS's Spotlight shortcut so Launcher can use Command + Space.",
+                        keywords: ["spotlight command space shortcut conflict keyboard settings"]),
+            isAvailable: { [weak self] in self?.launcherConflictSection.made?.isHidden == false },
+            target: { [unowned self] in .init(view: launcherSection, control: launcherSection.guide.keyboardSettings) }
+        ))
         let dictationKeyboardHelp = "For Fn, set ‘Press 🌐 key to’ to ‘Do Nothing’ in Keyboard Settings. Mysli never changes this setting."
         destinations.append(.init(item: .init(page: .dictation, title: dictationKeyboard.title,
                                               detail: dictationKeyboardHelp),
@@ -590,6 +631,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             SettingsNote(dictationKeyboardHelp),
             SettingsLayout.trailing(dictationKeyboard)
         ] }
+        let launcher = row(.launcher, "Launcher",
+                           detail: "Search apps, System Settings, Mysli actions, and offline calculations from the keyboard.",
+                           control: launcherEnabled,
+                           keywords: ["spotlight app launch search calculator convert quick open"])
+        let launcherHistory = row(.launcher, "Launcher history",
+                                  detail: "Clear learned app rankings and short-prefix history stored on this Mac.",
+                                  control: clearLauncherHistory,
+                                  keywords: ["frecency clear reset history usage"])
+        destinations += registerToolPage(.launcher) { [unowned self] in [
+            SettingsLayout.group([launcher.value, launcherHistory.value]),
+            launcherSection,
+            SettingsNote("Everything runs offline on this Mac and needs no special permissions.")
+        ] }
         destinations += pages.registerToolPage(.ai) { [unowned self] in [aiPage, speechModelRow] }
         pages.register(.permissions) { [unowned self] in
             let content = SettingsLayout.stack(spacing: 14)
@@ -633,7 +687,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             }
         }
         window?.initialFirstResponder = launchAtLogin
-        selectPage(.general)
+        if onboarding?.isFinished != false {
+            selectPage(.general)
+        }
     }
 
     private func selectPage(_ page: SettingsPage, focusSidebar: Bool = true) {
@@ -641,6 +697,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         if changed { pages.cancelShortcutRecording() }
         selectedPage = page
         refreshScreenshotSection()
+        refreshLauncherSection()
         for (candidate, scroll) in pages.built where candidate != page {
             scroll.isHidden = true
             scroll.removeFromSuperview()
@@ -700,13 +757,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     private func updateKeyViewLoop() {
         let controls: [NSView] = switch selectedPage {
         case .general: [launchAtLogin, restartSetup] + updatesSection.controls
-        case .screenshots: [screenshotShortcuts, thumbnailDuration] + screenshotSection.controls
+        case .screenshots: [screenshotShortcuts, thumbnailDuration] + (screenshotConflictSection.made?.controls ?? [])
         case .clipboard: [clipboardHistory]
         case .windows: [windowTiling]
         case .keepAwake: [keepAwakeEnabled, keepScreenOn]
         case .meetings: [meetingsEnabled, chooseMeetingsFolder, meetingLanguage, teamsSpeakerNames, calendarReminders,
                          calendarReminderTime, calendarReminderEvents, summaryStyle, summaryLanguage, chooseBackground, clearBackground, changeSummaryTool]
         case .dictation: [dictationEnabled, changePolishTool, dictationKey, dictationLanguage, dictationMicrophone, dictationNearbyText, dictationKeyboard]
+        case .launcher: [launcherEnabled, clearLauncherHistory] + (launcherConflictSection.made?.controls ?? [])
         case .ai: aiPage.controls + speechModelRow.controls
         case .permissions: permissionsPage.controls
         case .help: helpPage.controls
@@ -772,6 +830,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
 
     @objc private func dictationChanged() {
         onToolChanged?(.dictation, dictationEnabled.state == .on)
+    }
+
+    @objc private func launcherChanged() {
+        onToolChanged?(.launcher, launcherEnabled.state == .on)
+    }
+
+    @objc private func clearLauncherHistoryClicked() {
+        onClearLauncherHistory?()
     }
 
     @objc private func nearbyTextChanged() {

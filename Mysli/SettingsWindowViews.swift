@@ -2,7 +2,7 @@ import Cocoa
 
 /// The pages of the Mysli window: General, one page for each tool, then AI, Permissions, and Help.
 enum SettingsPage: CaseIterable {
-    case general, screenshots, clipboard, windows, keepAwake, meetings, dictation, ai, permissions, help
+    case general, screenshots, clipboard, windows, keepAwake, meetings, dictation, launcher, ai, permissions, help
 
     var tool: MysliTool? {
         switch self {
@@ -12,6 +12,7 @@ enum SettingsPage: CaseIterable {
         case .keepAwake: .keepAwake
         case .meetings: .meetings
         case .dictation: .dictation
+        case .launcher: .launcher
         case .general, .ai, .permissions, .help: nil
         }
     }
@@ -37,6 +38,7 @@ enum SettingsPage: CaseIterable {
         case .keepAwake: "Keep your Mac awake while a long task runs."
         case .meetings: "Record a call. Mysli writes a transcript and a summary on this Mac."
         case .dictation: "Hold a key, speak, then release to paste."
+        case .launcher: "Launch apps, run offline calculations, and trigger Mysli actions from the keyboard."
         case .ai: "Choose the AI tools and providers for meeting summaries and dictation."
         case .permissions, .help: ""
         }
@@ -63,6 +65,7 @@ enum SettingsPage: CaseIterable {
             ("Maximize or restore", [.maximize]), ("Center window", [.center])
         ]
         case .dictation: [("Alternative dictation key", [.dictation]), ("Cancel dictation", [.dictationEscape])]
+        case .launcher: [("Open Launcher", [.openLauncher])]
         default: []
         }
     }
@@ -90,6 +93,9 @@ enum SettingsPage: CaseIterable {
         ]
         case .dictation: [
             ("Dictate and paste", "Hold Fn or Control + Option + D for at least 0.3 seconds. Release to transcribe with Whisper and optionally polish with the tool chosen on the AI page (Claude API, Gemini API, Claude Code, or Local only). Choose Automatic or a specific language in Language above; spoken formatting such as comma and new line applies only to English. Escape cancels. A hold stops after two minutes. A triangle means local text was pasted without polish; a cross means an error. A crossed-out microphone means that Mysli heard no speech; choose a different microphone above or in the menu. A raised hand means that the focus moved to another app or field before the paste, so nothing was pasted. Paste last dictation again in the menu uses the last text in memory. Dictation never sends Return. During a meeting, the meeting microphone also records your dictated words.")
+        ]
+        case .launcher: [
+            ("Launcher shortcuts and calculator", "Press Command + Space to open or close Launcher. Reopening within 10 seconds restores and selects your last query so typing replaces it immediately. Type to fuzzy-search apps, System Settings panes, enabled Mysli actions, and recent meeting titles (meeting titles never appear when the search field is empty). Offline calculations and conversions appear inline in the search bar—for example 15% of 240, 12,5 * 4, 0xff to dec, 100 km/h in mph, 14:00 Helsinki in NYC, or today + 14 days—and pressing Return copies the answer. Press Command + Return to run an item's secondary action (such as Reveal in Finder), or Command + K to open the full action menu (including Hide, Quit, and Force Quit for running apps). Everything runs offline on this Mac and needs no special permissions.")
         ]
         case .general, .ai, .help: []
         }

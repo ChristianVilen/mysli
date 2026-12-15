@@ -90,6 +90,11 @@ final class Settings {
         set { defaults.set(newValue, forKey: "dictationEnabled") }
     }
 
+    var launcherEnabled: Bool {
+        get { defaults.bool(forKey: "launcherEnabled") }
+        set { defaults.set(newValue, forKey: "launcherEnabled") }
+    }
+
     var dictationKeyMode: DictationKeyMode {
         get { defaults.string(forKey: "dictationKeyMode").flatMap(DictationKeyMode.init(rawValue:)) ?? .fn }
         set { defaults.set(newValue.rawValue, forKey: "dictationKeyMode") }
@@ -150,6 +155,7 @@ final class Settings {
         if keepAwakeEnabled { tools.insert(.keepAwake) }
         if meetingsEnabled { tools.insert(.meetings) }
         if dictationEnabled { tools.insert(.dictation) }
+        if launcherEnabled { tools.insert(.launcher) }
         return tools
     }
 
@@ -161,6 +167,7 @@ final class Settings {
         case .keepAwake: keepAwakeEnabled = enabled
         case .meetings: meetingsEnabled = enabled
         case .dictation: dictationEnabled = enabled
+        case .launcher: launcherEnabled = enabled
         }
     }
 

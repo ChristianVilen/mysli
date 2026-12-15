@@ -34,6 +34,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var windowTiling = WindowTilingController()
     private let clipboardHistory = ClipboardHistoryController()
     private lazy var clipboardPanel = ClipboardPanel(controller: clipboardHistory)
+    private lazy var launcherAppIndex = LauncherAppIndex()
+    private lazy var launcherFrecency = LauncherFrecencyStore()
+    private var launcherAppIndexStarted = false
+    private var launcherController: LauncherController?
+    private var launcherPanel: LauncherPanel?
     private lazy var knownWords = KnownWordsFile(url: { [settings] in settings.knownWordsFile })
     private lazy var whisperTranscriber = WhisperKitTranscriber()
     private lazy var dictationKeys = SystemDictationKeyInput(manager: hotkeyManager, mode: settings.dictationKeyMode)
@@ -239,6 +244,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             keepAwake.deactivate()
             keepAwake.stopObserving()
             clipboardHistory.disable()
+            if launcherAppIndexStarted {
+                launcherAppIndex.stop()
+                launcherAppIndexStarted = false
+            }
+            launcherPanel?.close()
             calendarReminderStartup?.cancel()
             calendarReminders?.shutDown()
             SystemNotifier.shared.onCalendarReminder = nil
@@ -279,6 +289,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         setupPermissions()
         if settings.clipboardHistoryEnabled {
             clipboardHistory.enable()
+        }
+        if settings.launcherEnabled {
+            enableLauncher()
         }
         if settings.meetingsEnabled { meetingNotes.resumeUnfinished() }
     }
@@ -355,6 +368,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             dictationSetup.refresh()
             if enabled, onboarding.isFinished { requestDictationAccess() }
             speechModels.update()
+        case .launcher:
+            hotkeyManager.launcherEnabled = enabled
+            if enabled {
+                enableLauncher()
+            } else {
+                disableLauncher()
+            }
         }
     }
 
@@ -481,9 +501,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.onShortcutRecordingChanged = { [weak self] recording in
             self?.hotkeyManager.isSuspended = recording
         }
+        settingsWindow.onClearLauncherHistory = { [weak self] in
+            guard let self else { return }
+            if let controller = self.launcherController {
+                controller.clearHistory()
+            } else {
+                self.launcherFrecency.clear()
+            }
+        }
         statusMenu.onShowLog = { [weak self] in self?.logWindow.show() }
         statusMenu.onOpenKeyboardSettings = { [weak self] in self?.permissions.openSettings(.keyboardShortcuts) }
         statusMenu.onShowScreenshotShortcuts = { [weak self] in self?.settingsWindow.show(.screenshots) }
+        statusMenu.onShowLauncherShortcuts = { [weak self] in self?.settingsWindow.show(.launcher) }
     }
 
     private func checkForUpdates() {
@@ -516,12 +545,110 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             case .captureFullScreen: self.startCapture(.fullScreen)
             case .tile(let tilingAction): self.windowTiling.tile(tilingAction)
             case .showClipboardHistory: self.toggleClipboardPanel()
+            case .toggleLauncher: self.toggleLauncherPanel()
             }
         }
         hotkeyManager.screenshotsEnabled = settings.screenshotShortcutsEnabled
         hotkeyManager.tilingEnabled = settings.windowTilingEnabled
         hotkeyManager.clipboardHistoryEnabled = settings.clipboardHistoryEnabled
+        hotkeyManager.launcherEnabled = settings.launcherEnabled
         hotkeyManager.start()
+    }
+
+    private func enableLauncher() {
+        if !launcherAppIndexStarted {
+            launcherAppIndexStarted = true
+            launcherAppIndex.start()
+        }
+        _ = ensureLauncherPanel()
+    }
+
+    private func disableLauncher() {
+        launcherPanel?.dismiss()
+        if launcherAppIndexStarted {
+            launcherAppIndex.stop()
+            launcherAppIndexStarted = false
+        }
+    }
+
+    private func ensureLauncherPanel() -> LauncherPanel {
+        if let existing = launcherPanel { return existing }
+        let controller = launcherController ?? makeLauncherController()
+        launcherController = controller
+        let panel = LauncherPanel(controller: controller)
+        panel.bindController()
+        launcherPanel = panel
+        return panel
+    }
+
+    private func makeLauncherController() -> LauncherController {
+        LauncherController(
+            appIndex: launcherAppIndex,
+            mysliState: { [weak self] in self?.currentLauncherMysliState() ?? LauncherMysliState() },
+            appName: appName,
+            meetingsFolder: { [settings] in settings.meetingsFolder },
+            frecencyStore: launcherFrecency,
+            actions: .live(
+                runMysliAction: { [weak self] in self?.runLauncherMysliAction($0) },
+                openMeeting: { [weak self] in self?.viewMeeting(MeetingFolder(url: $0)) }
+            )
+        )
+    }
+
+    private func currentLauncherMysliState() -> LauncherMysliState {
+        LauncherMysliState(
+            enabledTools: settings.enabledTools,
+            meetingState: MeetingRecordingState(phase: meetingRecorder.phase),
+            keepAwakeActive: keepAwake.isActive,
+            keepAwakeLabel: nil,
+            hasLastDictation: dictation.canPasteLast
+        )
+    }
+
+    private func toggleLauncherPanel() {
+        guard settings.launcherEnabled else { return }
+        if !launcherAppIndexStarted {
+            launcherAppIndexStarted = true
+            launcherAppIndex.start()
+        }
+        ensureLauncherPanel().toggle()
+    }
+
+    private func runLauncherMysliAction(_ actionID: LauncherMysliActionID) {
+        switch actionID {
+        case .startMeetingRecording:
+            Task { _ = await meetingRecorder.startRecording() }
+        case .pauseMeetingRecording:
+            meetingRecorder.pause()
+        case .resumeMeetingRecording:
+            meetingRecorder.resume()
+        case .stopMeetingRecording:
+            meetingRecorder.stopRecording()
+        case .writeMeetingNotes:
+            meetingNotes.openCurrentTypedNotes()
+        case .openMeetings:
+            showMeetings()
+        case .keepAwake30m, .keepAwake1h, .keepAwake2h, .keepAwake4h, .keepAwakeIndefinitely:
+            if let duration = actionID.wakeDuration { keepAwake.activate(duration) }
+        case .keepAwakeOff:
+            keepAwake.deactivate()
+        case .tileLeft, .tileRight, .tileTop, .tileBottom, .tileMaximize, .tileCenter:
+            if let tiling = actionID.tilingAction { windowTiling.tile(tiling) }
+        case .captureArea:
+            startCapture(.interactive)
+        case .captureFullScreen:
+            startCapture(.fullScreen)
+        case .openClipboardHistory:
+            toggleClipboardPanel()
+        case .pasteLastDictation:
+            dictation.pasteLastAgain()
+        case .openSettings:
+            settingsWindow.show()
+        case .openPermissions:
+            settingsWindow.show(.permissions)
+        case .openLogs:
+            logWindow.show()
+        }
     }
 
     private func toggleClipboardPanel() {
@@ -702,6 +829,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.showScreenshotConflicts(
             hotkeyManager.issues.filter {
                 $0.shortcut.isScreenshot && $0.combination == $0.shortcut.defaultCombination && $0.failure == .systemConflict
+            }.map(\.shortcut))
+        settingsWindow.showLauncherConflicts(
+            hotkeyManager.issues.filter {
+                $0.shortcut.isLauncher && $0.combination == $0.shortcut.defaultCombination && $0.failure == .systemConflict
             }.map(\.shortcut))
         let warning = StatusWarning(
             health: health,

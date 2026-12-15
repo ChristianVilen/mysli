@@ -5,6 +5,7 @@ enum HotkeyAction: Equatable {
     case captureFullScreen
     case tile(TilingAction)
     case showClipboardHistory
+    case toggleLauncher
 }
 
 @MainActor
@@ -25,6 +26,7 @@ final class HotkeyManager {
     var clipboardHistoryEnabled = false { didSet { refresh() } }
     var dictationEnabled = false { didSet { refresh() } }
     var dictationCancellable = false { didSet { refresh() } }
+    var launcherEnabled = false { didSet { refresh() } }
     var onDictationAvailabilityChange: (() -> Void)?
     var onDictation: ((DictationKeyEvent) -> Void)? {
         get { registrar.onDictation }
@@ -85,6 +87,7 @@ final class HotkeyManager {
             else if shortcut == .dictationEscape { enabled = dictationEnabled && dictationCancellable }
             else if shortcut.isTiling { enabled = tilingEnabled }
             else if shortcut.isScreenshot { enabled = screenshotsEnabled }
+            else if shortcut.isLauncher { enabled = launcherEnabled }
             else { enabled = clipboardHistoryEnabled }
             if enabled, let combination = current[shortcut] {
                 desired[shortcut] = combination

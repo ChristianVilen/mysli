@@ -206,6 +206,7 @@ enum HotkeyShortcut: String, CaseIterable {
     case captureFullScreen, captureArea, clipboardHistory
     case tileLeft, tileRight, tileTop, tileBottom, maximize, center
     case dictation, dictationEscape
+    case openLauncher
 
     static var defaultCombinations: [HotkeyShortcut: KeyCombination] {
         Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.defaultCombination) })
@@ -230,6 +231,7 @@ enum HotkeyShortcut: String, CaseIterable {
         case .tileTop: return UInt32(kVK_UpArrow)
         case .tileBottom: return UInt32(kVK_DownArrow)
         case .maximize: return UInt32(kVK_Return)
+        case .openLauncher: return UInt32(kVK_Space)
         }
     }
 
@@ -247,8 +249,11 @@ enum HotkeyShortcut: String, CaseIterable {
 
     var isScreenshot: Bool { self == .captureFullScreen || self == .captureArea }
 
+    var isLauncher: Bool { self == .openLauncher }
+
     var modifiers: UInt32 {
         if self == .dictationEscape { return 0 }
+        if self == .openLauncher { return UInt32(cmdKey) }
         return UInt32(isTiling || self == .dictation ? controlKey | optionKey : cmdKey | shiftKey)
     }
 
@@ -266,6 +271,7 @@ enum HotkeyShortcut: String, CaseIterable {
         case .tileBottom: return "tile bottom"
         case .maximize: return "maximize"
         case .center: return "center"
+        case .openLauncher: return "launcher"
         }
     }
 
@@ -283,6 +289,7 @@ enum HotkeyShortcut: String, CaseIterable {
         case .tileBottom: return "Tile bottom"
         case .maximize: return "Maximize or restore"
         case .center: return "Center window"
+        case .openLauncher: return "Open Launcher"
         }
     }
 
@@ -305,6 +312,7 @@ enum HotkeyShortcut: String, CaseIterable {
         case .tileBottom: return .action(.tile(.half(.down)))
         case .maximize: return .action(.tile(.maximize))
         case .center: return .action(.tile(.center))
+        case .openLauncher: return .action(.toggleLauncher)
         }
     }
 }

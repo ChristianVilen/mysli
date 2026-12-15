@@ -1,6 +1,6 @@
 # Mysli
 
-Mysli is a macOS menu bar app with six tools: screenshots, clipboard history, window tiling, Keep Awake, meeting notes, and dictation. The name is Finnish for muesli.
+Mysli is a macOS menu bar app with seven tools: screenshots, clipboard history, window tiling, Keep Awake, meeting notes, dictation, and Launcher. The name is Finnish for muesli.
 
 Website: [christianvilen.github.io/mysli](https://christianvilen.github.io/mysli)
 
@@ -43,7 +43,7 @@ When you click **Continue** on **Choose your tools**, Mysli starts to download t
 
 Mysli saves the step and your choices. If macOS asks you to quit and reopen Mysli after you grant Screen Recording, setup continues at the saved step. If that step no longer applies, setup continues at **Choose your tools**.
 
-**Skip setup** turns on the five default tools (Screenshots, Clipboard, Windows, Keep Awake, and Meetings) and leaves Dictation off. After **Show Setup Again**, Skip setup keeps your current tools. You can change the tools later in **Settings…**. After setup, Mysli opens the **Permissions** page at launch when an enabled tool lacks access.
+**Skip setup** turns on the five default tools (Screenshots, Clipboard, Windows, Keep Awake, and Meetings) and leaves Dictation and Launcher off. After **Show Setup Again**, Skip setup keeps your current tools. You can change the tools later in **Settings…**. After setup, Mysli opens the **Permissions** page at launch when an enabled tool lacks access.
 
 Mysli has no Dock icon while only the menu is in use. The Dock icon appears while a Mysli window is open.
 
@@ -106,7 +106,7 @@ Turn **Window tiling** off in Settings to release the shortcuts.
 
 ### Customize or unbind shortcuts
 
-On any tool's Settings page (**Screenshots**, **Clipboard**, **Windows**, or **Dictation**), click a shortcut to record a new key combination, or press Escape to cancel. Custom shortcuts require at least one modifier key (Control, Option, Shift, or Command) and cannot duplicate another Mysli shortcut. Use the clear button beside a shortcut to unbind it individually without turning off the tool, or the reset button to restore its default. Mysli never changes macOS keyboard preferences.
+On any tool's Settings page (**Screenshots**, **Clipboard**, **Windows**, **Dictation**, or **Launcher**), click a shortcut to record a new key combination, or press Escape to cancel. Custom shortcuts require at least one modifier key (Control, Option, Shift, or Command) and cannot duplicate another Mysli shortcut. Use the clear button beside a shortcut to unbind it individually without turning off the tool, or the reset button to restore its default. Mysli never changes macOS keyboard preferences.
 
 ## Keep Awake
 
@@ -394,6 +394,24 @@ Mysli never reads text from secure fields. Audio never leaves your Mac.
 
 Audio, text, and polish input and output stay in memory. Each request is a fresh conversation with no tools and no saved session. If polish fails, changes the line breaks, or does not finish in time, Mysli pastes the text that it cleaned on your Mac. Polish has 2.5 seconds for a short dictation and up to 10 seconds for a long one. A failed API request never falls back to a CLI.
 
+## Launcher
+
+Launcher is an opt-in, offline, keyboard-first search bar for launching apps, opening System Settings panes, running enabled Mysli actions, jumping to recent meetings, and evaluating calculations and conversions. Turn it on in **Settings → Launcher** (or during setup). It requires no special permissions.
+
+| Shortcut         | Action                                                                           |
+| ---------------- | -------------------------------------------------------------------------------- |
+| `Command+Space`  | Open or close Launcher (rebindable or clearable in **Settings → Launcher**).     |
+| `Return`         | Copy the inline calculation result, or launch/run the selected item.             |
+| `Command+Return` | Run the selected item's secondary action (for example, Reveal in Finder).        |
+| `Command+K`      | Open or close the action menu (including Hide, Quit, and Force Quit for apps).   |
+| `Escape`         | Close the action menu, or dismiss Launcher.                                      |
+
+- **10-second query memory:** reopening Launcher within 10 seconds restores and selects your previous query so typing immediately replaces it.
+- **Screen-sharing safety:** recent meeting titles appear only after you type a query, never in empty-query suggestions.
+- **Offline calculator and conversions:** type expressions such as `15% of 240`, `12,5 * 4`, `0xff to dec`, `100 km/h in mph`, `14:00 Helsinki in NYC`, or `today + 14 days`. Results appear inline in the search pill and pressing Return copies the answer to the clipboard.
+- **Spotlight shortcut conflict:** if macOS uses `Command+Space` for Spotlight, the **Launcher** page in Settings shows live status and step-by-step instructions to turn off **Show Spotlight search** in Keyboard Settings, or you can bind a different shortcut. Mysli never modifies macOS keyboard preferences.
+- **History:** Launcher stores compact local frecency rankings in `~/Library/Application Support/Mysli/launcher-history.json` (short-prefix learning never records meeting titles). Click **Clear Launcher History** on the Launcher Settings page to erase it.
+
 ## Settings
 
 **Settings…** in the menu, or Command-comma, opens the Mysli window. Its sidebar has General, then **Tools** with one page for each tool, then **App** with AI, Permissions, and Help. General holds **Launch at login**, **Show Setup Again**, and the updates. Each tool page holds the switch of the tool, its settings, its shortcuts, and a guide. The AI page holds every AI choice: the summary tool and its model, the polish tool and its model, the API keys, and whether Claude Code and Antigravity are installed. It also shows the speech models. Changes save immediately. A tool that is off has no menu section.
@@ -443,6 +461,7 @@ Once a day, Mysli asks GitHub for the newest version. When there is an update, M
 | Meetings           | Microphone, Screen Recording |
 | Dictation          | Microphone, Accessibility    |
 | Fn dictation       | Input Monitoring also        |
+| Launcher           | None                         |
 | Calendar reminders | Calendar, Notifications      |
 
 The **Permissions** page in Settings shows only the rows that your tools need, and the rows update while the page is open. Click **Allow** or **Grant** on a row.
