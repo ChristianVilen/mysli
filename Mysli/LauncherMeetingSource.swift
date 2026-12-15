@@ -13,23 +13,20 @@ struct LauncherMeetingSource: Sendable {
     private let locale: Locale
 
     init(
-        loadRows: @escaping Loader = { LauncherMeetingSource.defaultLoader(root: $0) },
+        loadRows: Loader? = nil,
+        recording: @escaping @Sendable () -> MeetingFolder? = { nil },
         limit: Int? = 50,
         now: @escaping @Sendable () -> Date = { Date() },
         calendar: Calendar = .current,
         locale: Locale = .current
     ) {
-        self.loadRows = loadRows
+        self.loadRows = loadRows ?? { root in
+            MeetingLibrary.load(from: root, recording: recording(), calendar: calendar)
+        }
         self.limit = limit
         self.now = now
         self.calendar = calendar
         self.locale = locale
-    }
-
-    /// Reads meeting folder metadata and display titles only (`MeetingLibrary.load` never reads
-    /// `transcript.md`, `summary.md`, or `notes.md`).
-    static func defaultLoader(root: URL) -> [MeetingLibraryRow] {
-        MeetingLibrary.load(from: root, recording: nil, calendar: .current)
     }
 
     func items(in root: URL) -> [LauncherItem] {

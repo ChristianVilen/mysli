@@ -3,7 +3,8 @@ import Cocoa
 /// Direction B floating Launcher panel: detached Liquid Glass search capsule + morphing results drawer.
 ///
 /// Takes key status without activating Mysli so the user's previous app remains frontmost.
-/// Command key equivalents (`⌘K`, `⌘Return`, `⌘C`) route exclusively through `StatusMenu.applicationMenu()`.
+/// Command key equivalents (`⌘K`, `⌘Return`) route through `StatusMenu.applicationMenu()`,
+/// while `⌘C` stays on the search field's text editor.
 @MainActor
 final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     static let entranceScaleKey = "launcher.panel.entranceScale"
@@ -23,11 +24,15 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     private let searchGlyph = NSImageView()
     let searchField = NSTextField()
     private let calcPill = LauncherCalcPillButton()
-    /// Reserved vertical slot between capsule and drawer where Phase 2's quick-mode rail mounts.
-    private let modeRailSlot = NSView()
     private let drawerSurface: LauncherGlassSurface
     private let tableView = NSTableView()
-    private let selectionHighlightView = LauncherSelectionHighlightView()
+    private let selectionHighlightView = SlidingSelectionHighlightView(style: .init(
+        horizontalInset: LauncherMetrics.selectionInset,
+        verticalInset: LauncherMetrics.selectionVerticalInset,
+        cornerRadius: LauncherMetrics.selectionRadius,
+        springDuration: LauncherMetrics.selectionSpringDuration,
+        springBounce: LauncherMetrics.selectionSpringBounce
+    ))
     private let scrollView = NSScrollView()
     private let actionMenuOverlay: LauncherActionMenuOverlay
 
@@ -35,6 +40,7 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     private var tableFrameObserver: NSObjectProtocol?
     private var displayObserver: NSObjectProtocol?
     private var anchoredTopLeft: NSPoint?
+    private var anchoredVisibleFrame: NSRect?
     private var isDismissing = false
 
     private let searchPlaceholder = NSAttributedString(
@@ -134,14 +140,11 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
 
     func show() {
         assert(controller.onStateChanged != nil, "call bindController() before show()")
-        controller.prepareForPresentation()
-        searchField.stringValue = controller.query
-        reload()
-
-        if let topLeft = targetTopLeft(mouseLocation: NSEvent.mouseLocation) {
-            anchoredTopLeft = topLeft
-            updatePanelFrameForCurrentHeight()
+        if let anchor = targetAnchor(mouseLocation: NSEvent.mouseLocation) {
+            anchoredTopLeft = anchor.topLeft
+            anchoredVisibleFrame = anchor.visibleFrame
         }
+        controller.prepareForPresentation()
 
         let animateEntrance = !reduceMotion()
         let wasVisible = isVisible
@@ -157,14 +160,20 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
 
         guard !wasVisible, animateEntrance else { return }
         fadeIn(duration: LauncherMetrics.entranceFadeDuration, timingFunction: Motion.easeOut)
-        animateEntranceScale()
+        animateEntranceScale(
+            key: Self.entranceScaleKey,
+            fromScale: LauncherMetrics.entranceScale,
+            fallbackSize: NSSize(width: LauncherMetrics.width, height: desiredPanelHeight()),
+            duration: LauncherMetrics.entranceDuration,
+            bounce: LauncherMetrics.entranceBounce
+        )
     }
 
     func dismiss() {
         guard !isDismissing else { return }
         isDismissing = true
         makeFirstResponder(nil)
-        clearEntranceAnimation()
+        clearEntranceAnimation(key: Self.entranceScaleKey)
         selectionHighlightView.cancelSlideAnimation()
         orderOut(nil)
         setAlphaImmediately(1)
@@ -191,6 +200,7 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
 
         let showDrawer = shouldShowDrawer
         drawerSurface.isHidden = !showDrawer
+        scrollView.isHidden = isCalcOnlyActionMenu
         actionMenuOverlay.update(
             items: controller.actionMenuItems,
             selectedIndex: controller.actionMenuSelectionIndex,
@@ -210,6 +220,10 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         }
     }
 
+    private var isCalcOnlyActionMenu: Bool {
+        controller.rows.isEmpty && controller.calculation != nil && controller.isActionMenuOpen
+    }
+
     private var shouldShowDrawer: Bool {
         if controller.isActionMenuOpen { return true }
         if !controller.rows.isEmpty { return true }
@@ -219,6 +233,9 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     }
 
     private func desiredDrawerHeight() -> CGFloat {
+        if isCalcOnlyActionMenu {
+            return actionMenuOverlay.desiredHeight + 20
+        }
         var contentHeight: CGFloat = LauncherMetrics.tableVerticalInset * 2
         if controller.rows.isEmpty {
             contentHeight += LauncherMetrics.emptyRowHeight
@@ -247,19 +264,23 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     private func updatePanelFrameForCurrentHeight() {
         let height = desiredPanelHeight()
         let topLeft = anchoredTopLeft ?? NSPoint(x: frame.minX, y: frame.maxY)
-        let target = NSRect(x: topLeft.x, y: topLeft.y - height, width: LauncherMetrics.width, height: height)
+        var y = topLeft.y - height
+        if let visible = anchoredVisibleFrame {
+            y = max(y, visible.minY)
+        }
+        let target = NSRect(x: topLeft.x, y: y.rounded(), width: LauncherMetrics.width, height: height)
         if frame != target {
             setFrame(target, display: true, animate: false)
         }
     }
 
-    private func targetTopLeft(mouseLocation: CGPoint) -> NSPoint? {
+    private func targetAnchor(mouseLocation: CGPoint) -> (topLeft: NSPoint, visibleFrame: NSRect)? {
         let layout = screens.all
         guard let screen = ScreenGeometry.under(mouseLocation, in: layout) ?? layout.first else { return nil }
         let visible = screen.visibleFrame
         let x = (visible.midX - LauncherMetrics.width / 2).rounded()
         let topY = (visible.maxY - visible.height * LauncherMetrics.topFraction).rounded()
-        return NSPoint(x: x, y: topY)
+        return (NSPoint(x: x, y: topY), visible)
     }
 
     private func syncSelection(animated: Bool) {
@@ -322,34 +343,6 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         actionMenuOverlay.applyDisplayOptions()
     }
 
-    // MARK: - Entrance Animation
-
-    private func animateEntranceScale() {
-        clearEntranceAnimation()
-        guard let layer = contentView?.layer else { return }
-        let size = layer.bounds.size == .zero
-            ? NSSize(width: LauncherMetrics.width, height: desiredPanelHeight())
-            : layer.bounds.size
-        let spring = CASpringAnimation(
-            perceptualDuration: LauncherMetrics.entranceDuration,
-            bounce: LauncherMetrics.entranceBounce
-        )
-        spring.keyPath = "transform"
-        spring.fromValue = layer.scaledAboutCenter(LauncherMetrics.entranceScale, size: size)
-        spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-        spring.duration = spring.settlingDuration
-        layer.add(spring, forKey: Self.entranceScaleKey)
-    }
-
-    private func clearEntranceAnimation() {
-        guard let layer = contentView?.layer else { return }
-        layer.removeAnimation(forKey: Self.entranceScaleKey)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.transform = CATransform3DIdentity
-        CATransaction.commit()
-    }
-
     // MARK: - Chrome Construction
 
     private func buildChrome() {
@@ -359,16 +352,12 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         configureCapsule()
         configureDrawer()
 
-        modeRailSlot.isHidden = true
-        modeRailSlot.translatesAutoresizingMaskIntoConstraints = false
-
         rootStack.orientation = .vertical
         rootStack.alignment = .leading
         rootStack.spacing = LauncherMetrics.surfaceGap
         rootStack.detachesHiddenViews = true
         rootStack.translatesAutoresizingMaskIntoConstraints = false
         rootStack.addArrangedSubview(capsuleSurface)
-        rootStack.addArrangedSubview(modeRailSlot)
         rootStack.addArrangedSubview(drawerSurface)
 
         root.addSubview(rootStack)
@@ -550,10 +539,10 @@ extension LauncherPanel: NSTableViewDataSource {
 
 extension LauncherPanel: NSTableViewDelegate {
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        if let reused = tableView.makeView(withIdentifier: Self.rowViewID, owner: self) as? LauncherTableRowView {
+        if let reused = tableView.makeView(withIdentifier: Self.rowViewID, owner: self) as? TransparentEmphasizedRowView {
             return reused
         }
-        let rowView = LauncherTableRowView()
+        let rowView = TransparentEmphasizedRowView()
         rowView.identifier = Self.rowViewID
         return rowView
     }

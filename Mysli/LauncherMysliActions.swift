@@ -66,12 +66,14 @@ enum LauncherMysliActionID: String, Sendable, Equatable, Hashable, CaseIterable 
 
 enum MeetingRecordingState: String, Sendable, Equatable {
     case idle
+    case starting
     case recording
     case paused
 
     init(phase: RecorderPhase) {
         switch phase {
-        case .idle, .starting: self = .idle
+        case .idle: self = .idle
+        case .starting: self = .starting
         case .recording: self = .recording
         case .paused: self = .paused
         }
@@ -159,6 +161,8 @@ enum LauncherMysliActions {
                 symbolName: "record.circle",
                 aliases: ["record", "meeting", "start recording", "call"]
             ))
+        case .starting:
+            break
         case .recording:
             items.append(actionItem(
                 .pauseMeetingRecording,

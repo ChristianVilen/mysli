@@ -79,7 +79,7 @@ final class LauncherSourcesTests: XCTestCase {
         XCTAssertEqual(items.first(where: { $0.title == "Finder" })?.subtitle, "System")
     }
 
-    func testAppIndexDeduplicatesByCanonicalURLAndBundleIDPreferringApplications() {
+    func testAppIndexDeduplicatesByCanonicalURLAndBundleIDPreferringApplications() throws {
         let symlink = URL(fileURLWithPath: "/Users/test/Desktop/SafariLink.app")
         let canonicalSafari = URL(fileURLWithPath: "/Applications/Safari.app")
         let userCopySafari = URL(fileURLWithPath: "/Users/test/Applications/Safari.app")
@@ -102,13 +102,45 @@ final class LauncherSourcesTests: XCTestCase {
         )
 
         XCTAssertEqual(items.count, 2)
-        let safari = try? XCTUnwrap(items.first { $0.id == "com.apple.Safari" })
-        XCTAssertEqual(safari?.primaryAction, .openApp(url: canonicalSafari, bundleID: "com.apple.Safari"))
-        XCTAssertEqual(safari?.iconPath, canonicalSafari.path)
+        let safari = try XCTUnwrap(items.first { $0.id == "com.apple.Safari" })
+        XCTAssertEqual(safari.primaryAction, .openApp(url: canonicalSafari, bundleID: "com.apple.Safari"))
+        XCTAssertEqual(safari.iconPath, canonicalSafari.path)
 
-        let cleanshot = try? XCTUnwrap(items.first { $0.title == "CleanShot X" })
-        XCTAssertEqual(cleanshot?.id, setappApp.path)
-        XCTAssertEqual(cleanshot?.subtitle, "Setapp")
+        let cleanshot = try XCTUnwrap(items.first { $0.title == "CleanShot X" })
+        XCTAssertEqual(cleanshot.id, setappApp.path)
+        XCTAssertEqual(cleanshot.subtitle, "Setapp")
+    }
+
+    func testAppIndexIncludesCryptexScopesDeduplicatesCryptexSafariAndStripsDataVolumePrefix() throws {
+        let scopes = SpotlightAppDiscoverer.defaultSearchScopes().map(\.path)
+        XCTAssertTrue(scopes.contains("/System/Cryptexes/App/System/Applications"))
+        XCTAssertTrue(scopes.contains("/System/Volumes/Preboot/Cryptexes/App/System/Applications"))
+
+        let cryptexSafari = URL(fileURLWithPath: "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app")
+        let userCopySafari = URL(fileURLWithPath: "/Users/test/Applications/Safari.app")
+        let dataVolumeApp = URL(fileURLWithPath: "/System/Volumes/Data/Applications/Ghostty.app")
+
+        let records = [
+            LauncherAppRecord(url: userCopySafari, bundleID: "com.apple.Safari", displayName: "Safari"),
+            LauncherAppRecord(url: cryptexSafari, bundleID: "com.apple.Safari", displayName: "Safari"),
+            LauncherAppRecord(url: dataVolumeApp, bundleID: nil, displayName: "Ghostty"),
+        ]
+
+        let items = LauncherAppIndex.buildItems(
+            from: records,
+            excludedBundleIDs: [],
+            canonicalURL: LauncherAppIndex.defaultCanonicalURL
+        )
+
+        let safari = try XCTUnwrap(items.first { $0.id == "com.apple.Safari" })
+        XCTAssertEqual(safari.primaryAction, .openApp(url: cryptexSafari, bundleID: "com.apple.Safari"))
+        XCTAssertEqual(safari.subtitle, "Application")
+
+        let ghostty = try XCTUnwrap(items.first { $0.title == "Ghostty" })
+        let expectedCleanURL = URL(fileURLWithPath: "/Applications/Ghostty.app")
+        XCTAssertEqual(ghostty.id, "/Applications/Ghostty.app")
+        XCTAssertEqual(ghostty.iconPath, "/Applications/Ghostty.app")
+        XCTAssertEqual(ghostty.primaryAction, .openApp(url: expectedCleanURL, bundleID: nil))
     }
 
     func testAppIndexPreservesLocalizedDisplayNameAndBundleNameAliases() throws {
@@ -158,14 +190,27 @@ final class LauncherSourcesTests: XCTestCase {
 
         // Case 1: start() returns false -> immediate fallback scan
         let failingDiscoverer = FakeAppDiscoverer(startResult: false, fallbackRecords: [fallbackApp])
-        let failingIndex = LauncherAppIndex(discoverer: failingDiscoverer, excludedBundleIDs: [], canonicalURL: { $0 })
+        let failingIndex = LauncherAppIndex(
+            discoverer: failingDiscoverer,
+            excludedBundleIDs: [],
+            canonicalURL: { $0 },
+            runWork: LauncherAppIndex.runSynchronously
+        )
         failingIndex.start()
+        failingIndex.start() // idempotent
+        XCTAssertTrue(failingIndex.isStarted)
+        XCTAssertEqual(failingDiscoverer.startCount, 1)
         XCTAssertEqual(failingDiscoverer.fallbackScanCount, 1)
         XCTAssertEqual(failingIndex.items.map(\.title), ["Safari"])
 
         // Case 2: start() succeeds, Spotlight delivers empty -> fallback scan; later live update replaces it
         let liveDiscoverer = FakeAppDiscoverer(startResult: true, fallbackRecords: [fallbackApp])
-        let liveIndex = LauncherAppIndex(discoverer: liveDiscoverer, excludedBundleIDs: [], canonicalURL: { $0 })
+        let liveIndex = LauncherAppIndex(
+            discoverer: liveDiscoverer,
+            excludedBundleIDs: [],
+            canonicalURL: { $0 },
+            runWork: LauncherAppIndex.runSynchronously
+        )
         var changeCounts: [Int] = []
         liveIndex.onChange = { changeCounts.append($0.count) }
         liveIndex.start()
@@ -181,7 +226,35 @@ final class LauncherSourcesTests: XCTestCase {
         XCTAssertEqual(changeCounts, [1, 1])
 
         liveIndex.stop()
-        XCTAssertTrue(liveDiscoverer.didStop)
+        liveIndex.stop() // idempotent
+        XCTAssertFalse(liveIndex.isStarted)
+        XCTAssertEqual(liveDiscoverer.stopCount, 1)
+    }
+
+    @MainActor
+    func testAppIndexRunsBuildOffMainAndCancelsOnStop() async {
+        let app = LauncherAppRecord(
+            url: URL(fileURLWithPath: "/Applications/Ghostty.app"),
+            bundleID: "com.mitchellh.ghostty",
+            displayName: "Ghostty"
+        )
+        let discoverer = FakeAppDiscoverer(startResult: true, fallbackRecords: [app])
+        let index = LauncherAppIndex(discoverer: discoverer, excludedBundleIDs: [], canonicalURL: { $0 })
+        index.start()
+        discoverer.emit([app])
+        await index.waitForPendingWork()
+        XCTAssertEqual(index.items.map(\.title), ["Ghostty"])
+
+        // Emitting and immediately stopping cancels in-flight build without applying stale results.
+        let stale = LauncherAppRecord(
+            url: URL(fileURLWithPath: "/Applications/Stale.app"),
+            bundleID: "com.example.stale",
+            displayName: "Stale"
+        )
+        discoverer.emit([stale])
+        index.stop()
+        await index.waitForPendingWork()
+        XCTAssertEqual(index.items.map(\.title), ["Ghostty"])
     }
 
     func testFallbackDirectoryScannerFindsAppsAndNestedXcodeTools() throws {
@@ -246,9 +319,13 @@ final class LauncherSourcesTests: XCTestCase {
         XCTAssertEqual(actions, [.openSettings, .openPermissions, .openLogs])
     }
 
-    func testMeetingActionsSwapCleanlyAcrossIdleRecordingAndPausedStates() {
+    func testMeetingActionsSwapCleanlyAcrossIdleStartingRecordingAndPausedStates() {
         let idle = actionIDs(for: LauncherMysliState(enabledTools: [.meetings], meetingState: .idle))
         XCTAssertEqual(idle, [.startMeetingRecording, .openMeetings, .openSettings, .openPermissions, .openLogs])
+
+        XCTAssertEqual(MeetingRecordingState(phase: .starting), .starting)
+        let starting = actionIDs(for: LauncherMysliState(enabledTools: [.meetings], meetingState: .starting))
+        XCTAssertEqual(starting, [.openMeetings, .openSettings, .openPermissions, .openLogs])
 
         let recording = actionIDs(for: LauncherMysliState(enabledTools: [.meetings], meetingState: .recording))
         XCTAssertEqual(recording, [
@@ -352,7 +429,7 @@ final class LauncherSourcesTests: XCTestCase {
         let setting = try XCTUnwrap(LauncherSystemSettings.items.first)
 
         let controller = FakeRunningAppController(apps: [
-            LauncherRunningApp(processIdentifier: 42, bundleID: "com.apple.Safari", bundleURL: safariURL, localizedName: "Safari"),
+            LauncherRunningApp(bundleID: "com.apple.Safari", bundleURL: safariURL),
         ])
 
         let enriched = LauncherRunningApps.enrich([safari, notes, setting], using: controller, canonicalURL: { $0 })
@@ -398,6 +475,26 @@ final class LauncherSourcesTests: XCTestCase {
         ])
     }
 
+    func testWorkspaceRunningAppControllerExcludesCurrentProcessPID() {
+        let currentApp = NSRunningApplication.current
+        let selfExcluded = WorkspaceRunningAppController(
+            runningApplications: { [currentApp] },
+            canonicalURL: { $0 },
+            currentPID: currentApp.processIdentifier
+        )
+        XCTAssertTrue(selfExcluded.runningApps().isEmpty)
+        XCTAssertFalse(selfExcluded.hideApp(bundleID: currentApp.bundleIdentifier, bundleURL: currentApp.bundleURL))
+        XCTAssertFalse(selfExcluded.quitApp(bundleID: currentApp.bundleIdentifier, bundleURL: currentApp.bundleURL))
+        XCTAssertFalse(selfExcluded.forceQuitApp(bundleID: currentApp.bundleIdentifier, bundleURL: currentApp.bundleURL))
+
+        let otherPID = WorkspaceRunningAppController(
+            runningApplications: { [currentApp] },
+            canonicalURL: { $0 },
+            currentPID: currentApp.processIdentifier + 1
+        )
+        XCTAssertEqual(otherPID.runningApps().count, 1)
+    }
+
     // MARK: - Meeting Source
 
     func testMeetingSourceReadsTitlesFromTemporaryDirectoryAndBlocksEmptySuggestions() throws {
@@ -412,6 +509,7 @@ final class LauncherSourcesTests: XCTestCase {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
         let source = LauncherMeetingSource(
+            recording: { second },
             now: { localDate(2026, 12, 8, 15, 0) },
             calendar: calendar,
             locale: Locale(identifier: "en_GB")
@@ -425,7 +523,7 @@ final class LauncherSourcesTests: XCTestCase {
             XCTAssertFalse(item.allowInEmptySuggestions, "Meeting titles must never appear in empty-query suggestions")
         }
         XCTAssertEqual(items[0].primaryAction, .openMeeting(folderURL: second.url))
-        XCTAssertTrue(items[0].subtitle.contains("Today"))
+        XCTAssertTrue(items[0].subtitle.hasPrefix("Recording · Today"))
     }
 
     func testLauncherItemStructurallyForbidsEmptySuggestionsForMeetings() {
@@ -449,64 +547,5 @@ final class LauncherSourcesTests: XCTestCase {
     private func extractMysliActionID(_ item: LauncherItem) -> LauncherMysliActionID? {
         guard case .runMysliAction(let id) = item.primaryAction else { return nil }
         return id
-    }
-}
-
-@MainActor
-private final class FakeAppDiscoverer: LauncherAppDiscovering {
-    let startResult: Bool
-    var fallbackRecords: [LauncherAppRecord]
-    private(set) var fallbackScanCount = 0
-    private(set) var didStop = false
-    private var onUpdate: (@MainActor ([LauncherAppRecord]) -> Void)?
-
-    init(startResult: Bool, fallbackRecords: [LauncherAppRecord]) {
-        self.startResult = startResult
-        self.fallbackRecords = fallbackRecords
-    }
-
-    func start(onUpdate: @escaping @MainActor ([LauncherAppRecord]) -> Void) -> Bool {
-        self.onUpdate = onUpdate
-        return startResult
-    }
-
-    func stop() {
-        didStop = true
-        onUpdate = nil
-    }
-
-    func scanFallbackDirectories() -> [LauncherAppRecord] {
-        fallbackScanCount += 1
-        return fallbackRecords
-    }
-
-    func emit(_ records: [LauncherAppRecord]) {
-        onUpdate?(records)
-    }
-}
-
-private final class FakeRunningAppController: LauncherRunningAppControlling {
-    var apps: [LauncherRunningApp]
-    private(set) var recordedCalls: [String] = []
-
-    init(apps: [LauncherRunningApp]) {
-        self.apps = apps
-    }
-
-    func runningApps() -> [LauncherRunningApp] { apps }
-
-    func quitApp(bundleID: String?, bundleURL: URL?) -> Bool {
-        recordedCalls.append("quit:\(bundleID ?? bundleURL?.path ?? "")")
-        return true
-    }
-
-    func hideApp(bundleID: String?, bundleURL: URL?) -> Bool {
-        recordedCalls.append("hide:\(bundleID ?? bundleURL?.path ?? "")")
-        return true
-    }
-
-    func forceQuitApp(bundleID: String?, bundleURL: URL?) -> Bool {
-        recordedCalls.append("forceQuit:\(bundleID ?? bundleURL?.path ?? "")")
-        return true
     }
 }

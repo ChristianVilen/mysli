@@ -97,78 +97,74 @@ struct LauncherActionExecutor {
 final class LauncherController {
     typealias MeetingsRefresh = @MainActor (_ root: URL, _ completion: @escaping @MainActor ([LauncherItem]) -> Void) -> Void
 
-    static let queryMemoryWindow: TimeInterval = 10
-    static let maxEmptySuggestions = 10
-    static let maxTopHits = 5
-    static let maxVisibleResults = 30
-    private static let aliasScorePenalty = 8
-
-    private struct IndexedEntry {
-        let item: LauncherItem
-        let foldedTitle: FoldedText
-        let foldedAliases: [FoldedText]
-
-        init(_ item: LauncherItem) {
-            self.item = item
-            self.foldedTitle = LauncherTextFolding.fold(item.title)
-            self.foldedAliases = item.searchAliases.map(LauncherTextFolding.fold)
-        }
+    enum Selection: Equatable {
+        case none
+        case calculation
+        case row(Int)
     }
+
+    struct ActionMenuState: Equatable {
+        var items: [LauncherActionMenuItem]
+        var selectionIndex = 0
+    }
+
+    static let queryMemoryWindow: TimeInterval = 10
 
     private let appIndex: LauncherAppIndex
     private let runningApps: any LauncherRunningAppControlling
-    private let systemSettingsEntries: [IndexedEntry]
+    private let systemSettingsEntries: [LauncherRanker.IndexedEntry]
     private let mysliState: () -> LauncherMysliState
     private let appName: String
+    private let meetingSource: LauncherMeetingSource
     private let meetingsFolder: () -> URL
-    private let refreshMeetings: MeetingsRefresh
+    private let customRefreshMeetings: MeetingsRefresh?
     private let calculator: LauncherCalculator
     let frecencyStore: LauncherFrecencyStore
     private let now: () -> Date
     private let actions: LauncherActionExecutor
-    private let signposter = OSSignposter(subsystem: Log.subsystem, category: "launcher")
+    private let signposter = OSSignposter(subsystem: Log.subsystem, category: Log.launcher.category)
 
-    private var appEntries: [IndexedEntry] = []
-    private var mysliEntries: [IndexedEntry] = []
-    private var meetingEntries: [IndexedEntry] = []
+    private var appEntries: [LauncherRanker.IndexedEntry] = []
+    private var mysliEntries: [LauncherRanker.IndexedEntry] = []
+    private var meetingEntries: [LauncherRanker.IndexedEntry] = []
+    private var meetingRefreshTask: Task<Void, Never>?
+    private var meetingRefreshGeneration = 0
 
     private var lastDismissedAt: Date?
-    private var lastQuery: String = ""
+    private var lastQuery = ""
+    private var queryRestoredWithoutTyping = false
 
-    private(set) var query: String = ""
+    private(set) var query = ""
     private(set) var shouldSelectAllOnPresent = false
     private(set) var calculation: LauncherCalculationResult?
-    private(set) var isCalculationSelected = false
     private(set) var rows: [LauncherRow] = []
-    private(set) var selectedRowIndex: Int?
-    private(set) var isActionMenuOpen = false
-    private(set) var actionMenuItems: [LauncherActionMenuItem] = []
-    private(set) var actionMenuSelectionIndex = 0
+    private(set) var selection: Selection = .none
+    private(set) var actionMenu: ActionMenuState?
     private(set) var isPresented = false
 
     var onStateChanged: (() -> Void)?
     var onSelectionChanged: (() -> Void)?
     var onPanelShouldClose: (() -> Void)?
 
-    var selectedItem: LauncherItem? {
-        guard !isCalculationSelected,
-              let index = selectedRowIndex,
-              rows.indices.contains(index),
-              case .item(let matched) = rows[index] else {
-            return nil
-        }
-        return matched.item
+    var isCalculationSelected: Bool { selection == .calculation }
+    var selectedRowIndex: Int? {
+        if case .row(let index) = selection { return index }
+        return nil
     }
+    var isActionMenuOpen: Bool { actionMenu != nil }
+    var actionMenuItems: [LauncherActionMenuItem] { actionMenu?.items ?? [] }
+    var actionMenuSelectionIndex: Int { actionMenu?.selectionIndex ?? 0 }
 
     var selectedMatchedItem: LauncherMatchedItem? {
-        guard !isCalculationSelected,
-              let index = selectedRowIndex,
+        guard case .row(let index) = selection,
               rows.indices.contains(index),
               case .item(let matched) = rows[index] else {
             return nil
         }
         return matched
     }
+
+    var selectedItem: LauncherItem? { selectedMatchedItem?.item }
 
     var visibleItems: [LauncherItem] {
         rows.compactMap { $0.matchedItem?.item }
@@ -181,32 +177,21 @@ final class LauncherController {
         mysliState: @escaping () -> LauncherMysliState = { LauncherMysliState() },
         appName: String = Bundle.main.appName,
         meetingSource: LauncherMeetingSource = LauncherMeetingSource(),
-        meetingsFolder: @escaping () -> URL = { Settings().meetingsFolder },
+        meetingsFolder: @escaping () -> URL,
         refreshMeetings: MeetingsRefresh? = nil,
         calculator: LauncherCalculator = LauncherCalculator(),
-        frecencyStore: LauncherFrecencyStore = LauncherFrecencyStore(),
+        frecencyStore: LauncherFrecencyStore,
         now: @escaping () -> Date = Date.init,
         actions: LauncherActionExecutor = .inert
     ) {
         self.appIndex = appIndex
         self.runningApps = runningApps
-        self.systemSettingsEntries = systemSettingItems.map(IndexedEntry.init)
+        self.systemSettingsEntries = systemSettingItems.map(LauncherRanker.IndexedEntry.init)
         self.mysliState = mysliState
         self.appName = appName
+        self.meetingSource = meetingSource
         self.meetingsFolder = meetingsFolder
-        if let refreshMeetings {
-            self.refreshMeetings = refreshMeetings
-        } else {
-            var activeTask: Task<Void, Never>?
-            self.refreshMeetings = { root, completion in
-                activeTask?.cancel()
-                activeTask = Task { @MainActor in
-                    let items = await meetingSource.loadItems(in: root)
-                    guard !Task.isCancelled else { return }
-                    completion(items)
-                }
-            }
-        }
+        self.customRefreshMeetings = refreshMeetings
         self.calculator = calculator
         self.frecencyStore = frecencyStore
         self.now = now
@@ -218,6 +203,10 @@ final class LauncherController {
         }
     }
 
+    isolated deinit {
+        cancelMeetingRefresh()
+    }
+
     // MARK: - Lifecycle
 
     func prepareForPresentation() {
@@ -225,47 +214,64 @@ final class LauncherController {
         defer { signposter.endInterval("PanelOpen", interval) }
 
         isPresented = true
-        isActionMenuOpen = false
-        actionMenuItems = []
-        actionMenuSelectionIndex = 0
+        actionMenu = nil
 
         let currentTime = now()
-        if let dismissedAt = lastDismissedAt,
-           !lastQuery.isEmpty,
-           let elapsed = Optional(currentTime.timeIntervalSince(dismissedAt)),
-           elapsed >= 0,
-           elapsed <= Self.queryMemoryWindow {
-            query = lastQuery
-            shouldSelectAllOnPresent = true
+        let shouldRestore: Bool
+        if let dismissedAt = lastDismissedAt, !lastQuery.isEmpty {
+            let elapsed = currentTime.timeIntervalSince(dismissedAt)
+            shouldRestore = elapsed >= 0 && elapsed <= Self.queryMemoryWindow
         } else {
-            query = ""
-            shouldSelectAllOnPresent = false
+            shouldRestore = false
         }
+        query = shouldRestore ? lastQuery : ""
+        shouldSelectAllOnPresent = shouldRestore
+        queryRestoredWithoutTyping = shouldRestore
 
-        rebuildAppEntries(from: appIndex.items)
-        rebuildMysliEntries()
+        refreshRunningAppStates()
 
-        let root = meetingsFolder()
-        refreshMeetings(root) { [weak self] items in
-            guard let self else { return }
-            self.meetingEntries = items.map(IndexedEntry.init)
-            if self.isPresented, !self.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                self.recompute(notify: true)
+        let state = mysliState()
+        mysliEntries = LauncherMysliActions.items(for: state, appName: appName)
+            .map(LauncherRanker.IndexedEntry.init)
+
+        cancelMeetingRefresh()
+        if state.enabledTools.contains(.meetings) {
+            let generation = meetingRefreshGeneration
+            let root = meetingsFolder()
+            if let customRefreshMeetings {
+                customRefreshMeetings(root) { [weak self] items in
+                    self?.meetingsDidLoad(items, generation: generation)
+                }
+            } else {
+                let source = meetingSource
+                meetingRefreshTask = Task { @MainActor [weak self] in
+                    let items = await source.loadItems(in: root)
+                    guard !Task.isCancelled else { return }
+                    self?.meetingsDidLoad(items, generation: generation)
+                }
             }
+        } else {
+            meetingEntries = []
         }
 
-        recompute(notify: true)
+        recompute(notify: true, preservingSelection: false)
     }
 
     func noteDismissed() {
         guard isPresented else { return }
         isPresented = false
-        lastQuery = query
-        lastDismissedAt = now()
+        cancelMeetingRefresh()
+        let showedMeeting = rows.contains { $0.matchedItem?.item.category == .meeting }
+        if showedMeeting {
+            lastQuery = ""
+            lastDismissedAt = nil
+        } else {
+            lastQuery = query
+            lastDismissedAt = now()
+        }
         shouldSelectAllOnPresent = false
-        isActionMenuOpen = false
-        actionMenuItems = []
-        actionMenuSelectionIndex = 0
+        queryRestoredWithoutTyping = false
+        actionMenu = nil
     }
 
     func consumeSelectAllFlag() -> Bool {
@@ -277,7 +283,7 @@ final class LauncherController {
     func clearHistory() {
         frecencyStore.clear()
         if isPresented {
-            recompute(notify: true)
+            recompute(notify: true, preservingSelection: false)
         }
     }
 
@@ -287,116 +293,38 @@ final class LauncherController {
         guard newQuery != query else { return }
         query = newQuery
         shouldSelectAllOnPresent = false
-        isActionMenuOpen = false
-        actionMenuItems = []
-        actionMenuSelectionIndex = 0
-        recompute(notify: true)
+        queryRestoredWithoutTyping = false
+        actionMenu = nil
+        recompute(notify: true, preservingSelection: false)
     }
 
-    func moveSelectionDown() {
-        if isActionMenuOpen {
-            guard !actionMenuItems.isEmpty else { return }
-            actionMenuSelectionIndex = (actionMenuSelectionIndex + 1) % actionMenuItems.count
-            onSelectionChanged?()
-            return
-        }
-
-        if isCalculationSelected {
-            if let first = firstSelectableRowIndex() {
-                isCalculationSelected = false
-                selectedRowIndex = first
-                onSelectionChanged?()
-            }
-            return
-        }
-
-        guard let current = selectedRowIndex else {
-            if let first = firstSelectableRowIndex() {
-                selectedRowIndex = first
-                onSelectionChanged?()
-            }
-            return
-        }
-
-        if let next = nextSelectableRowIndex(after: current) {
-            selectedRowIndex = next
-            onSelectionChanged?()
-        } else if calculation != nil {
-            isCalculationSelected = true
-            selectedRowIndex = nil
-            onSelectionChanged?()
-        } else if let first = firstSelectableRowIndex(), first != current {
-            selectedRowIndex = first
-            onSelectionChanged?()
-        }
-    }
-
-    func moveSelectionUp() {
-        if isActionMenuOpen {
-            guard !actionMenuItems.isEmpty else { return }
-            actionMenuSelectionIndex = (actionMenuSelectionIndex - 1 + actionMenuItems.count) % actionMenuItems.count
-            onSelectionChanged?()
-            return
-        }
-
-        if isCalculationSelected {
-            if let last = lastSelectableRowIndex() {
-                isCalculationSelected = false
-                selectedRowIndex = last
-                onSelectionChanged?()
-            }
-            return
-        }
-
-        guard let current = selectedRowIndex else {
-            if let last = lastSelectableRowIndex() {
-                selectedRowIndex = last
-                onSelectionChanged?()
-            }
-            return
-        }
-
-        if let previous = previousSelectableRowIndex(before: current) {
-            selectedRowIndex = previous
-            onSelectionChanged?()
-        } else if calculation != nil {
-            isCalculationSelected = true
-            selectedRowIndex = nil
-            onSelectionChanged?()
-        } else if let last = lastSelectableRowIndex(), last != current {
-            selectedRowIndex = last
-            onSelectionChanged?()
-        }
-    }
+    func moveSelectionDown() { stepSelection(delta: 1) }
+    func moveSelectionUp() { stepSelection(delta: -1) }
 
     func selectRow(_ index: Int) {
         guard rows.indices.contains(index), rows[index].isSelectable else { return }
-        if isActionMenuOpen {
-            isActionMenuOpen = false
-            actionMenuItems = []
-            actionMenuSelectionIndex = 0
-        }
-        isCalculationSelected = false
-        selectedRowIndex = index
+        actionMenu = nil
+        selection = .row(index)
         onSelectionChanged?()
     }
 
     func selectActionMenuRow(_ index: Int) {
-        guard isActionMenuOpen, actionMenuItems.indices.contains(index) else { return }
-        actionMenuSelectionIndex = index
+        guard var menu = actionMenu, menu.items.indices.contains(index) else { return }
+        menu.selectionIndex = index
+        actionMenu = menu
         onSelectionChanged?()
     }
 
     // MARK: - Actions & Key Commands
 
     func enterPressed() {
-        if isActionMenuOpen {
-            guard actionMenuItems.indices.contains(actionMenuSelectionIndex) else { return }
-            executeMenuAction(actionMenuItems[actionMenuSelectionIndex])
+        if let menu = actionMenu {
+            guard menu.items.indices.contains(menu.selectionIndex) else { return }
+            executeMenuAction(menu.items[menu.selectionIndex])
             return
         }
 
-        if isCalculationSelected, let calc = calculation {
+        if selection == .calculation, let calc = calculation {
             copyCalculation(value: calc.copyValue)
             return
         }
@@ -412,10 +340,8 @@ final class LauncherController {
     }
 
     func escapePressed() {
-        if isActionMenuOpen {
-            isActionMenuOpen = false
-            actionMenuItems = []
-            actionMenuSelectionIndex = 0
+        if actionMenu != nil {
+            actionMenu = nil
             onStateChanged?()
             return
         }
@@ -423,30 +349,22 @@ final class LauncherController {
     }
 
     func toggleActionMenu() {
-        if isActionMenuOpen {
-            isActionMenuOpen = false
-            actionMenuItems = []
-            actionMenuSelectionIndex = 0
+        if actionMenu != nil {
+            actionMenu = nil
             onStateChanged?()
             return
         }
 
-        let menu = buildActionMenuItems()
-        guard !menu.isEmpty else { return }
-        actionMenuItems = menu
-        actionMenuSelectionIndex = 0
-        isActionMenuOpen = true
+        let items = buildActionMenuItems()
+        guard !items.isEmpty else { return }
+        actionMenu = ActionMenuState(items: items, selectionIndex: 0)
         onStateChanged?()
     }
 
     func runPrimarySecondaryAction() {
-        if isActionMenuOpen {
-            isActionMenuOpen = false
-            actionMenuItems = []
-            actionMenuSelectionIndex = 0
-        }
+        actionMenu = nil
 
-        if isCalculationSelected, let calc = calculation {
+        if selection == .calculation, let calc = calculation {
             copyCalculation(value: calc.copyValue)
             return
         }
@@ -463,8 +381,8 @@ final class LauncherController {
     }
 
     func executeActionMenuItem(at index: Int) {
-        guard isActionMenuOpen, actionMenuItems.indices.contains(index) else { return }
-        executeMenuAction(actionMenuItems[index])
+        guard let menu = actionMenu, menu.items.indices.contains(index) else { return }
+        executeMenuAction(menu.items[index])
     }
 
     // MARK: - Preview / Test seeding
@@ -477,15 +395,14 @@ final class LauncherController {
         query: String = "",
         openActionMenu: Bool = false
     ) {
-        self.appEntries = apps.map(IndexedEntry.init)
-        self.mysliEntries = mysli.map(IndexedEntry.init)
-        self.meetingEntries = meetings.map(IndexedEntry.init)
+        self.appEntries = apps.map(LauncherRanker.IndexedEntry.init)
+        self.mysliEntries = mysli.map(LauncherRanker.IndexedEntry.init)
+        self.meetingEntries = meetings.map(LauncherRanker.IndexedEntry.init)
         self.isPresented = true
         self.query = query
-        self.isActionMenuOpen = false
-        self.actionMenuItems = []
-        self.actionMenuSelectionIndex = 0
-        recompute(notify: false)
+        self.queryRestoredWithoutTyping = false
+        self.actionMenu = nil
+        recompute(notify: false, preservingSelection: false)
         if openActionMenu {
             toggleActionMenu()
         } else {
@@ -494,10 +411,39 @@ final class LauncherController {
     }
     #endif
 
-    // MARK: - Private execution
+    // MARK: - Private execution & selection
+
+    private func stepSelection(delta: Int) {
+        if var menu = actionMenu {
+            guard !menu.items.isEmpty else { return }
+            menu.selectionIndex = (menu.selectionIndex + delta + menu.items.count) % menu.items.count
+            actionMenu = menu
+            onSelectionChanged?()
+            return
+        }
+
+        var stops: [Selection] = []
+        if calculation != nil {
+            stops.append(.calculation)
+        }
+        for (index, row) in rows.enumerated() where row.isSelectable {
+            stops.append(.row(index))
+        }
+        guard !stops.isEmpty else { return }
+
+        let next: Selection
+        if let current = stops.firstIndex(of: selection) {
+            next = stops[(current + delta + stops.count) % stops.count]
+        } else {
+            next = delta >= 0 ? stops[0] : stops[stops.count - 1]
+        }
+        guard next != selection else { return }
+        selection = next
+        onSelectionChanged?()
+    }
 
     private func buildActionMenuItems() -> [LauncherActionMenuItem] {
-        if isCalculationSelected, let calc = calculation {
+        if selection == .calculation, let calc = calculation {
             var items: [LauncherActionMenuItem] = [
                 LauncherActionMenuItem(
                     id: "calc.copy",
@@ -520,24 +466,11 @@ final class LauncherController {
         }
 
         guard let item = selectedItem else { return [] }
-        let primaryTitle: String
-        let primarySymbol: String
-        switch item.category {
-        case .app:
-            primaryTitle = "Open \(item.title)"
-            primarySymbol = "arrow.up.forward.app"
-        case .systemSetting:
-            primaryTitle = "Open Settings Pane"
-            primarySymbol = "gearshape"
-        case .mysliAction:
-            primaryTitle = "Run Action"
-            primarySymbol = "play"
-        case .meeting:
-            primaryTitle = "Open Meeting"
-            primarySymbol = "doc.text"
-        case .submode:
-            primaryTitle = "Open"
-            primarySymbol = "arrow.right"
+        let (primaryTitle, primarySymbol): (String, String) = switch item.category {
+        case .app: ("Open \(item.title)", "arrow.up.forward.app")
+        case .systemSetting: ("Open Settings Pane", "gearshape")
+        case .mysliAction: ("Run Action", "play")
+        case .meeting: ("Open Meeting", "doc.text")
         }
 
         var result: [LauncherActionMenuItem] = [
@@ -552,7 +485,7 @@ final class LauncherController {
 
         for secondary in item.secondaryActions {
             result.append(LauncherActionMenuItem(
-                id: "secondary.\(secondary.id)",
+                id: "secondary.\(secondary.kind.rawValue)",
                 title: secondary.title,
                 symbolName: secondary.symbolName,
                 shortcutHint: secondary.shortcutHint,
@@ -575,9 +508,11 @@ final class LauncherController {
 
     private func executePrimaryAction(for item: LauncherItem) {
         let rawQuery = query
-        if let kind = Self.frecencyKind(for: item.category) {
-            frecencyStore.recordPick(itemID: item.id, kind: kind, rawQuery: rawQuery)
-        }
+        frecencyStore.recordPick(
+            itemID: item.id,
+            kind: Self.frecencyKind(for: item.category),
+            rawQuery: rawQuery
+        )
 
         dismissAndRun { [actions] in
             switch item.primaryAction {
@@ -589,8 +524,6 @@ final class LauncherController {
                 actions.runMysliAction(actionID)
             case .openMeeting(let folderURL):
                 actions.openMeeting(folderURL)
-            case .enterMode:
-                break
             }
         }
     }
@@ -615,256 +548,140 @@ final class LauncherController {
     private func dismissAndRun(_ work: () -> Void) {
         onPanelShouldClose?()
         noteDismissed()
+        lastQuery = ""
+        lastDismissedAt = nil
         work()
     }
 
     private static func fileURL(for item: LauncherItem) -> URL? {
         switch item.primaryAction {
-        case .openApp(let url, _): return url
-        case .openMeeting(let folderURL): return folderURL
-        case .openSystemSetting, .runMysliAction, .enterMode: return nil
+        case .openApp(let url, _): url
+        case .openMeeting(let folderURL): folderURL
+        case .openSystemSetting, .runMysliAction: nil
         }
     }
 
-    private static func frecencyKind(for category: LauncherItemCategory) -> LauncherFrecencyKind? {
+    private static func frecencyKind(for category: LauncherItemCategory) -> LauncherFrecencyKind {
         switch category {
         case .app: .app
         case .systemSetting: .systemSetting
         case .mysliAction: .mysliAction
         case .meeting: .meeting
-        case .submode: nil
         }
     }
 
-    // MARK: - Indexing & Ranking
+    // MARK: - Indexing & Recompute
+
+    private func cancelMeetingRefresh() {
+        meetingRefreshTask?.cancel()
+        meetingRefreshTask = nil
+        meetingRefreshGeneration += 1
+    }
+
+    private func meetingsDidLoad(_ items: [LauncherItem], generation: Int) {
+        guard generation == meetingRefreshGeneration else { return }
+        meetingRefreshTask = nil
+        meetingEntries = items.map(LauncherRanker.IndexedEntry.init)
+        if isPresented,
+           !queryRestoredWithoutTyping,
+           !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            recompute(notify: true, preservingSelection: true)
+        }
+    }
 
     private func appsDidChange(_ items: [LauncherItem]) {
         rebuildAppEntries(from: items)
         if isPresented {
-            recompute(notify: true)
+            recompute(notify: true, preservingSelection: true)
         }
     }
 
     private func rebuildAppEntries(from items: [LauncherItem]) {
         let enriched = LauncherRunningApps.enrich(items, using: runningApps)
-        appEntries = enriched.map(IndexedEntry.init)
+        appEntries = enriched.map(LauncherRanker.IndexedEntry.init)
     }
 
-    private func rebuildMysliEntries() {
-        let items = LauncherMysliActions.items(for: mysliState(), appName: appName)
-        mysliEntries = items.map(IndexedEntry.init)
+    private func refreshRunningAppStates() {
+        let snapshot = LauncherRunningApps.snapshot(using: runningApps)
+        for index in appEntries.indices {
+            appEntries[index].item = LauncherRunningApps.enrich(appEntries[index].item, snapshot: snapshot)
+        }
     }
 
-    private func recompute(notify: Bool) {
+    private func recompute(notify: Bool, preservingSelection: Bool) {
         let interval = signposter.beginInterval("QueryRerank")
         defer { signposter.endInterval("QueryRerank", interval) }
+
+        let previousSelection = selection
+        let previousSelectedItemID = selectedItem?.id
+        let previousMenu = actionMenu
+        let previousMenuActionID = previousMenu.flatMap { menu in
+            menu.items.indices.contains(menu.selectionIndex) ? menu.items[menu.selectionIndex].id : nil
+        }
 
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             calculation = nil
-            isCalculationSelected = false
-            rows = buildEmptyQueryRows()
-            selectedRowIndex = firstSelectableRowIndex()
+            rows = LauncherRanker.emptyQueryRows(
+                apps: appEntries,
+                mysli: mysliEntries,
+                systemSettings: systemSettingsEntries,
+                frecencyBoost: frecencyStore.frecencyBoost(for:query:)
+            )
         } else {
             calculation = calculator.evaluate(trimmed)
-            rows = buildSearchRows(for: trimmed)
-            if calculation != nil {
-                isCalculationSelected = true
-                selectedRowIndex = nil
+            rows = LauncherRanker.searchRows(
+                for: trimmed,
+                apps: appEntries,
+                mysli: mysliEntries,
+                systemSettings: systemSettingsEntries,
+                meetings: queryRestoredWithoutTyping ? [] : meetingEntries,
+                appName: appName,
+                frecencyBoost: frecencyStore.frecencyBoost(for:query:)
+            )
+        }
+
+        let defaultSelection: Selection = if calculation != nil {
+            .calculation
+        } else if let first = rows.firstIndex(where: \.isSelectable) {
+            .row(first)
+        } else {
+            .none
+        }
+
+        if preservingSelection {
+            if previousSelection == .calculation, calculation != nil {
+                selection = .calculation
+            } else if let itemID = previousSelectedItemID,
+                      let preservedRow = rows.firstIndex(where: { $0.matchedItem?.item.id == itemID }) {
+                selection = .row(preservedRow)
             } else {
-                isCalculationSelected = false
-                selectedRowIndex = firstSelectableRowIndex()
+                selection = defaultSelection
             }
+
+            if let previousMenu {
+                let targetStillSelected = (previousSelection == .calculation && selection == .calculation)
+                    || (previousSelectedItemID != nil && selectedItem?.id == previousSelectedItemID)
+                if targetStillSelected {
+                    let refreshed = buildActionMenuItems()
+                    if refreshed.isEmpty {
+                        actionMenu = nil
+                    } else {
+                        let preservedIndex = previousMenuActionID
+                            .flatMap { id in refreshed.firstIndex { $0.id == id } }
+                            ?? min(previousMenu.selectionIndex, refreshed.count - 1)
+                        actionMenu = ActionMenuState(items: refreshed, selectionIndex: preservedIndex)
+                    }
+                } else {
+                    actionMenu = nil
+                }
+            }
+        } else {
+            selection = defaultSelection
         }
 
         if notify {
             onStateChanged?()
         }
-    }
-
-    private func buildEmptyQueryRows() -> [LauncherRow] {
-        // Screen-sharing safety: NEVER include meeting titles in empty-query suggestions.
-        let eligibleApps = appEntries.map(\.item).filter { $0.allowInEmptySuggestions && $0.category != .meeting }
-        let eligibleMysli = mysliEntries.map(\.item).filter { $0.allowInEmptySuggestions && $0.category != .meeting }
-        let eligibleSettings = systemSettingsEntries.map(\.item).filter { $0.allowInEmptySuggestions && $0.category != .meeting }
-
-        let allEligible = eligibleApps + eligibleMysli + eligibleSettings
-        var byID: [String: LauncherItem] = [:]
-        for item in allEligible where byID[item.id] == nil {
-            byID[item.id] = item
-        }
-
-        // 1. Top frecency items across apps, Mysli actions, and System Settings.
-        var frecencyCandidates: [(item: LauncherItem, boost: Double)] = []
-        for item in allEligible {
-            let boost = frecencyStore.frecencyBoost(for: item.id, query: "")
-            if boost > 0 {
-                frecencyCandidates.append((item, boost))
-            }
-        }
-        frecencyCandidates.sort { lhs, rhs in
-            if lhs.boost != rhs.boost { return lhs.boost > rhs.boost }
-            return Self.tieBreak(lhs.item, rhs.item)
-        }
-
-        var suggestions: [LauncherMatchedItem] = []
-        var usedIDs: Set<String> = []
-        for candidate in frecencyCandidates {
-            guard suggestions.count < Self.maxEmptySuggestions else { break }
-            if usedIDs.insert(candidate.item.id).inserted {
-                suggestions.append(LauncherMatchedItem(
-                    item: candidate.item,
-                    matchedUTF16Ranges: [],
-                    score: candidate.boost
-                ))
-            }
-        }
-
-        // 2. Fill remaining suggestion slots with running/top apps, then Mysli actions.
-        let fallbackApps = eligibleApps.sorted { lhs, rhs in
-            if lhs.isRunning != rhs.isRunning { return lhs.isRunning && !rhs.isRunning }
-            return Self.tieBreak(lhs, rhs)
-        }
-        let appTarget = min(Self.maxEmptySuggestions, max(suggestions.count, 6))
-        for item in fallbackApps where suggestions.count < appTarget {
-            if usedIDs.insert(item.id).inserted {
-                suggestions.append(LauncherMatchedItem(item: item, matchedUTF16Ranges: [], score: 0))
-            }
-        }
-
-        for item in eligibleMysli where suggestions.count < Self.maxEmptySuggestions {
-            if usedIDs.insert(item.id).inserted {
-                suggestions.append(LauncherMatchedItem(item: item, matchedUTF16Ranges: [], score: 0))
-            }
-        }
-
-        for item in fallbackApps where suggestions.count < Self.maxEmptySuggestions {
-            if usedIDs.insert(item.id).inserted {
-                suggestions.append(LauncherMatchedItem(item: item, matchedUTF16Ranges: [], score: 0))
-            }
-        }
-
-        guard !suggestions.isEmpty else { return [] }
-        return [.sectionHeader("Suggestions")] + suggestions.map(LauncherRow.item)
-    }
-
-    private func buildSearchRows(for trimmedQuery: String) -> [LauncherRow] {
-        let fuzzyQuery = LauncherFuzzyQuery(trimmedQuery)
-        guard !fuzzyQuery.isEmpty else { return buildEmptyQueryRows() }
-
-        var matched: [LauncherMatchedItem] = []
-        let allEntries = appEntries + mysliEntries + systemSettingsEntries + meetingEntries
-        matched.reserveCapacity(min(allEntries.count, 64))
-
-        for entry in allEntries {
-            let titleMatch = LauncherFuzzyMatcher.match(query: fuzzyQuery, candidate: entry.foldedTitle)
-            var bestAliasScore: Int?
-            for alias in entry.foldedAliases {
-                if let aliasScore = LauncherFuzzyMatcher.scoreOnly(query: fuzzyQuery, candidate: alias) {
-                    let adjusted = aliasScore - Self.aliasScorePenalty
-                    if bestAliasScore == nil || adjusted > bestAliasScore! {
-                        bestAliasScore = adjusted
-                    }
-                }
-            }
-
-            let baseScore: Int
-            let ranges: [NSRange]
-            switch (titleMatch, bestAliasScore) {
-            case (.some(let tm), .some(let aliasScore)):
-                baseScore = max(tm.score, aliasScore)
-                ranges = tm.matchedUTF16Ranges
-            case (.some(let tm), .none):
-                baseScore = tm.score
-                ranges = tm.matchedUTF16Ranges
-            case (.none, .some(let aliasScore)):
-                baseScore = aliasScore
-                ranges = []
-            case (.none, .none):
-                continue
-            }
-
-            let boost = frecencyStore.frecencyBoost(for: entry.item.id, query: trimmedQuery)
-            matched.append(LauncherMatchedItem(
-                item: entry.item,
-                matchedUTF16Ranges: ranges,
-                score: Double(baseScore) + boost
-            ))
-        }
-
-        guard !matched.isEmpty else { return [] }
-
-        matched.sort { lhs, rhs in
-            if lhs.score != rhs.score { return lhs.score > rhs.score }
-            return Self.tieBreak(lhs.item, rhs.item)
-        }
-
-        let capped = Array(matched.prefix(Self.maxVisibleResults))
-        if capped.count <= Self.maxTopHits + 1 {
-            return [.sectionHeader("Results")] + capped.map(LauncherRow.item)
-        }
-
-        var result: [LauncherRow] = [.sectionHeader("Top Hits")]
-        let topHits = capped.prefix(Self.maxTopHits)
-        result.append(contentsOf: topHits.map(LauncherRow.item))
-
-        let remainder = capped.dropFirst(Self.maxTopHits)
-        let categoryOrder: [(LauncherItemCategory, String)] = [
-            (.app, "Applications"),
-            (.mysliAction, appName),
-            (.systemSetting, "System Settings"),
-            (.meeting, "Meetings"),
-        ]
-        for (category, headerTitle) in categoryOrder {
-            let group = remainder.filter { $0.item.category == category }
-            if !group.isEmpty {
-                result.append(.sectionHeader(headerTitle))
-                result.append(contentsOf: group.map(LauncherRow.item))
-            }
-        }
-        return result
-    }
-
-    private static func tieBreak(_ lhs: LauncherItem, _ rhs: LauncherItem) -> Bool {
-        let lhsPriority = categoryPriority(lhs.category)
-        let rhsPriority = categoryPriority(rhs.category)
-        if lhsPriority != rhsPriority { return lhsPriority < rhsPriority }
-        let order = lhs.title.localizedCaseInsensitiveCompare(rhs.title)
-        if order != .orderedSame { return order == .orderedAscending }
-        return lhs.id < rhs.id
-    }
-
-    private static func categoryPriority(_ category: LauncherItemCategory) -> Int {
-        switch category {
-        case .app: 0
-        case .mysliAction: 1
-        case .systemSetting: 2
-        case .meeting: 3
-        case .submode: 4
-        }
-    }
-
-    private func firstSelectableRowIndex() -> Int? {
-        rows.firstIndex(where: \.isSelectable)
-    }
-
-    private func lastSelectableRowIndex() -> Int? {
-        rows.lastIndex(where: \.isSelectable)
-    }
-
-    private func nextSelectableRowIndex(after current: Int) -> Int? {
-        guard current + 1 < rows.count else { return nil }
-        for index in (current + 1)..<rows.count where rows[index].isSelectable {
-            return index
-        }
-        return nil
-    }
-
-    private func previousSelectableRowIndex(before current: Int) -> Int? {
-        guard current > 0 else { return nil }
-        for index in stride(from: current - 1, through: 0, by: -1) where rows[index].isSelectable {
-            return index
-        }
-        return nil
     }
 }

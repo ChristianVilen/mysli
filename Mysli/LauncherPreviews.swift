@@ -36,6 +36,7 @@ private enum LauncherPreview {
             appIndex: appIndex,
             runningApps: running,
             mysliState: { LauncherMysliState(enabledTools: Set(MysliTool.allCases), keepAwakeActive: true) },
+            meetingsFolder: { FileManager.default.temporaryDirectory },
             refreshMeetings: { _, done in done(sampleMeetings()) },
             calculator: LauncherCalculator(
                 now: { Date(timeIntervalSince1970: 1_765_800_000) },
@@ -61,7 +62,7 @@ private enum LauncherPreview {
 
     static func settingsPage(withSpotlightConflict: Bool) -> NSViewController {
         let defaults = PreviewDefaults()
-        let settings = Settings(defaults: defaults.values, loginItem: LauncherPreviewLoginItem())
+        let settings = Settings(defaults: defaults.values, loginItem: PreviewLoginItem())
         settings.launcherEnabled = true
         let controller = SettingsWindowController(
             settings: settings,
@@ -144,7 +145,7 @@ private enum LauncherPreview {
 private final class InertDiscoverer: LauncherAppDiscovering {
     func start(onUpdate: @escaping @MainActor ([LauncherAppRecord]) -> Void) -> Bool { true }
     func stop() {}
-    func scanFallbackDirectories() -> [LauncherAppRecord] { [] }
+    func makeFallbackScanner() -> @Sendable () -> [LauncherAppRecord] { { [] } }
 }
 
 private final class InertRunningApps: LauncherRunningAppControlling {
@@ -152,10 +153,5 @@ private final class InertRunningApps: LauncherRunningAppControlling {
     func quitApp(bundleID: String?, bundleURL: URL?) -> Bool { false }
     func hideApp(bundleID: String?, bundleURL: URL?) -> Bool { false }
     func forceQuitApp(bundleID: String?, bundleURL: URL?) -> Bool { false }
-}
-
-private struct LauncherPreviewLoginItem: LoginItemManaging {
-    var isEnabled: Bool { false }
-    func setEnabled(_ enabled: Bool) throws {}
 }
 #endif

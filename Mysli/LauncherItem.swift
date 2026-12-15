@@ -1,11 +1,10 @@
 import Foundation
 
-enum LauncherItemCategory: String, Sendable, Equatable, Hashable, CaseIterable {
+enum LauncherItemCategory: String, Sendable, Equatable, Hashable {
     case app
     case systemSetting
     case mysliAction
     case meeting
-    case submode
 }
 
 enum LauncherPrimaryAction: Sendable, Equatable, Hashable {
@@ -13,10 +12,9 @@ enum LauncherPrimaryAction: Sendable, Equatable, Hashable {
     case openSystemSetting(url: URL)
     case runMysliAction(LauncherMysliActionID)
     case openMeeting(folderURL: URL)
-    case enterMode(String)
 }
 
-enum LauncherSecondaryActionKind: String, Sendable, Equatable, Hashable, CaseIterable {
+enum LauncherSecondaryActionKind: String, Sendable, Equatable, Hashable {
     case revealInFinder
     case quitApp
     case hideApp
@@ -25,20 +23,18 @@ enum LauncherSecondaryActionKind: String, Sendable, Equatable, Hashable, CaseIte
 }
 
 struct LauncherSecondaryAction: Sendable, Equatable, Hashable, Identifiable {
-    let id: String
+    var id: LauncherSecondaryActionKind { kind }
     let title: String
     let symbolName: String
     let kind: LauncherSecondaryActionKind
     let shortcutHint: String?
 
     init(
-        id: String? = nil,
         title: String,
         symbolName: String,
         kind: LauncherSecondaryActionKind,
         shortcutHint: String? = nil
     ) {
-        self.id = id ?? kind.rawValue
         self.title = title
         self.symbolName = symbolName
         self.kind = kind

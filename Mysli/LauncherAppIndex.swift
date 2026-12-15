@@ -35,8 +35,9 @@ protocol LauncherAppDiscovering: AnyObject {
     @discardableResult
     func start(onUpdate: @escaping @MainActor ([LauncherAppRecord]) -> Void) -> Bool
     func stop()
-    /// Scans fixed application directories when Spotlight is unavailable or returns no results.
-    func scanFallbackDirectories() -> [LauncherAppRecord]
+    /// Returns a Sendable closure that scans fixed application directories when Spotlight is
+    /// unavailable or returns no results. Executed off the main actor by `LauncherAppIndex`.
+    func makeFallbackScanner() -> @Sendable () -> [LauncherAppRecord]
 }
 
 /// Pure filesystem scanner used as a fallback when Spotlight returns no results.
@@ -55,7 +56,7 @@ enum LauncherAppDirectoryScanner {
         ]
     }
 
-    static func scan(directories: [URL], fileManager: FileManager = .default) -> [LauncherAppRecord] {
+    static func scan(directories: [URL], fileManager: FileManager = FileManager()) -> [LauncherAppRecord] {
         var records: [LauncherAppRecord] = []
         for directory in directories {
             guard let entries = try? fileManager.contentsOfDirectory(
@@ -110,7 +111,18 @@ enum LauncherAppDirectoryScanner {
 /// Live Spotlight (`NSMetadataQuery`) application discoverer with a fixed-directory fallback.
 @MainActor
 final class SpotlightAppDiscoverer: LauncherAppDiscovering {
-    private let searchScopes: [URL]
+    nonisolated static func defaultSearchScopes(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) -> [URL] {
+        [
+            URL(fileURLWithPath: "/Applications", isDirectory: true),
+            URL(fileURLWithPath: "/System/Applications", isDirectory: true),
+            URL(fileURLWithPath: "/System/Cryptexes/App/System/Applications", isDirectory: true),
+            URL(fileURLWithPath: "/System/Volumes/Preboot/Cryptexes/App/System/Applications", isDirectory: true),
+            URL(fileURLWithPath: "/System/Library/CoreServices", isDirectory: true),
+            homeDirectory.appendingPathComponent("Applications", isDirectory: true),
+        ]
+    }
+
+    let searchScopes: [URL]
     private let fallbackDirectories: [URL]
     private let fileManager: FileManager
 
@@ -124,15 +136,14 @@ final class SpotlightAppDiscoverer: LauncherAppDiscovering {
         fallbackDirectories: [URL]? = nil,
         fileManager: FileManager = .default
     ) {
-        self.searchScopes = searchScopes ?? [
-            URL(fileURLWithPath: "/Applications", isDirectory: true),
-            URL(fileURLWithPath: "/System/Applications", isDirectory: true),
-            URL(fileURLWithPath: "/System/Library/CoreServices", isDirectory: true),
-            homeDirectory.appendingPathComponent("Applications", isDirectory: true),
-        ]
+        self.searchScopes = searchScopes ?? Self.defaultSearchScopes(homeDirectory: homeDirectory)
         self.fallbackDirectories = fallbackDirectories
             ?? LauncherAppDirectoryScanner.defaultDirectories(homeDirectory: homeDirectory)
         self.fileManager = fileManager
+    }
+
+    isolated deinit {
+        stop()
     }
 
     @discardableResult
@@ -180,8 +191,9 @@ final class SpotlightAppDiscoverer: LauncherAppDiscovering {
         onUpdate = nil
     }
 
-    func scanFallbackDirectories() -> [LauncherAppRecord] {
-        LauncherAppDirectoryScanner.scan(directories: fallbackDirectories, fileManager: fileManager)
+    func makeFallbackScanner() -> @Sendable () -> [LauncherAppRecord] {
+        let directories = fallbackDirectories
+        return { LauncherAppDirectoryScanner.scan(directories: directories) }
     }
 
     private func deliverCurrentResults() {
@@ -200,12 +212,15 @@ final class SpotlightAppDiscoverer: LauncherAppDiscovering {
             let bundleID = item.value(forAttribute: "kMDItemCFBundleIdentifier") as? String
             let displayName = item.value(forAttribute: NSMetadataItemDisplayNameKey as String) as? String
             let fsName = item.value(forAttribute: NSMetadataItemFSNameKey as String) as? String
-            let alternateNames = (item.value(forAttribute: "kMDItemAlternateNames") as? [String]) ?? []
+            var alternateNames = (item.value(forAttribute: "kMDItemAlternateNames") as? [String]) ?? []
+            if let fsName, !fsName.isEmpty {
+                alternateNames.append(fsName)
+            }
             records.append(LauncherAppRecord(
                 url: url,
                 bundleID: bundleID,
                 displayName: displayName,
-                bundleName: fsName,
+                bundleName: nil,
                 alternateNames: alternateNames
             ))
         }
@@ -216,6 +231,11 @@ final class SpotlightAppDiscoverer: LauncherAppDiscovering {
 /// Maintains the normalized, deduplicated list of launchable macOS applications.
 @MainActor
 final class LauncherAppIndex {
+    typealias WorkRunner = @MainActor (
+        _ work: @escaping @Sendable () -> [LauncherItem],
+        _ finish: @escaping @MainActor ([LauncherItem]) -> Void
+    ) -> Task<Void, Never>?
+
     nonisolated static var defaultExcludedBundleIDs: Set<String> {
         var ids: Set<String> = [
             "io.github.christianvilen.mysli",
@@ -239,22 +259,35 @@ final class LauncherAppIndex {
 
     private let discoverer: LauncherAppDiscovering
     private let excludedBundleIDs: Set<String>
-    private let canonicalURL: (URL) -> URL
+    private let canonicalURL: @Sendable (URL) -> URL
+    private let runWork: WorkRunner
 
+    private var activeTask: Task<Void, Never>?
+    private var updateGeneration = 0
+
+    private(set) var isStarted = false
     private(set) var items: [LauncherItem] = []
     var onChange: (([LauncherItem]) -> Void)?
 
     init(
         discoverer: LauncherAppDiscovering = SpotlightAppDiscoverer(),
         excludedBundleIDs: Set<String> = LauncherAppIndex.defaultExcludedBundleIDs,
-        canonicalURL: @escaping (URL) -> URL = LauncherAppIndex.defaultCanonicalURL
+        canonicalURL: @escaping @Sendable (URL) -> URL = { LauncherAppIndex.defaultCanonicalURL($0) },
+        runWork: @escaping WorkRunner = LauncherAppIndex.runOffMainThread
     ) {
         self.discoverer = discoverer
         self.excludedBundleIDs = excludedBundleIDs
         self.canonicalURL = canonicalURL
+        self.runWork = runWork
+    }
+
+    isolated deinit {
+        stop()
     }
 
     func start() {
+        guard !isStarted else { return }
+        isStarted = true
         let started = discoverer.start { [weak self] records in
             self?.applyDiscoveredRecords(records)
         }
@@ -264,20 +297,73 @@ final class LauncherAppIndex {
     }
 
     func stop() {
+        activeTask?.cancel()
+        activeTask = nil
+        updateGeneration += 1
+        guard isStarted else { return }
+        isStarted = false
         discoverer.stop()
     }
 
     func refreshFromFallback() {
-        let fallback = discoverer.scanFallbackDirectories()
-        updateItems(Self.buildItems(from: fallback, excludedBundleIDs: excludedBundleIDs, canonicalURL: canonicalURL))
+        let fallbackScan = discoverer.makeFallbackScanner()
+        let excluded = excludedBundleIDs
+        let canonicalize = canonicalURL
+        scheduleBuild {
+            Self.buildItems(from: fallbackScan(), excludedBundleIDs: excluded, canonicalURL: canonicalize)
+        }
+    }
+
+    func waitForPendingWork() async {
+        await activeTask?.value
+    }
+
+    static func runOffMainThread(
+        _ work: @escaping @Sendable () -> [LauncherItem],
+        finish: @escaping @MainActor ([LauncherItem]) -> Void
+    ) -> Task<Void, Never>? {
+        Task { @MainActor in
+            let built = await runConcurrent(work)
+            guard !Task.isCancelled else { return }
+            finish(built)
+        }
+    }
+
+    /// Synchronous runner for deterministic unit tests.
+    static func runSynchronously(
+        _ work: @escaping @Sendable () -> [LauncherItem],
+        finish: @escaping @MainActor ([LauncherItem]) -> Void
+    ) -> Task<Void, Never>? {
+        finish(work())
+        return nil
+    }
+
+    @concurrent
+    private nonisolated static func runConcurrent(_ work: @Sendable () -> [LauncherItem]) async -> [LauncherItem] {
+        work()
     }
 
     private func applyDiscoveredRecords(_ records: [LauncherAppRecord]) {
-        let built = Self.buildItems(from: records, excludedBundleIDs: excludedBundleIDs, canonicalURL: canonicalURL)
-        if built.isEmpty {
-            refreshFromFallback()
-        } else {
-            updateItems(built)
+        let fallbackScan = discoverer.makeFallbackScanner()
+        let excluded = excludedBundleIDs
+        let canonicalize = canonicalURL
+        scheduleBuild {
+            let built = Self.buildItems(from: records, excludedBundleIDs: excluded, canonicalURL: canonicalize)
+            if built.isEmpty {
+                return Self.buildItems(from: fallbackScan(), excludedBundleIDs: excluded, canonicalURL: canonicalize)
+            }
+            return built
+        }
+    }
+
+    private func scheduleBuild(_ work: @escaping @Sendable () -> [LauncherItem]) {
+        activeTask?.cancel()
+        updateGeneration += 1
+        let generation = updateGeneration
+        activeTask = runWork(work) { [weak self] built in
+            guard let self, self.updateGeneration == generation else { return }
+            self.activeTask = nil
+            self.updateItems(built)
         }
     }
 
@@ -298,7 +384,12 @@ final class LauncherAppIndex {
     }
 
     nonisolated static func defaultCanonicalURL(_ url: URL) -> URL {
-        url.standardizedFileURL.resolvingSymlinksInPath()
+        let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
+        let stripped = stripDataVolumePrefix(resolved.path)
+        if stripped != resolved.path {
+            return URL(fileURLWithPath: stripped, isDirectory: resolved.hasDirectoryPath)
+        }
+        return resolved
     }
 
     nonisolated static func buildItems(
@@ -489,7 +580,11 @@ final class LauncherAppIndex {
 
     private nonisolated static func locationPriority(for normalizedPath: String) -> Int {
         if normalizedPath.hasPrefix("/Applications/") { return 0 }
-        if normalizedPath.hasPrefix("/System/Applications/") { return 1 }
+        if normalizedPath.hasPrefix("/System/Applications/")
+            || normalizedPath.hasPrefix("/System/Cryptexes/App/System/Applications/")
+            || normalizedPath.hasPrefix("/System/Volumes/Preboot/Cryptexes/App/System/Applications/") {
+            return 1
+        }
         if normalizedPath.hasPrefix("/System/Library/CoreServices/") { return 2 }
         if normalizedPath.contains("/Applications/") { return 3 }
         return 4

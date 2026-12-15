@@ -10,7 +10,7 @@ final class LauncherControllerTests: XCTestCase {
         get { clock.withLock { $0 } }
         set { clock.withLock { $0 = newValue } }
     }
-    private var discoverer: FakeDiscoverer!
+    private var discoverer: FakeAppDiscoverer!
     private var appIndex: LauncherAppIndex!
     private var runningApps: FakeRunningAppController!
     private var frecencyStore: LauncherFrecencyStore!
@@ -32,8 +32,13 @@ final class LauncherControllerTests: XCTestCase {
         try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         clock = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_765_800_000))
 
-        discoverer = FakeDiscoverer()
-        appIndex = LauncherAppIndex(discoverer: discoverer, excludedBundleIDs: [], canonicalURL: { $0 })
+        discoverer = FakeAppDiscoverer()
+        appIndex = LauncherAppIndex(
+            discoverer: discoverer,
+            excludedBundleIDs: [],
+            canonicalURL: { $0 },
+            runWork: LauncherAppIndex.runSynchronously
+        )
         runningApps = FakeRunningAppController()
         let clockBox = clock!
         frecencyStore = LauncherFrecencyStore(
@@ -77,14 +82,17 @@ final class LauncherControllerTests: XCTestCase {
         super.tearDown()
     }
 
-    private func makeController(apps: [LauncherAppRecord]? = nil) -> LauncherController {
+    private func makeController(
+        apps: [LauncherAppRecord]? = nil,
+        refreshMeetings: LauncherController.MeetingsRefresh? = nil
+    ) -> LauncherController {
         let records = apps ?? [
             LauncherAppRecord(url: URL(fileURLWithPath: "/Applications/Safari.app"), bundleID: "com.apple.Safari", displayName: "Safari"),
             LauncherAppRecord(url: URL(fileURLWithPath: "/Applications/Slack.app"), bundleID: "com.tinyspeck.slackmacgap", displayName: "Slack"),
             LauncherAppRecord(url: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"), bundleID: "com.apple.Terminal", displayName: "Terminal", alternateNames: ["Shell"]),
             LauncherAppRecord(url: URL(fileURLWithPath: "/Applications/Xcode.app"), bundleID: "com.apple.dt.Xcode", displayName: "Xcode"),
         ]
-        discoverer.fallback = records
+        discoverer.fallbackRecords = records
         appIndex.refreshFromFallback()
 
         let clockBox = clock!
@@ -94,7 +102,7 @@ final class LauncherControllerTests: XCTestCase {
             mysliState: { [unowned self] in self.mysliState },
             appName: "Mysli",
             meetingsFolder: { [unowned self] in self.tempDir },
-            refreshMeetings: { [unowned self] _, done in done(self.meetings) },
+            refreshMeetings: refreshMeetings ?? { [unowned self] _, done in done(self.meetings) },
             calculator: LauncherCalculator(
                 now: { clockBox.withLock { $0 } },
                 localTimeZone: TimeZone(identifier: "Europe/Helsinki")!
@@ -257,10 +265,8 @@ final class LauncherControllerTests: XCTestCase {
     func testActionMenuShowsRunningAppControlsAndExecutesSelectedAction() {
         runningApps.apps = [
             LauncherRunningApp(
-                processIdentifier: 42,
                 bundleID: "com.apple.Safari",
-                bundleURL: URL(fileURLWithPath: "/Applications/Safari.app"),
-                localizedName: "Safari"
+                bundleURL: URL(fileURLWithPath: "/Applications/Safari.app")
             )
         ]
 
@@ -310,6 +316,122 @@ final class LauncherControllerTests: XCTestCase {
 
         controller.enterPressed()
         XCTAssertEqual(copiedTexts, ["36"])
+    }
+
+    // MARK: - Meetings-off Gate, 10 s Screen-Sharing Safety & Async Selection Stability
+
+    func testDisabledMeetingsSkipsRefreshAndClearsPreviouslyLoadedMeetings() {
+        var refreshCalls = 0
+        let controller = makeController(refreshMeetings: { [unowned self] _, done in
+            refreshCalls += 1
+            done(self.meetings)
+        })
+
+        controller.prepareForPresentation()
+        XCTAssertEqual(refreshCalls, 1)
+        controller.setQuery("board sync")
+        XCTAssertEqual(controller.selectedItem?.category, .meeting)
+        controller.noteDismissed()
+
+        // Turn Meetings off: reopening skips refreshMeetings and never shows old meetings.
+        mysliState = LauncherMysliState(enabledTools: Set(MysliTool.allCases).subtracting([.meetings]))
+        controller.prepareForPresentation()
+        XCTAssertEqual(refreshCalls, 1)
+        controller.setQuery("board sync")
+        XCTAssertFalse(controller.visibleItems.contains { $0.category == .meeting })
+    }
+
+    func testDismissingWithMeetingResultOrExecutingActionClearsTenSecondQueryMemory() {
+        let controller = makeController()
+
+        // 1. Dismissing while a meeting is in results clears 10 s memory for screen-sharing safety.
+        controller.prepareForPresentation()
+        controller.setQuery("board")
+        XCTAssertTrue(controller.visibleItems.contains { $0.category == .meeting })
+        controller.noteDismissed()
+
+        currentTime = currentTime.addingTimeInterval(2)
+        controller.prepareForPresentation()
+        XCTAssertEqual(controller.query, "")
+        XCTAssertFalse(controller.shouldSelectAllOnPresent)
+
+        // 2. Completing a launch clears 10 s memory so reopening starts fresh.
+        controller.setQuery("safari")
+        controller.enterPressed()
+
+        currentTime = currentTime.addingTimeInterval(2)
+        controller.prepareForPresentation()
+        XCTAssertEqual(controller.query, "")
+        XCTAssertFalse(controller.shouldSelectAllOnPresent)
+    }
+
+    func testRestoredQueryNeverLeaksMeetingsBeforeUserTypes() {
+        var deliverMeetings: (@MainActor ([LauncherItem]) -> Void)?
+        let controller = makeController(refreshMeetings: { _, done in
+            deliverMeetings = done
+        })
+
+        // User types "board" before meetings finish loading, then dismisses.
+        controller.prepareForPresentation()
+        controller.setQuery("board")
+        XCTAssertFalse(controller.visibleItems.contains { $0.category == .meeting })
+        controller.noteDismissed()
+
+        // Reopen within 10 s: query is restored, meetings load, but meetings stay hidden until user types.
+        currentTime = currentTime.addingTimeInterval(3)
+        controller.prepareForPresentation()
+        XCTAssertEqual(controller.query, "board")
+        deliverMeetings?(meetings)
+        XCTAssertFalse(controller.visibleItems.contains { $0.category == .meeting })
+
+        // Once the user actively types, matching meetings appear.
+        controller.setQuery("board ")
+        XCTAssertTrue(controller.visibleItems.contains { $0.category == .meeting })
+    }
+
+    func testAsyncUpdatesPreserveSelectionAndReconcileOpenActionMenu() {
+        var deliverMeetings: (@MainActor ([LauncherItem]) -> Void)?
+        runningApps.apps = [
+            LauncherRunningApp(bundleID: "com.apple.Safari", bundleURL: URL(fileURLWithPath: "/Applications/Safari.app")),
+        ]
+        let controller = makeController(refreshMeetings: { _, done in
+            deliverMeetings = done
+        })
+        appIndex.start()
+        controller.prepareForPresentation()
+        controller.setQuery("s")
+
+        // Move selection to Slack (second result) and open its ⌘K menu on Copy Path.
+        guard let slackRow = controller.rows.firstIndex(where: { $0.matchedItem?.item.id == "com.tinyspeck.slackmacgap" }) else {
+            return XCTFail("Expected Slack row")
+        }
+        controller.selectRow(slackRow)
+        controller.toggleActionMenu()
+        controller.moveSelectionDown() // Reveal in Finder
+        controller.moveSelectionDown() // Copy Path
+        XCTAssertEqual(controller.actionMenuItems[controller.actionMenuSelectionIndex].title, "Copy Path")
+
+        // Late-arriving meeting matching "s" must NOT steal selection or close Slack's action menu.
+        let sMeeting = LauncherItem(
+            id: "/tmp/meetings/2026-12-15_11-00",
+            category: .meeting,
+            title: "S",
+            subtitle: "Meeting · Today, 11:00",
+            primaryAction: .openMeeting(folderURL: URL(fileURLWithPath: "/tmp/meetings/2026-12-15_11-00")),
+            allowInEmptySuggestions: false
+        )
+        deliverMeetings?([sMeeting])
+        XCTAssertEqual(controller.selectedItem?.id, "com.tinyspeck.slackmacgap")
+        XCTAssertTrue(controller.isActionMenuOpen)
+        XCTAssertEqual(controller.actionMenuItems[controller.actionMenuSelectionIndex].title, "Copy Path")
+
+        // If Slack disappears from the app index while its ⌘K menu is open, the menu closes cleanly
+        // and selection falls back to the top remaining match (`sMeeting`).
+        discoverer.emit([
+            LauncherAppRecord(url: URL(fileURLWithPath: "/Applications/Safari.app"), bundleID: "com.apple.Safari", displayName: "Safari"),
+        ])
+        XCTAssertFalse(controller.isActionMenuOpen)
+        XCTAssertEqual(controller.selectedItem?.id, sMeeting.id)
     }
 
     // MARK: - StatusMenu Key Equivalent Routing & Conflict Guide
@@ -376,16 +498,12 @@ final class LauncherControllerTests: XCTestCase {
 
         runningApps.apps = [
             LauncherRunningApp(
-                processIdentifier: 101,
                 bundleID: "com.apple.Safari",
-                bundleURL: URL(fileURLWithPath: "/Applications/Safari.app"),
-                localizedName: "Safari"
+                bundleURL: URL(fileURLWithPath: "/Applications/Safari.app")
             ),
             LauncherRunningApp(
-                processIdentifier: 102,
                 bundleID: "com.apple.Terminal",
-                bundleURL: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"),
-                localizedName: "Terminal"
+                bundleURL: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
             ),
         ]
 
@@ -432,46 +550,11 @@ final class LauncherControllerTests: XCTestCase {
         controller.toggleActionMenu()
         panel.reload()
         try snap("04-action-menu")
+
+        controller.setQuery("15% of 3720")
+        controller.toggleActionMenu()
+        panel.reload()
+        try snap("05-calc-action-menu")
     }
     #endif
-}
-
-// MARK: - Test Fakes
-
-@MainActor
-private final class FakeDiscoverer: LauncherAppDiscovering {
-    var fallback: [LauncherAppRecord] = []
-    private var onUpdate: (@MainActor ([LauncherAppRecord]) -> Void)?
-
-    func start(onUpdate: @escaping @MainActor ([LauncherAppRecord]) -> Void) -> Bool {
-        self.onUpdate = onUpdate
-        return true
-    }
-
-    func stop() { onUpdate = nil }
-    func scanFallbackDirectories() -> [LauncherAppRecord] { fallback }
-}
-
-private final class FakeRunningAppController: LauncherRunningAppControlling {
-    var apps: [LauncherRunningApp] = []
-    var quitCalls: [String] = []
-    var hideCalls: [String] = []
-    var forceQuitCalls: [String] = []
-
-    func runningApps() -> [LauncherRunningApp] { apps }
-
-    func quitApp(bundleID: String?, bundleURL: URL?) -> Bool {
-        quitCalls.append(bundleID ?? bundleURL?.path ?? "")
-        return true
-    }
-
-    func hideApp(bundleID: String?, bundleURL: URL?) -> Bool {
-        hideCalls.append(bundleID ?? bundleURL?.path ?? "")
-        return true
-    }
-
-    func forceQuitApp(bundleID: String?, bundleURL: URL?) -> Bool {
-        forceQuitCalls.append(bundleID ?? bundleURL?.path ?? "")
-        return true
-    }
 }

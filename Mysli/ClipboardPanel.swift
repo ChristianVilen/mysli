@@ -33,7 +33,13 @@ final class ClipboardPanel: FloatingPanel {
     )
     private let headerLabel = NSTextField(labelWithString: "")
     private let tableView = NSTableView()
-    private let selectionHighlightView = ClipboardSelectionHighlightView()
+    private let selectionHighlightView = SlidingSelectionHighlightView(style: .init(
+        horizontalInset: Metrics.selectionInset,
+        verticalInset: Metrics.selectionVerticalInset,
+        cornerRadius: Metrics.selectionRadius,
+        springDuration: Metrics.selectionSpringDuration,
+        springBounce: Metrics.selectionSpringBounce
+    ))
     private let scrollView = NSScrollView()
     private let previewView: ClipboardPreviewView
     private let pastePulsePanel = PastePulsePanel()
@@ -152,7 +158,13 @@ final class ClipboardPanel: FloatingPanel {
 
         guard !wasVisible, animateEntrance else { return }
         fadeIn(duration: Metrics.entranceFadeDuration, timingFunction: Motion.easeOut)
-        animateEntranceScale()
+        animateEntranceScale(
+            key: Self.entranceScaleKey,
+            fromScale: Metrics.entranceScale,
+            fallbackSize: Metrics.size,
+            duration: Metrics.entranceDuration,
+            bounce: Metrics.entranceBounce
+        )
     }
 
     /// Hides the panel at once. No fade out: a paste dismisses the panel
@@ -165,7 +177,7 @@ final class ClipboardPanel: FloatingPanel {
         // `show()` starts from a clean one rather than inheriting a stale
         // editing session. `show()` re-establishes first responder.
         makeFirstResponder(nil)
-        clearEntranceAnimation()
+        clearEntranceAnimation(key: Self.entranceScaleKey)
         selectionHighlightView.cancelSlideAnimation()
         orderOut(nil)
         setAlphaImmediately(1)
@@ -173,30 +185,6 @@ final class ClipboardPanel: FloatingPanel {
         previewImages.removeAll()
         previewView.clear()
         isDismissing = false
-    }
-
-    private func animateEntranceScale() {
-        clearEntranceAnimation()
-        guard let layer = contentView?.layer else { return }
-        let size = layer.bounds.size == .zero ? Metrics.size : layer.bounds.size
-        let spring = CASpringAnimation(
-            perceptualDuration: Metrics.entranceDuration,
-            bounce: Metrics.entranceBounce
-        )
-        spring.keyPath = "transform"
-        spring.fromValue = layer.scaledAboutCenter(Metrics.entranceScale, size: size)
-        spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-        spring.duration = spring.settlingDuration
-        layer.add(spring, forKey: Self.entranceScaleKey)
-    }
-
-    private func clearEntranceAnimation() {
-        guard let layer = contentView?.layer else { return }
-        layer.removeAnimation(forKey: Self.entranceScaleKey)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.transform = CATransform3DIdentity
-        CATransaction.commit()
     }
 
     private func playPastePulseIfVisible() {

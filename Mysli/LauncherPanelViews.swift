@@ -37,72 +37,6 @@ enum LauncherMetrics {
     static let actionMenuMaxHeight: CGFloat = 230
 }
 
-// MARK: - Async App Icon Cache
-
-/// Bounded, off-main-thread icon cache for application bundles so `LauncherPanel` never calls
-/// `NSWorkspace.shared.icon(forFile:)` synchronously on the main actor while rendering rows.
-@MainActor
-final class LauncherIconCache {
-    typealias IconLoader = @Sendable (String) async -> NSImage?
-
-    private let cache = NSCache<NSString, NSImage>()
-    private let loader: IconLoader
-    private var inFlight: Set<String> = []
-    private var tasks: [String: Task<Void, Never>] = [:]
-    var onIconReady: ((String) -> Void)?
-
-    init(countLimit: Int = 256, loader: @escaping IconLoader = { await LauncherIconCache.loadOffMainThread($0) }) {
-        self.loader = loader
-        cache.countLimit = countLimit
-    }
-
-    isolated deinit {
-        cancelAll()
-    }
-
-    func icon(forPath path: String) -> NSImage? {
-        if let cached = cache.object(forKey: path as NSString) {
-            return cached
-        }
-        guard !inFlight.contains(path) else { return nil }
-        inFlight.insert(path)
-        let loader = self.loader
-        tasks[path] = Task { [weak self] in
-            let loaded = await loader(path)
-            guard !Task.isCancelled else { return }
-            self?.finishLoad(path: path, image: loaded)
-        }
-        return nil
-    }
-
-    func prewarm(paths: [String]) {
-        for path in paths.prefix(24) {
-            _ = icon(forPath: path)
-        }
-    }
-
-    func cancelAll() {
-        for task in tasks.values { task.cancel() }
-        tasks.removeAll()
-        inFlight.removeAll()
-    }
-
-    private func finishLoad(path: String, image: NSImage?) {
-        inFlight.remove(path)
-        tasks.removeValue(forKey: path)
-        guard let image else { return }
-        cache.setObject(image, forKey: path as NSString)
-        onIconReady?(path)
-    }
-
-    @concurrent
-    nonisolated static func loadOffMainThread(_ path: String) async -> NSImage? {
-        let icon = NSWorkspace.shared.icon(forFile: path)
-        icon.size = NSSize(width: LauncherMetrics.iconSize, height: LauncherMetrics.iconSize)
-        return icon
-    }
-}
-
 // MARK: - Detached Liquid Glass Surface
 
 /// Native `NSGlassEffectView` container with Reduce Transparency & Increase Contrast support.
@@ -168,8 +102,14 @@ final class LauncherGlassSurface: NSView {
 
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = solid ? NSColor.windowBackgroundColor.cgColor : nil
-            layer?.borderWidth = highContrast ? 1.5 : 0.5
-            layer?.borderColor = (highContrast ? NSColor.labelColor : NSColor.labelColor.withAlphaComponent(0.14)).cgColor
+            // Let native `NSGlassEffectView` draw its own specular rim in regular glass mode.
+            if solid || highContrast {
+                layer?.borderWidth = highContrast ? 1.5 : 0.5
+                layer?.borderColor = (highContrast ? NSColor.labelColor : NSColor.labelColor.withAlphaComponent(0.14)).cgColor
+            } else {
+                layer?.borderWidth = 0
+                layer?.borderColor = nil
+            }
         }
     }
 
@@ -186,6 +126,8 @@ final class LauncherCalcPillButton: NSView {
     private let valueLabel = NSTextField(labelWithString: "")
     private let returnCap = LauncherKeycapView(text: "↵")
     private var isEmphasized = false
+    private var isTrackingPress = false
+    private var isPressedInside = false
     var onPress: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
@@ -198,6 +140,8 @@ final class LauncherCalcPillButton: NSView {
         valueLabel.maximumNumberOfLines = 1
         valueLabel.setContentHuggingPriority(.required, for: .horizontal)
         valueLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        valueLabel.setAccessibilityElement(false)
+        valueLabel.cell?.setAccessibilityElement(false)
 
         let stack = NSStackView(views: [valueLabel, returnCap])
         stack.orientation = .horizontal
@@ -221,10 +165,30 @@ final class LauncherCalcPillButton: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    override func mouseDown(with event: NSEvent) {
+        isTrackingPress = true
+        isPressedInside = true
+        applyColors()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard isTrackingPress else { return }
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        if inside != isPressedInside {
+            isPressedInside = inside
+            applyColors()
+        }
+    }
+
     override func mouseUp(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        guard bounds.contains(point) else { return }
-        onPress?()
+        guard isTrackingPress else { return }
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        isTrackingPress = false
+        isPressedInside = false
+        applyColors()
+        if inside {
+            onPress?()
+        }
     }
 
     override func accessibilityPerformPress() -> Bool {
@@ -236,6 +200,8 @@ final class LauncherCalcPillButton: NSView {
         guard let result else {
             isHidden = true
             isEmphasized = false
+            isTrackingPress = false
+            isPressedInside = false
             return
         }
         isHidden = false
@@ -255,12 +221,14 @@ final class LauncherCalcPillButton: NSView {
                 valueLabel.textColor = .white
                 returnCap.setEmphasized(true)
             } else {
-                layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.14).cgColor
+                let fillAlpha: CGFloat = isPressedInside ? 0.24 : 0.14
+                layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(fillAlpha).cgColor
                 layer?.borderWidth = 0.5
                 layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.32).cgColor
                 valueLabel.textColor = .labelColor
                 returnCap.setEmphasized(false)
             }
+            layer?.opacity = (isEmphasized && isPressedInside) ? 0.82 : 1
         }
     }
 
@@ -283,6 +251,8 @@ final class LauncherKeycapView: NSView {
         label.stringValue = text
         label.font = .monospacedSystemFont(ofSize: 10.5, weight: .medium)
         label.alignment = .center
+        label.setAccessibilityElement(false)
+        label.cell?.setAccessibilityElement(false)
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
         NSLayoutConstraint.activate([
@@ -331,94 +301,7 @@ final class LauncherKeycapView: NSView {
     }
 }
 
-// MARK: - Sliding Selection Highlight & Table Views
-
-final class LauncherSelectionHighlightView: NSView {
-    private static let slidePositionKey = "launcher.selection.position"
-    private static let slideBoundsKey = "launcher.selection.bounds"
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        isHidden = true
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var wantsUpdateLayer: Bool { true }
-
-    override func updateLayer() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = NSColor.selectedContentBackgroundColor.cgColor
-        }
-        layer?.cornerRadius = LauncherMetrics.selectionRadius
-    }
-
-    func move(toRowRect rowRect: NSRect, animated: Bool, reduceMotion: Bool) {
-        let target = rowRect.insetBy(dx: LauncherMetrics.selectionInset, dy: LauncherMetrics.selectionVerticalInset)
-        let shouldAnimate = animated && !reduceMotion && !isHidden && frame != .zero && frame != target
-        guard shouldAnimate, let layer else {
-            cancelSlideAnimation()
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            frame = target
-            isHidden = false
-            CATransaction.commit()
-            return
-        }
-
-        let fromPosition = layer.presentation()?.position ?? layer.position
-        let fromBounds = layer.presentation()?.bounds ?? layer.bounds
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        frame = target
-        isHidden = false
-        CATransaction.commit()
-
-        layer.add(
-            Self.makeSpring("position", from: NSValue(point: fromPosition), to: NSValue(point: layer.position)),
-            forKey: Self.slidePositionKey
-        )
-        if fromBounds.size != layer.bounds.size {
-            layer.add(
-                Self.makeSpring("bounds", from: NSValue(rect: fromBounds), to: NSValue(rect: layer.bounds)),
-                forKey: Self.slideBoundsKey
-            )
-        }
-    }
-
-    private static func makeSpring(_ keyPath: String, from: Any, to: Any) -> CASpringAnimation {
-        let spring = CASpringAnimation(
-            perceptualDuration: LauncherMetrics.selectionSpringDuration,
-            bounce: LauncherMetrics.selectionSpringBounce
-        )
-        spring.keyPath = keyPath
-        spring.fromValue = from
-        spring.toValue = to
-        spring.duration = spring.settlingDuration
-        return spring
-    }
-
-    func hide() {
-        cancelSlideAnimation()
-        isHidden = true
-    }
-
-    func cancelSlideAnimation() {
-        layer?.removeAnimation(forKey: Self.slidePositionKey)
-        layer?.removeAnimation(forKey: Self.slideBoundsKey)
-    }
-}
-
-final class LauncherTableRowView: NSTableRowView {
-    override func drawBackground(in dirtyRect: NSRect) {}
-    override func drawSelection(in dirtyRect: NSRect) {}
-
-    override var interiorBackgroundStyle: NSView.BackgroundStyle {
-        isSelected ? .emphasized : .normal
-    }
-}
+// MARK: - Table Cell Views
 
 final class LauncherSectionHeaderCellView: NSTableCellView {
     private let titleLabel = NSTextField(labelWithString: "")
@@ -492,6 +375,8 @@ final class LauncherItemCellView: NSTableCellView {
         subtitleLabel.cell?.usesSingleLineMode = true
         subtitleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        subtitleLabel.setAccessibilityElement(false)
+        subtitleLabel.cell?.setAccessibilityElement(false)
 
         let textStack = NSStackView(views: [titleLabel, subtitleLabel])
         textStack.orientation = .vertical
@@ -506,6 +391,7 @@ final class LauncherItemCellView: NSTableCellView {
         hintsStack.setViews([secondaryKeycap, actionsKeycap, returnKeycap], in: .trailing)
         hintsStack.setContentHuggingPriority(.required, for: .horizontal)
         hintsStack.setContentCompressionResistancePriority(.required, for: .horizontal)
+        hintsStack.setAccessibilityElement(false)
         hintsStack.isHidden = true
 
         textField = titleLabel
@@ -576,7 +462,6 @@ final class LauncherItemCellView: NSTableCellView {
 
         secondaryKeycap.isHidden = !currentHasSecondaryAction
         let spoken = item.isRunning ? "\(item.title), \(item.subtitle), running" : "\(item.title), \(item.subtitle)"
-        setAccessibilityLabel(spoken)
         titleLabel.cell?.setAccessibilityValue(spoken)
         applyColors()
     }
@@ -621,7 +506,6 @@ final class LauncherItemCellView: NSTableCellView {
         case .systemSetting: .systemGray
         case .mysliAction: .controlAccentColor
         case .meeting: .systemPink
-        case .submode: .systemTeal
         }
     }
 
@@ -682,261 +566,5 @@ final class LauncherEmptyCellView: NSTableCellView {
 
     func configure(message: String) {
         messageLabel.stringValue = message
-    }
-}
-
-// MARK: - In-Panel Command+K Action Menu Overlay
-
-/// In-panel action list overlay toggled by `Command+K`. Navigable with arrow keys, Return, Escape,
-/// click, and VoiceOver.
-@MainActor
-final class LauncherActionMenuOverlay: NSView, NSTableViewDataSource, NSTableViewDelegate {
-    private static let cellIdentifier = NSUserInterfaceItemIdentifier("LauncherActionMenuCell")
-    private static let rowIdentifier = NSUserInterfaceItemIdentifier("LauncherActionMenuRow")
-
-    private let surface: LauncherGlassSurface
-    private let headerLabel = NSTextField(labelWithString: "ACTIONS")
-    private let escCap = LauncherKeycapView(text: "⎋")
-    private let tableView = NSTableView()
-    private let scrollView = NSScrollView()
-    private var heightConstraint: NSLayoutConstraint!
-
-    private var items: [LauncherActionMenuItem] = []
-    private var selectedIndex = 0
-    var onSelectIndex: ((Int) -> Void)?
-    var onExecuteIndex: ((Int) -> Void)?
-
-    var desiredHeight: CGFloat {
-        min(CGFloat(items.count) * LauncherMetrics.actionMenuRowHeight + 44, LauncherMetrics.actionMenuMaxHeight)
-    }
-
-    init(
-        reduceTransparency: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency },
-        increaseContrast: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
-    ) {
-        self.surface = LauncherGlassSurface(
-            cornerRadius: 12,
-            reduceTransparency: reduceTransparency,
-            increaseContrast: increaseContrast
-        )
-        super.init(frame: .zero)
-        wantsLayer = true
-        isHidden = true
-
-        surface.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(surface)
-
-        headerLabel.font = .systemFont(ofSize: 10.5, weight: .semibold)
-        headerLabel.textColor = .secondaryLabelColor
-        headerLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let header = NSStackView(views: [headerLabel, spacer, escCap])
-        header.orientation = .horizontal
-        header.alignment = .centerY
-        header.distribution = .fill
-        header.translatesAutoresizingMaskIntoConstraints = false
-
-        let divider = NSBox()
-        divider.boxType = .separator
-        divider.translatesAutoresizingMaskIntoConstraints = false
-
-        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("ActionColumn"))
-        column.resizingMask = .autoresizingMask
-        tableView.addTableColumn(column)
-        tableView.headerView = nil
-        tableView.style = .plain
-        tableView.rowHeight = LauncherMetrics.actionMenuRowHeight
-        tableView.intercellSpacing = .zero
-        tableView.backgroundColor = .clear
-        tableView.selectionHighlightStyle = .regular
-        tableView.allowsMultipleSelection = false
-        tableView.allowsEmptySelection = false
-        tableView.refusesFirstResponder = true
-        tableView.dataSource = self
-        tableView.delegate = self
-        tableView.target = self
-        tableView.action = #selector(rowClicked)
-
-        scrollView.documentView = tableView
-        scrollView.drawsBackground = false
-        scrollView.backgroundColor = .clear
-        scrollView.contentView.drawsBackground = false
-        scrollView.hasVerticalScroller = true
-        scrollView.autohidesScrollers = true
-        scrollView.scrollerStyle = .overlay
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-
-        for child in [header, divider, scrollView] {
-            surface.content.addSubview(child)
-        }
-
-        heightConstraint = heightAnchor.constraint(equalToConstant: 120)
-
-        NSLayoutConstraint.activate([
-            surface.leadingAnchor.constraint(equalTo: leadingAnchor),
-            surface.trailingAnchor.constraint(equalTo: trailingAnchor),
-            surface.topAnchor.constraint(equalTo: topAnchor),
-            surface.bottomAnchor.constraint(equalTo: bottomAnchor),
-            widthAnchor.constraint(equalToConstant: LauncherMetrics.actionMenuWidth),
-            heightConstraint,
-
-            header.leadingAnchor.constraint(equalTo: surface.content.leadingAnchor, constant: 12),
-            header.trailingAnchor.constraint(equalTo: surface.content.trailingAnchor, constant: -10),
-            header.topAnchor.constraint(equalTo: surface.content.topAnchor, constant: 8),
-
-            divider.leadingAnchor.constraint(equalTo: surface.content.leadingAnchor),
-            divider.trailingAnchor.constraint(equalTo: surface.content.trailingAnchor),
-            divider.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 6),
-            divider.heightAnchor.constraint(equalToConstant: 1),
-
-            scrollView.leadingAnchor.constraint(equalTo: surface.content.leadingAnchor, constant: 6),
-            scrollView.trailingAnchor.constraint(equalTo: surface.content.trailingAnchor, constant: -6),
-            scrollView.topAnchor.constraint(equalTo: divider.bottomAnchor, constant: 4),
-            scrollView.bottomAnchor.constraint(equalTo: surface.content.bottomAnchor, constant: -6),
-        ])
-
-        setAccessibilityElement(false)
-        tableView.setAccessibilityRole(.menu)
-        tableView.setAccessibilityLabel("Launcher actions menu")
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    func update(items: [LauncherActionMenuItem], selectedIndex: Int, visible: Bool) {
-        self.items = items
-        self.selectedIndex = selectedIndex
-        let wasHidden = isHidden
-        isHidden = !visible || items.isEmpty
-        guard !isHidden else { return }
-
-        heightConstraint.constant = desiredHeight
-        tableView.reloadData()
-        syncSelection(selectedIndex)
-        if wasHidden, items.indices.contains(selectedIndex) {
-            NSAccessibility.post(
-                element: tableView,
-                notification: .announcementRequested,
-                userInfo: [
-                    .announcement: "Actions menu opened, \(items[selectedIndex].title)",
-                    .priority: NSAccessibilityPriorityLevel.high.rawValue,
-                ]
-            )
-        }
-    }
-
-    func syncSelection(_ index: Int) {
-        selectedIndex = index
-        guard items.indices.contains(index) else { return }
-        tableView.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
-        tableView.scrollRowToVisible(index)
-    }
-
-    func applyDisplayOptions() {
-        surface.applyDisplayOptions()
-    }
-
-    @objc private func rowClicked() {
-        let row = tableView.clickedRow
-        guard items.indices.contains(row) else { return }
-        onSelectIndex?(row)
-        onExecuteIndex?(row)
-    }
-
-    func numberOfRows(in tableView: NSTableView) -> Int { items.count }
-
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        if let reused = tableView.makeView(withIdentifier: Self.rowIdentifier, owner: self) as? ActionMenuRowView {
-            return reused
-        }
-        let view = ActionMenuRowView()
-        view.identifier = Self.rowIdentifier
-        return view
-    }
-
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let cell = (tableView.makeView(withIdentifier: Self.cellIdentifier, owner: self) as? ActionMenuCellView)
-            ?? ActionMenuCellView(identifier: Self.cellIdentifier)
-        cell.configure(items[row])
-        return cell
-    }
-}
-
-private final class ActionMenuRowView: NSTableRowView {
-    override var interiorBackgroundStyle: NSView.BackgroundStyle {
-        isSelected ? .emphasized : .normal
-    }
-
-    override func drawSelection(in dirtyRect: NSRect) {
-        guard isSelected else { return }
-        let rect = bounds.insetBy(dx: 2, dy: 1)
-        NSColor.selectedContentBackgroundColor.setFill()
-        NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
-    }
-}
-
-private final class ActionMenuCellView: NSTableCellView {
-    private let icon = NSImageView()
-    private let titleLabel = NSTextField(labelWithString: "")
-    private let shortcutCap = LauncherKeycapView(text: "")
-
-    init(identifier: NSUserInterfaceItemIdentifier) {
-        super.init(frame: .zero)
-        self.identifier = identifier
-
-        icon.imageScaling = .scaleProportionallyDown
-        titleLabel.font = .systemFont(ofSize: 12.5)
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        textField = titleLabel
-        imageView = icon
-
-        let stack = NSStackView(views: [icon, titleLabel, shortcutCap])
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.distribution = .fill
-        stack.spacing = 8
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 15),
-            icon.heightAnchor.constraint(equalToConstant: 15),
-        ])
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var backgroundStyle: NSView.BackgroundStyle {
-        didSet { applyColors() }
-    }
-
-    func configure(_ action: LauncherActionMenuItem) {
-        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
-        icon.image = NSImage(systemSymbolName: action.symbolName, accessibilityDescription: nil)?
-            .withSymbolConfiguration(config)
-        titleLabel.stringValue = action.title
-        if let hint = action.shortcutHint {
-            shortcutCap.setText(hint)
-            shortcutCap.isHidden = false
-        } else {
-            shortcutCap.isHidden = true
-        }
-        setAccessibilityRole(.menuItem)
-        setAccessibilityLabel(action.title)
-        applyColors()
-    }
-
-    private func applyColors() {
-        let highlighted = backgroundStyle == .emphasized
-        titleLabel.textColor = highlighted ? .alternateSelectedControlTextColor : .labelColor
-        icon.contentTintColor = highlighted ? .alternateSelectedControlTextColor : .secondaryLabelColor
-        shortcutCap.setEmphasized(highlighted)
     }
 }
