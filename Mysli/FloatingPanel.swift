@@ -28,4 +28,30 @@ class FloatingPanel: NSPanel {
             animator().alphaValue = 1
         }
     }
+
+    func animateEntranceScale(
+        key: String,
+        fromScale: CGFloat,
+        fallbackSize: NSSize,
+        duration: CFTimeInterval,
+        bounce: CGFloat
+    ) {
+        clearEntranceAnimation(key: key)
+        guard let layer = contentView?.layer else { return }
+        let size = layer.bounds.size == .zero ? fallbackSize : layer.bounds.size
+        let spring = CASpringAnimation(perceptualDuration: duration, bounce: bounce)
+        spring.keyPath = "transform"
+        spring.fromValue = layer.scaledAboutCenter(fromScale, size: size)
+        spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        spring.duration = spring.settlingDuration
+        layer.add(spring, forKey: key)
+    }
+
+    func clearEntranceAnimation(key: String) {
+        guard let layer = contentView?.layer else { return }
+        layer.removeAnimation(forKey: key)
+        Motion.withoutAnimation {
+            layer.transform = CATransform3DIdentity
+        }
+    }
 }

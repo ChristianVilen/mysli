@@ -637,6 +637,7 @@ final class SettingsWindowControllerTests: XCTestCase {
             case .permissions: sut.permissionsPage.controls + guides(.permissions)
             case .dictation: [sut.dictationEnabled, sut.changePolishTool, sut.dictationKey, sut.dictationLanguage,
                               sut.dictationMicrophone, sut.dictationNearbyText, sut.dictationKeyboard] + shortcuts(.dictation) + guides(.dictation)
+            case .launcher: sut.launcherPage.controls
             case .ai: [sut.aiPage.summaryTool, sut.aiPage.dictationPolishTool] + sut.aiPage.apiKeyRows.controls
             case .help: sut.helpPage.controls
             }
@@ -665,7 +666,7 @@ final class SettingsWindowControllerTests: XCTestCase {
     }
 
     func testGuidesExpandAndCollapseWithTheirVoiceOverState() {
-        let all = SettingsPage.allCases.flatMap { sut.pages.guides(for: $0)?.guides ?? [] }
+        let all = SettingsPage.allCases.flatMap { sut.pages.guides(for: $0)?.guides ?? [] } + sut.launcherPage.guides.guides
         for (button, body) in all {
             XCTAssertTrue(body.isHidden)
             button.performClick(nil)
@@ -683,16 +684,43 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertEqual(Set(rows.flatMap(\.shortcuts)), Set(HotkeyShortcut.allCases))
         for page in shortcutPages { _ = sut.pages.scrollView(for: page) }
         let recorderButtons = shortcutPages.flatMap { sut.pages.shortcutRows(for: $0).map(\.recorder) }
+            + [sut.launcherPage.openLauncherShortcut.recorder]
         let staticKeys = shortcutPages.flatMap { page in
             descendants(sut.pages.scrollView(for: page)).filter { $0.isAccessibilityElement() && $0.accessibilityRole() == .group }
         }
         let customizableCount = HotkeyShortcut.allCases.filter(\.isCustomizable).count
         let fixedCount = HotkeyShortcut.allCases.count - customizableCount
         XCTAssertEqual(recorderButtons.count, customizableCount)
-        XCTAssertEqual(staticKeys.count, fixedCount + sut.screenshotSection.guide.rows.count,
-                       "the fixed shortcut rows and the rows of the macOS shortcut guide")
+        XCTAssertEqual(staticKeys.count, fixedCount + sut.screenshotSection.guide.rows.count + sut.launcherSection.guide.rows.count,
+                       "the fixed shortcut rows and the rows of the macOS shortcut guides")
         XCTAssertTrue(recorderButtons.allSatisfy { !($0.accessibilityLabel() ?? "").isEmpty }, "every recorder has a spoken name")
         XCTAssertTrue(staticKeys.allSatisfy { !($0.accessibilityLabel() ?? "").isEmpty }, "every keycap row has a spoken name")
+    }
+
+    func testLauncherPageToggleClearHistoryAndSpotlightConflictSearchAvailability() {
+        var cleared = 0
+        sut.onClearLauncherHistory = { cleared += 1 }
+        sut.show(.launcher)
+
+        XCTAssertFalse(settings.launcherEnabled)
+        XCTAssertEqual(sut.launcherPage.launcherEnabled.state, .off)
+        sut.launcherPage.launcherEnabled.performClick(nil)
+        XCTAssertTrue(settings.launcherEnabled)
+        XCTAssertEqual(toolEffects, [true])
+
+        sut.launcherPage.clearLauncherHistory.performClick(nil)
+        XCTAssertEqual(cleared, 1)
+
+        sut.sidebar.searchField.stringValue = "spotlight shortcut"
+        fire(sut.sidebar.searchField)
+        XCTAssertFalse(sut.sidebar.resultItems.contains { $0.title == "macOS Spotlight shortcut" })
+
+        sut.showLauncherConflicts([.openLauncher])
+        XCTAssertTrue(sut.sidebar.resultItems.contains { $0.title == "macOS Spotlight shortcut" })
+
+        sut.launcherPage.launcherEnabled.performClick(nil)
+        XCTAssertFalse(settings.launcherEnabled)
+        XCTAssertFalse(sut.sidebar.resultItems.contains { $0.title == "macOS Spotlight shortcut" })
     }
 
     func testReduceTransparencyUsesSolidBackgroundsAndIncreaseContrastStrengthensBorders() throws {

@@ -48,7 +48,26 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     private let speechModels: any SpeechModelDownloading
     private let openURL: (URL) -> Void
     private let repeatingCheck: OnboardingView.RepeatingCheck
-    let screenshotSection: ScreenshotShortcutSection
+    private lazy var toolSwitches: [MysliTool: NSSwitch] = [
+        .screenshots: screenshotShortcuts, .windows: windowTiling, .clipboard: clipboardHistory,
+        .keepAwake: keepAwakeEnabled, .meetings: meetingsEnabled, .dictation: dictationEnabled
+    ]
+    private lazy var screenshotConflictSection = SettingsLazy { [unowned self] in
+        SystemShortcutConflictSection(spec: .screenshots, openKeyboardSettings: permissionActions.keyboardSettings)
+    }
+    var screenshotSection: SystemShortcutConflictSection { screenshotConflictSection.value }
+    private lazy var launcher = SettingsLazy { [unowned self] in
+        let page = LauncherSettingsView(settings: settings, openKeyboardSettings: permissionActions.keyboardSettings)
+        page.onEnabledChanged = { [weak self] in self?.onToolChanged?(.launcher, $0) }
+        page.onClearHistory = { [weak self] in self?.onClearLauncherHistory?() }
+        page.onShortcutChanged = { [weak self] in self?.shortcutChanged() }
+        page.onShortcutRecordingChanged = { [weak self] row, recording in
+            self?.shortcutRecordingChanged(row, recording: recording)
+        }
+        return page
+    }
+    var launcherPage: LauncherSettingsView { launcher.value }
+    var launcherSection: SystemShortcutConflictSection { launcherPage.conflictSection }
     /// Read when the Dictation page is shown. A refresh uses this copy and does not read CoreAudio again.
     private var microphoneDevices = DictationInputDevices(all: [], systemDefault: nil)
     private let content = NSViewController()
@@ -105,6 +124,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     var onDictationKeyboardSettings: (() -> Void)?
     var onShortcutsChanged: (() -> Void)?
     var onShortcutRecordingChanged: ((Bool) -> Void)?
+    var onClearLauncherHistory: (() -> Void)?
     private weak var recordingShortcutRow: ShortcutRecorderRow?
 
     init(settings: Settings,
@@ -131,7 +151,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         self.speechModels = speechModels
         self.openURL = openURL
         self.repeatingCheck = repeatingCheck
-        screenshotSection = ScreenshotShortcutSection(openKeyboardSettings: permissionActions.keyboardSettings)
         updatesSection = SettingsUpdatesView(updates: updates)
         self.apiKeys = apiKeys
         self.shellPaths = shellPaths
@@ -160,14 +179,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         }
         refreshPermissionRequirements()
         // Once the AI page exists, its own key and shell path observers run `showAIChoices`.
-        apiKeys.addObserver { [weak self] in
+        let refreshAI: @MainActor () -> Void = { [weak self] in
             guard let self, ai.made == nil else { return }
             showAIChoices()
         }
-        shellPaths.addObserver { [weak self] in
-            guard let self, ai.made == nil else { return }
-            showAIChoices()
-        }
+        apiKeys.addObserver(refreshAI)
+        shellPaths.addObserver(refreshAI)
         displayObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -262,6 +279,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
 
     func windowWillClose(_ notification: Notification) {
         pages.cancelShortcutRecording()
+        launcher.made?.cancelShortcutRecording()
         refreshPermissionsVisibility(windowOpen: false)
         if let window { activation.close(window) }
     }
@@ -303,24 +321,39 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             }
             if selectedPage == .permissions { updateKeyViewLoop() }
         }
-        refreshScreenshotSection()
+        refreshConflictSections()
     }
 
     /// The Mysli screenshot shortcuts that macOS uses now, for the section on the Screenshots page.
-    func showScreenshotConflicts(_ shortcuts: [HotkeyShortcut]) { refreshScreenshotSection(conflicts: Set(shortcuts)) }
+    func showScreenshotConflicts(_ shortcuts: [HotkeyShortcut]) {
+        refreshConflictSection({ screenshotSection }, isMade: screenshotConflictSection.made != nil,
+                               conflicts: Set(shortcuts), toolOn: settings.screenshotShortcutsEnabled, page: .screenshots)
+    }
 
-    private func refreshScreenshotSection(conflicts: Set<HotkeyShortcut>? = nil) {
-        guard screenshotSection.update(conflicts: conflicts, screenshotsOn: settings.screenshotShortcutsEnabled,
-                                       pageSelected: selectedPage == .screenshots) else { return }
+    /// The Launcher shortcuts that macOS uses now, for the Spotlight section on the Launcher page.
+    func showLauncherConflicts(_ shortcuts: [HotkeyShortcut]) {
+        refreshConflictSection({ launcherSection }, isMade: launcher.made != nil,
+                               conflicts: Set(shortcuts), toolOn: settings.launcherEnabled, page: .launcher)
+    }
+
+    private func refreshConflictSections() {
+        refreshConflictSection({ screenshotSection }, isMade: screenshotConflictSection.made != nil,
+                               conflicts: nil, toolOn: settings.screenshotShortcutsEnabled, page: .screenshots)
+        refreshConflictSection({ launcherSection }, isMade: launcher.made != nil,
+                               conflicts: nil, toolOn: settings.launcherEnabled, page: .launcher)
+    }
+
+    private func refreshConflictSection(_ section: () -> SystemShortcutConflictSection, isMade: Bool,
+                                        conflicts: Set<HotkeyShortcut>?, toolOn: Bool, page: SettingsPage) {
+        if !isMade, conflicts?.isEmpty ?? true { return }
+        guard section().update(conflicts: conflicts, toolOn: toolOn, pageSelected: selectedPage == page) else { return }
         sidebar.refreshSearchResultsIfAvailabilityChanged()
-        if selectedPage == .screenshots { updateKeyViewLoop() }
+        if selectedPage == page { updateKeyViewLoop() }
     }
 
     @discardableResult
     func showScreenshotSetupIfNeeded(issues: [HotkeyRegistrationIssue]) -> Bool {
-        let conflicts = issues.filter {
-            $0.shortcut.isScreenshot && $0.combination == $0.shortcut.defaultCombination && $0.failure == .systemConflict
-        }.map(\.shortcut)
+        let conflicts = issues.filter { $0.shortcut.isScreenshot && $0.isDefaultSystemConflict }.map(\.shortcut)
         guard onboarding?.isFinished != false, !conflicts.isEmpty, !settings.didShowScreenshotShortcutSetup else { return false }
         showScreenshotConflicts(conflicts)
         show(.screenshots)
@@ -335,44 +368,33 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     /// Shows the saved preferences, also after the menu changed one while the window is open.
     func refresh() {
         refreshPermissionRequirements()
-        launchAtLogin.state = settings.launchAtLogin ? .on : .off
-        screenshotShortcuts.state = settings.screenshotShortcutsEnabled ? .on : .off
-        windowTiling.state = settings.windowTilingEnabled ? .on : .off
-        clipboardHistory.state = settings.clipboardHistoryEnabled ? .on : .off
-        keepAwakeEnabled.state = settings.keepAwakeEnabled ? .on : .off
-        meetingsEnabled.state = settings.meetingsEnabled ? .on : .off
-        dictationEnabled.state = settings.dictationEnabled ? .on : .off
-        dictationNearbyText.state = settings.dictationNearbyText ? .on : .off
+        let enabledTools = settings.enabledTools
+        for (tool, toggle) in toolSwitches { toggle.state = enabledTools.contains(tool) ? .on : .off }
+        for (toggle, isOn) in [(launchAtLogin, settings.launchAtLogin), (dictationNearbyText, settings.dictationNearbyText),
+                               (keepScreenOn, settings.keepDisplayAwake), (calendarReminders, settings.calendarRecordingRemindersEnabled),
+                               (teamsSpeakerNames, settings.teamsSpeakerNamesEnabled), (actionItemsView, settings.actionItemsViewEnabled)] {
+            toggle.state = isOn ? .on : .off
+        }
         dictationKey.setCarbonTitle(settings.dictationCarbonTitle)
         dictationKey.mode = settings.dictationKeyMode
         dictationLanguage.selectCurrent()
         pages.refreshShortcuts()
+        launcher.made?.refresh()
         showMicrophones()
         calendarReminders.isEnabled = settings.meetingsEnabled
-        keepScreenOn.state = settings.keepDisplayAwake ? .on : .off
-        calendarReminders.state = settings.calendarRecordingRemindersEnabled ? .on : .off
-        teamsSpeakerNames.state = settings.teamsSpeakerNamesEnabled ? .on : .off
-        actionItemsView.state = settings.actionItemsViewEnabled ? .on : .off
         refreshCalendarReminderRules()
         let duration = settings.thumbnailDuration
         thumbnailDuration.removeAllItems()
-        for choice in ThumbnailDurationChoice.choices(including: duration) {
-            thumbnailDuration.addItem(withTitle: choice.title)
-            thumbnailDuration.lastItem?.representedObject = choice.duration
-        }
-        thumbnailDuration.select(thumbnailDuration.itemArray.first { $0.representedObject as? Double == duration })
+        thumbnailDuration.addItems(ThumbnailDurationChoice.choices(including: duration).map { ($0.title, $0.duration) })
+        thumbnailDuration.select(representedObject: duration)
         meetingLanguage.selectCurrent()
-        summaryStyle.select(summaryStyle.itemArray.first { $0.representedObject as? SummaryStyle == settings.summaryStyle })
-        summaryLanguage.select(summaryLanguage.itemArray.first { $0.representedObject as? SummaryLanguage == settings.summaryLanguage })
+        summaryStyle.select(representedObject: settings.summaryStyle)
+        summaryLanguage.select(representedObject: settings.summaryLanguage)
         ai.made?.refresh()
         speech.made?.render()
         showAIChoices()
-        folderPath.stringValue = settings.meetingsFolder.path
-        backgroundPath.stringValue = settings.meetingContextFile?.path ?? "None"
-        folderPath.toolTip = folderPath.stringValue
-        backgroundPath.toolTip = backgroundPath.stringValue
-        folderPath.setAccessibilityValue(folderPath.stringValue)
-        backgroundPath.setAccessibilityValue(backgroundPath.stringValue)
+        SettingsLayout.setValue(settings.meetingsFolder.path, on: folderPath)
+        SettingsLayout.setValue(settings.meetingContextFile?.path ?? "None", on: backgroundPath)
         clearBackground.isEnabled = settings.meetingContextFile != nil
         onboardingView?.showSavedSettings()
     }
@@ -385,91 +407,59 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         summaryToolMissing.show(MissingToolNote.summary(for: settings.summaryTool, hasKey: hasKey))
         dictationToolMissing.show(MissingToolNote.dictation(for: settings.dictationPolishToolInEffect(keys: apiKeys),
                                                             hasKey: hasKey, keyRejected: keyRejected))
-        for (label, text) in [(summaryToolInWords, AISettingsView.summaryToolInWords(settings)),
-                              (polishToolInWords, AISettingsView.polishToolInWords(settings, keys: apiKeys))] {
-            label.stringValue = text
-            label.toolTip = text
-            label.setAccessibilityValue(text)
-        }
+        SettingsLayout.setValue(AISettingsView.summaryToolInWords(settings), on: summaryToolInWords)
+        SettingsLayout.setValue(AISettingsView.polishToolInWords(settings, keys: apiKeys), on: polishToolInWords)
         sidebar.refreshSearchResultsIfAvailabilityChanged()
         updateKeyViewLoop()
     }
 
     private func buildForm() {
+        for toggle in toolSwitches.values {
+            toggle.target = self
+            toggle.action = #selector(toolSwitchChanged(_:))
+        }
         for (control, action) in [
-            (launchAtLogin, #selector(loginChanged)), (screenshotShortcuts, #selector(screenshotsChanged)),
-            (windowTiling, #selector(tilingChanged)), (clipboardHistory, #selector(clipboardChanged)),
-            (keepAwakeEnabled, #selector(keepAwakeChanged)), (meetingsEnabled, #selector(meetingsChanged)),
-            (keepScreenOn, #selector(keepScreenOnChanged)), (calendarReminders, #selector(calendarChanged)),
-            (teamsSpeakerNames, #selector(teamsChanged)), (actionItemsView, #selector(actionItemsViewChanged)),
+            (launchAtLogin, #selector(loginChanged)), (keepScreenOn, #selector(keepScreenOnChanged)),
+            (calendarReminders, #selector(calendarChanged)), (teamsSpeakerNames, #selector(teamsChanged)),
+            (actionItemsView, #selector(actionItemsViewChanged)),
             (calendarReminderEvents, #selector(calendarReminderEventsChanged)),
             (chooseMeetingsFolder, #selector(folderClicked)), (chooseBackground, #selector(contextClicked)),
             (clearBackground, #selector(clearClicked)), (summaryStyle, #selector(summaryStyleChanged)),
-            (summaryLanguage, #selector(summaryLanguageChanged)),
-            (thumbnailDuration, #selector(durationChanged)),
+            (summaryLanguage, #selector(summaryLanguageChanged)), (thumbnailDuration, #selector(durationChanged)),
             (restartSetup, #selector(showSetupAgain)), (changeSummaryTool, #selector(openAIPage)),
-            (changePolishTool, #selector(openAIPage)),
-            (dictationEnabled, #selector(dictationChanged)), (dictationNearbyText, #selector(nearbyTextChanged)),
-            (dictationKeyboard, #selector(openDictationKeyboard)),
-            (dictationMicrophone, #selector(dictationMicrophoneChanged))
+            (changePolishTool, #selector(openAIPage)), (dictationNearbyText, #selector(nearbyTextChanged)),
+            (dictationKeyboard, #selector(openDictationKeyboard)), (dictationMicrophone, #selector(dictationMicrophoneChanged))
         ] as [(NSControl, Selector)] {
             control.target = self
             control.action = action
         }
-        thumbnailDuration.setAccessibilityLabel("Show thumbnail for")
-        launchAtLogin.setAccessibilityLabel("Launch at login")
-        screenshotShortcuts.setAccessibilityLabel("Use Mysli for screenshots")
-        windowTiling.setAccessibilityLabel("Enable window tiling")
-        clipboardHistory.setAccessibilityLabel("Record clipboard history")
-        keepAwakeEnabled.setAccessibilityLabel("Enable Keep Awake")
-        meetingsEnabled.setAccessibilityLabel("Enable Meetings")
-        dictationEnabled.setAccessibilityLabel("Enable Dictation")
-        dictationNearbyText.setAccessibilityLabel("Send text near the cursor")
+        for (view, label) in [
+            (thumbnailDuration, "Show thumbnail for"), (launchAtLogin, "Launch at login"),
+            (screenshotShortcuts, "Use Mysli for screenshots"), (windowTiling, "Enable window tiling"),
+            (clipboardHistory, "Record clipboard history"), (keepAwakeEnabled, "Enable Keep Awake"),
+            (meetingsEnabled, "Enable Meetings"), (dictationEnabled, "Enable Dictation"),
+            (dictationNearbyText, "Send text near the cursor"), (dictationKeyboard, "Open Keyboard Settings for Fn"),
+            (dictationMicrophone, "Dictation microphone"), (keepScreenOn, "Keep screen on"),
+            (calendarReminders, "Calendar recording reminders"), (teamsSpeakerNames, "Teams speaker names"),
+            (actionItemsView, "Action Items view"), (calendarReminderEvents, "Remind for"),
+            (summaryStyle, "Summary style"), (summaryLanguage, "Summary language"),
+            (chooseMeetingsFolder, "Choose meetings folder"), (chooseBackground, "Choose background file"),
+            (clearBackground, "Clear background file"), (changeSummaryTool, "Open the AI page to change the summary tool"),
+            (changePolishTool, "Open the AI page to change the polish tool"), (folderPath, "Meetings folder"),
+            (backgroundPath, "Background file"), (summaryToolInWords, "Summary tool"), (polishToolInWords, "Polish tool")
+        ] as [(NSView, String)] {
+            view.setAccessibilityLabel(label)
+        }
         dictationKey.onChoose = { [weak self] in self?.setDictationKey($0) }
-        dictationKeyboard.setAccessibilityLabel("Open Keyboard Settings for Fn")
-        dictationMicrophone.setAccessibilityLabel("Dictation microphone")
         // An unplugged choice keeps the disabled state that DictationMicrophoneOption gives it.
         dictationMicrophone.autoenablesItems = false
-        keepScreenOn.setAccessibilityLabel("Keep screen on")
-        calendarReminders.setAccessibilityLabel("Calendar recording reminders")
-        teamsSpeakerNames.setAccessibilityLabel("Teams speaker names")
-        actionItemsView.setAccessibilityLabel("Action Items view")
         calendarReminderTime.onChoose = { [weak self] in self?.setCalendarReminderTime($0) }
-        calendarReminderEvents.setAccessibilityLabel("Remind for")
-        for (title, needsLink) in [("All events", false), ("Only events with a video meeting link", true)] {
-            calendarReminderEvents.addItem(withTitle: title)
-            calendarReminderEvents.lastItem?.representedObject = needsLink
-        }
-        summaryStyle.setAccessibilityLabel("Summary style")
-        for style in SummaryStyle.allCases {
-            summaryStyle.addItem(withTitle: style.title)
-            summaryStyle.lastItem?.representedObject = style
-        }
-        summaryLanguage.setAccessibilityLabel("Summary language")
-        let matchItem = NSMenuItem(title: SummaryLanguage.matchTranscript.displayName, action: nil, keyEquivalent: "")
-        matchItem.representedObject = SummaryLanguage.matchTranscript
-        summaryLanguage.menu?.addItem(matchItem)
+        calendarReminderEvents.addItems([("All events", false), ("Only events with a video meeting link", true)])
+        summaryStyle.addItems(SummaryStyle.allCases.map { ($0.title, $0) })
+        summaryLanguage.addItems([(SummaryLanguage.matchTranscript.displayName, SummaryLanguage.matchTranscript)])
         summaryLanguage.menu?.addItem(.separator())
-        for choice in WhisperLanguages.choices {
-            let item = NSMenuItem(title: choice.title, action: nil, keyEquivalent: "")
-            item.representedObject = SummaryLanguage.code(choice.code)
-            summaryLanguage.menu?.addItem(item)
-        }
-        chooseMeetingsFolder.setAccessibilityLabel("Choose meetings folder")
-        chooseBackground.setAccessibilityLabel("Choose background file")
-        clearBackground.setAccessibilityLabel("Clear background file")
-        changeSummaryTool.setAccessibilityLabel("Open the AI page to change the summary tool")
-        changePolishTool.setAccessibilityLabel("Open the AI page to change the polish tool")
-        folderPath.setAccessibilityLabel("Meetings folder")
-        backgroundPath.setAccessibilityLabel("Background file")
-        summaryToolInWords.setAccessibilityLabel("Summary tool")
-        polishToolInWords.setAccessibilityLabel("Polish tool")
+        summaryLanguage.addItems(WhisperLanguages.choices.map { ($0.title, SummaryLanguage.code($0.code)) })
         restartSetup.bezelStyle = .rounded
-        func column(_ views: [NSView]) -> NSView {
-            let column = SettingsLayout.stack(spacing: 6)
-            for view in views { SettingsLayout.add(view, to: column) }
-            return column
-        }
         var destinations: [SettingsSearchDestination] = []
         /// Search finds the row at once. Its page makes the view.
         func row(_ page: SettingsPage, _ title: String, detail: String? = nil, value: NSTextField? = nil,
@@ -487,7 +477,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         loginError.textColor = .systemRed
         loginError.isHidden = true
         calendarStatus.isHidden = true
-        destinations.append(screenshotSection.searchDestination)
+        destinations.append(.init(
+            item: SystemShortcutConflictSpec.screenshots.searchItem,
+            isAvailable: { [weak self] in self?.screenshotConflictSection.made?.isHidden == false },
+            target: { [unowned self] in .init(view: screenshotSection, control: screenshotSection.guide.keyboardSettings) }
+        ))
         let dictationKeyboardHelp = "For Fn, set ‘Press 🌐 key to’ to ‘Do Nothing’ in Keyboard Settings. Mysli never changes this setting."
         destinations.append(.init(item: .init(page: .dictation, title: dictationKeyboard.title,
                                               detail: dictationKeyboardHelp),
@@ -505,7 +499,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                                    views: views)
         }
         destinations += registerToolPage(.general) { [unowned self] in
-            [SettingsLayout.group([column([launch.value, loginError]), setup.value]), updatesSection]
+            [SettingsLayout.group([SettingsLayout.column([launch.value, loginError]), setup.value]), updatesSection]
         }
         let screenshots = row(.screenshots, "Use Mysli for screenshots", detail: "When off, Shift + Command + 3 and 4 go back to macOS.",
                               control: screenshotShortcuts, keywords: ["screen capture hotkey"])
@@ -527,8 +521,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         }
         let meetings = row(.meetings, "Meetings", control: meetingsEnabled, keywords: ["recording call audio transcript"])
         let folder = pathRow(.meetings, "Meetings folder", path: folderPath, buttons: [chooseMeetingsFolder], keywords: ["save location path directory"])
-        let language = row(.meetings, "Language",
-                           detail: "The language spoken in your meetings, or Automatic to detect it. A change applies to the next transcript.",
+        let language = row(.meetings, "Language", detail: "The language spoken in your meetings, or Automatic to detect it. A change applies to the next transcript.",
                            control: meetingLanguage, keywords: ["meeting locale transcription speech whisper english automatic detect"])
         let teams = row(.meetings, "Teams speaker names", detail: "Final remote lines can show Teams names during recording and in the saved transcript. Applies from the next recording.",
                         control: teamsSpeakerNames, keywords: ["people participants identify recognition"])
@@ -537,30 +530,22 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         let remindMe = row(.meetings, "Remind me", control: calendarReminderTime, keywords: ["calendar reminder time minutes before start"])
         let remindFor = row(.meetings, "Remind for", detail: "A video meeting link is a Teams, Google Meet, or Zoom link in the event notes, location, or URL.",
                             control: calendarReminderEvents, keywords: ["calendar reminders filter events teams zoom google meet video link"])
-        let style = row(.meetings, "Summary style",
-                        detail: "Adapts sections to the call, or choose a fixed template. Applies to the next summary.",
-                        control: summaryStyle,
-                        keywords: ["template format automatic adaptive standard brief slack 1:1 talk notes"])
-        let sumLang = row(.meetings, "Summary language",
-                          detail: "Match the transcript, or always write notes in one language (marking translated parts).",
-                          control: summaryLanguage,
-                          keywords: ["summary notes language translate english finnish swedish multilingual"])
+        let style = row(.meetings, "Summary style", detail: "Adapts sections to the call, or choose a fixed template. Applies to the next summary.",
+                        control: summaryStyle, keywords: ["template format automatic adaptive standard brief slack 1:1 talk notes"])
+        let sumLang = row(.meetings, "Summary language", detail: "Match the transcript, or always write notes in one language (marking translated parts).",
+                          control: summaryLanguage, keywords: ["summary notes language translate english finnish swedish multilingual"])
         let background = pathRow(.meetings, "Background file", path: backgroundPath, buttons: [chooseBackground, clearBackground],
                                  keywords: ["context summary information"])
-        let actionItems = row(.meetings, "Action Items view",
-                              detail: "Experimental. Show an Action Items view in the meeting viewer sidebar across recent summaries.",
-                              control: actionItemsView,
-                              keywords: ["tasks", "follow-ups", "checklist", "todo", "experimental"])
+        let actionItems = row(.meetings, "Action Items view", detail: "Experimental. Show an Action Items view in the meeting viewer sidebar across recent summaries.",
+                              control: actionItemsView, keywords: ["tasks", "follow-ups", "checklist", "todo", "experimental"])
         destinations += pages.registerToolPage(.meetings) { [unowned self] in [
             SettingsLayout.sectionTitle("Recording"),
-            SettingsLayout.group([meetings.value, folder.value, column([language.value, meetingLanguage.noteLabel]), teams.value]),
+            SettingsLayout.group([meetings.value, folder.value, SettingsLayout.column([language.value, meetingLanguage.noteLabel]), teams.value]),
             SettingsLayout.sectionTitle("Calendar reminders"),
-            SettingsLayout.group([column([reminders.value, calendarStatus]), remindMe.value, remindFor.value]),
+            SettingsLayout.group([SettingsLayout.column([reminders.value, calendarStatus]), remindMe.value, remindFor.value]),
             SettingsLayout.sectionTitle("Summary"),
             SettingsLayout.group([
-                style.value,
-                sumLang.value,
-                background.value,
+                style.value, sumLang.value, background.value,
                 // Not a search result: search leads to the pop-up on the AI page.
                 SettingsLayout.row("Summary tool", value: summaryToolInWords, control: changeSummaryTool),
                 actionItems.value
@@ -571,10 +556,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         let dictation = row(.dictation, "Dictation", detail: "Transcribe speech on this Mac, optionally polish it, and paste it.",
                             control: dictationEnabled, keywords: ["voice speech microphone"])
         let holdKey = row(.dictation, "Hold to dictate", control: dictationKey, keywords: ["fn globe key keyboard shortcut hotkey"])
-        let dictationLang = row(.dictation, "Language",
-                                detail: "Automatic detects the language. Spoken formatting such as “comma” and “new line” applies only to English.",
-                                control: dictationLanguage,
-                                keywords: ["dictation language locale speech whisper english automatic multilingual"])
+        let dictationLang = row(.dictation, "Language", detail: "Automatic detects the language. Spoken formatting such as “comma” and “new line” applies only to English.",
+                                control: dictationLanguage, keywords: ["dictation language locale speech whisper english automatic multilingual"])
         let microphone = row(.dictation, "Microphone", control: dictationMicrophone, keywords: ["input device headset usb audio"])
         let nearbyText = row(.dictation, "Send text near the cursor", detail: "Share up to 500 characters before the cursor with the polish tool. Secure fields are excluded.",
                              control: dictationNearbyText, keywords: ["preceding nearby context privacy"])
@@ -590,6 +573,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             SettingsNote(dictationKeyboardHelp),
             SettingsLayout.trailing(dictationKeyboard)
         ] }
+        pages.register(.launcher) { [unowned self] in launcherPage }
         destinations += pages.registerToolPage(.ai) { [unowned self] in [aiPage, speechModelRow] }
         pages.register(.permissions) { [unowned self] in
             let content = SettingsLayout.stack(spacing: 14)
@@ -598,16 +582,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         }
         pages.register(.help) { [unowned self] in helpPage }
         destinations += pages.pageAndGuideDestinations(besides: destinations)
-        // The first search makes the views of the AI, Permissions, and Help pages, for their own results.
+            .filter { !($0.item.page == .launcher && $0.item.kind == .page) }
+        // The first search makes the views of the Launcher, AI, Permissions, and Help pages, for their own results.
         sidebar.makeCatalog = { [unowned self, destinations] in
-            destinations + aiPage.searchDestinations + speechModelRow.searchDestinations
+            destinations + launcherPage.searchDestinations + aiPage.searchDestinations + speechModelRow.searchDestinations
                 + updatesSection.searchDestinations + permissionsPage.searchDestinations + helpPage.searchDestinations
         }
         sidebar.onSearchChanged = { [weak self] in self?.updateKeyViewLoop() }
-        meetingLanguage.onChoose = { [weak self] in
-            guard let self else { return }
-            self.onMeetingLanguageChanged?()
-        }
+        meetingLanguage.onChoose = { [weak self] in self?.onMeetingLanguageChanged?() }
         let detail = NSViewController()
         detail.view = pageContainer
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
@@ -624,23 +606,23 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         sidebar.onSelect = { [weak self] row in
             guard let self else { return }
             switch row {
-            case .page(let page):
-                if selectedPage != page { selectPage(page) }
-            case .result(let destination):
-                revealSearchResult(destination)
-            case .header:
-                break
+            case .page(let page): if selectedPage != page { selectPage(page) }
+            case .result(let destination): revealSearchResult(destination)
+            case .header: break
             }
         }
         window?.initialFirstResponder = launchAtLogin
-        selectPage(.general)
+        if onboarding?.isFinished != false { selectPage(.general) }
     }
 
     private func selectPage(_ page: SettingsPage, focusSidebar: Bool = true) {
         let changed = selectedPage != page
-        if changed { pages.cancelShortcutRecording() }
+        if changed {
+            pages.cancelShortcutRecording()
+            launcher.made?.cancelShortcutRecording()
+        }
         selectedPage = page
-        refreshScreenshotSection()
+        refreshConflictSections()
         for (candidate, scroll) in pages.built where candidate != page {
             scroll.isHidden = true
             scroll.removeFromSuperview()
@@ -648,17 +630,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         let scroll = pages.scrollView(for: page)
         scroll.isHidden = false
         if scroll.superview !== pageContainer { SettingsLayout.fill(scroll, in: pageContainer) }
-        if page == .meetings {
-            meetingLanguage.refresh()
-        }
-        if page == .dictation {
+        switch page {
+        case .meetings: meetingLanguage.refresh()
+        case .dictation:
             dictationLanguage.prepareAndSelect()
             microphoneDevices = microphones.inputDevices()
             showMicrophones()
-        }
-        if page == .ai {
+        case .ai:
             speechModelRow.check()
             aiPage.lookForTools()
+        default: break
         }
         if changed { applyDisplayOptions(.current) }
         sidebar.select(page)
@@ -675,14 +656,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         if !target.view.isHiddenOrHasHiddenAncestor {
             target.view.scrollToVisible(target.view.bounds.insetBy(dx: 0, dy: -16))
         }
-        let window = sidebar.tableView.window
         let focus = [target.control, target.otherControl].compactMap { $0 }
             .first { !$0.isHiddenOrHasHiddenAncestor && $0.acceptsFirstResponder }
-        if let focus {
-            window?.makeFirstResponder(focus)
-        } else {
-            window?.makeFirstResponder(sidebar.tableView)
-        }
+        sidebar.tableView.window?.makeFirstResponder(focus ?? sidebar.tableView)
     }
 
     @objc func showFind(_ sender: Any?) {
@@ -700,13 +676,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     private func updateKeyViewLoop() {
         let controls: [NSView] = switch selectedPage {
         case .general: [launchAtLogin, restartSetup] + updatesSection.controls
-        case .screenshots: [screenshotShortcuts, thumbnailDuration] + screenshotSection.controls
+        case .screenshots: [screenshotShortcuts, thumbnailDuration] + (screenshotConflictSection.made?.controls ?? [])
         case .clipboard: [clipboardHistory]
         case .windows: [windowTiling]
         case .keepAwake: [keepAwakeEnabled, keepScreenOn]
         case .meetings: [meetingsEnabled, chooseMeetingsFolder, meetingLanguage, teamsSpeakerNames, calendarReminders,
                          calendarReminderTime, calendarReminderEvents, summaryStyle, summaryLanguage, chooseBackground, clearBackground, changeSummaryTool]
         case .dictation: [dictationEnabled, changePolishTool, dictationKey, dictationLanguage, dictationMicrophone, dictationNearbyText, dictationKeyboard]
+        case .launcher: launcherPage.controls
         case .ai: aiPage.controls + speechModelRow.controls
         case .permissions: permissionsPage.controls
         case .help: helpPage.controls
@@ -719,12 +696,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     private func shortcutChanged() {
         dictationKey.setCarbonTitle(settings.dictationCarbonTitle)
         pages.refreshShortcuts()
+        launcher.made?.openLauncherShortcut.refresh()
         onShortcutsChanged?()
     }
 
     private func shortcutRecordingChanged(_ row: ShortcutRecorderRow, recording: Bool) {
         if recording {
             pages.cancelShortcutRecording(except: row)
+            launcher.made?.cancelShortcutRecording(except: row)
             recordingShortcutRow = row
             onShortcutRecordingChanged?(true)
         } else if recordingShortcutRow === row {
@@ -753,8 +732,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         launchAtLogin.state = settings.launchAtLogin ? .on : .off
     }
 
-    @objc private func screenshotsChanged() {
-        onToolChanged?(.screenshots, screenshotShortcuts.state == .on)
+    @objc private func toolSwitchChanged(_ sender: NSSwitch) {
+        guard let tool = toolSwitches.first(where: { $0.value === sender })?.key else { return }
+        onToolChanged?(tool, sender.state == .on)
     }
 
     @objc private func keepScreenOnChanged() {
@@ -762,21 +742,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         onKeepScreenOnChanged?(settings.keepDisplayAwake)
     }
 
-    @objc private func keepAwakeChanged() {
-        onToolChanged?(.keepAwake, keepAwakeEnabled.state == .on)
-    }
-
-    @objc private func meetingsChanged() {
-        onToolChanged?(.meetings, meetingsEnabled.state == .on)
-    }
-
-    @objc private func dictationChanged() {
-        onToolChanged?(.dictation, dictationEnabled.state == .on)
-    }
-
-    @objc private func nearbyTextChanged() {
-        settings.dictationNearbyText = dictationNearbyText.state == .on
-    }
+    @objc private func nearbyTextChanged() { settings.dictationNearbyText = dictationNearbyText.state == .on }
 
     /// The Dictation page and onboarding both choose the key here.
     private func setDictationKey(_ mode: DictationKeyMode) {
@@ -803,17 +769,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         dictationMicrophone.select(current)
     }
 
-    @objc private func tilingChanged() {
-        onToolChanged?(.windows, windowTiling.state == .on)
-    }
-
-    @objc private func clipboardChanged() {
-        onToolChanged?(.clipboard, clipboardHistory.state == .on)
-    }
-
-    @objc private func calendarChanged() {
-        onCalendarRemindersChanged?(calendarReminders.state == .on)
-    }
+    @objc private func calendarChanged() { onCalendarRemindersChanged?(calendarReminders.state == .on) }
 
     /// The Meetings page and onboarding both choose the reminder time here.
     private func setCalendarReminderTime(_ minutes: Int) {
@@ -827,18 +783,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         onCalendarReminderRulesChanged?()
     }
 
-    /// Selects the item that holds `value`. A saved value that no item holds gets its own item.
-    private static func select<Value: Equatable>(_ value: Value, in menu: NSPopUpButton, customTitle: String) {
-        if !menu.itemArray.contains(where: { $0.representedObject as? Value == value }) {
-            menu.addItem(withTitle: customTitle)
-            menu.lastItem?.representedObject = value
-        }
-        menu.select(menu.itemArray.first { $0.representedObject as? Value == value })
-    }
-
     private func refreshCalendarReminderRules() {
         calendarReminderTime.minutes = settings.calendarReminderLeadMinutes
-        Self.select(settings.calendarRemindersNeedVideoLink, in: calendarReminderEvents, customTitle: "")
+        calendarReminderEvents.select(representedObject: settings.calendarRemindersNeedVideoLink, customTitle: "")
         for control in [calendarReminderTime, calendarReminderEvents] {
             control.isEnabled = settings.meetingsEnabled && settings.calendarRecordingRemindersEnabled
         }
@@ -849,22 +796,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         calendarReminders.state = settings.calendarRecordingRemindersEnabled ? .on : .off
         refreshCalendarReminderRules()
         onboardingView?.showSavedSettings()
-        let text = switch status {
-        case .off, .ready: ""
-        case .requestingAccess: "Asking for Calendar access…"
-        case .calendarAccessRequired: "Allow Calendar access for Mysli in System Settings > Privacy & Security > Calendars."
-        case .notificationsRequired: "Allow notifications for Mysli in System Settings > Notifications."
-        case .readFailed: "Mysli could not read your calendars. It tries again every minute."
-        case .notificationFailed: "Mysli could not show a calendar reminder. It tries again every minute."
-        }
+        let text = MissingToolNote.calendarStatus(for: status)
         calendarStatus.stringValue = text
         calendarStatus.isHidden = text.isEmpty
         calendarStatus.textColor = status == .requestingAccess ? .secondaryLabelColor : .systemRed
     }
 
-    @objc private func teamsChanged() {
-        settings.teamsSpeakerNamesEnabled = teamsSpeakerNames.state == .on
-    }
+    @objc private func teamsChanged() { settings.teamsSpeakerNamesEnabled = teamsSpeakerNames.state == .on }
 
     @objc private func actionItemsViewChanged() {
         settings.actionItemsViewEnabled = actionItemsView.state == .on
@@ -872,18 +810,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
 
     @objc private func summaryStyleChanged() {
-        guard let style = summaryStyle.selectedItem?.representedObject as? SummaryStyle else { return }
-        settings.summaryStyle = style
+        if let style = summaryStyle.selectedItem?.representedObject as? SummaryStyle { settings.summaryStyle = style }
     }
 
     @objc private func summaryLanguageChanged() {
-        guard let language = summaryLanguage.selectedItem?.representedObject as? SummaryLanguage else { return }
-        settings.summaryLanguage = language
+        if let language = summaryLanguage.selectedItem?.representedObject as? SummaryLanguage { settings.summaryLanguage = language }
     }
 
     @objc private func durationChanged() {
-        guard let duration = thumbnailDuration.selectedItem?.representedObject as? Double else { return }
-        settings.thumbnailDuration = duration
+        if let duration = thumbnailDuration.selectedItem?.representedObject as? Double { settings.thumbnailDuration = duration }
     }
 
     @objc private func openAIPage() { selectPage(.ai) }

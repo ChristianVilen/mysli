@@ -1,0 +1,195 @@
+import Foundation
+
+/// Pure fuzzy + frecency ranking and sectioning for Launcher items.
+enum LauncherRanker {
+    static let maxEmptySuggestions = 10
+    static let maxTopHits = 5
+    static let maxVisibleResults = 30
+    private static let aliasScorePenalty = 8
+
+    struct IndexedEntry: Sendable {
+        var item: LauncherItem
+        let foldedTitle: FoldedText
+        let foldedAliases: [FoldedText]
+
+        init(_ item: LauncherItem) {
+            self.item = item
+            self.foldedTitle = LauncherTextFolding.fold(item.title)
+            self.foldedAliases = item.searchAliases.map(LauncherTextFolding.fold)
+        }
+    }
+
+    static func emptyQueryRows(
+        apps: [IndexedEntry],
+        mysli: [IndexedEntry],
+        systemSettings: [IndexedEntry],
+        frecencyBoost: (String, String) -> Double
+    ) -> [LauncherRow] {
+        // Screen-sharing safety: NEVER include meeting titles in empty-query suggestions.
+        let eligibleApps = apps.map(\.item).filter { $0.allowInEmptySuggestions && $0.category != .meeting }
+        let eligibleMysli = mysli.map(\.item).filter { $0.allowInEmptySuggestions && $0.category != .meeting }
+        let eligibleSettings = systemSettings.map(\.item).filter { $0.allowInEmptySuggestions && $0.category != .meeting }
+
+        let allEligible = eligibleApps + eligibleMysli + eligibleSettings
+
+        var frecencyCandidates: [(item: LauncherItem, boost: Double)] = []
+        for item in allEligible {
+            let boost = frecencyBoost(item.id, "")
+            if boost > 0 {
+                frecencyCandidates.append((item, boost))
+            }
+        }
+        frecencyCandidates.sort { lhs, rhs in
+            if lhs.boost != rhs.boost { return lhs.boost > rhs.boost }
+            return tieBreak(lhs.item, rhs.item)
+        }
+
+        var suggestions: [LauncherMatchedItem] = []
+        var usedIDs: Set<String> = []
+        for candidate in frecencyCandidates {
+            guard suggestions.count < maxEmptySuggestions else { break }
+            if usedIDs.insert(candidate.item.id).inserted {
+                suggestions.append(LauncherMatchedItem(
+                    item: candidate.item,
+                    matchedUTF16Ranges: [],
+                    score: candidate.boost
+                ))
+            }
+        }
+
+        let fallbackApps = eligibleApps.sorted { lhs, rhs in
+            if lhs.isRunning != rhs.isRunning { return lhs.isRunning && !rhs.isRunning }
+            return tieBreak(lhs, rhs)
+        }
+        let appTarget = min(maxEmptySuggestions, max(suggestions.count, 6))
+        for item in fallbackApps where suggestions.count < appTarget {
+            if usedIDs.insert(item.id).inserted {
+                suggestions.append(LauncherMatchedItem(item: item, matchedUTF16Ranges: [], score: 0))
+            }
+        }
+
+        for item in eligibleMysli where suggestions.count < maxEmptySuggestions {
+            if usedIDs.insert(item.id).inserted {
+                suggestions.append(LauncherMatchedItem(item: item, matchedUTF16Ranges: [], score: 0))
+            }
+        }
+
+        for item in fallbackApps where suggestions.count < maxEmptySuggestions {
+            if usedIDs.insert(item.id).inserted {
+                suggestions.append(LauncherMatchedItem(item: item, matchedUTF16Ranges: [], score: 0))
+            }
+        }
+
+        guard !suggestions.isEmpty else { return [] }
+        return [.sectionHeader("Suggestions")] + suggestions.map(LauncherRow.item)
+    }
+
+    static func searchRows(
+        for trimmedQuery: String,
+        apps: [IndexedEntry],
+        mysli: [IndexedEntry],
+        systemSettings: [IndexedEntry],
+        meetings: [IndexedEntry],
+        appName: String,
+        frecencyBoost: (String, String) -> Double
+    ) -> [LauncherRow] {
+        let fuzzyQuery = LauncherFuzzyQuery(trimmedQuery)
+        guard !fuzzyQuery.isEmpty else {
+            return emptyQueryRows(
+                apps: apps,
+                mysli: mysli,
+                systemSettings: systemSettings,
+                frecencyBoost: frecencyBoost
+            )
+        }
+
+        let allEntries = apps + mysli + systemSettings + meetings
+        var matched: [LauncherMatchedItem] = []
+        matched.reserveCapacity(min(allEntries.count, 64))
+
+        for entry in allEntries {
+            let titleMatch = LauncherFuzzyMatcher.match(query: fuzzyQuery, candidate: entry.foldedTitle)
+            var bestAliasScore: Int?
+            for alias in entry.foldedAliases {
+                if let aliasScore = LauncherFuzzyMatcher.scoreOnly(query: fuzzyQuery, candidate: alias) {
+                    let adjusted = aliasScore - aliasScorePenalty
+                    if bestAliasScore.map({ adjusted > $0 }) ?? true {
+                        bestAliasScore = adjusted
+                    }
+                }
+            }
+
+            let baseScore: Int
+            let ranges: [NSRange]
+            switch (titleMatch, bestAliasScore) {
+            case (.some(let tm), .some(let aliasScore)):
+                baseScore = max(tm.score, aliasScore)
+                ranges = tm.matchedUTF16Ranges
+            case (.some(let tm), .none):
+                baseScore = tm.score
+                ranges = tm.matchedUTF16Ranges
+            case (.none, .some(let aliasScore)):
+                baseScore = aliasScore
+                ranges = []
+            case (.none, .none):
+                continue
+            }
+
+            let boost = frecencyBoost(entry.item.id, trimmedQuery)
+            matched.append(LauncherMatchedItem(
+                item: entry.item,
+                matchedUTF16Ranges: ranges,
+                score: Double(baseScore) + boost
+            ))
+        }
+
+        guard !matched.isEmpty else { return [] }
+
+        matched.sort { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return tieBreak(lhs.item, rhs.item)
+        }
+
+        let capped = Array(matched.prefix(maxVisibleResults))
+        if capped.count <= maxTopHits + 1 {
+            return [.sectionHeader("Results")] + capped.map(LauncherRow.item)
+        }
+
+        var result: [LauncherRow] = [.sectionHeader("Top Hits")]
+        result.append(contentsOf: capped.prefix(maxTopHits).map(LauncherRow.item))
+
+        let remainder = capped.dropFirst(maxTopHits)
+        let categoryOrder: [(LauncherItemCategory, String)] = [
+            (.app, "Applications"),
+            (.mysliAction, appName),
+            (.systemSetting, "System Settings"),
+            (.meeting, "Meetings"),
+        ]
+        for (category, headerTitle) in categoryOrder {
+            let group = remainder.filter { $0.item.category == category }
+            if !group.isEmpty {
+                result.append(.sectionHeader(headerTitle))
+                result.append(contentsOf: group.map(LauncherRow.item))
+            }
+        }
+        return result
+    }
+
+    static func tieBreak(_ lhs: LauncherItem, _ rhs: LauncherItem) -> Bool {
+        let lhsPriority = categoryPriority(lhs.category)
+        let rhsPriority = categoryPriority(rhs.category)
+        if lhsPriority != rhsPriority { return lhsPriority < rhsPriority }
+        let order = lhs.title.localizedCaseInsensitiveCompare(rhs.title)
+        if order != .orderedSame { return order == .orderedAscending }
+        return lhs.id < rhs.id
+    }
+
+    static func categoryPriority(_ category: LauncherItemCategory) -> Int {
+        switch category {
+        case .app: 0
+        case .mysliAction: 1
+        case .systemSetting: 2
+        case .meeting: 3
+        }
+    }
+}

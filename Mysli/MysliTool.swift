@@ -3,7 +3,7 @@ import Cocoa
 /// A tool that the menu and the window group their items by. The square colours are the pieces
 /// of the app icon.
 enum MysliTool: String, CaseIterable {
-    case screenshots, clipboard, windows, keepAwake, meetings, dictation
+    case screenshots, clipboard, windows, keepAwake, meetings, dictation, launcher
 
     static let defaultSelection: Set<Self> = [.screenshots, .clipboard, .windows, .keepAwake, .meetings]
 
@@ -15,6 +15,7 @@ enum MysliTool: String, CaseIterable {
         case .keepAwake: "Keep Awake"
         case .meetings: "Meetings"
         case .dictation: "Dictation"
+        case .launcher: "Launcher"
         }
     }
 
@@ -26,6 +27,7 @@ enum MysliTool: String, CaseIterable {
         case .keepAwake: "cup.and.saucer.fill"
         case .meetings: "waveform"
         case .dictation: "mic.fill"
+        case .launcher: "magnifyingglass"
         }
     }
 
@@ -37,6 +39,7 @@ enum MysliTool: String, CaseIterable {
         case .keepAwake: (Self.rgb(0x5A3A24), .white)
         case .meetings: (Self.rgb(0xB4233C), .white)
         case .dictation: (Self.rgb(0x5F7F56), .white)
+        case .launcher: (Self.rgb(0x3D6E73), .white)
         }
     }
 
@@ -49,6 +52,7 @@ enum MysliTool: String, CaseIterable {
         case .keepAwake: Self.rgb(0x10B981)   // emerald
         case .meetings: Self.rgb(0xE11D48)    // rose
         case .dictation: Self.rgb(0x8B5CF6)   // violet
+        case .launcher: Self.rgb(0x0D9488)    // teal
         }
     }
 
@@ -59,14 +63,24 @@ enum MysliTool: String, CaseIterable {
                 blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
     }
 
+    private static let iconCache = NSCache<NSString, NSImage>()
+
     /// A rounded square in the tool's colour with its symbol on top.
     func icon(size: CGFloat) -> NSImage {
-        Self.square(symbolName: symbolName, colors: colors, size: size, description: title)
+        let key = "tool.\(rawValue).\(size)" as NSString
+        if let cached = Self.iconCache.object(forKey: key) { return cached }
+        let image = Self.square(symbolName: symbolName, colors: colors, size: size, description: title)
+        Self.iconCache.setObject(image, forKey: key)
+        return image
     }
 
     /// The same square in a neutral brown, for the pages that are not a tool.
     static func neutralIcon(symbolName: String, size: CGFloat, description: String) -> NSImage {
-        square(symbolName: symbolName, colors: (rgb(0x6F5B47), .white), size: size, description: description)
+        let key = "neutral.\(symbolName).\(size).\(description)" as NSString
+        if let cached = iconCache.object(forKey: key) { return cached }
+        let image = square(symbolName: symbolName, colors: (rgb(0x6F5B47), .white), size: size, description: description)
+        iconCache.setObject(image, forKey: key)
+        return image
     }
 
     private static func square(symbolName: String, colors: (square: NSColor, symbol: NSColor), size: CGFloat,

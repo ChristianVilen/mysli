@@ -29,13 +29,18 @@ final class OnboardingView: NSView {
     private(set) var toolCards: [MysliTool: SettingsGlass] = [:]
     private var toolControls: [NSButton] = []
     let dictationKey = DictationKeyPopUp()
-    let permissionList: PermissionListView
+    private let permissionActions: PermissionActions
+    private lazy var permissionListLazy = SettingsLazy { [unowned self] in
+        PermissionListView(actions: permissionActions, spacing: 12, inset: 14)
+    }
+    var permissionList: PermissionListView { permissionListLazy.value }
+    private var accessBuilt = false
     let meshBackdrop = OnboardingMeshBackdropView()
     let completionRing = OnboardingCompletionRing()
     /// Built when the flow first shows the step, so that opening setup lays out only the pages it shows.
     private(set) var meetingsStep: OnboardingMeetingsStep?
     private(set) var aiStep: OnboardingAIStep?
-    private(set) var screenshotGuide: ScreenshotShortcutGuide?
+    private(set) var screenshotGuide: SystemShortcutConflictGuide?
     var onChange: (() -> Void)?
     /// Set by the owner of the window. The screenshot guide checks macOS again and again only while it is on screen.
     var isOnScreen = false {
@@ -93,13 +98,12 @@ final class OnboardingView: NSView {
         self.openURL = openURL
         self.meetingLanguages = meetingLanguages
         self.repeatingCheck = repeatingCheck
+        self.permissionActions = permissionActions
         openKeyboardSettings = permissionActions.keyboardSettings
-        permissionList = PermissionListView(actions: permissionActions, spacing: 12, inset: 14)
         super.init(frame: .zero)
         SettingsLayout.fill(SettingsBackground(), in: self)
         SettingsLayout.fill(meshBackdrop, in: self)
         buildTools()
-        buildAccess()
         let footer = NSView()
         addSubview(footer)
         footer.translatesAutoresizingMaskIntoConstraints = false
@@ -178,7 +182,7 @@ final class OnboardingView: NSView {
         case .meetings: (meetingsStep?.controls ?? []) + footer
         case .ai: (aiStep?.controls ?? []) + footer
         case .screenshots: (screenshotGuide?.controls ?? []) + footer
-        case .permissions: permissionList.controls.filter(\.isEnabled) + footer
+        case .permissions: (permissionListLazy.made?.controls.filter(\.isEnabled) ?? []) + footer
         }
     }
 
@@ -188,6 +192,7 @@ final class OnboardingView: NSView {
 
     func renderPermissions(_ snapshot: PermissionSnapshot) {
         self.snapshot = snapshot
+        guard accessBuilt else { return }
         renderAccess(animated: animates && !access.isHiddenOrHasHiddenAncestor && !Motion.isReduced)
         updateKeyViewLoop()
     }
@@ -216,7 +221,7 @@ final class OnboardingView: NSView {
         renderDots()
         if enteredStep != model.step { enterStep() }
         updateScreenshotCheck()
-        renderAccess()
+        if model.step == .permissions { renderAccess() }
         updateKeyViewLoop()
     }
 
@@ -247,10 +252,13 @@ final class OnboardingView: NSView {
             SettingsLayout.add(step, to: ai)
             aiStep = step
         case .screenshots where screenshotGuide == nil:
-            let guide = ScreenshotShortcutGuide(openKeyboardSettings: openKeyboardSettings)
+            let guide = SystemShortcutConflictGuide(spec: .screenshots, openKeyboardSettings: openKeyboardSettings)
             SettingsLayout.add(SettingsLayout.page(title: "Screenshot shortcuts", subtitle: "macOS uses Shift + Command + 3 or 4 for its own screenshots. Turn off its shortcuts so that Mysli can use them. You can also continue and do this later on the Screenshots page in Settings."), to: screenshots)
             SettingsLayout.add(guide, to: screenshots)
             screenshotGuide = guide
+        case .permissions where !accessBuilt:
+            accessBuilt = true
+            buildAccess()
         default: break
         }
     }
@@ -363,6 +371,7 @@ final class OnboardingView: NSView {
             case .keepAwake: "Keep the Mac awake for a set time."
             case .meetings: "Record calls on this Mac. The summary tool you choose gets the transcript and your typed notes."
             case .dictation: "Hold a key to dictate. Send the words to Claude, then paste them."
+            case .launcher: "Launch apps, run offline calculations, and trigger \(appName) actions with Command + Space."
             }
             let button = OnboardingCheckmarkButton(title: tool.title, accent: tool.onboardingTint, target: self, action: #selector(toolChanged(_:)))
             button.tag = index
@@ -494,7 +503,10 @@ final class OnboardingView: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        render()
+        renderDots()
+        if model.step == .permissions {
+            resumedBanner.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.08).cgColor
+        }
     }
 
     @objc private func toolChanged(_ sender: NSButton) {

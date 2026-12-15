@@ -30,6 +30,10 @@ import SwiftUI
     SettingsPreviews.page(.dictation)
 }
 
+#Preview("Settings · Launcher", traits: .fixedLayout(width: 760, height: 700)) {
+    SettingsPreviews.page(.launcher)
+}
+
 #Preview("Settings · AI", traits: .fixedLayout(width: 760, height: 700)) {
     SettingsPreviews.page(.ai)
 }

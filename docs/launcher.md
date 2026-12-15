@@ -1,8 +1,8 @@
 # Launcher
 
-> Status: Proposed design (not yet implemented). Interactive UX prototypes live in [launcher-prototypes.html](launcher-prototypes.html).
+> Status: Phase 1 implemented; Phases 2–4 planned. Interactive UX prototypes live in [launcher-prototypes.html](launcher-prototypes.html).
 
-Launcher is a proposed opt-in seventh tool in Mysli (`MysliTool.launcher`). It provides a fast, offline, keyboard-first floating bar for five workflows: app launching, offline math and conversions, an emoji and symbol picker, front-app menu bar search, and local file search—plus dynamic Mysli actions, running-app controls, and recent meeting titles.
+Launcher is an opt-in seventh tool in Mysli (`MysliTool.launcher`). It provides a fast, offline, keyboard-first floating bar for five workflows: app launching, offline math and conversions, an emoji and symbol picker, front-app menu bar search, and local file search—plus dynamic Mysli actions, running-app controls, and recent meeting titles.
 
 ## Phased rollout
 
@@ -33,7 +33,7 @@ Extensions or plugin store, web search bangs, snippets, floating scratchpad note
 
 - **Opt-in by default:** `Settings.launcherEnabled` defaults to `false`, and **Skip setup** leaves it off (like Dictation) so Mysli never surprises a user with a `Command+Space` conflict or folder-access prompts.
 - **Carbon registration only:** all global shortcuts register through `CarbonHotkeyRegistrar` and are individually rebindable or clearable on the **Launcher** Settings page. Mysli never modifies macOS keyboard preferences.
-  - **Open / Close Launcher:** `Command+Space` by default. Pressing it while open dismisses the panel; reopening within ~10 seconds restores the last query (highlighted so typing immediately replaces it). When Spotlight owns `Command+Space` in `CopySymbolicHotKeys`, Settings and onboarding show a conflict guide pointing to Keyboard Settings (same pattern as `ScreenshotShortcutGuide`). If registration fails because another app holds `Command+Space` (e.g. during migration from Raycast), the warning stays generic and never blames another app.
+  - **Open / Close Launcher:** `Command+Space` by default. Pressing it while open dismisses the panel; reopening within ~10 seconds restores the last query (highlighted so typing immediately replaces it, unless a completed action or meeting row cleared it). When Spotlight owns `Command+Space` in `CopySymbolicHotKeys`, the **Launcher** Settings page shows a conflict guide pointing to Keyboard Settings (same pattern as `ScreenshotShortcutGuide`). If registration fails because another app holds `Command+Space` (e.g. during migration from Raycast), the warning stays generic and never blames another app.
   - **Open Emoji & Symbols:** `Control+Command+Space` by default, opening directly in Emoji & Symbols mode with the search field focused and highlighted. Settings explicitly explains that this takes over `Edit ▸ Emoji & Symbols` system-wide and that macOS's built-in viewer remains available via `Globe+E`.
   - **Open File Search / Search Menu Items:** optional, unbound by default; users can bind direct shortcuts in Settings.
 - **In-panel key equivalents:** Follow `AGENTS.md`—key equivalents (`Command+K` for the action menu, `Command+Return` for secondary action, `Command+Y` for Quick Look) route through `StatusMenu.applicationMenu()`, never ad hoc inside the panel. Bare `Command+C` is reserved for copying selected text in the search field; secondary file actions (Copy Path, Copy File, Reveal in Finder, Quick Look) live in the `Command+K` action list (discoverable and VoiceOver-accessible).
@@ -86,7 +86,7 @@ Measure key-down to first rendered frame on screen:
 
 - **Apps:** primary source is `NSMetadataQuery` for `kMDItemContentType == "com.apple.application-bundle"` (covers Finder in `/System/Library/CoreServices`, `/Applications/Utilities`, nested Xcode apps like Simulator/Instruments, and Setapp, with live updates). Fixed directory scan stays as a fallback if Spotlight is disabled.
 - **System Settings panes:** curated static table of `x-apple.systempreferences:` pane IDs and aliases (more reliable than scanning ExtensionKit bundles).
-- **Running apps:** observed via `NSWorkspace.shared.runningApplications` to offer Quit, Hide, and Force Quit via `NSRunningApplication` (no permissions required).
+- **Running apps:** refreshed on open via `NSWorkspace.shared.runningApplications` (excluding Mysli's own PID) to offer Quit, Hide, and Force Quit via `NSRunningApplication` (no permissions required).
 - **Mysli actions:** built dynamically from `Settings.enabledTools` and live controller state (active recording, Keep Awake session, Window Tiling commands when enabled).
 - **Recent meeting titles:** lightweight folder / `meeting.json` metadata via `MeetingLibrary`, matched only on non-empty queries.
 

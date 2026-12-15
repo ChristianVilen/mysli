@@ -51,6 +51,12 @@ struct StatusItemDescription {
     func showFind(_ sender: Any?)
 }
 
+/// A window or panel that handles Launcher key equivalents via the responder chain.
+@MainActor @objc protocol LauncherCommandHandling {
+    func toggleLauncherActions(_ sender: Any?)
+    func runLauncherSecondaryAction(_ sender: Any?)
+}
+
 /// A feature's own group of menu items, ending with its own separator.
 @MainActor
 protocol MenuSection: AnyObject {
@@ -73,6 +79,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var onShowLog: (() -> Void)?
     var onOpenKeyboardSettings: (() -> Void)?
     var onShowScreenshotShortcuts: (() -> Void)?
+    var onShowLauncherShortcuts: (() -> Void)?
     /// Fired every time the menu opens, before it is shown.
     var onMenuWillOpen: (() -> Void)?
 
@@ -184,9 +191,14 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
         for issue in health.issues {
             switch issue.failure {
-            case .systemConflict where issue.shortcut.isScreenshot && issue.combination == issue.shortcut.defaultCombination:
+            case .systemConflict where issue.shortcut.isScreenshot && issue.isDefaultSystemConflict:
                 let item = NSMenuItem(title: "⚠️ \(issue.label) is used by macOS",
                                       action: #selector(showScreenshotShortcuts), keyEquivalent: "")
+                item.target = self
+                hotkeyWarningItems.append(item)
+            case .systemConflict where issue.shortcut.isLauncher && issue.isDefaultSystemConflict:
+                let item = NSMenuItem(title: "⚠️ \(issue.label) is used by macOS",
+                                      action: #selector(showLauncherShortcuts), keyEquivalent: "")
                 item.target = self
                 hotkeyWarningItems.append(item)
             case .systemConflict:
@@ -203,12 +215,18 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         if !conflicts.isEmpty {
             addLine("Keyboard Settings → Keyboard Shortcuts", indented: true)
             let isDefaultScreenshotConflict: (HotkeyRegistrationIssue) -> Bool = {
-                $0.shortcut.isScreenshot && $0.combination == $0.shortcut.defaultCombination
+                $0.shortcut.isScreenshot && $0.isDefaultSystemConflict
+            }
+            let isDefaultLauncherConflict: (HotkeyRegistrationIssue) -> Bool = {
+                $0.shortcut.isLauncher && $0.isDefaultSystemConflict
             }
             if conflicts.contains(where: isDefaultScreenshotConflict) {
                 addLine("In Screenshots, turn off the matching macOS shortcut", indented: true)
             }
-            if conflicts.contains(where: { !isDefaultScreenshotConflict($0) }) {
+            if conflicts.contains(where: isDefaultLauncherConflict) {
+                addLine("In Spotlight, turn off the matching macOS shortcut", indented: true)
+            }
+            if conflicts.contains(where: { !isDefaultScreenshotConflict($0) && !isDefaultLauncherConflict($0) }) {
                 addLine("Turn off or change the matching macOS shortcut", indented: true)
             }
             let settings = NSMenuItem(title: "Open Keyboard Settings…", action: #selector(openKeyboardSettings), keyEquivalent: "")
@@ -227,6 +245,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     @objc private func openKeyboardSettings() { onOpenKeyboardSettings?() }
     @objc private func showScreenshotShortcuts() { onShowScreenshotShortcuts?() }
+    @objc private func showLauncherShortcuts() { onShowLauncherShortcuts?() }
 
     /// The menu bar while an ordinary window makes Mysli a regular app. Without these items,
     /// Command-W, Command-Q, and copy and paste do nothing in Mysli's windows.
@@ -242,7 +261,13 @@ final class StatusMenu: NSObject, NSMenuDelegate {
                       NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"),
                       NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"),
                       NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"), .separator(),
-                      NSMenuItem(title: "Find…", action: #selector(WindowFinding.showFind(_:)), keyEquivalent: "f")])
+                      NSMenuItem(title: "Find…", action: #selector(WindowFinding.showFind(_:)), keyEquivalent: "f"), .separator(),
+                      NSMenuItem(title: "Show Actions",
+                                 action: #selector(LauncherCommandHandling.toggleLauncherActions(_:)),
+                                 keyEquivalent: "k"),
+                      NSMenuItem(title: "Run Secondary Action",
+                                 action: #selector(LauncherCommandHandling.runLauncherSecondaryAction(_:)),
+                                 keyEquivalent: "\r")])
         ]
         let mainMenu = NSMenu()
         for (title, items) in menus {

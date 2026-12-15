@@ -6,6 +6,7 @@ final class KeepAwakeControllerTests: XCTestCase {
     private var preventer: FakeSleepPreventer!
     private var manager: WakeManager!
     private var rekku: FakeRekkuAwakeObserver!
+    private var notifier: FakeNotifier!
     private var controller: KeepAwakeController!
     private var menu: NSMenu!
 
@@ -15,8 +16,9 @@ final class KeepAwakeControllerTests: XCTestCase {
         preventer = FakeSleepPreventer()
         manager = WakeManager(preventer: preventer, now: { self.clock })
         rekku = FakeRekkuAwakeObserver()
+        notifier = FakeNotifier()
         controller = KeepAwakeController(wakeManager: manager, now: { self.clock }, keepDisplayAwake: true,
-                                         notifier: FakeNotifier(), rekku: rekku)
+                                         notifier: notifier, rekku: rekku)
         menu = NSMenu()
         controller.buildMenuSection(into: menu)
     }
@@ -206,6 +208,28 @@ final class KeepAwakeControllerTests: XCTestCase {
         rekku.setState(.inactive)
         XCTAssertFalse(controller.isActive)
         XCTAssertNil(rekkuStatusItem)
+    }
+
+    func testActiveSessionLabelIgnoresRekkuOnlyStateAndSelectRequestsPermissionForTimedSessions() {
+        XCTAssertNil(controller.activeSessionLabel)
+
+        rekku.setState(RekkuAwakeState(activeAgents: 2, manualUntil: clock.addingTimeInterval(30 * 60)))
+        XCTAssertTrue(controller.isActive)
+        XCTAssertNil(controller.activeSessionLabel)
+
+        controller.select(.indefinite)
+        XCTAssertEqual(controller.activeSessionLabel, "On")
+        XCTAssertEqual(notifier.permissionRequests, 0)
+
+        controller.select(.timed(60 * 60))
+        XCTAssertEqual(controller.activeSessionLabel, "1h left")
+        XCTAssertEqual(notifier.permissionRequests, 1)
+
+        clock = clock.addingTimeInterval(15 * 60)
+        XCTAssertEqual(controller.activeSessionLabel, "45 min left")
+
+        controller.deactivate()
+        XCTAssertNil(controller.activeSessionLabel)
     }
 
     func testMenuOpenAndTickRefreshRekkuAndDetectExpiredTimer() {
