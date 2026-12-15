@@ -396,18 +396,20 @@ Audio, text, and polish input and output stay in memory. Each request is a fresh
 
 ## Launcher
 
-Launcher is an opt-in, offline, keyboard-first search bar for launching apps, opening System Settings panes, running enabled Mysli actions, jumping to recent meetings, and evaluating calculations and conversions. Turn it on in **Settings → Launcher** (or during setup). It requires no special permissions.
+Launcher is an opt-in, offline, keyboard-first search bar for launching apps, opening System Settings panes, inserting emoji and symbols, running enabled Mysli actions, jumping to recent meetings, and evaluating calculations and conversions. Turn it on in **Settings → Launcher** (or during setup). Everything runs offline on this Mac; direct emoji insertion uses Accessibility when granted and copies to the clipboard otherwise.
 
-| Shortcut         | Action                                                                           |
-| ---------------- | -------------------------------------------------------------------------------- |
-| `Command+Space`  | Open or close Launcher (rebindable or clearable in **Settings → Launcher**).     |
-| `Return`         | Copy the inline calculation result, or launch/run the selected item.             |
-| `Command+Return` | Run the selected item's secondary action (for example, Reveal in Finder).        |
-| `Command+K`      | Open or close the action menu (including Hide, Quit, and Force Quit for apps).   |
-| `Escape`         | Close the action menu, or dismiss Launcher.                                      |
+| Shortcut                | Action                                                                                         |
+| ----------------------- | ---------------------------------------------------------------------------------------------- |
+| `Command+Space`         | Open or close Launcher (rebindable or clearable in **Settings → Launcher**).                   |
+| `Control+Command+Space` | Open Emoji & Symbols directly (rebindable or clearable in **Settings → Launcher**).            |
+| `Return`                | Copy the inline calculation result, insert or copy the selected emoji/symbol, or run an item.  |
+| `Command+Return`        | Run the secondary action (Reveal in Finder for apps, or copy without pasting for emoji).       |
+| `Command+K`             | Open or close the action menu (Hide/Quit/Force Quit for apps, skin tone override for emoji).   |
+| `Escape`                | Close the action menu, return from a sub-mode, or dismiss Launcher.                            |
 
 - **10-second query memory:** reopening Launcher within 10 seconds restores and selects your previous query so typing immediately replaces it.
 - **Screen-sharing safety:** recent meeting titles appear only after you type a query, never in empty-query suggestions.
+- **Emoji & Symbols:** press `Control+Command+Space`, or open Launcher and type `:` or press `Tab` to switch modes. Your Top 10 frequent and recent picks appear above categorized emoji and common symbols. Set your default skin tone in **Settings → Launcher** (or press `Command+K` for a one-off override). `Return` inserts directly into the frontmost app when Accessibility is granted and copies to the clipboard otherwise; `Command+Return` always copies without pasting. `Control+Command+Space` takes over macOS's Edit → Emoji & Symbols shortcut in every app, and Apple's built-in viewer stays available with `Globe+E`.
 - **Offline calculator and conversions:** type expressions such as `15% of 240`, `12,5 * 4`, `0xff to dec`, `100 km/h in mph`, `14:00 Helsinki in NYC`, or `today + 14 days`. Results appear inline in the search pill and pressing Return copies the answer to the clipboard.
 - **Spotlight shortcut conflict:** if macOS uses `Command+Space` for Spotlight, the **Launcher** page in Settings shows live status and step-by-step instructions to turn off **Show Spotlight search** in Keyboard Settings, or you can bind a different shortcut. Mysli never modifies macOS keyboard preferences.
 - **History:** Launcher stores compact local frecency rankings in `~/Library/Application Support/Mysli/launcher-history.json` (short-prefix learning never records meeting titles). Click **Clear Launcher History** on the Launcher Settings page to erase it.

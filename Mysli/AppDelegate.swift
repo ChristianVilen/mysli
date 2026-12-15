@@ -542,6 +542,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             case .tile(let tilingAction): self.windowTiling.tile(tilingAction)
             case .showClipboardHistory: self.toggleClipboardPanel()
             case .toggleLauncher: self.toggleLauncherPanel()
+            case .toggleEmojiPicker: self.toggleEmojiPickerPanel()
             }
         }
         hotkeyManager.screenshotsEnabled = settings.screenshotShortcutsEnabled
@@ -598,6 +599,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func toggleLauncherPanel() {
         guard settings.launcherEnabled else { return }
         ensureLauncherPanel().toggle()
+    }
+
+    private func toggleEmojiPickerPanel() {
+        // Phase 2 integration wires toggle(mode: .emoji)
+        toggleLauncherPanel()
     }
 
     private func runLauncherMysliAction(_ actionID: LauncherMysliActionID) {
@@ -815,7 +821,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.showScreenshotConflicts(
             hotkeyManager.issues.filter { $0.shortcut.isScreenshot && $0.isDefaultSystemConflict }.map(\.shortcut))
         settingsWindow.showLauncherConflicts(
-            hotkeyManager.issues.filter { $0.shortcut.isLauncher && $0.isDefaultSystemConflict }.map(\.shortcut))
+            hotkeyManager.issues.filter { $0.shortcut == .openLauncher && $0.isDefaultSystemConflict }.map(\.shortcut))
         let warning = StatusWarning(
             health: health,
             screenRecordingMissing: permissionHandlingEnabled

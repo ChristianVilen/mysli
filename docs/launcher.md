@@ -1,6 +1,6 @@
 # Launcher
 
-> Status: Phase 1 implemented; Phases 2–4 planned. Interactive UX prototypes live in [launcher-prototypes.html](launcher-prototypes.html).
+> Status: Phases 1–2 implemented; Phases 3–4 planned. Interactive UX prototypes live in [launcher-prototypes.html](launcher-prototypes.html).
 
 Launcher is an opt-in seventh tool in Mysli (`MysliTool.launcher`). It provides a fast, offline, keyboard-first floating bar for five workflows: app launching, offline math and conversions, an emoji and symbol picker, front-app menu bar search, and local file search—plus dynamic Mysli actions, running-app controls, and recent meeting titles.
 

@@ -95,6 +95,11 @@ final class Settings {
         set { defaults.set(newValue, forKey: "launcherEnabled") }
     }
 
+    var launcherEmojiSkinTone: LauncherEmojiSkinTone {
+        get { defaults.string(forKey: "launcherEmojiSkinTone").flatMap(LauncherEmojiSkinTone.init(rawValue:)) ?? .default }
+        set { defaults.set(newValue.rawValue, forKey: "launcherEmojiSkinTone") }
+    }
+
     var dictationKeyMode: DictationKeyMode {
         get { defaults.string(forKey: "dictationKeyMode").flatMap(DictationKeyMode.init(rawValue:)) ?? .fn }
         set { defaults.set(newValue.rawValue, forKey: "dictationKeyMode") }

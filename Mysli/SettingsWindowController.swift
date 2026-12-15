@@ -697,6 +697,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         dictationKey.setCarbonTitle(settings.dictationCarbonTitle)
         pages.refreshShortcuts()
         launcher.made?.openLauncherShortcut.refresh()
+        launcher.made?.openEmojiShortcut.refresh()
         onShortcutsChanged?()
     }
 

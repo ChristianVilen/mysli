@@ -684,7 +684,7 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertEqual(Set(rows.flatMap(\.shortcuts)), Set(HotkeyShortcut.allCases))
         for page in shortcutPages { _ = sut.pages.scrollView(for: page) }
         let recorderButtons = shortcutPages.flatMap { sut.pages.shortcutRows(for: $0).map(\.recorder) }
-            + [sut.launcherPage.openLauncherShortcut.recorder]
+            + [sut.launcherPage.openLauncherShortcut.recorder, sut.launcherPage.openEmojiShortcut.recorder]
         let staticKeys = shortcutPages.flatMap { page in
             descendants(sut.pages.scrollView(for: page)).filter { $0.isAccessibilityElement() && $0.accessibilityRole() == .group }
         }
@@ -721,6 +721,34 @@ final class SettingsWindowControllerTests: XCTestCase {
         sut.launcherPage.launcherEnabled.performClick(nil)
         XCTAssertFalse(settings.launcherEnabled)
         XCTAssertFalse(sut.sidebar.resultItems.contains { $0.title == "macOS Spotlight shortcut" })
+    }
+
+    func testLauncherEmojiSkinToneAndShortcutControlsAndSearchWithoutWritingDefaults() throws {
+        let before = defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary
+        XCTAssertEqual(settings.launcherEmojiSkinTone, .default)
+        XCTAssertNil(defaults.object(forKey: "launcherEmojiSkinTone"))
+
+        sut.show(.launcher)
+        let page = sut.launcherPage
+        XCTAssertTrue(page.controls.contains { $0 === page.emojiSkinTone })
+        XCTAssertTrue(page.controls.contains { $0 === page.openEmojiShortcut.recorder })
+        XCTAssertTrue(page.searchDestinations.contains { $0.item.title == "Default skin tone" })
+        XCTAssertTrue(page.searchDestinations.contains { $0.item.title == "Open Emoji & Symbols" })
+        XCTAssertEqual(page.emojiSkinTone.selectedItem?.representedObject as? LauncherEmojiSkinTone, .default)
+
+        page.refresh()
+        XCTAssertEqual(defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary, before)
+
+        let mediumDark = try XCTUnwrap(page.emojiSkinTone.itemArray.first {
+            $0.representedObject as? LauncherEmojiSkinTone == .mediumDark
+        })
+        page.emojiSkinTone.select(mediumDark)
+        fire(page.emojiSkinTone)
+        XCTAssertEqual(defaults.string(forKey: "launcherEmojiSkinTone"), LauncherEmojiSkinTone.mediumDark.rawValue)
+        XCTAssertEqual(settings.launcherEmojiSkinTone, .mediumDark)
+
+        page.refresh()
+        XCTAssertEqual(page.emojiSkinTone.selectedItem?.representedObject as? LauncherEmojiSkinTone, .mediumDark)
     }
 
     func testReduceTransparencyUsesSolidBackgroundsAndIncreaseContrastStrengthensBorders() throws {
