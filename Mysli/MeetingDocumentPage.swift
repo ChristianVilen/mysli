@@ -100,13 +100,70 @@ struct SummaryPage: Equatable {
         return .action(done: done, owner: nil, task: text)
     }
 
-    /// Removes common inline Markdown delimiters so plain-text search, action items, and rendered text align.
+    /// Removes inline Markdown delimiters so plain-text search, action items, previews, and rendered text align.
     static func stripInlineMarkdown(_ text: String) -> String {
-        var result = text.replacing(/\[([^\]]+)\]\([^)]+\)/) { $0.output.1 }
-        for marker in ["**", "__", "~~", "`"] {
-            result = result.replacingOccurrences(of: marker, with: "")
+        (try? AttributedString(
+            markdown: text,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )).map { String($0.characters) } ?? text
+    }
+
+    struct ExecutiveSummary: Equatable {
+        /// Content blocks of the executive summary section, without its heading.
+        let blocks: [Block]
+
+        /// Single-paragraph plain-text preview for the collapsed 1–2 line row.
+        var previewText: String {
+            blocks.compactMap { block -> String? in
+                switch block {
+                case .heading:
+                    return nil
+                case .paragraph(let text):
+                    let clean = SummaryPage.stripInlineMarkdown(text).trimmingCharacters(in: .whitespacesAndNewlines)
+                    return clean.isEmpty ? nil : clean
+                case .bullet(let text, _):
+                    let clean = SummaryPage.stripInlineMarkdown(text).trimmingCharacters(in: .whitespacesAndNewlines)
+                    return clean.isEmpty ? nil : clean
+                case .action(_, let owner, let task):
+                    let cleanTask = SummaryPage.stripInlineMarkdown(task).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !cleanTask.isEmpty else { return nil }
+                    if let owner {
+                        let cleanOwner = SummaryPage.stripInlineMarkdown(owner).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !cleanOwner.isEmpty { return "\(cleanOwner): \(cleanTask)" }
+                    }
+                    return cleanTask
+                }
+            }.joined(separator: "  ·  ")
         }
-        return result
+    }
+
+    /// Splits out an explicit `## Executive summary` section, or falls back to `## Summary` for older meetings
+    /// that also have other sections below it, returning the remaining body blocks without duplicating that section.
+    func splitExecutiveSummary() -> (executiveSummary: ExecutiveSummary?, bodyBlocks: [Block]) {
+        let match = section(matching: ["executive summary", "tl;dr", "tldr"])
+            ?? section(matching: ["summary"]).flatMap { $0.range.count < blocks.count ? $0 : nil }
+        guard let match else { return (nil, blocks) }
+        let remaining = blocks.enumerated().compactMap { match.range.contains($0.offset) ? nil : $0.element }
+        return (ExecutiveSummary(blocks: match.blocks), remaining)
+    }
+
+    private func section(matching names: Set<String>) -> (blocks: [Block], range: Range<Int>)? {
+        for (index, block) in blocks.enumerated() {
+            guard case .heading(let title) = block else { continue }
+            let normalized = SummaryPage.stripInlineMarkdown(title)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            guard names.contains(normalized) else { continue }
+            var end = index + 1
+            while end < blocks.count {
+                if case .heading = blocks[end] { break }
+                end += 1
+            }
+            let content = Array(blocks[(index + 1)..<end])
+            guard !content.isEmpty else { continue }
+            return (content, index..<end)
+        }
+        return nil
     }
 }
 

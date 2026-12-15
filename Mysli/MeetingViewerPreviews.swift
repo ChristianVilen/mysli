@@ -199,6 +199,11 @@ enum MeetingViewerSample {
     }
 
     private static let summary = SummaryDocument.markdown(title: "Release planning (2.4)", body: """
+        ## Executive summary
+        - Version 2.4 moves to **Tuesday 16 December** so the new export format gets a full test round.
+        - Maikki owns the release checklist; Jon finishes the keyboard shortcut and release notes.
+        - Slow sync on large folders (>10,000 files) is not a regression and moves to version 2.5.
+
         ## Summary
         The team agreed to ship version 2.4 on 16 December, one week later than planned, so that the new \
         export format can go through a full test round. Maikki owns the release checklist. Jon finishes the \

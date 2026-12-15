@@ -41,38 +41,56 @@ enum MeetingDocumentRenderer {
 
     // MARK: Summary
 
-    static func summary(_ page: SummaryPage, title: String) -> NSAttributedString {
+    /// The summary title without a trailing newline, for placement above the executive summary row.
+    static func summaryTitleText(_ title: String) -> NSAttributedString {
+        let text = inline(title, font: .systemFont(ofSize: 26, weight: .bold), color: .labelColor)
+        text.addAttribute(.paragraphStyle, value: style(lineSpacing: 2, after: 0),
+                          range: NSRange(location: 0, length: text.length))
+        return text
+    }
+
+    /// Renders `blocks` for the summary body below the title and optional executive summary row.
+    static func summaryBody(_ blocks: [SummaryPage.Block]) -> NSAttributedString {
+        renderBlocks(blocks)
+    }
+
+    /// Rich formatted blocks for the expanded executive summary row, without a trailing empty line.
+    static func executiveSummary(_ executive: SummaryPage.ExecutiveSummary) -> NSAttributedString {
+        let size: CGFloat = 13
+        let indent: CGFloat = 18
         let text = NSMutableAttributedString()
-        text.append(summaryTitle(page.title ?? title))
-        for block in page.blocks {
+        for (index, block) in executive.blocks.enumerated() {
+            let isLast = index == executive.blocks.count - 1
+            let after: CGFloat = isLast ? 0 : 5
             switch block {
-            case .heading(let heading):
-                text.append(sectionHeading(heading))
+            case .heading:
+                break
             case .paragraph(let body):
-                text.append(paragraph(body, font: .systemFont(ofSize: bodySize), style: style()))
+                text.append(paragraph(body, font: .systemFont(ofSize: size),
+                                      style: style(lineSpacing: 3.5, after: after)))
             case .bullet(let item, let level):
-                text.append(bullet(item, level: level))
+                text.append(bullet(item, level: level, fontSize: size, listIndent: indent, lineSpacing: 3.5, after: after))
             case .action(let done, let owner, let task):
-                text.append(action(done: done, owner: owner, task: task))
+                text.append(action(done: done, owner: owner, task: task, fontSize: size,
+                                   indent: 22, lineSpacing: 3.5, after: after))
             }
+        }
+        if text.string.hasSuffix("\n") {
+            text.deleteCharacters(in: NSRange(location: text.length - 1, length: 1))
         }
         return text
     }
 
-    /// The summary column of a meeting without a summary: its title and a short message.
-    static func summaryMessage(_ message: String, title: String) -> NSAttributedString {
-        let text = NSMutableAttributedString()
-        text.append(summaryTitle(title))
-        text.append(paragraph(message, font: .systemFont(ofSize: bodySize), color: .secondaryLabelColor,
-                              style: style(before: 10), markdown: false))
-        return text
+    /// A short status message below the meeting's title when `summary.md` is missing or unreadable.
+    static func summaryMessageBody(_ message: String) -> NSAttributedString {
+        paragraph(message, font: .systemFont(ofSize: bodySize), color: .secondaryLabelColor,
+                  style: style(), markdown: false)
     }
 
     /// `reason` below the meeting's title. Each line shows as written, without Markdown, because
     /// `error.md` is plain text that can hold tool output.
-    static func failure(_ reason: FailureReason, title: String) -> NSAttributedString {
+    static func failureBody(_ reason: FailureReason) -> NSAttributedString {
         let text = NSMutableAttributedString()
-        text.append(summaryTitle(title))
         if let heading = reason.heading { text.append(sectionHeading(heading, markdown: false)) }
         let font = NSFont.systemFont(ofSize: bodySize)
         if let date = reason.date {
@@ -90,8 +108,21 @@ enum MeetingDocumentRenderer {
         return text
     }
 
-    private static func summaryTitle(_ title: String) -> NSAttributedString {
-        paragraph(title, font: .systemFont(ofSize: 26, weight: .bold), style: style(lineSpacing: 2, after: 4))
+    private static func renderBlocks(_ blocks: [SummaryPage.Block]) -> NSAttributedString {
+        let text = NSMutableAttributedString()
+        for block in blocks {
+            switch block {
+            case .heading(let heading):
+                text.append(sectionHeading(heading))
+            case .paragraph(let body):
+                text.append(paragraph(body, font: .systemFont(ofSize: bodySize), style: style()))
+            case .bullet(let item, let level):
+                text.append(bullet(item, level: level))
+            case .action(let done, let owner, let task):
+                text.append(action(done: done, owner: owner, task: task))
+            }
+        }
+        return text
     }
 
     /// A `##` heading of the summary.
@@ -100,7 +131,9 @@ enum MeetingDocumentRenderer {
                   markdown: markdown)
     }
 
-    private static func bullet(_ item: String, level: Int) -> NSAttributedString {
+    private static func bullet(_ item: String, level: Int, fontSize: CGFloat = bodySize,
+                               listIndent: CGFloat = listIndent, lineSpacing: CGFloat = 4,
+                               after: CGFloat = 5) -> NSAttributedString {
         var mark = level.isMultiple(of: 2) ? "•" : "◦"
         var body = item[...]
         if let numbered = item.wholeMatch(of: /(\d{1,9}[.)])[ \t]+(.+)/) {
@@ -109,29 +142,31 @@ enum MeetingDocumentRenderer {
         }
         let start = listIndent * CGFloat(level)
         let line = NSMutableAttributedString(string: mark + "\t", attributes: [
-            .font: NSFont.systemFont(ofSize: bodySize), .foregroundColor: NSColor.secondaryLabelColor,
+            .font: NSFont.systemFont(ofSize: fontSize), .foregroundColor: NSColor.secondaryLabelColor,
         ])
-        line.append(inline(String(body), font: .systemFont(ofSize: bodySize), color: .labelColor))
+        line.append(inline(String(body), font: .systemFont(ofSize: fontSize), color: .labelColor))
         line.append(NSAttributedString(string: "\n"))
-        line.addAttribute(.paragraphStyle, value: style(after: 5, first: start, indent: start + listIndent),
+        line.addAttribute(.paragraphStyle, value: style(lineSpacing: lineSpacing, after: after, first: start, indent: start + listIndent),
                           range: NSRange(location: 0, length: line.length))
         return line
     }
 
     /// The box is a picture in the text, so a click cannot tick it.
-    private static func action(done: Bool, owner: String?, task: String) -> NSAttributedString {
-        let font = NSFont.systemFont(ofSize: bodySize)
+    private static func action(done: Bool, owner: String?, task: String,
+                               fontSize: CGFloat = bodySize, indent: CGFloat = actionIndent,
+                               lineSpacing: CGFloat = 4, after: CGFloat = 6) -> NSAttributedString {
+        let font = NSFont.systemFont(ofSize: fontSize)
         let color: NSColor = done ? .secondaryLabelColor : .labelColor
         let line = NSMutableAttributedString()
         if let box = checkBox(done: done, font: font) { line.append(box) }
         line.append(NSAttributedString(string: "\t"))
         if let owner {
-            line.append(inline(owner + ":", font: .systemFont(ofSize: bodySize, weight: .semibold), color: color))
+            line.append(inline(owner + ":", font: .systemFont(ofSize: fontSize, weight: .semibold), color: color))
             line.append(NSAttributedString(string: " ", attributes: [.font: font]))
         }
         line.append(inline(task, font: font, color: color))
         line.append(NSAttributedString(string: "\n"))
-        line.addAttribute(.paragraphStyle, value: style(after: 6, indent: actionIndent),
+        line.addAttribute(.paragraphStyle, value: style(lineSpacing: lineSpacing, after: after, indent: indent),
                           range: NSRange(location: 0, length: line.length))
         return line
     }

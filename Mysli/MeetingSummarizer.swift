@@ -74,18 +74,21 @@ enum SummaryStyle: String, CaseIterable, Equatable, Sendable {
         switch self {
         case .automatic:
             """
-            Write Markdown in Mysli's house style: start with "## Summary" (a concise two to five sentence overview), \
-            then use plain English "##" section headings and scannable bullet lists. Choose the section structure that \
-            best fits the call (for example: standup or status sync, talk/webinar/demo, 1:1, or decision/vendor/planning \
-            call) using clear headings such as "## Decisions", "## Action items", "## Key points", "## Takeaways", \
-            "## Updates", "## Blockers", or "## Open questions". Omit sections that do not apply rather than writing \
-            empty placeholders.
+            Write Markdown in Mysli's house style: start with "## Executive summary" (one to three crisp bottom-line \
+            TL;DR bullets covering the outcome, key decision, or main takeaway), then "## Summary" (a concise two to \
+            five sentence narrative overview adding context without repeating the TL;DR verbatim), then plain English \
+            "##" section headings and scannable bullet lists. Choose the section structure that best fits the call \
+            (for example: standup or status sync, talk/webinar/demo, 1:1, or decision/vendor/planning call) using \
+            clear headings such as "## Decisions", "## Action items", "## Key points", "## Takeaways", "## Updates", \
+            "## Blockers", or "## Open questions". Omit sections that do not apply rather than writing empty placeholders.
             """
         case .standard:
             """
             Write Markdown with exactly these sections:
+            ## Executive summary
+            One to three crisp bottom-line TL;DR bullets.
             ## Summary
-            Three to five sentences.
+            Three to five sentences giving fuller context without repeating the TL;DR verbatim.
             ## Decisions
             A bullet list. Write "None recorded." if there are none.
             ## Action items
@@ -107,8 +110,10 @@ enum SummaryStyle: String, CaseIterable, Equatable, Sendable {
         case .oneOnOne:
             """
             Write 1:1 meeting notes in Markdown:
+            ## Executive summary
+            One to two crisp bottom-line TL;DR bullets.
             ## Summary
-            Two to three sentences.
+            Two to three sentences giving context without repeating the TL;DR verbatim.
             ## Topics discussed
             Concise bullets grouped by theme, including updates, feedback, or concerns.
             ## Action items
@@ -119,8 +124,10 @@ enum SummaryStyle: String, CaseIterable, Equatable, Sendable {
         case .talk:
             """
             Write talk or presentation notes in Markdown:
+            ## Executive summary
+            One to two crisp TL;DR bullets capturing the core takeaway.
             ## Summary
-            Two to four sentences capturing the main thesis and scope.
+            Two to four sentences capturing the main thesis and scope without repeating the TL;DR verbatim.
             ## Key takeaways
             Scannable bullets of the main ideas.
             ## Notable details

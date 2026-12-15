@@ -29,8 +29,34 @@ final class MeetingViewerPictureTests: XCTestCase {
             detail.view.frame = NSRect(x: 0, y: 0, width: 1100, height: 648)
             await detail.show(meeting, pane: pane)?.value
             try writePictures(of: detail.view, named: name, in: folder)
+            if state == .done && pane == .transcript {
+                detail.executiveSummaryView.toggle()
+                detail.view.layoutSubtreeIfNeeded()
+                try writePictures(of: detail.view, named: "done-executive-expanded", in: folder)
+            }
             detail.leave()
         }
+
+        // Also capture an older meeting with only ## Summary (fallback into Executive Summary card).
+        let legacy = try MeetingFolder.create(in: root, startingAt: Date(timeIntervalSince1970: 1_796_700_000))
+        try legacy.saveDisplayTitle("Legacy sync (fallback)")
+        FileManager.default.createFile(atPath: legacy.audioURL(.microphone).path, contents: Data())
+        try legacy.write("""
+            # Legacy sync (fallback)
+
+            ## Summary
+            Beta export testing runs through Wednesday. The version 2.4 release moves to Monday 20 January so support can review the migration guide.
+
+            ## Decisions
+            - Ship version 2.4 on 20 January.
+            - Keep the legacy CSV format for one more release.
+            """, to: .summary)
+        let detail = MeetingViewerDetailController(services: MeetingViewerSample.services(
+            root: root, recording: nil, notesView: MeetingViewerSample.notesView(for:)))
+        detail.view.frame = NSRect(x: 0, y: 0, width: 1100, height: 648)
+        await detail.show(legacy, pane: .transcript)?.value
+        try writePictures(of: detail.view, named: "done-fallback-collapsed", in: folder)
+        detail.leave()
     }
 
     /// The sidebar and the meeting, with the sample meetings at `MeetingViewerSample.libraryNow`.

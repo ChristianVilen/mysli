@@ -21,7 +21,7 @@ final class MeetingTypedNotesView: NSView {
     var onContentCountChanged: ((Int) -> Void)?
     private(set) var isDropTargeted = false
     var isFindBarVisible: Bool { scroll.isFindBarVisible }
-    let findClient = NotesTextFinderClient()
+    let findClient = MultiTextViewFinderClient()
     private let requestUpdate: () -> Void
     private let confirmReload: @MainActor (NSWindow) -> Bool
     private let announce: @MainActor (String, NSAccessibilityPriorityLevel) -> Void
@@ -83,7 +83,19 @@ final class MeetingTypedNotesView: NSView {
         scroll.findBarPosition = .aboveContent
         scroll.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
-        findClient.owner = self
+        findClient.bind(
+            fallbackView: { [weak self] in self ?? NSView() },
+            index: { [weak self] in self?.findIndex ?? MultiTextViewFindIndex(sections: []) },
+            textView: { [weak self] in self?.editor(for: $0) },
+            focused: { [weak self] in
+                guard let editor = self?.focusedEditor() else { return nil }
+                return (editor.entryID, editor.selectedRange())
+            },
+            visible: { [weak self] in self?.visibleEntryIDs() ?? [] },
+            scrollToMatch: { [weak self] entryID, localRange in
+                self?.scrollToMatch(entryID: entryID, localRange: localRange)
+            }
+        )
         textFinder.client = findClient
         textFinder.findBarContainer = scroll
         textFinder.isIncrementalSearchingEnabled = true
@@ -255,7 +267,7 @@ final class MeetingTypedNotesView: NSView {
     }
 
     func showFind() {
-        findClient.resetSelectionFromFocusedEditor()
+        findClient.resetSelectionFromFocusedView()
         textFinder.performAction(.showFindInterface)
     }
 
@@ -266,8 +278,8 @@ final class MeetingTypedNotesView: NSView {
         scroll.isFindBarVisible = false
     }
 
-    var findIndex: MeetingNotesFindIndex {
-        MeetingNotesFindIndex(entries: session.entries)
+    var findIndex: MultiTextViewFindIndex<UUID> {
+        MultiTextViewFindIndex(sections: session.entries.map { ($0.id, $0.text) })
     }
 
     func editor(for entryID: UUID) -> NoteRowTextView? {

@@ -60,8 +60,7 @@ struct MeetingViewerFiles: Equatable {
 @MainActor
 final class MeetingViewerDetailController: NSViewController {
     private static let margin: CGFloat = 10
-    /// The longest summary line, for comfortable reading.
-    private static let readingWidth: CGFloat = 640
+    private static let highlightColor = NSColor(srgbRed: 0.39, green: 0.56, blue: 1.0, alpha: 0.28)
 
     private let services: MeetingViewerServices
     private let scheduleHighlightClear: (@escaping @MainActor () -> Void) -> () -> Void
@@ -88,15 +87,18 @@ final class MeetingViewerDetailController: NSViewController {
         if case .meeting = content { return true }
         return false
     }
-    var summaryTextView: NSTextView { summaryView }
+    var summaryTextView: NSTextView { summaryColumn.bodyTextView }
+    var summaryTitleTextView: NSTextView { summaryColumn.titleTextView }
+    var executiveSummaryView: MeetingExecutiveSummaryView { summaryColumn.executiveSummaryView }
+    var summaryFindClient: MultiTextViewFinderClient { summaryColumn.findClient }
+    var summaryFindIndex: MultiTextViewFindIndex<SummaryFindSection> { summaryColumn.findIndex }
     var transcriptTextView: NSTextView { transcriptView }
     var embeddedNotesView: MeetingTypedNotesView? { notesView }
-    var isSummaryFindBarVisible: Bool { summaryScroll.isFindBarVisible }
+    var isSummaryFindBarVisible: Bool { summaryColumn.isFindBarVisible }
     var isTranscriptFindBarVisible: Bool { transcriptScroll.isFindBarVisible }
     var isNotesFindBarVisible: Bool { notesView?.isFindBarVisible == true }
 
-    private let summaryScroll = NSTextView.scrollableTextView()
-    private let summaryView: NSTextView
+    private let summaryColumn = MeetingSummaryColumnView()
     private let transcriptScroll = NSTextView.scrollableTextView()
     private let transcriptView: NSTextView
     private let panes = NSSegmentedControl(labels: ["Transcript", "Notes"], trackingMode: .selectOne,
@@ -117,7 +119,6 @@ final class MeetingViewerDetailController: NSViewController {
          scheduleHighlightClear: @escaping (@escaping @MainActor () -> Void) -> () -> Void = MeetingViewerDetailController.afterHighlightDelay) {
         self.services = services
         self.scheduleHighlightClear = scheduleHighlightClear
-        summaryView = summaryScroll.documentView as! NSTextView
         transcriptView = transcriptScroll.documentView as! NSTextView
         super.init(nibName: nil, bundle: nil)
     }
@@ -129,9 +130,6 @@ final class MeetingViewerDetailController: NSViewController {
         view = root
         let safe = root.safeAreaLayoutGuide
 
-        Self.makeReadOnly(summaryView, label: "Summary")
-        summaryScroll.drawsBackground = false
-        summaryScroll.findBarPosition = .aboveContent
         Self.makeReadOnly(transcriptView, label: "Transcript")
         transcriptView.textContainerInset = NSSize(width: 14, height: 10)
         transcriptScroll.drawsBackground = false
@@ -163,21 +161,21 @@ final class MeetingViewerDetailController: NSViewController {
             child.translatesAutoresizingMaskIntoConstraints = false
             card.addSubview(child)
         }
-        for child in [summaryScroll, processingCard, card, wholeMessage] {
+        for child in [summaryColumn, processingCard, card, wholeMessage] {
             child.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(child)
         }
         let cardWidth = card.widthAnchor.constraint(equalTo: safe.widthAnchor, multiplier: 0.4)
         cardWidth.priority = .defaultHigh
         var constraints = [
-            summaryScroll.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
-            summaryScroll.trailingAnchor.constraint(equalTo: card.leadingAnchor, constant: -Self.margin / 2),
-            summaryScroll.topAnchor.constraint(equalTo: root.topAnchor),
-            summaryScroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            processingCard.centerXAnchor.constraint(equalTo: summaryScroll.centerXAnchor),
-            processingCard.centerYAnchor.constraint(equalTo: summaryScroll.centerYAnchor),
-            processingCard.leadingAnchor.constraint(greaterThanOrEqualTo: summaryScroll.leadingAnchor, constant: 24),
-            processingCard.trailingAnchor.constraint(lessThanOrEqualTo: summaryScroll.trailingAnchor, constant: -24),
+            summaryColumn.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            summaryColumn.trailingAnchor.constraint(equalTo: card.leadingAnchor, constant: -Self.margin / 2),
+            summaryColumn.topAnchor.constraint(equalTo: root.topAnchor),
+            summaryColumn.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            processingCard.centerXAnchor.constraint(equalTo: summaryColumn.centerXAnchor),
+            processingCard.centerYAnchor.constraint(equalTo: summaryColumn.centerYAnchor),
+            processingCard.leadingAnchor.constraint(greaterThanOrEqualTo: summaryColumn.leadingAnchor, constant: 24),
+            processingCard.trailingAnchor.constraint(lessThanOrEqualTo: summaryColumn.trailingAnchor, constant: -24),
             card.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.margin),
             card.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -Self.margin),
             card.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -Self.margin),
@@ -224,14 +222,6 @@ final class MeetingViewerDetailController: NSViewController {
         updateLayout()
     }
 
-    override func viewDidLayout() {
-        super.viewDidLayout()
-        let side = max(28, floor((summaryScroll.contentSize.width - Self.readingWidth) / 2))
-        if summaryView.textContainerInset.width != side {
-            summaryView.textContainerInset = NSSize(width: side, height: 18)
-        }
-    }
-
     /// Shows `meeting` and reads its files. The task ends when the files are on screen.
     @discardableResult
     func show(_ meeting: MeetingFolder, pane: MeetingViewerPane, highlight: MeetingSearchSnippet? = nil) -> Task<Void, Never>? {
@@ -240,7 +230,7 @@ final class MeetingViewerDetailController: NSViewController {
         if meeting != self.meeting {
             leave()
             self.meeting = meeting
-            summaryView.string = ""
+            summaryColumn.clear()
             transcriptView.string = ""
         }
         pendingHighlight = highlight
@@ -307,7 +297,7 @@ final class MeetingViewerDetailController: NSViewController {
         let target = focusedFindTarget()
         hideFindBars(except: target)
         switch target {
-        case .summary: showFindBar(in: summaryView)
+        case .summary: summaryColumn.showFind()
         case .transcript: showFindBar(in: transcriptView)
         case .notes: notesView?.showFind()
         }
@@ -345,7 +335,7 @@ final class MeetingViewerDetailController: NSViewController {
         if !notesHolder.isHidden, notesView != nil, responder.isDescendant(of: notesHolder) {
             return .notes
         }
-        if responder === summaryView || responder.isDescendant(of: summaryScroll) {
+        if responder.isDescendant(of: summaryColumn) {
             return .summary
         }
         if responder.isDescendant(of: card) {
@@ -364,7 +354,7 @@ final class MeetingViewerDetailController: NSViewController {
 
     private func hideFindBar(for target: FindTarget) {
         switch target {
-        case .summary: hideFindBar(in: summaryView, scroll: summaryScroll)
+        case .summary: summaryColumn.hideFindBar()
         case .transcript: hideFindBar(in: transcriptView, scroll: transcriptScroll)
         case .notes: notesView?.hideFindBar()
         }
@@ -388,7 +378,7 @@ final class MeetingViewerDetailController: NSViewController {
         let old = files
         files = new
         if old?.summary != new.summary || old?.stage != new.stage || old?.title != new.title || old?.failure != new.failure {
-            setText(summaryText(new), in: summaryScroll, keepingPlace: old != nil)
+            applySummaryContent(new, keepingPlace: old != nil)
         }
         if old?.transcript != new.transcript || old?.stage != new.stage {
             let rendered = renderedTranscript(new)
@@ -403,11 +393,10 @@ final class MeetingViewerDetailController: NSViewController {
     private func clearHighlights() {
         highlightClearCancel?()
         highlightClearCancel = nil
-        for textView in [summaryView, transcriptView] {
-            let length = (textView.string as NSString).length
-            if length > 0 {
-                textView.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: length))
-            }
+        summaryColumn.clearSearchHighlight()
+        let length = (transcriptView.string as NSString).length
+        if length > 0 {
+            transcriptView.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: length))
         }
         notesView?.clearSearchHighlight()
         highlightedSource = nil
@@ -420,7 +409,12 @@ final class MeetingViewerDetailController: NSViewController {
         guard case .meeting = content else { return }
         switch highlight.source {
         case .summary:
-            applyTextHighlight(highlight.matchTerm, source: .summary, in: summaryView)
+            if let range = summaryColumn.highlightFirstMatch(for: highlight.matchTerm,
+                                                             snippetText: highlight.text,
+                                                             color: Self.highlightColor) {
+                highlightedSource = .summary
+                highlightedRange = range
+            }
         case .transcript:
             guard pane == .transcript else { return }
             applyTextHighlight(highlight.matchTerm, source: .transcript, in: transcriptView)
@@ -439,18 +433,22 @@ final class MeetingViewerDetailController: NSViewController {
     }
 
     private func highlight(_ range: NSRange, source: MeetingSearchSource, in textView: NSTextView) {
-        textView.layoutManager?.addTemporaryAttribute(
-            .backgroundColor,
-            value: NSColor(srgbRed: 0.39, green: 0.56, blue: 1.0, alpha: 0.28),
-            forCharacterRange: range
-        )
+        textView.layoutManager?.addTemporaryAttribute(.backgroundColor, value: Self.highlightColor, forCharacterRange: range)
         textView.scrollRangeToVisible(range)
         textView.showFindIndicator(for: range)
         highlightedSource = source
         highlightedRange = range
     }
 
-    private func summaryText(_ files: MeetingViewerFiles) -> NSAttributedString {
+    private func applySummaryContent(_ files: MeetingViewerFiles, keepingPlace: Bool) {
+        let rendered = summaryContent(files)
+        summaryColumn.show(title: rendered.title,
+                           executiveSummary: rendered.executiveSummary,
+                           body: rendered.body,
+                           keepingPlace: keepingPlace)
+    }
+
+    private func summaryContent(_ files: MeetingViewerFiles) -> (title: String, executiveSummary: SummaryPage.ExecutiveSummary?, body: NSAttributedString) {
         if case .failed(let step) = files.stage {
             var reason: FailureReason
             switch files.failure {
@@ -462,15 +460,16 @@ final class MeetingViewerDetailController: NSViewController {
                 reason = FailureReason(markdown: "Mysli could not read the reason.")
             }
             reason.heading = reason.heading ?? step.failureHeading
-            return MeetingDocumentRenderer.failure(reason, title: files.title)
+            return (files.title, nil, MeetingDocumentRenderer.failureBody(reason))
         }
         switch files.summary {
         case .page(let page, _):
-            return MeetingDocumentRenderer.summary(page, title: files.title)
+            let split = page.splitExecutiveSummary()
+            return (page.title ?? files.title, split.executiveSummary, MeetingDocumentRenderer.summaryBody(split.bodyBlocks))
         case .unreadable(let reason):
-            return MeetingDocumentRenderer.summaryMessage("Mysli could not read summary.md. \(reason)", title: files.title)
+            return (files.title, nil, MeetingDocumentRenderer.summaryMessageBody("Mysli could not read summary.md. \(reason)"))
         case .missing:
-            return MeetingDocumentRenderer.summaryMessage("The summary is not ready yet.", title: files.title)
+            return (files.title, nil, MeetingDocumentRenderer.summaryMessageBody("The summary is not ready yet."))
         }
     }
 
@@ -541,10 +540,10 @@ final class MeetingViewerDetailController: NSViewController {
             processingCard.show(step: processingStep,
                                 reducedMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             processingCard.isHidden = false
-            summaryScroll.isHidden = true
+            summaryColumn.isHidden = true
         } else {
             processingCard.isHidden = true
-            summaryScroll.isHidden = shown == nil
+            summaryColumn.isHidden = shown == nil
         }
         card.isHidden = shown == nil
         // A job for the meeting can be the Update Notes that the bar asked for.

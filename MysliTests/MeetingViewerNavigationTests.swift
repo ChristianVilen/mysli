@@ -47,18 +47,18 @@ final class MeetingViewerNavigationTests: XCTestCase {
         XCTAssertNil(RenderedTranscript.lineRange(atOrBefore: 10, in: []))
     }
 
-    func testNotesFindIndexMapsMultipleRowsAndSkipsEmptyRows() {
+    func testMultiTextViewFindIndexMapsMultipleSectionsAndSkipsEmptySections() {
         let first = MeetingNoteEntry(time: .recording(10), text: "Alpha note")
         let empty = MeetingNoteEntry(time: .recording(20), text: "")
         let second = MeetingNoteEntry(time: .afterRecording, text: "Beta follow-up")
 
-        let index = MeetingNotesFindIndex(entries: [first, empty, second])
+        let index = MultiTextViewFindIndex(sections: [first, empty, second].map { ($0.id, $0.text) })
         XCTAssertEqual(index.segments.count, 2)
         XCTAssertEqual(index.totalLength, ("Alpha note" as NSString).length + ("Beta follow-up" as NSString).length)
 
         let secondStart = ("Alpha note" as NSString).length
         let mappedLocal = index.localRange(for: NSRange(location: secondStart + 5, length: 9))
-        XCTAssertEqual(mappedLocal?.entryID, second.id)
+        XCTAssertEqual(mappedLocal?.section, second.id)
         XCTAssertEqual(mappedLocal?.range, NSRange(location: 5, length: 9))
 
         let mappedGlobal = index.globalRange(for: second.id, localRange: NSRange(location: 5, length: 9))
@@ -320,5 +320,174 @@ final class MeetingViewerNavigationTests: XCTestCase {
         XCTAssertNil(calls[0].1)
         XCTAssertEqual(calls[1].0, meeting)
         XCTAssertEqual(calls[1].1, .brief)
+    }
+
+    @MainActor
+    func testExecutiveSummaryStartsCollapsedTogglesPersistsOnReloadAndExpandsForSearchMatch() async throws {
+        let root = try makeTemporaryDirectory()
+        let first = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 10, 10, 0))
+        try first.saveDisplayTitle("Release sync")
+        try first.write("""
+        # Release sync
+
+        ## Executive summary
+        - Move release date to **16 December** for full export testing.
+        - Defer slow sync fix to 2.5.
+
+        ## Decisions
+        - Keep old export format for one release.
+        """, to: .summary)
+
+        let second = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 10, 11, 0))
+        try second.saveDisplayTitle("Older sync")
+        try second.write("""
+        # Older sync
+
+        ## Summary
+        Legacy summary without an explicit executive section.
+
+        ## Decisions
+        - Ship Friday.
+        """, to: .summary)
+
+        let services = MeetingViewerServices(
+            meetingsFolder: { root },
+            recordingMeeting: { nil },
+            hasJob: { _ in false },
+            wordsToCheck: { _ in 0 },
+            knownWords: { .empty },
+            checkWords: { _ in },
+            canUpdateSummary: { _ in false },
+            updateSummary: { _, _ in },
+            updateNotes: { _ in },
+            canRetry: { _ in false },
+            retry: { _ in },
+            notesView: { _ in nil },
+            leftNotes: { _ in }
+        )
+
+        let detail = MeetingViewerDetailController(services: services)
+        detail.view.frame = NSRect(x: 0, y: 0, width: 1100, height: 650)
+        detail.view.layoutSubtreeIfNeeded()
+
+        await detail.show(first, pane: .transcript)?.value
+        detail.view.layoutSubtreeIfNeeded()
+
+        let exec = detail.executiveSummaryView
+        XCTAssertFalse(exec.isHidden)
+        XCTAssertFalse(exec.isExpanded)
+        XCTAssertEqual(exec.previewString, "Move release date to 16 December for full export testing.  ·  Defer slow sync fix to 2.5.")
+        XCTAssertFalse(detail.summaryTextView.string.contains("Defer slow sync fix"))
+        XCTAssertTrue(detail.summaryTextView.string.contains("Keep old export format"))
+
+        let collapsedHeight = exec.frame.height
+        XCTAssertEqual(exec.trackedHoverRect, exec.bounds)
+        exec.headerButton.performClick(nil)
+        XCTAssertTrue(exec.isExpanded)
+        XCTAssertGreaterThanOrEqual(exec.frame.height, collapsedHeight)
+        XCTAssertEqual(exec.trackedHoverRect, exec.headerButton.frame)
+        XCTAssertLessThan(exec.trackedHoverRect.height, exec.bounds.height)
+
+        // Reloading the same meeting after summary.md changes exercises applySummaryContent and keeps expanded state.
+        try first.write("""
+        # Release sync
+
+        ## Executive summary
+        - Move release date to **16 December** for full export testing.
+        - Defer slow sync fix to 2.5.
+
+        ## Decisions
+        - Keep old export format for one release.
+        - Publish migration notes on Friday.
+        """, to: .summary)
+        await detail.reload()?.value
+        XCTAssertTrue(exec.isExpanded)
+        XCTAssertTrue(detail.summaryTextView.string.contains("Publish migration notes on Friday."))
+
+        // Switching to an older meeting falls back to ## Summary and resets to collapsed.
+        await detail.show(second, pane: .transcript)?.value
+        XCTAssertFalse(exec.isHidden)
+        XCTAssertFalse(exec.isExpanded)
+        XCTAssertEqual(exec.previewString, "Legacy summary without an explicit executive section.")
+        XCTAssertFalse(detail.summaryTextView.string.contains("Legacy summary"))
+        XCTAssertTrue(detail.summaryTextView.string.contains("Ship Friday."))
+
+        // Searching a term that lives only inside the collapsed executive summary auto-expands and highlights it.
+        let snippet = MeetingSearchSnippet(source: .summary, text: "Defer slow sync fix to 2.5.", matchTerm: "Defer")
+        await detail.show(first, pane: .transcript, highlight: snippet)?.value
+        XCTAssertTrue(exec.isExpanded)
+        XCTAssertEqual(detail.highlightedSource, .summary)
+        XCTAssertNotNil(detail.highlightedRange)
+
+        // When a term appears in both the executive summary and the body, a body snippet highlights the body
+        // without forcing the collapsed executive summary open.
+        await detail.show(second, pane: .transcript)?.value
+        let bodySnippet = MeetingSearchSnippet(source: .summary, text: "…Keep old export format…", matchTerm: "export")
+        await detail.show(first, pane: .transcript, highlight: bodySnippet)?.value
+        XCTAssertFalse(exec.isExpanded)
+        XCTAssertEqual(detail.highlightedSource, .summary)
+        let bodyRange = try XCTUnwrap(detail.highlightedRange)
+        XCTAssertEqual((detail.summaryTextView.string as NSString).substring(with: bodyRange), "export")
+    }
+
+    @MainActor
+    func testSummaryFindClientSpansTitleExecutiveSummaryAndBodyAndExpandsOnMatch() async throws {
+        let root = try makeTemporaryDirectory()
+        let meeting = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 10, 12, 0))
+        try meeting.saveDisplayTitle("Roadmap review")
+        try meeting.write("""
+        # Roadmap review
+
+        ## Executive summary
+        - Defer slow sync fix to 2.5.
+
+        ## Decisions
+        - Keep legacy export format.
+        """, to: .summary)
+
+        let services = MeetingViewerServices(
+            meetingsFolder: { root },
+            recordingMeeting: { nil },
+            hasJob: { _ in false },
+            wordsToCheck: { _ in 0 },
+            knownWords: { .empty },
+            checkWords: { _ in },
+            canUpdateSummary: { _ in false },
+            updateSummary: { _, _ in },
+            updateNotes: { _ in },
+            canRetry: { _ in false },
+            retry: { _ in },
+            notesView: { _ in nil },
+            leftNotes: { _ in }
+        )
+
+        let detail = MeetingViewerDetailController(services: services)
+        detail.view.frame = NSRect(x: 0, y: 0, width: 1100, height: 650)
+        detail.view.layoutSubtreeIfNeeded()
+        await detail.show(meeting, pane: .transcript)?.value
+        detail.view.layoutSubtreeIfNeeded()
+
+        let index = detail.summaryFindIndex
+        XCTAssertEqual(index.segments.map(\.section), [.title, .executiveSummary, .body])
+        XCTAssertEqual(detail.summaryFindClient.stringLength(), index.totalLength)
+
+        // Selecting a match inside the collapsed executive summary auto-expands it and highlights the range.
+        let execSegment = try XCTUnwrap(index.segments.first { $0.section == .executiveSummary })
+        let localDefer = (execSegment.text as NSString).range(of: "Defer")
+        let globalDefer = try XCTUnwrap(index.globalRange(for: .executiveSummary, localRange: localDefer))
+        XCTAssertFalse(detail.executiveSummaryView.isExpanded)
+        detail.summaryFindClient.selectedRanges = [NSValue(range: globalDefer)]
+        XCTAssertTrue(detail.executiveSummaryView.isExpanded)
+        XCTAssertEqual(detail.executiveSummaryView.expandedTextView.selectedRange(), localDefer)
+        XCTAssertEqual(detail.summaryFindClient.firstSelectedRange, globalDefer)
+
+        // Stepping to a match in the body clears the executive summary selection and selects in the body.
+        let bodySegment = try XCTUnwrap(index.segments.first { $0.section == .body })
+        let localExport = (bodySegment.text as NSString).range(of: "export")
+        let globalExport = try XCTUnwrap(index.globalRange(for: .body, localRange: localExport))
+        detail.summaryFindClient.selectedRanges = [NSValue(range: globalExport)]
+        XCTAssertEqual(detail.executiveSummaryView.expandedTextView.selectedRange().length, 0)
+        XCTAssertEqual(detail.summaryTextView.selectedRange(), localExport)
+        XCTAssertEqual(detail.summaryFindClient.firstSelectedRange, globalExport)
     }
 }

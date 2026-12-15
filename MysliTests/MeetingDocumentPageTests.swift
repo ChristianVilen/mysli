@@ -415,4 +415,80 @@ final class MeetingDocumentPageTests: XCTestCase {
         XCTAssertEqual(reason.date, "2026-12-08 10:30")
         XCTAssertEqual(reason.lines, ["Line one", "Line two"])
     }
+
+    // MARK: - Executive summary
+
+    @MainActor func testExecutiveSummaryExtractsExplicitSectionAndOmitsOnlyItFromBody() throws {
+        let page = SummaryPage(markdown: SummaryDocument.markdown(title: title, body: """
+        ## Executive summary
+        - Ship **2.4** on 16 December.
+        - Slow sync moves to 2.5.
+
+        ## Summary
+        The team agreed on the release plan.
+
+        ## Decisions
+        - Ship on Tuesday.
+        """))
+
+        let split = page.splitExecutiveSummary()
+        let executive = try XCTUnwrap(split.executiveSummary)
+        XCTAssertEqual(executive.blocks, [
+            .bullet("Ship **2.4** on 16 December.", level: 0),
+            .bullet("Slow sync moves to 2.5.", level: 0),
+        ])
+        XCTAssertEqual(executive.previewText, "Ship 2.4 on 16 December.  ·  Slow sync moves to 2.5.")
+
+        let body = MeetingDocumentRenderer.summaryBody(split.bodyBlocks).string
+        XCTAssertFalse(body.contains("Executive summary"))
+        XCTAssertFalse(body.contains("Slow sync moves to 2.5."))
+        XCTAssertTrue(body.contains("Summary"))
+        XCTAssertTrue(body.contains("The team agreed on the release plan."))
+        XCTAssertTrue(body.contains("Decisions"))
+    }
+
+    @MainActor func testExecutiveSummaryFallsBackToSummarySectionForOlderMeetings() throws {
+        let page = SummaryPage(markdown: SummaryDocument.markdown(title: title, body: """
+        ## Summary
+        Beta testing runs until **Wednesday**. Version 2.4 ships on January 20th.
+
+        ## Decisions
+        - Ship version 2.4 on January 20th.
+        """))
+
+        let split = page.splitExecutiveSummary()
+        let executive = try XCTUnwrap(split.executiveSummary)
+        XCTAssertEqual(executive.blocks, [
+            .paragraph("Beta testing runs until **Wednesday**. Version 2.4 ships on January 20th."),
+        ])
+        XCTAssertEqual(executive.previewText, "Beta testing runs until Wednesday. Version 2.4 ships on January 20th.")
+
+        let body = MeetingDocumentRenderer.summaryBody(split.bodyBlocks).string
+        XCTAssertFalse(body.contains("Beta testing runs until"))
+        XCTAssertTrue(body.contains("Decisions"))
+        XCTAssertTrue(body.contains("Ship version 2.4 on January 20th."))
+    }
+
+    func testExecutiveSummaryIsNilWhenNeitherSectionExistsOrSummaryIsTheOnlySection() {
+        let silent = SummaryPage(markdown: SummaryDocument.noSpeech(title: title))
+        XCTAssertNil(silent.splitExecutiveSummary().executiveSummary)
+
+        let decisionsOnly = SummaryPage(markdown: "# Sync\n\n## Decisions\n- Ship Friday.\n")
+        XCTAssertNil(decisionsOnly.splitExecutiveSummary().executiveSummary)
+
+        let summaryOnly = SummaryPage(markdown: "# Sync\n\n## Summary\nA short meeting.\n")
+        XCTAssertNil(summaryOnly.splitExecutiveSummary().executiveSummary)
+    }
+
+    func testExecutiveSummaryPreviewStripsItalicsLinksAndEscapes() throws {
+        let page = SummaryPage(markdown: """
+        # Sync
+
+        ## Executive summary
+        - Sync is *not* a regression; see [the plan](https://example.com) and \\*note\\*.
+        """)
+
+        let executive = try XCTUnwrap(page.splitExecutiveSummary().executiveSummary)
+        XCTAssertEqual(executive.previewText, "Sync is not a regression; see the plan and *note*.")
+    }
 }
