@@ -616,8 +616,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func toggleMenuSearchPanel() {
-        // Phase 3 integration wires toggle(mode: .menu)
-        toggleLauncherPanel()
+        guard settings.launcherEnabled else { return }
+        ensureLauncherPanel().toggle(mode: .menu)
     }
 
     private func runLauncherMysliAction(_ actionID: LauncherMysliActionID) {
