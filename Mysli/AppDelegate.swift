@@ -31,7 +31,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var editorWindow: EditorWindow?
     private lazy var keepAwake = KeepAwakeController(keepDisplayAwake: settings.keepDisplayAwake,
                                                      rekku: RekkuAwakeMonitor())
-    private lazy var windowTiling = WindowTilingController()
+    private var windowTilingIfLoaded: WindowTilingController?
+    private var windowTiling: WindowTilingController {
+        if let existing = windowTilingIfLoaded { return existing }
+        let controller = WindowTilingController()
+        windowTilingIfLoaded = controller
+        return controller
+    }
     private let clipboardHistory = ClipboardHistoryController()
     private lazy var clipboardPanel = ClipboardPanel(controller: clipboardHistory)
     private lazy var launcherAppIndex = LauncherAppIndex()
@@ -348,7 +354,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func applyToolEffect(_ tool: MysliTool, enabled: Bool) {
         switch tool {
         case .screenshots: hotkeyManager.screenshotsEnabled = enabled
-        case .windows: hotkeyManager.tilingEnabled = enabled
+        case .windows:
+            hotkeyManager.tilingEnabled = enabled
+            if !enabled { windowTilingIfLoaded?.stopObserving() }
         case .clipboard:
             hotkeyManager.clipboardHistoryEnabled = enabled
             if enabled {

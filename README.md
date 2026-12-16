@@ -87,20 +87,22 @@ Turning **Clipboard history** off in Settings clears the history and releases th
 
 ## Window tiling
 
-| Shortcut                     | Action                                                                        |
-| ---------------------------- | ----------------------------------------------------------------------------- |
-| `Control+Option+Left Arrow`  | Fill the left half of the display. Press again to move to the next display.   |
-| `Control+Option+Right Arrow` | Fill the right half of the display. Press again to move to the next display.  |
-| `Control+Option+Up Arrow`    | Fill the top half of the display. Press again to move to the next display.    |
-| `Control+Option+Down Arrow`  | Fill the bottom half of the display. Press again to move to the next display. |
-| `Control+Option+Return`      | Maximize the window. Press again to restore its previous frame.               |
-| `Control+Option+C`           | Center the window without changing its size.                                  |
+| Shortcut                     | Action                                                                                       |
+| ---------------------------- | -------------------------------------------------------------------------------------------- |
+| `Control+Option+Left Arrow`  | Fill the left half of the display. Press again to step across into the next display left.    |
+| `Control+Option+Right Arrow` | Fill the right half of the display. Press again to step across into the next display right.  |
+| `Control+Option+Up Arrow`    | Fill the top half of the display. Press again to step across into a display above.           |
+| `Control+Option+Down Arrow`  | Fill the bottom half of the display. Press again to step across into a display below.        |
+| `Control+Option+Return`      | Maximize the window. Press again to restore its previous frame.                              |
+| `Control+Option+C`           | Center the window without changing its size.                                                 |
 
-With more than one display, Mysli tiles the window on the screen that it overlaps the most. Screenshots follow the pointer instead.
+With more than one display, Mysli tiles the window on the screen that it overlaps the most. Repeating a half shortcut steps across the edge onto the near half of the next display along that axis, with wrap-around (so side-by-side monitors step left/right through every half without vertical shortcuts jumping sideways). Screenshots follow the pointer instead.
 
 Each successful tile or display hop flashes a brief translucent target outline at the destination frame (a quick opacity fade when Reduce Motion is on).
 
-When Stage Manager is on and the screen shows two or more windows, maximize leaves room for the Stage Manager strip on the left and a small gap on the other sides. Half tiling never leaves this room.
+When two windows are tiled side-by-side on a display, dragging their shared middle edge resizes both windows together so their edges stay flush.
+
+When Stage Manager is on with its recent-apps strip shown and a display has two or more windows, halves and maximize leave room for the Stage Manager strip on the left and a small gap on the other sides on every display, and center centers within that area without changing the window's size.
 
 Turn **Window tiling** off in Settings to release the shortcuts.
 

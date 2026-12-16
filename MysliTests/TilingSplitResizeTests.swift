@@ -1,0 +1,302 @@
+import XCTest
+import ApplicationServices
+@testable import Mysli
+
+final class TilingSplitResizeTests: XCTestCase {
+    private let screen = CGRect(x: -2560, y: 265, width: 2560, height: 1440)
+    private let leftHandle = WindowHandle(element: AXUIElementCreateApplication(3001))
+    private let rightHandle = WindowHandle(element: AXUIElementCreateApplication(3002))
+    private let thirdHandle = WindowHandle(element: AXUIElementCreateApplication(3003))
+
+    // Stage Manager 50/50 split on a 27" secondary monitor.
+    private let leftFrame = CGRect(x: -2381, y: 279, width: 1183, height: 1382)
+    private let rightFrame = CGRect(x: -1198, y: 279, width: 1184, height: 1382)
+
+    private func makePair(
+        left: CGRect? = nil,
+        right: CGRect? = nil,
+        outerMinX: CGFloat? = nil,
+        outerMaxX: CGFloat? = nil,
+        gap: CGFloat? = nil
+    ) -> TiledSplitPair {
+        TiledSplitPair(
+            screenFrame: screen,
+            left: leftHandle,
+            right: rightHandle,
+            leftFrame: left ?? leftFrame,
+            rightFrame: right ?? rightFrame,
+            outerMinX: outerMinX,
+            outerMaxX: outerMaxX,
+            gap: gap
+        )
+    }
+
+    // MARK: - TilingSplitResize.canPair
+
+    func testCanPairValidatesGapOverlapVerticalAlignmentAndZeroSize() {
+        XCTAssertTrue(TilingSplitResize.canPair(left: leftFrame, right: rightFrame))
+        // Character-grid 12pt gap within 24pt pairTolerance still pairs.
+        XCTAssertTrue(TilingSplitResize.canPair(
+            left: CGRect(x: -2381, y: 279, width: 1171, height: 1382),
+            right: rightFrame
+        ))
+        // Gap > 24pt rejected.
+        XCTAssertFalse(TilingSplitResize.canPair(
+            left: CGRect(x: -2381, y: 279, width: 1150, height: 1382),
+            right: rightFrame
+        ))
+        // Overlapping negative gap > 24pt rejected.
+        XCTAssertFalse(TilingSplitResize.canPair(
+            left: CGRect(x: -2381, y: 279, width: 1220, height: 1382),
+            right: rightFrame
+        ))
+        // Vertical Y or height mismatch > 24pt rejected.
+        XCTAssertFalse(TilingSplitResize.canPair(
+            left: CGRect(x: -2381, y: 310, width: 1183, height: 1382),
+            right: rightFrame
+        ))
+        XCTAssertFalse(TilingSplitResize.canPair(
+            left: CGRect(x: -2381, y: 279, width: 1183, height: 1300),
+            right: rightFrame
+        ))
+        // Zero-size window rejected.
+        XCTAssertFalse(TilingSplitResize.canPair(left: .zero, right: rightFrame))
+    }
+
+    // MARK: - Pure geometry decisions
+
+    func testDraggingSharedEdgeFromLeftOrRightResizesPartnerKeepingOuterAnchorsAndGap() {
+        let pair = makePair()
+
+        // Dragging left's right edge 200pt right shrinks right while keeping outerMaxX (-14) anchored.
+        let widerLeft = CGRect(x: -2381, y: 279, width: 1383, height: 1382)
+        XCTAssertEqual(
+            TilingSplitResize.resolveChange(side: .left, newFrame: widerLeft, pair: pair),
+            .resizePartner(side: .right, target: CGRect(x: -998, y: 279, width: 984, height: 1382))
+        )
+
+        // Dragging right's left edge 150pt left shrinks left while keeping Stage Manager outerMinX (-2381) anchored.
+        let widerRight = CGRect(x: -1348, y: 279, width: 1334, height: 1382)
+        XCTAssertEqual(
+            TilingSplitResize.resolveChange(side: .right, newFrame: widerRight, pair: pair),
+            .resizePartner(side: .left, target: CGRect(x: -2381, y: 279, width: 1033, height: 1382))
+        )
+
+        // Non-zero initial gap (8pt) is preserved from both sides.
+        let gappedPair = makePair(
+            left: CGRect(x: -2381, y: 279, width: 1175, height: 1382),
+            right: rightFrame,
+            gap: 8
+        )
+        XCTAssertEqual(
+            TilingSplitResize.resolveChange(
+                side: .left,
+                newFrame: CGRect(x: -2381, y: 279, width: 1275, height: 1382),
+                pair: gappedPair
+            ),
+            .resizePartner(side: .right, target: CGRect(x: -1098, y: 279, width: 1084, height: 1382))
+        )
+        XCTAssertEqual(
+            TilingSplitResize.resolveChange(
+                side: .right,
+                newFrame: CGRect(x: -1298, y: 279, width: 1284, height: 1382),
+                pair: gappedPair
+            ),
+            .resizePartner(side: .left, target: CGRect(x: -2381, y: 279, width: 1075, height: 1382))
+        )
+    }
+
+    func testSmallOuterEdgeShiftJitterAndPartnerBelowMinWidthAreIgnored() {
+        let pair = makePair()
+
+        // Moderate outer-edge shift (10pt <= 40pt unlink threshold, > 4pt edgeTolerance) is ignored.
+        XCTAssertEqual(
+            TilingSplitResize.resolveChange(
+                side: .left,
+                newFrame: CGRect(x: -2391, y: 279, width: 1193, height: 1382),
+                pair: pair
+            ),
+            .ignore
+        )
+        // Sub-threshold jitter (<= 1pt) is ignored.
+        XCTAssertEqual(
+            TilingSplitResize.resolveChange(
+                side: .left,
+                newFrame: CGRect(x: -2381, y: 279, width: 1184, height: 1382),
+                pair: pair
+            ),
+            .ignore
+        )
+        // Dragging past partner's minimum width (100pt) is ignored rather than crushing it.
+        XCTAssertEqual(
+            TilingSplitResize.resolveChange(
+                side: .left,
+                newFrame: CGRect(x: -2381, y: 279, width: 2300, height: 1382),
+                pair: pair
+            ),
+            .ignore
+        )
+    }
+
+    func testLargeVerticalOrHorizontalOuterDragUnlinksPair() {
+        let pair = makePair()
+
+        XCTAssertEqual(
+            TilingSplitResize.resolveChange(
+                side: .left,
+                newFrame: CGRect(x: -2381, y: 360, width: 1183, height: 1382),
+                pair: pair
+            ),
+            .unlink
+        )
+        // Horizontal title-bar drag (outerMinX shifted > 40pt at same Y) unlinks cleanly.
+        XCTAssertEqual(
+            TilingSplitResize.resolveChange(
+                side: .left,
+                newFrame: CGRect(x: -2200, y: 279, width: 1183, height: 1382),
+                pair: pair
+            ),
+            .unlink
+        )
+        XCTAssertEqual(
+            TilingSplitResize.resolveChange(
+                side: .right,
+                newFrame: CGRect(x: -1100, y: 279, width: 1184, height: 1382),
+                pair: pair
+            ),
+            .unlink
+        )
+    }
+
+    // MARK: - Coordinator behavior
+
+    @MainActor
+    func testCoordinatorSuppressesDelayedEchoAfterSlowWriteAndAllowsReverseDrag() {
+        let mock = MockWindowControlling()
+        let observer = FakeWindowFrameObserver()
+        var clock = Date(timeIntervalSince1970: 1_000)
+        let coordinator = SplitResizeCoordinator(windowControl: mock, observer: observer, now: { clock })
+
+        mock.framesByHandle[leftHandle] = leftFrame
+        mock.framesByHandle[rightHandle] = rightFrame
+        coordinator.recordHalfTile(leftHandle, direction: .left, achievedFrame: leftFrame, screenFrame: screen)
+        coordinator.recordHalfTile(rightHandle, direction: .right, achievedFrame: rightFrame, screenFrame: screen)
+
+        // Simulate a slow synchronous AX setFrame taking 200ms (> 150ms suppression window).
+        mock.onSetFrame = { clock = clock.addingTimeInterval(0.2) }
+        let leftStep1 = CGRect(x: -2381, y: 279, width: 1283, height: 1382)
+        let rightStep1 = CGRect(x: -1098, y: 279, width: 1084, height: 1382)
+        mock.framesByHandle[leftHandle] = leftStep1
+        mock.achievedFrameToReturn = rightStep1
+        observer.fireFrameChanged(for: leftHandle)
+
+        XCTAssertEqual(mock.setFrameCalls.count, 1)
+        XCTAssertEqual(mock.setFrameCalls[0].handle, rightHandle)
+        XCTAssertEqual(mock.setFrameCalls[0].frame, rightStep1)
+
+        // Async AX echo 50ms AFTER setFrame returned is still suppressed (because suppression was stamped post-write).
+        clock = clock.addingTimeInterval(0.05)
+        mock.framesByHandle[rightHandle] = CGRect(x: -1090, y: 279, width: 1076, height: 1382)
+        observer.fireFrameChanged(for: rightHandle)
+        XCTAssertEqual(mock.setFrameCalls.count, 1)
+
+        // After suppression expires, dragging right's left edge resizes left cleanly.
+        mock.onSetFrame = nil
+        clock = clock.addingTimeInterval(0.2)
+        mock.framesByHandle[rightHandle] = CGRect(x: -1148, y: 279, width: 1134, height: 1382)
+        mock.achievedFrameToReturn = CGRect(x: -2381, y: 279, width: 1233, height: 1382)
+        observer.fireFrameChanged(for: rightHandle)
+
+        XCTAssertEqual(mock.setFrameCalls.count, 2)
+        XCTAssertEqual(mock.setFrameCalls[1].handle, leftHandle)
+        XCTAssertEqual(mock.setFrameCalls[1].frame, CGRect(x: -2381, y: 279, width: 1233, height: 1382))
+    }
+
+    @MainActor
+    func testImmutableOuterAnchorPreventsGridRatchetingAndMinWidthBezelOverflow() {
+        let mock = MockWindowControlling()
+        let observer = FakeWindowFrameObserver()
+        let coordinator = SplitResizeCoordinator(windowControl: mock, observer: observer)
+
+        let gridRight = CGRect(x: -1198, y: 279, width: 1180, height: 1382) // outerMaxX = -18
+        mock.framesByHandle[leftHandle] = leftFrame
+        mock.framesByHandle[rightHandle] = gridRight
+        coordinator.recordHalfTile(leftHandle, direction: .left, achievedFrame: leftFrame, screenFrame: screen)
+        coordinator.recordHalfTile(rightHandle, direction: .right, achievedFrame: gridRight, screenFrame: screen)
+
+        // Tick 1: drag left +10pt -> target right width = 1170, grid app snaps down 6pt to 1164 (maxX = -24).
+        mock.framesByHandle[leftHandle] = CGRect(x: -2381, y: 279, width: 1193, height: 1382)
+        mock.achievedFrameToReturn = CGRect(x: -1188, y: 279, width: 1164, height: 1382)
+        observer.fireFrameChanged(for: leftHandle)
+
+        // Tick 2: drag left another +10pt -> target width must still compute from immutable outerMaxX (-18), NOT -24!
+        mock.framesByHandle[leftHandle] = CGRect(x: -2381, y: 279, width: 1203, height: 1382)
+        mock.achievedFrameToReturn = CGRect(x: -1178, y: 279, width: 1156, height: 1382)
+        observer.fireFrameChanged(for: leftHandle)
+        XCTAssertEqual(mock.setFrameCalls[1].frame, CGRect(x: -1178, y: 279, width: 1160, height: 1382))
+
+        // Tick 3: partner hits app min-width (600pt) and overflows past outerMaxX (-18 -> maxX = +102 onto neighboring display);
+        // coordinator must pull it back so maxX stays at -18.
+        var setCallsInTick3 = 0
+        mock.onSetFrame = {
+            setCallsInTick3 += 1
+            if setCallsInTick3 == 1 {
+                mock.achievedFrameToReturn = CGRect(x: -498, y: 279, width: 600, height: 1382)
+            } else {
+                mock.achievedFrameToReturn = CGRect(x: -618, y: 279, width: 600, height: 1382)
+            }
+        }
+        mock.framesByHandle[leftHandle] = CGRect(x: -2381, y: 279, width: 1883, height: 1382)
+        observer.fireFrameChanged(for: leftHandle)
+
+        XCTAssertEqual(mock.setFrameCalls.last?.frame, CGRect(x: -618, y: 279, width: 600, height: 1382))
+    }
+
+    @MainActor
+    func testReplacingSlotWithUnpairableWindowTopBottomTileSetFrameFailureAndDestroyAllUnlink() {
+        let mock = MockWindowControlling()
+        let observer = FakeWindowFrameObserver()
+        let coordinator = SplitResizeCoordinator(windowControl: mock, observer: observer)
+
+        func pairInitial() {
+            mock.framesByHandle[leftHandle] = leftFrame
+            mock.framesByHandle[rightHandle] = rightFrame
+            coordinator.recordHalfTile(leftHandle, direction: .left, achievedFrame: leftFrame, screenFrame: screen)
+            coordinator.recordHalfTile(rightHandle, direction: .right, achievedFrame: rightFrame, screenFrame: screen)
+            XCTAssertEqual(observer.handlers.count, 2)
+        }
+
+        // 1. Third window tiled to right half that fails canPair must deactivate old (left, right) pair.
+        pairInitial()
+        let shortThird = CGRect(x: -1198, y: 279, width: 1184, height: 600)
+        mock.framesByHandle[thirdHandle] = shortThird
+        coordinator.recordHalfTile(thirdHandle, direction: .right, achievedFrame: shortThird, screenFrame: screen)
+        XCTAssertTrue(observer.handlers.isEmpty)
+
+        // 2. Tiling a top/bottom half on the same screen deactivates the horizontal pair.
+        pairInitial()
+        coordinator.recordHalfTile(thirdHandle, direction: .up, achievedFrame: CGRect(x: -2381, y: 970, width: 2367, height: 691), screenFrame: screen)
+        XCTAssertTrue(observer.handlers.isEmpty)
+
+        // 3. setFrame returning nil during coupled resize unlinks the broken pair.
+        pairInitial()
+        mock.framesByHandle[leftHandle] = CGRect(x: -2381, y: 279, width: 1283, height: 1382)
+        mock.achievedFrameToReturn = nil
+        observer.fireFrameChanged(for: leftHandle)
+        XCTAssertTrue(observer.handlers.isEmpty)
+
+        // 4. Destroy notification unlinks both handles cleanly.
+        pairInitial()
+        observer.fireDestroyed(for: rightHandle)
+        XCTAssertTrue(observer.handlers.isEmpty)
+
+        // 5. Detached partner unlinks without resizing it.
+        pairInitial()
+        let callsBefore = mock.setFrameCalls.count
+        mock.framesByHandle[rightHandle] = CGRect(x: 200, y: 200, width: 800, height: 600)
+        mock.framesByHandle[leftHandle] = CGRect(x: -2381, y: 279, width: 1300, height: 1382)
+        observer.fireFrameChanged(for: leftHandle)
+        XCTAssertEqual(mock.setFrameCalls.count, callsBefore)
+        XCTAssertTrue(observer.handlers.isEmpty)
+    }
+}

@@ -125,8 +125,7 @@ final class ImageStore: ImageStoring {
     /// is almost always already its own clipboard-history row by the time
     /// annotating finishes, so deleting the file must report both hashes or
     /// the original row is orphaned. Session-scoped: an entry accumulates
-    /// until its URL is deleted (same accepted trade-off as
-    /// `WindowTilingController.savedFrames`).
+    /// until its URL is deleted.
     private var contentHashes: [URL: Set<String>] = [:]
     /// Fires with a content hash of a deleted file's clipboard bytes, so a
     /// caller (AppDelegate) can drop the matching clipboard-history entry.

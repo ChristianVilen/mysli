@@ -93,9 +93,11 @@ class MockScreenCapture: ScreenCapturing {
 
 class MockWindowListProvider: WindowListProvider {
     var windows: [WindowInfo] = []
+    private(set) var callCount = 0
 
     func windowsOnScreen() -> [WindowInfo] {
-        windows
+        callCount += 1
+        return windows
     }
 }
 
@@ -113,16 +115,62 @@ class MockWindowControlling: WindowControlling {
     /// What `setFrame` returns on every call — set to `nil` to simulate a
     /// failed move (e.g. the AX re-read failing).
     var achievedFrameToReturn: CGRect?
-    private(set) var setFrameCalls: [(frame: CGRect, handle: WindowHandle)] = []
+    /// Optional per-handle live frames for `frame(of:)`; when a handle is
+    /// present here, `setFrame` also updates it to the achieved frame.
+    var framesByHandle: [WindowHandle: CGRect] = [:]
+    var onSetFrame: (() -> Void)?
+    private(set) var setFrameCalls: [(frame: CGRect, handle: WindowHandle, currentFrame: CGRect)] = []
 
     func focusedWindow() -> FocusedWindow? {
         focusedWindowToReturn
     }
 
+    func frame(of handle: WindowHandle) -> CGRect? {
+        if let stored = framesByHandle[handle] { return stored }
+        if let focused = focusedWindowToReturn, focused.handle == handle { return focused.frame }
+        return nil
+    }
+
     @discardableResult
-    func setFrame(_ frame: CGRect, of handle: WindowHandle) -> CGRect? {
-        setFrameCalls.append((frame, handle))
-        return achievedFrameToReturn
+    func setFrame(_ frame: CGRect, of handle: WindowHandle, from currentFrame: CGRect) -> CGRect? {
+        setFrameCalls.append((frame, handle, currentFrame))
+        onSetFrame?()
+        if let achieved = achievedFrameToReturn {
+            if framesByHandle[handle] != nil {
+                framesByHandle[handle] = achieved
+            }
+            return achieved
+        }
+        return nil
+    }
+}
+
+@MainActor
+final class FakeWindowFrameObserver: WindowFrameObserving {
+    private(set) var handlers: [WindowHandle: (onFrameChanged: @MainActor () -> Void, onDestroyed: @MainActor () -> Void)] = [:]
+
+    func observe(
+        _ handle: WindowHandle,
+        onFrameChanged: @escaping @MainActor () -> Void,
+        onDestroyed: @escaping @MainActor () -> Void
+    ) {
+        handlers[handle] = (onFrameChanged, onDestroyed)
+    }
+
+    func stopObserving(_ handle: WindowHandle) {
+        handlers.removeValue(forKey: handle)
+    }
+
+    func stopAll() {
+        handlers.removeAll()
+    }
+
+    func fireFrameChanged(for handle: WindowHandle) {
+        handlers[handle]?.onFrameChanged()
+    }
+
+    func fireDestroyed(for handle: WindowHandle) {
+        handlers[handle]?.onDestroyed()
     }
 }
 

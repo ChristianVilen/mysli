@@ -4,292 +4,293 @@ import XCTest
 final class TilingLayoutEngineTests: XCTestCase {
     private let engine = TilingLayoutEngine()
 
-    // A non-trivial visible frame with origin != (0,0), mimicking a secondary
-    // screen positioned to the right of a primary display. Catches bugs that
-    // assume minX/minY are zero.
+    // Non-zero origin mimicking a secondary display to the right of primary.
     private let screen = CGRect(x: 1920, y: 25, width: 1600, height: 975)
-
-    // A second screen's visible frame, sitting to the left of `screen`,
-    // mimicking a primary laptop display next to an external monitor.
     private let otherScreen = CGRect(x: 0, y: 0, width: 1920, height: 955)
 
     private func makeContext(
         windows: Int,
         stageManager: Bool,
         visibleFrame: CGRect? = nil,
-        adjacentVisibleFrame: CGRect? = nil
+        adjacent: TilingAdjacentScreen? = nil
     ) -> TilingContext {
         TilingContext(
             visibleFrame: visibleFrame ?? screen,
             windowCount: windows,
             stageManagerEnabled: stageManager,
-            adjacentVisibleFrame: adjacentVisibleFrame
+            adjacent: adjacent
         )
     }
 
-    // MARK: - Left / right half math
+    // MARK: - Left / right / vertical half integral math
 
-    func testHalvesOnOddWidthScreenLandOnHalfPoints() {
+    func testHalvesOnOddWidthScreenSplitIntegrallyWithNoGapOrOverlap() {
         let oddScreen = CGRect(x: 0, y: 0, width: 1511, height: 982)
 
         let left = TilingLayoutEngine.halfFrame(.left, of: oddScreen)
         let right = TilingLayoutEngine.halfFrame(.right, of: oddScreen)
 
-        XCTAssertEqual(left, CGRect(x: 0, y: 0, width: 755.5, height: 982))
-        XCTAssertEqual(right, CGRect(x: 755.5, y: 0, width: 755.5, height: 982))
+        XCTAssertEqual(left, CGRect(x: 0, y: 0, width: 755, height: 982))
+        XCTAssertEqual(right, CGRect(x: 755, y: 0, width: 756, height: 982))
     }
 
-    func testVerticalHalvesOnOddHeightScreenLandOnHalfPoints() {
+    func testVerticalHalvesOnOddHeightScreenSplitIntegrallyWithNoGapOrOverlap() {
         let oddScreen = CGRect(x: 100, y: 25, width: 1511, height: 981)
 
         let top = TilingLayoutEngine.halfFrame(.up, of: oddScreen)
         let bottom = TilingLayoutEngine.halfFrame(.down, of: oddScreen)
 
-        XCTAssertEqual(bottom, CGRect(x: 100, y: 25, width: 1511, height: 490.5))
-        XCTAssertEqual(top, CGRect(x: 100, y: 515.5, width: 1511, height: 490.5))
+        XCTAssertEqual(bottom, CGRect(x: 100, y: 25, width: 1511, height: 490))
+        XCTAssertEqual(top, CGRect(x: 100, y: 515, width: 1511, height: 491))
     }
 
-    // MARK: - Maximize math
+    // MARK: - Work area / Stage Manager math
 
-    func testMaximizeStageLayoutExactMathWhenStageManagerOnWithMultipleWindows() {
+    func testWorkAreaStageLayoutIntegralMathWhenStageManagerOnWithMultipleWindows() {
         let context = makeContext(windows: 2, stageManager: true)
-        let frame = engine.maximizeFrame(in: context)
 
-        // Hand-computed from screen = (x:1920, y:25, w:1600, h:975) and the
-        // two insets (left 7% of width; 1% of height at top, bottom, right):
-        // leftInset = 0.07*1600 = 112 -> x = 1920 + 112 = 2032
-        // edgeInset = 0.01*975 = 9.75
-        // width = 1600 - 112 - 9.75 = 1478.25
-        // y = 25 + 9.75 = 34.75
-        // height = 975 - 2*9.75 = 955.5
-        XCTAssertEqual(frame.origin.x, 2032, accuracy: 0.0001)
-        XCTAssertEqual(frame.origin.y, 34.75, accuracy: 0.0001)
-        XCTAssertEqual(frame.width, 1478.25, accuracy: 0.0001)
-        XCTAssertEqual(frame.height, 955.5, accuracy: 0.0001)
+        // screen = (x:1920, y:25, w:1600, h:975):
+        // leftInset = round(0.07 * 1600) = 112 -> x = 2032
+        // edgeInset = round(0.01 * 975) = 10 -> y = 35
+        // width = 1600 - 112 - 10 = 1478, height = 975 - 20 = 955
+        XCTAssertEqual(engine.workArea(in: context), CGRect(x: 2032, y: 35, width: 1478, height: 955))
     }
 
-    func testMaximizeFillsScreenWhenOnlyOneWindowEvenWithStageManagerOn() {
-        let context = makeContext(windows: 1, stageManager: true)
-        XCTAssertEqual(engine.maximizeFrame(in: context), screen)
-    }
-
-    func testMaximizeFillsScreenWhenStageManagerOffEvenWithManyWindows() {
-        let context = makeContext(windows: 5, stageManager: false)
-        XCTAssertEqual(engine.maximizeFrame(in: context), screen)
+    func testWorkAreaFillsScreenWithOneWindowOrStageManagerOff() {
+        XCTAssertEqual(engine.workArea(in: makeContext(windows: 1, stageManager: true)), screen)
+        XCTAssertEqual(engine.workArea(in: makeContext(windows: 5, stageManager: false)), screen)
     }
 
     // MARK: - resolve()
 
-    func testResolveLeftHalfMovesWithoutSaving() {
+    func testResolveLeftAndRightHalvesMoveWithoutStageManager() {
         let context = makeContext(windows: 2, stageManager: false)
         let current = CGRect(x: 0, y: 0, width: 100, height: 100)
 
-        let result = engine.resolve(action: .half(.left), currentFrame: current, restoreState: nil, context: context)
-
-        XCTAssertEqual(result, .move(to: CGRect(x: 1920, y: 25, width: 800, height: 975), savePrevious: false))
-    }
-
-    func testResolveRightHalfMovesWithoutSaving() {
-        let context = makeContext(windows: 2, stageManager: false)
-        let current = CGRect(x: 0, y: 0, width: 100, height: 100)
-
-        let result = engine.resolve(
-            action: .half(.right),
-            currentFrame: current,
-            restoreState: TilingRestoreState(
-                previousFrame: CGRect(x: 1, y: 1, width: 1, height: 1),
-                achievedFrame: current
-            ),
-            context: context
+        XCTAssertEqual(
+            engine.resolve(action: .half(.left), currentFrame: current, restoreState: nil, lastHalf: nil, context: context),
+            .move(to: CGRect(x: 1920, y: 25, width: 800, height: 975), kind: .half(.left, hopped: false))
         )
-
-        XCTAssertEqual(result, .move(to: CGRect(x: 2720, y: 25, width: 800, height: 975), savePrevious: false))
+        XCTAssertEqual(
+            engine.resolve(
+                action: .half(.right),
+                currentFrame: current,
+                restoreState: TilingRestoreState(previousFrame: CGRect(x: 1, y: 1, width: 1, height: 1), achievedFrame: current),
+                lastHalf: nil,
+                context: context
+            ),
+            .move(to: CGRect(x: 2720, y: 25, width: 800, height: 975), kind: .half(.right, hopped: false))
+        )
     }
 
-    func testResolveTopHalfMovesWithoutSavingAndIgnoresStageManager() {
-        let context = makeContext(windows: 3, stageManager: true)
+    func testResolveHalvesRespectStageManagerWorkspaceWithTouchingEdges() {
+        let context = makeContext(windows: 2, stageManager: true)
         let current = CGRect(x: 0, y: 0, width: 100, height: 100)
 
-        let result = engine.resolve(action: .half(.up), currentFrame: current, restoreState: nil, context: context)
-
-        XCTAssertEqual(result, .move(to: CGRect(x: 1920, y: 512.5, width: 1600, height: 487.5), savePrevious: false))
+        // Stage Manager work area for screen = (2032, 35, 1478, 955).
+        XCTAssertEqual(
+            engine.resolve(action: .half(.left), currentFrame: current, restoreState: nil, lastHalf: nil, context: context),
+            .move(to: CGRect(x: 2032, y: 35, width: 739, height: 955), kind: .half(.left, hopped: false))
+        )
+        XCTAssertEqual(
+            engine.resolve(action: .half(.right), currentFrame: current, restoreState: nil, lastHalf: nil, context: context),
+            .move(to: CGRect(x: 2771, y: 35, width: 739, height: 955), kind: .half(.right, hopped: false))
+        )
+        XCTAssertEqual(
+            engine.resolve(action: .half(.down), currentFrame: current, restoreState: nil, lastHalf: nil, context: context),
+            .move(to: CGRect(x: 2032, y: 35, width: 1478, height: 477), kind: .half(.down, hopped: false))
+        )
+        XCTAssertEqual(
+            engine.resolve(action: .half(.up), currentFrame: current, restoreState: nil, lastHalf: nil, context: context),
+            .move(to: CGRect(x: 2032, y: 512, width: 1478, height: 478), kind: .half(.up, hopped: false))
+        )
     }
 
-    func testResolveBottomHalfMovesWithoutSavingAndIgnoresStageManager() {
-        let context = makeContext(windows: 3, stageManager: true)
-        let current = CGRect(x: 0, y: 0, width: 100, height: 100)
+    func testResolveHopUsesAdjacentScreenStageManagerWorkspace() {
+        let context = makeContext(
+            windows: 2,
+            stageManager: true,
+            adjacent: TilingAdjacentScreen(visibleFrame: otherScreen, windowCount: 2)
+        )
+        // Current window is on screen's Stage Manager right half: (2771, 35, 739, 955).
+        let currentRight = CGRect(x: 2771, y: 35, width: 739, height: 955)
 
-        let result = engine.resolve(action: .half(.down), currentFrame: current, restoreState: nil, context: context)
-
-        XCTAssertEqual(result, .move(to: CGRect(x: 1920, y: 25, width: 1600, height: 487.5), savePrevious: false))
+        // otherScreen = (0, 0, 1920, 955):
+        // leftInset = round(0.07 * 1920) = 134, edgeInset = round(0.01 * 955) = 10
+        // workArea = (134, 10, 1776, 935) -> left half = (134, 10, 888, 935).
+        let result = engine.resolve(action: .half(.right), currentFrame: currentRight, restoreState: nil, lastHalf: nil, context: context)
+        XCTAssertEqual(result, .move(to: CGRect(x: 134, y: 10, width: 888, height: 935), kind: .half(.left, hopped: true)))
     }
 
-    func testResolveMaximizeWithinToleranceAndSavedFrameRestores() {
+    func testResolveMaximizeWithinToleranceRestoresAndToleranceBoundaryIsTwoPoints() {
         let context = makeContext(windows: 1, stageManager: false)
         let target = screen
-        let current = CGRect(
-            x: target.minX + 1,
-            y: target.minY - 1,
-            width: target.width + 1.5,
-            height: target.height - 1.5
-        )
         let saved = CGRect(x: 500, y: 500, width: 400, height: 400)
 
-        let result = engine.resolve(
-            action: .maximize,
-            currentFrame: current,
-            restoreState: TilingRestoreState(previousFrame: saved, achievedFrame: target),
-            context: context
-        )
-
-        XCTAssertEqual(result, .restore(to: saved))
-    }
-
-    func testResolveMaximizeWithinToleranceButNoRestoreStateReappliesAndSaves() {
-        let context = makeContext(windows: 1, stageManager: false)
-        let target = screen
-        let current = CGRect(x: target.minX + 1, y: target.minY, width: target.width, height: target.height)
-
-        let result = engine.resolve(action: .maximize, currentFrame: current, restoreState: nil, context: context)
-
-        XCTAssertEqual(result, .move(to: target, savePrevious: true))
-    }
-
-    func testResolveMaximizeToleranceEdgeExactlyTwoPointsStillRestoresAndJustOverMoves() {
-        let context = makeContext(windows: 1, stageManager: false)
-        let target = screen
-        let saved = CGRect(x: 10, y: 10, width: 10, height: 10)
-        func resolve(offBy offset: CGFloat) -> TilingResolution? {
+        func resolve(offBy offset: CGFloat, restoreState: TilingRestoreState?) -> TilingResolution? {
             engine.resolve(
                 action: .maximize,
                 currentFrame: CGRect(x: target.minX + offset, y: target.minY, width: target.width, height: target.height),
-                restoreState: TilingRestoreState(previousFrame: saved, achievedFrame: target),
+                restoreState: restoreState,
+                lastHalf: nil,
                 context: context
             )
         }
 
-        XCTAssertEqual(resolve(offBy: 2.0), .restore(to: saved))
-        XCTAssertEqual(resolve(offBy: 2.1), .move(to: target, savePrevious: true))
+        let restore = TilingRestoreState(previousFrame: saved, achievedFrame: target)
+        XCTAssertEqual(resolve(offBy: 2.0, restoreState: restore), .restore(to: saved))
+        XCTAssertEqual(resolve(offBy: 2.1, restoreState: restore), .move(to: target, kind: .maximize))
+        XCTAssertNil(resolve(offBy: 1.0, restoreState: nil))
     }
 
-    // MARK: - resolve() screen hop (second half-press moves to the adjacent screen)
+    // MARK: - resolve() cross-bezel screen hop
 
-    func testResolveRightHalfWhenAlreadyAtRightHalfMovesToRightHalfOfAdjacentScreen() {
-        let context = makeContext(windows: 2, stageManager: false, adjacentVisibleFrame: otherScreen)
-        let current = CGRect(x: 2720, y: 25, width: 800, height: 975)
+    func testResolveRightAndLeftHalfStepAcrossBezelWithinTwoPointTolerance() {
+        let context = makeContext(
+            windows: 2,
+            stageManager: false,
+            adjacent: TilingAdjacentScreen(visibleFrame: otherScreen, windowCount: 2)
+        )
 
-        let result = engine.resolve(action: .half(.right), currentFrame: current, restoreState: nil, context: context)
-
-        XCTAssertEqual(result, .move(to: CGRect(x: 960, y: 0, width: 960, height: 955), savePrevious: false))
+        XCTAssertEqual(
+            engine.resolve(action: .half(.right), currentFrame: CGRect(x: 2720, y: 25, width: 800, height: 975), restoreState: nil, lastHalf: nil, context: context),
+            .move(to: CGRect(x: 0, y: 0, width: 960, height: 955), kind: .half(.left, hopped: true))
+        )
+        // Off by 2pt on each component -> still hops.
+        XCTAssertEqual(
+            engine.resolve(action: .half(.left), currentFrame: CGRect(x: 1921, y: 24, width: 802, height: 973), restoreState: nil, lastHalf: nil, context: context),
+            .move(to: CGRect(x: 960, y: 0, width: 960, height: 955), kind: .half(.right, hopped: true))
+        )
+        // Just over 2pt -> tiles on current screen instead of hopping.
+        XCTAssertEqual(
+            engine.resolve(action: .half(.left), currentFrame: CGRect(x: 1922.1, y: 25, width: 800, height: 975), restoreState: nil, lastHalf: nil, context: context),
+            .move(to: CGRect(x: 1920, y: 25, width: 800, height: 975), kind: .half(.left, hopped: false))
+        )
     }
 
-    func testResolveLeftHalfWithinToleranceOfTargetStillHops() {
-        let context = makeContext(windows: 2, stageManager: false, adjacentVisibleFrame: otherScreen)
-        // Off the exact target by up to 2pt on every component — the same
-        // tolerance the maximize toggle uses, for apps that don't land
-        // exactly where asked.
-        let current = CGRect(x: 1921, y: 24, width: 802, height: 973)
-
-        let result = engine.resolve(action: .half(.left), currentFrame: current, restoreState: nil, context: context)
-
-        XCTAssertEqual(result, .move(to: CGRect(x: 0, y: 0, width: 960, height: 955), savePrevious: false))
-    }
-
-    func testResolveLeftHalfJustOverToleranceTilesOnThisScreenEvenWithAdjacentScreen() {
-        let context = makeContext(windows: 2, stageManager: false, adjacentVisibleFrame: otherScreen)
-        let current = CGRect(x: 1920 + 2.1, y: 25, width: 800, height: 975)
-
-        let result = engine.resolve(action: .half(.left), currentFrame: current, restoreState: nil, context: context)
-
-        XCTAssertEqual(result, .move(to: CGRect(x: 1920, y: 25, width: 800, height: 975), savePrevious: false))
-    }
-
-    func testResolveLeftHalfWhenAlreadyAtLeftHalfWithoutAdjacentScreenReappliesSameTarget() {
-        // Single-screen setup: no adjacent screen to hop to, so the second
-        // press just re-applies the same half.
+    func testResolveLeftHalfWhenAlreadyAtLeftHalfWithoutAdjacentScreenIsNoOp() {
         let context = makeContext(windows: 2, stageManager: false)
         let current = CGRect(x: 1920, y: 25, width: 800, height: 975)
 
-        let result = engine.resolve(action: .half(.left), currentFrame: current, restoreState: nil, context: context)
-
-        XCTAssertEqual(result, .move(to: current, savePrevious: false))
+        XCTAssertNil(engine.resolve(action: .half(.left), currentFrame: current, restoreState: nil, lastHalf: nil, context: context))
     }
 
-    func testResolveTopHalfWhenAlreadyAtTopHalfMovesToTopHalfOfAdjacentScreen() {
-        let upperScreen = CGRect(x: 1920, y: 1000, width: 1600, height: 1000)
-        let context = makeContext(windows: 2, stageManager: false, adjacentVisibleFrame: upperScreen)
-        let current = CGRect(x: 1920, y: 512.5, width: 1600, height: 487.5)
+    func testResolveHalfHopsUsingLastHalfForGridAppAndRefitsWhenWorkAreaChanges() {
+        let noStageContext = makeContext(
+            windows: 1,
+            stageManager: true,
+            adjacent: TilingAdjacentScreen(visibleFrame: otherScreen, windowCount: 2)
+        )
+        let idealRight = CGRect(x: 2720, y: 25, width: 800, height: 975)
+        let snapped = CGRect(x: 2720, y: 43, width: 792, height: 957)
+        let lastHalf = TilingHalfState(direction: .right, requestedTarget: idealRight, achievedFrame: snapped)
 
-        let result = engine.resolve(action: .half(.up), currentFrame: current, restoreState: nil, context: context)
+        // Same work area -> hops to adjacent screen's left half.
+        XCTAssertEqual(
+            engine.resolve(action: .half(.right), currentFrame: snapped, restoreState: nil, lastHalf: lastHalf, context: noStageContext),
+            .move(to: CGRect(x: 134, y: 10, width: 888, height: 935), kind: .half(.left, hopped: true))
+        )
 
-        XCTAssertEqual(result, .move(to: CGRect(x: 1920, y: 1500, width: 1600, height: 500), savePrevious: false))
+        // Pressing the opposite direction tiles left on the same screen instead of hopping.
+        XCTAssertEqual(
+            engine.resolve(action: .half(.left), currentFrame: snapped, restoreState: nil, lastHalf: lastHalf, context: noStageContext),
+            .move(to: CGRect(x: 1920, y: 25, width: 800, height: 975), kind: .half(.left, hopped: false))
+        )
+
+        // A second app opens so Stage Manager's strip appears -> work area changed, so pressing Right
+        // refits onto the current screen's Stage Manager right half instead of hopping away.
+        let stageContext = makeContext(
+            windows: 2,
+            stageManager: true,
+            adjacent: TilingAdjacentScreen(visibleFrame: otherScreen, windowCount: 2)
+        )
+        XCTAssertEqual(
+            engine.resolve(action: .half(.right), currentFrame: snapped, restoreState: nil, lastHalf: lastHalf, context: stageContext),
+            .move(to: CGRect(x: 2771, y: 35, width: 739, height: 955), kind: .half(.right, hopped: false))
+        )
     }
 
-    func testResolveBottomHalfWhenAlreadyAtBottomHalfMovesToBottomHalfOfAdjacentScreen() {
-        let lowerScreen = CGRect(x: 1920, y: -900, width: 1600, height: 875)
-        let context = makeContext(windows: 2, stageManager: false, adjacentVisibleFrame: lowerScreen)
-        let current = CGRect(x: 1920, y: 25, width: 1600, height: 487.5)
+    func testResolveVerticalHalvesStepAcrossBezelToOppositeHalf() {
+        let upperContext = makeContext(
+            windows: 2,
+            stageManager: false,
+            adjacent: TilingAdjacentScreen(visibleFrame: CGRect(x: 1920, y: 1000, width: 1600, height: 1000), windowCount: 2)
+        )
+        XCTAssertEqual(
+            engine.resolve(action: .half(.up), currentFrame: CGRect(x: 1920, y: 512, width: 1600, height: 488), restoreState: nil, lastHalf: nil, context: upperContext),
+            .move(to: CGRect(x: 1920, y: 1000, width: 1600, height: 500), kind: .half(.down, hopped: true))
+        )
 
-        let result = engine.resolve(action: .half(.down), currentFrame: current, restoreState: nil, context: context)
-
-        XCTAssertEqual(result, .move(to: CGRect(x: 1920, y: -900, width: 1600, height: 437.5), savePrevious: false))
+        let lowerContext = makeContext(
+            windows: 2,
+            stageManager: false,
+            adjacent: TilingAdjacentScreen(visibleFrame: CGRect(x: 1920, y: -900, width: 1600, height: 875), windowCount: 2)
+        )
+        XCTAssertEqual(
+            engine.resolve(action: .half(.down), currentFrame: CGRect(x: 1920, y: 25, width: 1600, height: 487), restoreState: nil, lastHalf: nil, context: lowerContext),
+            .move(to: CGRect(x: 1920, y: -463, width: 1600, height: 438), kind: .half(.up, hopped: true))
+        )
     }
 
     // MARK: - resolve() center
 
-    func testResolveCenterCentersWindowKeepingItsSize() {
+    func testResolveCenterCentersWithinWorkAreaSkipsNoOpAndKeepsTitleBarBelowMenuBar() {
         let context = makeContext(windows: 1, stageManager: false)
-        let current = CGRect(x: 2000, y: 100, width: 400, height: 300)
+        // screen = (x:1920, y:25, w:1600, h:975) -> midX 2720, midY 512.5 -> round(362.5) = 363.
+        let centered = CGRect(x: 2520, y: 363, width: 400, height: 300)
+        XCTAssertEqual(
+            engine.resolve(action: .center, currentFrame: CGRect(x: 2000, y: 100, width: 400, height: 300), restoreState: nil, lastHalf: nil, context: context),
+            .move(to: centered, kind: .center)
+        )
+        XCTAssertNil(engine.resolve(action: .center, currentFrame: centered, restoreState: nil, lastHalf: nil, context: context))
 
-        let result = engine.resolve(action: .center, currentFrame: current, restoreState: nil, context: context)
-
-        // screen = (x:1920, y:25, w:1600, h:975) -> midX 2720, midY 512.5
-        XCTAssertEqual(result, .move(to: CGRect(x: 2520, y: 362.5, width: 400, height: 300), savePrevious: false))
+        // Oversized window keeps top edge at <= screen.maxY (1000).
+        XCTAssertEqual(
+            engine.resolve(action: .center, currentFrame: CGRect(x: 2000, y: 100, width: 800, height: 1200), restoreState: nil, lastHalf: nil, context: context),
+            .move(to: CGRect(x: 2320, y: -200, width: 800, height: 1200), kind: .center)
+        )
     }
 
-    func testResolveCenterWithinToleranceOfMaximizeSizeDoesNothing() {
+    func testResolveCenterSkipsMaximizeSizedStageManagerAndSnappedMaximizedWindows() {
         let context = makeContext(windows: 1, stageManager: false)
-        // Sitting off-center: the size check alone decides.
-        let current = CGRect(x: 2000, y: 100, width: screen.width - 2, height: screen.height + 1.5)
+        XCTAssertNil(
+            engine.resolve(
+                action: .center,
+                currentFrame: CGRect(x: 2000, y: 100, width: screen.width - 2, height: screen.height + 1.5),
+                restoreState: nil,
+                lastHalf: nil,
+                context: context
+            )
+        )
 
-        let result = engine.resolve(action: .center, currentFrame: current, restoreState: nil, context: context)
+        let stageContext = makeContext(windows: 2, stageManager: true)
+        XCTAssertNil(
+            engine.resolve(
+                action: .center,
+                currentFrame: CGRect(x: 100, y: 100, width: 1478, height: 955),
+                restoreState: nil,
+                lastHalf: nil,
+                context: stageContext
+            )
+        )
 
-        XCTAssertNil(result)
+        let snappedMax = CGRect(x: screen.minX, y: screen.minY + 18, width: screen.width - 10, height: screen.height - 18)
+        let restore = TilingRestoreState(previousFrame: CGRect(x: 2100, y: 200, width: 600, height: 500), achievedFrame: snappedMax)
+        XCTAssertNil(engine.resolve(action: .center, currentFrame: snappedMax, restoreState: restore, lastHalf: nil, context: context))
     }
 
-    func testResolveCenterComparesAgainstStageManagerMaximizeSizeWhenStageStripTakesSpace() {
-        let context = makeContext(windows: 2, stageManager: true)
-        // The Stage Manager maximize target is inset, so "max size" is the
-        // inset size, not the full visible frame. A window at that inset
-        // size should read as maximized and stay put.
-        let stageMax = engine.maximizeFrame(in: context)
-        let current = CGRect(x: 100, y: 100, width: stageMax.width, height: stageMax.height)
-
-        let result = engine.resolve(action: .center, currentFrame: current, restoreState: nil, context: context)
-
-        XCTAssertNil(result)
-    }
-
-    // MARK: - resolve() with a snapped achieved frame (apps that snap sizes, e.g. Terminal)
-
-    func testResolveMaximizeWithinToleranceOfAchievedFrameButFarFromIdealTargetRestores() {
+    func testResolveMaximizeWithinToleranceOfSnappedAchievedFrameRestores() {
         let context = makeContext(windows: 1, stageManager: false)
-        let idealTarget = screen
-        // Simulate an app that snapped the requested maximize to a
-        // meaningfully different frame (a character-cell grid, say) — the
-        // achieved frame is nowhere near the ideal target, but it's what's
-        // really on screen, and the window hasn't moved since.
-        let achieved = CGRect(x: idealTarget.minX + 20, y: idealTarget.minY, width: idealTarget.width - 20, height: idealTarget.height)
-        let current = achieved
+        let achieved = CGRect(x: screen.minX + 20, y: screen.minY, width: screen.width - 20, height: screen.height)
         let saved = CGRect(x: 500, y: 500, width: 400, height: 400)
 
         let result = engine.resolve(
             action: .maximize,
-            currentFrame: current,
+            currentFrame: achieved,
             restoreState: TilingRestoreState(previousFrame: saved, achievedFrame: achieved),
+            lastHalf: nil,
             context: context
         )
-
         XCTAssertEqual(result, .restore(to: saved))
     }
 }
