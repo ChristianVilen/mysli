@@ -2,11 +2,13 @@ import Foundation
 
 enum LauncherMode: String, CaseIterable, Sendable, Equatable, Hashable {
     case all
+    case menu
     case emoji
 
     var title: String {
         switch self {
         case .all: "All"
+        case .menu: "Menu"
         case .emoji: "Emoji & Symbols"
         }
     }
@@ -14,6 +16,7 @@ enum LauncherMode: String, CaseIterable, Sendable, Equatable, Hashable {
     var badgeTitle: String {
         switch self {
         case .all: "All"
+        case .menu: "Menu"
         case .emoji: "Emoji"
         }
     }
@@ -21,6 +24,7 @@ enum LauncherMode: String, CaseIterable, Sendable, Equatable, Hashable {
     var prefixHint: String? {
         switch self {
         case .all: nil
+        case .menu: ">"
         case .emoji: ":"
         }
     }
@@ -31,6 +35,7 @@ enum LauncherItemCategory: String, Sendable, Equatable, Hashable {
     case systemSetting
     case mysliAction
     case meeting
+    case menuItem
 }
 
 enum LauncherPrimaryAction: Sendable, Equatable, Hashable {
@@ -39,6 +44,7 @@ enum LauncherPrimaryAction: Sendable, Equatable, Hashable {
     case runMysliAction(LauncherMysliActionID)
     case openMeeting(folderURL: URL)
     case switchMode(LauncherMode)
+    case runMenuItem(id: String, fullPath: String)
 }
 
 enum LauncherSecondaryActionKind: String, Sendable, Equatable, Hashable {
@@ -47,6 +53,7 @@ enum LauncherSecondaryActionKind: String, Sendable, Equatable, Hashable {
     case hideApp
     case forceQuitApp
     case copyPath
+    case copyMenuPath
 }
 
 struct LauncherSecondaryAction: Sendable, Equatable, Hashable, Identifiable {
@@ -98,6 +105,13 @@ struct LauncherSecondaryAction: Sendable, Equatable, Hashable, Identifiable {
         symbolName: "xmark.octagon",
         kind: .forceQuitApp
     )
+
+    static let copyMenuPath = LauncherSecondaryAction(
+        title: "Copy Menu Path",
+        symbolName: "doc.on.doc",
+        kind: .copyMenuPath,
+        shortcutHint: "⌘↵"
+    )
 }
 
 struct LauncherItem: Sendable, Equatable, Identifiable {
@@ -108,6 +122,7 @@ struct LauncherItem: Sendable, Equatable, Identifiable {
     let searchAliases: [String]
     let iconPath: String?
     let symbolName: String?
+    let shortcutHint: String?
     let isRunning: Bool
     let primaryAction: LauncherPrimaryAction
     let secondaryActions: [LauncherSecondaryAction]
@@ -123,6 +138,7 @@ struct LauncherItem: Sendable, Equatable, Identifiable {
         searchAliases: [String] = [],
         iconPath: String? = nil,
         symbolName: String? = nil,
+        shortcutHint: String? = nil,
         isRunning: Bool = false,
         primaryAction: LauncherPrimaryAction,
         secondaryActions: [LauncherSecondaryAction] = [],
@@ -135,11 +151,23 @@ struct LauncherItem: Sendable, Equatable, Identifiable {
         self.searchAliases = searchAliases
         self.iconPath = iconPath
         self.symbolName = symbolName
+        self.shortcutHint = shortcutHint
         self.isRunning = isRunning
         self.primaryAction = primaryAction
         self.secondaryActions = secondaryActions
         self.allowInEmptySuggestions = category == .meeting ? false : allowInEmptySuggestions
     }
+
+    static let menuModeEntry = LauncherItem(
+        id: "mysli.mode.menu",
+        category: .mysliAction,
+        title: "Search Menu Items",
+        subtitle: "Search the frontmost app's menu bar (shortcut >)",
+        searchAliases: ["menu", "menubar", "menu bar", "commands", "actions", ">"],
+        symbolName: "menubar.rectangle",
+        primaryAction: .switchMode(.menu),
+        allowInEmptySuggestions: true
+    )
 
     static let emojiModeEntry = LauncherItem(
         id: "mysli.mode.emoji",
@@ -153,6 +181,7 @@ struct LauncherItem: Sendable, Equatable, Identifiable {
     )
 
     static let modeEntries: [LauncherItem] = [
+        .menuModeEntry,
         .emojiModeEntry,
     ]
 }
@@ -226,6 +255,7 @@ struct LauncherActionMenuItem: Equatable, Sendable, Identifiable {
             case .systemSetting: ("Open Settings Pane", "gearshape")
             case .mysliAction: ("Run Action", "play")
             case .meeting: ("Open Meeting", "doc.text")
+            case .menuItem: ("Run \(item.title)", "menubar.rectangle")
             }
         }
 

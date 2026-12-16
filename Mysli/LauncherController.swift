@@ -90,6 +90,8 @@ final class LauncherController {
     private let emojiIndex: LauncherEmojiIndex
     private let emojiInserter: LauncherEmojiInserter
     private let emojiSkinTone: () -> LauncherEmojiSkinTone
+    private let frontmostApp: @MainActor () -> LauncherFrontApp?
+    private let menuBarSource: LauncherMenuBarSource
     private let signposter = OSSignposter(subsystem: Log.subsystem, category: Log.launcher.category)
 
     private var appEntries: [LauncherRanker.IndexedEntry] = []
@@ -97,6 +99,9 @@ final class LauncherController {
     private var meetingEntries: [LauncherRanker.IndexedEntry] = []
     private var meetingRefreshTask: Task<Void, Never>?
     private var meetingRefreshGeneration = 0
+    private var menuLoadState: LauncherMenuSessionState = .idle
+    private var menuLoadTask: Task<Void, Never>?
+    private var menuLoadGeneration = 0
 
     private var lastDismissedAt: Date?
     private var lastQuery = ""
@@ -107,6 +112,7 @@ final class LauncherController {
     private var emojiGrid = LauncherEmojiGridState()
 
     private(set) var mode: LauncherMode = .all
+    private(set) var capturedFrontApp: LauncherFrontApp?
     private(set) var query = ""
     private(set) var shouldSelectAllOnPresent = false
     private(set) var calculation: LauncherCalculationResult?
@@ -119,6 +125,11 @@ final class LauncherController {
     var emojiSections: [LauncherEmojiSection] { emojiGrid.sections }
     var selectedEmojiIndexPath: IndexPath? { emojiGrid.selectedIndexPath }
     var selectedEmojiEntry: LauncherEmojiEntry? { emojiGrid.selectedEntry }
+    var isMenuLoading: Bool { menuLoadState.isLoading }
+    var menuStatusMessage: String? {
+        guard mode == .menu else { return nil }
+        return menuLoadState.statusMessage(frontApp: capturedFrontApp, hasRows: !rows.isEmpty)
+    }
 
     var onStateChanged: (() -> Void)?
     var onSelectionChanged: (() -> Void)?
@@ -165,7 +176,9 @@ final class LauncherController {
         actions: LauncherActionExecutor = .inert,
         emojiIndex: LauncherEmojiIndex = LauncherEmojiIndex(),
         emojiInserter: LauncherEmojiInserter = .inert(),
-        emojiSkinTone: @escaping () -> LauncherEmojiSkinTone = { .default }
+        emojiSkinTone: @escaping () -> LauncherEmojiSkinTone = { .default },
+        frontmostApp: @escaping @MainActor () -> LauncherFrontApp? = { LauncherFrontApp.currentFrontmost() },
+        menuBarSource: LauncherMenuBarSource = LauncherMenuBarSource()
     ) {
         self.appIndex = appIndex
         self.runningApps = runningApps
@@ -183,6 +196,8 @@ final class LauncherController {
         self.emojiIndex = emojiIndex
         self.emojiInserter = emojiInserter
         self.emojiSkinTone = emojiSkinTone
+        self.frontmostApp = frontmostApp
+        self.menuBarSource = menuBarSource
 
         rebuildAppEntries(from: appIndex.items)
         appIndex.onChange = { [weak self] items in
@@ -192,6 +207,7 @@ final class LauncherController {
 
     isolated deinit {
         cancelMeetingRefresh()
+        cancelMenuLoad(clearState: false)
     }
 
     // MARK: - Lifecycle
@@ -206,6 +222,8 @@ final class LauncherController {
         rootSourcesRefreshed = false
         mode = initialMode
         emojiGrid.category = .all
+        capturedFrontApp = frontmostApp()
+        cancelMenuLoad(clearState: true)
 
         let currentTime = now()
         let withinWindow: Bool
@@ -217,12 +235,14 @@ final class LauncherController {
         }
         let shouldRestore = withinWindow && lastMode == initialMode && !lastQuery.isEmpty
         query = shouldRestore ? lastQuery : ""
-        shouldSelectAllOnPresent = (initialMode == .emoji) || shouldRestore
+        shouldSelectAllOnPresent = (initialMode != .all) || shouldRestore
         queryRestoredWithoutTyping = shouldRestore
 
         cancelMeetingRefresh()
         if initialMode == .all {
             refreshRootSourcesIfNeeded()
+        } else if initialMode == .menu {
+            beginMenuLoadIfNeeded()
         }
 
         recompute(notify: true, preservingSelection: false)
@@ -233,6 +253,7 @@ final class LauncherController {
         isPresented = false
         rootSourcesRefreshed = false
         cancelMeetingRefresh()
+        cancelMenuLoad(clearState: true)
         let showedMeeting = mode == .all && rows.contains { $0.matchedItem?.item.category == .meeting }
         if showedMeeting {
             lastQuery = ""
@@ -268,6 +289,11 @@ final class LauncherController {
             presentationMode = .all
             refreshRootSourcesIfNeeded()
         }
+        if newMode == .menu {
+            beginMenuLoadIfNeeded()
+        } else if case .loading = menuLoadState {
+            cancelMenuLoad(clearState: true)
+        }
         mode = newMode
         emojiGrid.category = .all
         actionMenu = nil
@@ -292,9 +318,15 @@ final class LauncherController {
     }
 
     func setQuery(_ newQuery: String) {
-        if mode == .all, let emojiQuery = LauncherEmojiGridState.prefixRemainder(from: newQuery) {
-            setMode(.emoji, query: emojiQuery)
-            return
+        if mode == .all {
+            if let emojiQuery = LauncherEmojiGridState.prefixRemainder(from: newQuery) {
+                setMode(.emoji, query: emojiQuery)
+                return
+            }
+            if let menuQuery = LauncherMenuSessionState.prefixRemainder(from: newQuery) {
+                setMode(.menu, query: menuQuery)
+                return
+            }
         }
         guard newQuery != query else { return }
         query = newQuery
@@ -474,11 +506,25 @@ final class LauncherController {
         query: String = "",
         mode: LauncherMode = .all,
         emojiCategory: LauncherEmojiCategory = .all,
-        openActionMenu: Bool = false
+        openActionMenu: Bool = false,
+        frontApp: LauncherFrontApp? = nil,
+        menuSnapshot: LauncherMenuBarSnapshot? = nil,
+        menuAccessibilityDenied: Bool = false
     ) {
+        cancelMenuLoad(clearState: true)
         self.appEntries = apps.map(LauncherRanker.IndexedEntry.init)
         self.mysliEntries = mysli.map(LauncherRanker.IndexedEntry.init)
         self.meetingEntries = meetings.map(LauncherRanker.IndexedEntry.init)
+        self.capturedFrontApp = frontApp ?? menuSnapshot?.frontApp
+        if menuAccessibilityDenied {
+            self.menuLoadState = .accessibilityDenied
+        } else if let menuSnapshot {
+            self.menuLoadState = .loaded(menuSnapshot, LauncherMenuBarSearchIndex(snapshot: menuSnapshot))
+        } else if mode == .menu {
+            self.menuLoadState = .unavailable
+        } else {
+            self.menuLoadState = .idle
+        }
         self.isPresented = true
         self.presentationMode = mode
         self.rootSourcesRefreshed = true
@@ -572,12 +618,25 @@ final class LauncherController {
     }
 
     private func executePrimaryAction(for item: LauncherItem) {
+        if case .runMenuItem(let id, _) = item.primaryAction {
+            guard let snapshot = menuLoadState.loadedSnapshot else {
+                dismissAndRun {}
+                return
+            }
+            let source = menuBarSource
+            dismissAndRun {
+                Task {
+                    _ = await source.press(itemID: id, in: snapshot)
+                }
+            }
+            return
+        }
+
         let rawQuery = query
-        frecencyStore.recordPick(
-            itemID: item.id,
-            kind: Self.frecencyKind(for: item.category),
-            rawQuery: rawQuery
-        )
+        if let kind = Self.frecencyKind(for: item.category),
+           item.id != LauncherMenuSessionState.grantAccessibilityItemID {
+            frecencyStore.recordPick(itemID: item.id, kind: kind, rawQuery: rawQuery)
+        }
 
         if case .switchMode(let targetMode) = item.primaryAction {
             setMode(targetMode, query: "")
@@ -594,7 +653,7 @@ final class LauncherController {
                 actions.runMysliAction(actionID)
             case .openMeeting(let folderURL):
                 actions.openMeeting(folderURL)
-            case .switchMode:
+            case .switchMode, .runMenuItem:
                 break
             }
         }
@@ -610,6 +669,10 @@ final class LauncherController {
             case .copyPath:
                 if let url = Self.fileURL(for: item) {
                     actions.copyToPasteboard(url.path)
+                }
+            case .copyMenuPath:
+                if case .runMenuItem(_, let fullPath) = item.primaryAction {
+                    actions.copyToPasteboard(fullPath)
                 }
             case .hideApp, .quitApp, .forceQuitApp:
                 _ = LauncherRunningApps.perform(secondary.kind, on: item, using: runningApps)
@@ -630,16 +693,17 @@ final class LauncherController {
         switch item.primaryAction {
         case .openApp(let url, _): url
         case .openMeeting(let folderURL): folderURL
-        case .openSystemSetting, .runMysliAction, .switchMode: nil
+        case .openSystemSetting, .runMysliAction, .switchMode, .runMenuItem: nil
         }
     }
 
-    private static func frecencyKind(for category: LauncherItemCategory) -> LauncherFrecencyKind {
+    private static func frecencyKind(for category: LauncherItemCategory) -> LauncherFrecencyKind? {
         switch category {
         case .app: .app
         case .systemSetting: .systemSetting
         case .mysliAction: .mysliAction
         case .meeting: .meeting
+        case .menuItem: nil
         }
     }
 
@@ -713,6 +777,60 @@ final class LauncherController {
         }
     }
 
+    private func beginMenuLoadIfNeeded() {
+        guard let app = capturedFrontApp else {
+            cancelMenuLoad(clearState: false)
+            menuLoadState = .unavailable
+            return
+        }
+        guard menuBarSource.isAccessibilityTrusted else {
+            cancelMenuLoad(clearState: false)
+            menuLoadState = .accessibilityDenied
+            return
+        }
+        if case .loaded(let snapshot, _) = menuLoadState, snapshot.frontApp.pid == app.pid {
+            return
+        }
+        if case .loading = menuLoadState {
+            return
+        }
+
+        cancelMenuLoad(clearState: false)
+        let generation = menuLoadGeneration
+        let source = menuBarSource
+        menuLoadState = .loading
+        menuLoadTask = Task { @MainActor [weak self] in
+            let result = await source.loadMenuBar(for: app)
+            guard !Task.isCancelled else { return }
+            self?.menuBarDidLoad(result, generation: generation)
+        }
+    }
+
+    private func cancelMenuLoad(clearState: Bool) {
+        menuLoadTask?.cancel()
+        menuLoadTask = nil
+        menuLoadGeneration += 1
+        if clearState {
+            menuLoadState = .idle
+        }
+    }
+
+    private func menuBarDidLoad(_ result: LauncherMenuBarLoadResult, generation: Int) {
+        guard generation == menuLoadGeneration else { return }
+        menuLoadTask = nil
+        switch result {
+        case .loaded(let snapshot):
+            menuLoadState = .loaded(snapshot, LauncherMenuBarSearchIndex(snapshot: snapshot))
+        case .accessibilityDenied:
+            menuLoadState = .accessibilityDenied
+        case .unavailable:
+            menuLoadState = .unavailable
+        }
+        if isPresented, mode == .menu {
+            recompute(notify: true, preservingSelection: true)
+        }
+    }
+
     private func recompute(notify: Bool, preservingSelection: Bool) {
         let interval = signposter.beginInterval("QueryRerank")
         defer { signposter.endInterval("QueryRerank", interval) }
@@ -732,7 +850,10 @@ final class LauncherController {
         }
 
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
+        if mode == .menu {
+            calculation = nil
+            rows = menuLoadState.rows(trimmedQuery: trimmed, frontApp: capturedFrontApp, appName: appName)
+        } else if trimmed.isEmpty {
             calculation = nil
             rows = LauncherRanker.emptyQueryRows(
                 apps: appEntries,

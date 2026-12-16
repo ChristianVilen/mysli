@@ -203,6 +203,114 @@ enum LauncherRanker {
         case .mysliAction: 1
         case .systemSetting: 2
         case .meeting: 3
+        case .menuItem: 4
         }
+    }
+}
+
+/// Pure menu-search session state, prefix parsing, status messaging, and row construction.
+enum LauncherMenuSessionState: Sendable {
+    case idle
+    case loading
+    case loaded(LauncherMenuBarSnapshot, LauncherMenuBarSearchIndex)
+    case accessibilityDenied
+    case unavailable
+
+    static let grantAccessibilityItemID = "mysli.menu.grantAccessibility"
+
+    var isLoading: Bool {
+        if case .loading = self { return true }
+        return false
+    }
+
+    var loadedSnapshot: LauncherMenuBarSnapshot? {
+        if case .loaded(let snapshot, _) = self { return snapshot }
+        return nil
+    }
+
+    func statusMessage(frontApp: LauncherFrontApp?, hasRows: Bool) -> String? {
+        switch self {
+        case .idle, .accessibilityDenied:
+            return nil
+        case .loading:
+            return frontApp.map { "Reading \($0.localizedName) menus…" } ?? "Reading menus…"
+        case .unavailable:
+            return frontApp.map { "No menu items found for \($0.localizedName)" } ?? "No menu items found"
+        case .loaded(let snapshot, _):
+            if snapshot.items.isEmpty {
+                return "No menu items found for \(snapshot.frontApp.localizedName)"
+            }
+            return hasRows ? nil : "No matching menu items"
+        }
+    }
+
+    func rows(trimmedQuery: String, frontApp: LauncherFrontApp?, appName: String) -> [LauncherRow] {
+        switch self {
+        case .accessibilityDenied:
+            let frontAppName = frontApp?.localizedName ?? "the frontmost app"
+            let grantItem = LauncherItem(
+                id: Self.grantAccessibilityItemID,
+                category: .mysliAction,
+                title: "Grant Accessibility for Menu Search",
+                subtitle: "Open \(appName) Permissions to search \(frontAppName) menus",
+                symbolName: "lock.shield",
+                primaryAction: .runMysliAction(.openPermissions),
+                allowInEmptySuggestions: false
+            )
+            return [
+                .sectionHeader("Accessibility Required"),
+                .item(LauncherMatchedItem(item: grantItem, matchedUTF16Ranges: [], score: 0)),
+            ]
+        case .idle, .loading, .unavailable:
+            return []
+        case .loaded(let snapshot, let index):
+            if trimmedQuery.isEmpty {
+                var result: [LauncherRow] = []
+                for group in index.emptyQueryGroups() {
+                    result.append(.sectionHeader(group.sectionTitle))
+                    result.append(contentsOf: group.items.map {
+                        .item(LauncherMatchedItem(item: Self.makeLauncherItem($0), matchedUTF16Ranges: [], score: 0))
+                    })
+                }
+                return result
+            }
+            let matches = index.search(query: trimmedQuery)
+            guard !matches.isEmpty else { return [] }
+            var result: [LauncherRow] = [.sectionHeader("\(snapshot.frontApp.localizedName) Menus")]
+            result.append(contentsOf: matches.map {
+                .item(LauncherMatchedItem(
+                    item: Self.makeLauncherItem($0.item),
+                    matchedUTF16Ranges: $0.titleMatchedUTF16Ranges,
+                    score: Double($0.score)
+                ))
+            })
+            return result
+        }
+    }
+
+    /// Returns the query text after a leading `>` mode prefix (stripping one optional space),
+    /// or `nil` when `rawQuery` does not start with `>`.
+    static func prefixRemainder(from rawQuery: String) -> String? {
+        let strippedLeading = rawQuery.drop { $0 == " " || $0 == "\t" }
+        guard strippedLeading.first == ">" else { return nil }
+        var remainder = strippedLeading.dropFirst()
+        if remainder.first == " " {
+            remainder = remainder.dropFirst()
+        }
+        return String(remainder)
+    }
+
+    private static func makeLauncherItem(_ item: LauncherMenuBarItem) -> LauncherItem {
+        LauncherItem(
+            id: item.id,
+            category: .menuItem,
+            title: item.title,
+            subtitle: item.breadcrumb,
+            symbolName: "menubar.rectangle",
+            shortcutHint: item.shortcutHint,
+            primaryAction: .runMenuItem(id: item.id, fullPath: item.fullPath),
+            secondaryActions: [.copyMenuPath],
+            allowInEmptySuggestions: false
+        )
     }
 }

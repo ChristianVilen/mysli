@@ -47,20 +47,24 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     private var anchoredVisibleFrame: NSRect?
     private var isDismissing = false
 
-    private let allSearchPlaceholder = NSAttributedString(
-        string: "Search apps, settings, actions, or calculate…",
-        attributes: [
-            .font: NSFont.systemFont(ofSize: LauncherMetrics.searchFontSize),
-            .foregroundColor: NSColor.secondaryLabelColor,
-        ]
-    )
+    private static func makeSearchPlaceholder(_ text: String) -> NSAttributedString {
+        NSAttributedString(
+            string: text,
+            attributes: [
+                .font: NSFont.systemFont(ofSize: LauncherMetrics.searchFontSize),
+                .foregroundColor: NSColor.secondaryLabelColor,
+            ]
+        )
+    }
 
-    private let emojiSearchPlaceholder = NSAttributedString(
-        string: "Search emoji & symbols…",
-        attributes: [
-            .font: NSFont.systemFont(ofSize: LauncherMetrics.searchFontSize),
-            .foregroundColor: NSColor.secondaryLabelColor,
-        ]
+    private let allSearchPlaceholder = LauncherPanel.makeSearchPlaceholder(
+        "Search apps, settings, actions, or calculate…"
+    )
+    private let emojiSearchPlaceholder = LauncherPanel.makeSearchPlaceholder(
+        "Search emoji & symbols…"
+    )
+    private let genericMenuSearchPlaceholder = LauncherPanel.makeSearchPlaceholder(
+        "Search menu items…"
     )
 
     init(
@@ -203,8 +207,12 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     }
 
     func toggle(mode: LauncherMode = .all) {
-        if isVisible && (mode == .all || controller.mode == mode) {
-            dismiss()
+        if isVisible {
+            if mode != .all && controller.mode != mode {
+                show(mode: mode)
+            } else {
+                dismiss()
+            }
         } else {
             show(mode: mode)
         }
@@ -220,8 +228,8 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
             }
         }
         let isEmoji = controller.mode == .emoji
-        searchField.placeholderAttributedString = isEmoji ? emojiSearchPlaceholder : allSearchPlaceholder
-        searchField.setAccessibilityLabel(isEmoji ? "Search Emoji and Symbols" : "Search Launcher")
+        searchField.placeholderAttributedString = searchPlaceholder(for: controller.mode)
+        searchField.setAccessibilityLabel(searchAccessibilityLabel(for: controller.mode))
         modeRail.configure(selectedMode: controller.mode)
         modeBadge.configure(mode: controller.mode)
         calcPill.configure(result: controller.calculation, selected: controller.isCalculationSelected)
@@ -259,6 +267,34 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
             if controller.selectedRowIndex == controller.rows.firstIndex(where: \.isSelectable) {
                 tableView.scrollRowToVisible(0)
             }
+        }
+    }
+
+    private func searchPlaceholder(for mode: LauncherMode) -> NSAttributedString {
+        switch mode {
+        case .all:
+            return allSearchPlaceholder
+        case .menu:
+            if let name = controller.capturedFrontApp?.localizedName {
+                return Self.makeSearchPlaceholder("Search \(name) menus…")
+            }
+            return genericMenuSearchPlaceholder
+        case .emoji:
+            return emojiSearchPlaceholder
+        }
+    }
+
+    private func searchAccessibilityLabel(for mode: LauncherMode) -> String {
+        switch mode {
+        case .all:
+            return "Search Launcher"
+        case .menu:
+            if let name = controller.capturedFrontApp?.localizedName {
+                return "Search \(name) menus"
+            }
+            return "Search menu items"
+        case .emoji:
+            return "Search Emoji and Symbols"
         }
     }
 
@@ -682,9 +718,15 @@ extension LauncherPanel: NSTableViewDelegate {
         guard controller.rows.indices.contains(row) else {
             let cell = (tableView.makeView(withIdentifier: Self.emptyCellID, owner: self) as? LauncherEmptyCellView)
                 ?? LauncherEmptyCellView(identifier: Self.emptyCellID)
-            cell.configure(message: controller.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                           ? "No suggestions yet"
-                           : "No matching apps, settings, or actions")
+            let message: String
+            if controller.mode == .menu, let menuMessage = controller.menuStatusMessage {
+                message = menuMessage
+            } else if controller.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                message = "No suggestions yet"
+            } else {
+                message = "No matching apps, settings, or actions"
+            }
+            cell.configure(message: message)
             return cell
         }
 

@@ -26,6 +26,24 @@ import SwiftUI
     LauncherPreview.panel(query: "fire", mode: .emoji)
 }
 
+#Preview("Launcher · Search Menu Items") {
+    LauncherPreview.panel(
+        query: "export",
+        mode: .menu,
+        frontApp: LauncherPreview.sampleMenuFrontApp(),
+        menuSnapshot: LauncherPreview.sampleMenuSnapshot()
+    )
+}
+
+#Preview("Launcher · Menu (Needs Accessibility)") {
+    LauncherPreview.panel(
+        query: "",
+        mode: .menu,
+        frontApp: LauncherPreview.sampleMenuFrontApp(),
+        menuAccessibilityDenied: true
+    )
+}
+
 #Preview("Launcher · Settings (Spotlight Conflict)") {
     LauncherPreview.settingsPage(withSpotlightConflict: true)
 }
@@ -36,7 +54,10 @@ private enum LauncherPreview {
         query: String,
         mode: LauncherMode = .all,
         openActionMenu: Bool = false,
-        seedFrequentEmoji: Bool = false
+        seedFrequentEmoji: Bool = false,
+        frontApp: LauncherFrontApp? = nil,
+        menuSnapshot: LauncherMenuBarSnapshot? = nil,
+        menuAccessibilityDenied: Bool = false
     ) -> NSViewController {
         let discoverer = InertDiscoverer()
         let appIndex = LauncherAppIndex(discoverer: discoverer)
@@ -73,7 +94,10 @@ private enum LauncherPreview {
             meetings: sampleMeetings(),
             query: query,
             mode: mode,
-            openActionMenu: openActionMenu
+            openActionMenu: openActionMenu,
+            frontApp: frontApp,
+            menuSnapshot: menuSnapshot,
+            menuAccessibilityDenied: menuAccessibilityDenied
         )
 
         let icons = LauncherIconCache(loader: { _ in nil })
@@ -182,6 +206,29 @@ private enum LauncherPreview {
             LauncherEmojiEntry(baseGlyph: "→", name: "Rightwards Arrow", keywords: ["arrow", "right"], category: .symbols, isSymbol: true),
             LauncherEmojiEntry(baseGlyph: "✓", name: "Check Mark", keywords: ["check", "done"], category: .symbols, isSymbol: true),
         ]
+    }
+
+    static func sampleMenuFrontApp() -> LauncherFrontApp {
+        LauncherFrontApp(
+            pid: 5150,
+            localizedName: "Xcode",
+            bundleIdentifier: "com.apple.dt.Xcode",
+            iconPath: "/Applications/Xcode.app"
+        )
+    }
+
+    static func sampleMenuSnapshot() -> LauncherMenuBarSnapshot {
+        LauncherMenuBarSnapshot.preview(
+            frontApp: sampleMenuFrontApp(),
+            items: [
+                LauncherMenuBarItem(id: "menu.0", title: "Export…", path: ["File"], shortcutHint: "⇧⌘E"),
+                LauncherMenuBarItem(id: "menu.1", title: "PDF…", path: ["File", "Export As"], shortcutHint: "⇧⌘P"),
+                LauncherMenuBarItem(id: "menu.2", title: "Export Localizations…", path: ["Product"], shortcutHint: nil),
+                LauncherMenuBarItem(id: "menu.3", title: "Build", path: ["Product"], shortcutHint: "⌘B"),
+                LauncherMenuBarItem(id: "menu.4", title: "Test", path: ["Product"], shortcutHint: "⌘U"),
+                LauncherMenuBarItem(id: "menu.5", title: "Re-Indent", path: ["Editor", "Structure"], shortcutHint: "⌃I"),
+            ]
+        )
     }
 }
 

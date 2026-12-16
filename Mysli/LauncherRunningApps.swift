@@ -201,6 +201,7 @@ enum LauncherRunningApps {
             searchAliases: item.searchAliases,
             iconPath: item.iconPath,
             symbolName: item.symbolName,
+            shortcutHint: item.shortcutHint,
             isRunning: isRunning,
             primaryAction: item.primaryAction,
             secondaryActions: secondaryActions,
@@ -222,7 +223,7 @@ enum LauncherRunningApps {
             return controller.quitApp(bundleID: bundleID, bundleURL: url)
         case .forceQuitApp:
             return controller.forceQuitApp(bundleID: bundleID, bundleURL: url)
-        case .revealInFinder, .copyPath:
+        case .revealInFinder, .copyPath, .copyMenuPath:
             return false
         }
     }

@@ -149,8 +149,11 @@ final class LauncherControllerEmojiTests: XCTestCase {
         XCTAssertEqual(controller.mode, .all)
         XCTAssertFalse(controller.handleBackspaceOnEmptyQuery())
 
-        // Tab / Shift+Tab cycle between All and Emoji, clearing stale queries.
+        // Tab / Shift+Tab cycle All -> Menu -> Emoji -> All, clearing stale queries.
         controller.setQuery("safari")
+        controller.cycleMode(forward: true)
+        XCTAssertEqual(controller.mode, .menu)
+        XCTAssertEqual(controller.query, "")
         controller.cycleMode(forward: true)
         XCTAssertEqual(controller.mode, .emoji)
         XCTAssertEqual(controller.query, "")
@@ -202,7 +205,7 @@ final class LauncherControllerEmojiTests: XCTestCase {
         controller.prepareForPresentation(initialMode: .emoji)
         controller.cycleMode(forward: true)
         XCTAssertEqual(controller.mode, .all)
-        controller.cycleMode(forward: true)
+        controller.cycleMode(forward: false)
         XCTAssertEqual(controller.mode, .emoji)
 
         controller.escapePressed()
