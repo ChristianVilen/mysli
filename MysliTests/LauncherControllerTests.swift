@@ -657,6 +657,37 @@ final class LauncherControllerTests: XCTestCase {
         XCTAssertEqual(panelCloseCount, 1)
     }
 
+    func testEscapeDismissesDirectlyWhenOpenedInEmojiMode() {
+        let controller = makeController()
+        controller.prepareForPresentation(initialMode: .emoji)
+
+        // Action menu still closes first before dismissing the panel.
+        controller.toggleActionMenu()
+        XCTAssertTrue(controller.isActionMenuOpen)
+        controller.escapePressed()
+        XCTAssertFalse(controller.isActionMenuOpen)
+        XCTAssertEqual(controller.mode, .emoji)
+        XCTAssertEqual(panelCloseCount, 0)
+
+        // Next Escape dismisses immediately instead of returning to All.
+        controller.escapePressed()
+        XCTAssertEqual(panelCloseCount, 1)
+
+        // Visiting All and switching back to Emoji restores pop-to-All on Escape.
+        controller.prepareForPresentation(initialMode: .emoji)
+        controller.cycleMode(forward: true)
+        XCTAssertEqual(controller.mode, .all)
+        controller.cycleMode(forward: true)
+        XCTAssertEqual(controller.mode, .emoji)
+
+        controller.escapePressed()
+        XCTAssertEqual(controller.mode, .all)
+        XCTAssertEqual(panelCloseCount, 1)
+
+        controller.escapePressed()
+        XCTAssertEqual(panelCloseCount, 2)
+    }
+
     func testPickingEmojiModeEntryFromRootEntersEmojiWithoutDismissing() {
         let controller = makeController()
         controller.prepareForPresentation()

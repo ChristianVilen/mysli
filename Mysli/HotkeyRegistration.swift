@@ -75,16 +75,19 @@ final class CarbonHotkeyRegistrar {
 
     // RegisterEventHotKey succeeds even when an enabled macOS shortcut uses the same keys, so only
     // this list shows a conflict. A failed lookup blocks registration instead of registering blindly.
+    // Exception: macOS always lists Control+Command+Space (Edit ▸ Emoji & Symbols) as enabled with
+    // no Keyboard Settings toggle to disable it; openEmojiPicker intentionally takes it over.
     private func systemIssues(for desired: [HotkeyShortcut: KeyCombination]) -> [HotkeyShortcut: (combination: KeyCombination, failure: HotkeyRegistrationFailure)] {
-        guard !desired.isEmpty else { return [:] }
+        let checked = desired.filter { !($0.key == .openEmojiPicker && $0.value == $0.key.defaultCombination) }
+        guard !checked.isEmpty else { return [:] }
         var array: Unmanaged<CFArray>?
         let status = api.copySystemHotkeys(&array)
         guard status == noErr, let bindings = array?.takeRetainedValue() as? [[String: Any]] else {
             let error = status == noErr ? OSStatus(paramErr) : status
-            return desired.mapValues { ($0, .systemLookupFailed(error)) }
+            return checked.mapValues { ($0, .systemLookupFailed(error)) }
         }
         var issues: [HotkeyShortcut: (combination: KeyCombination, failure: HotkeyRegistrationFailure)] = [:]
-        for (shortcut, combination) in desired {
+        for (shortcut, combination) in checked {
             if bindings.contains(where: {
                 ($0[kHISymbolicHotKeyEnabled] as? Bool) == true &&
                 ($0[kHISymbolicHotKeyCode] as? NSNumber)?.uint32Value == combination.keyCode &&

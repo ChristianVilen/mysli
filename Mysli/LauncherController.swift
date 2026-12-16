@@ -103,6 +103,7 @@ final class LauncherController {
     private var lastDismissedAt: Date?
     private var lastQuery = ""
     private var lastMode: LauncherMode = .all
+    private var presentationMode: LauncherMode = .all
     private var queryRestoredWithoutTyping = false
 
     private(set) var mode: LauncherMode = .all
@@ -208,6 +209,7 @@ final class LauncherController {
 
         isPresented = true
         actionMenu = nil
+        presentationMode = initialMode
         mode = initialMode
         emojiCategory = .all
 
@@ -288,6 +290,9 @@ final class LauncherController {
     // MARK: - Mode, Query & Navigation
 
     func setMode(_ newMode: LauncherMode, query newQuery: String = "") {
+        if newMode == .all {
+            presentationMode = .all
+        }
         mode = newMode
         emojiCategory = .all
         actionMenu = nil
@@ -425,7 +430,7 @@ final class LauncherController {
             onStateChanged?()
             return
         }
-        if mode != .all {
+        if mode != .all && mode != presentationMode {
             setMode(.all, query: "")
             return
         }
