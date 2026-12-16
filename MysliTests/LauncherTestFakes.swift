@@ -90,3 +90,93 @@ final class FakeRunningAppController: LauncherRunningAppControlling {
         return true
     }
 }
+
+final class FakeUnicodeSender: UnicodeKeystrokeSending {
+    var sent: [String] = []
+    var errorToThrow: Error?
+
+    func sendUnicode(_ text: String) throws {
+        sent.append(text)
+        if let errorToThrow {
+            throw errorToThrow
+        }
+    }
+}
+
+@MainActor
+final class FakeEmojiPasteboard: DictationPasting {
+    var isBusy = false
+    var pasted: [PasteText] = []
+    var errorToThrow: Error?
+    var onPaste: (() -> Void)?
+
+    func paste(_ text: PasteText) async throws {
+        pasted.append(text)
+        onPaste?()
+        if let errorToThrow {
+            throw errorToThrow
+        }
+    }
+
+    func whenIdle() async {}
+}
+
+enum LauncherEmojiFixtures {
+    static func sampleEntries() -> [LauncherEmojiEntry] {
+        var entries: [LauncherEmojiEntry] = []
+        // 13 Smileys (row 0: 0...9, row 1: 10...12) to test multi-row + short-row 2D navigation.
+        let smileys: [(String, String, [String])] = [
+            ("😀", "Grinning Face", ["smile", "happy"]),
+            ("😃", "Grinning Face with Big Eyes", ["smile", "happy"]),
+            ("😄", "Grinning Face with Smiling Eyes", ["laugh"]),
+            ("😁", "Beaming Face", ["grin"]),
+            ("😆", "Grinning Squinting Face", ["haha"]),
+            ("😅", "Grinning Face with Sweat", ["phew"]),
+            ("🤣", "Rolling on the Floor Laughing", ["rofl"]),
+            ("😂", "Face with Tears of Joy", ["lol"]),
+            ("🙂", "Slightly Smiling Face", ["smile"]),
+            ("🙃", "Upside-Down Face", ["silly"]),
+            ("😉", "Winking Face", ["wink"]),
+            ("😊", "Smiling Face with Smiling Eyes", ["blush"]),
+            ("😇", "Smiling Face with Halo", ["angel"]),
+        ]
+        for (glyph, name, keywords) in smileys {
+            entries.append(LauncherEmojiEntry(baseGlyph: glyph, name: name, keywords: keywords, category: .smileys))
+        }
+        entries.append(LauncherEmojiEntry(
+            baseGlyph: "👍",
+            name: "Thumbs Up",
+            keywords: ["yes", "approve", "ok"],
+            category: .people,
+            skinToneVariants: ["👍🏻", "👍🏼", "👍🏽", "👍🏾", "👍🏿"]
+        ))
+        entries.append(LauncherEmojiEntry(
+            baseGlyph: "👋",
+            name: "Waving Hand",
+            keywords: ["hello", "wave"],
+            category: .people,
+            skinToneVariants: ["👋🏻", "👋🏼", "👋🏽", "👋🏾", "👋🏿"]
+        ))
+        entries.append(LauncherEmojiEntry(
+            baseGlyph: "🔥",
+            name: "Fire",
+            keywords: ["flame", "hot", "lit"],
+            category: .nature
+        ))
+        entries.append(LauncherEmojiEntry(
+            baseGlyph: "⌘",
+            name: "Command Key",
+            keywords: ["cmd", "mac", "shortcut"],
+            category: .symbols,
+            isSymbol: true
+        ))
+        entries.append(LauncherEmojiEntry(
+            baseGlyph: "→",
+            name: "Rightwards Arrow",
+            keywords: ["arrow", "right"],
+            category: .symbols,
+            isSymbol: true
+        ))
+        return entries
+    }
+}

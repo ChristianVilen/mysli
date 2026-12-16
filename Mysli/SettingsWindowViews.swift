@@ -38,7 +38,7 @@ enum SettingsPage: CaseIterable {
         case .keepAwake: "Keep your Mac awake while a long task runs."
         case .meetings: "Record a call. Mysli writes a transcript and a summary on this Mac."
         case .dictation: "Hold a key, speak, then release to paste."
-        case .launcher: "Launch apps, run offline calculations, and trigger Mysli actions from the keyboard."
+        case .launcher: "Launch apps, insert emoji & symbols, run offline calculations, and trigger Mysli actions from the keyboard."
         case .ai: "Choose the AI tools and providers for meeting summaries and dictation."
         case .permissions, .help: ""
         }
@@ -65,7 +65,7 @@ enum SettingsPage: CaseIterable {
             ("Maximize or restore", [.maximize]), ("Center window", [.center])
         ]
         case .dictation: [("Alternative dictation key", [.dictation]), ("Cancel dictation", [.dictationEscape])]
-        case .launcher: [("Open Launcher", [.openLauncher])]
+        case .launcher: [("Open Launcher", [.openLauncher]), ("Open Emoji & Symbols", [.openEmojiPicker])]
         default: []
         }
     }

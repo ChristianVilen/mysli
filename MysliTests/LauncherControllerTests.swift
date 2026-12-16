@@ -75,6 +75,7 @@ final class LauncherControllerTests: XCTestCase {
     }
 
     override func tearDown() {
+        frecencyStore?.flush()
         appIndex?.stop()
         if let tempDir {
             try? FileManager.default.removeItem(at: tempDir)
@@ -84,7 +85,8 @@ final class LauncherControllerTests: XCTestCase {
 
     private func makeController(
         apps: [LauncherAppRecord]? = nil,
-        refreshMeetings: LauncherController.MeetingsRefresh? = nil
+        refreshMeetings: LauncherController.MeetingsRefresh? = nil,
+        emojiIndex: LauncherEmojiIndex? = nil
     ) -> LauncherController {
         let records = apps ?? [
             LauncherAppRecord(url: URL(fileURLWithPath: "/Applications/Safari.app"), bundleID: "com.apple.Safari", displayName: "Safari"),
@@ -116,7 +118,9 @@ final class LauncherControllerTests: XCTestCase {
                 copyToPasteboard: { [unowned self] in self.copiedTexts.append($0) },
                 runMysliAction: { [unowned self] in self.runActions.append($0) },
                 openMeeting: { [unowned self] in self.openedMeetings.append($0) }
-            )
+            ),
+            emojiIndex: emojiIndex ?? LauncherEmojiIndex(entries: LauncherEmojiFixtures.sampleEntries()),
+            emojiInserter: .inert(canInsert: true)
         )
         controller.onPanelShouldClose = { [unowned self] in self.panelCloseCount += 1 }
         return controller
@@ -483,6 +487,8 @@ final class LauncherControllerTests: XCTestCase {
         XCTAssertFalse(text.contains("alfred"))
     }
 
+    // MARK: - Emoji & Symbols Mode
+
     // MARK: - Opt-in Light/Dark UI Snapshots
 
     #if DEBUG
@@ -507,7 +513,7 @@ final class LauncherControllerTests: XCTestCase {
             ),
         ]
 
-        let controller = makeController()
+        let controller = makeController(emojiIndex: LauncherEmojiIndex())
         let iconCache = LauncherIconCache(loader: { _ in nil })
         let panel = LauncherPanel(
             controller: controller,
@@ -555,6 +561,22 @@ final class LauncherControllerTests: XCTestCase {
         controller.toggleActionMenu()
         panel.reload()
         try snap("05-calc-action-menu")
+
+        for glyph in ["🔥", "👍", "😂", "🎉", "🚀", "✨", "❤️", "⌘", "→", "✓"] {
+            frecencyStore.recordPick(itemID: LauncherEmojiEntry.makeID(for: glyph), kind: .emoji, rawQuery: "")
+        }
+        controller.prepareForPresentation(initialMode: .emoji)
+        panel.reload()
+        try snap("06-emoji-grid")
+
+        controller.setQuery("fire")
+        panel.reload()
+        try snap("07-emoji-search")
+
+        controller.setQuery("thumbs up")
+        controller.toggleActionMenu()
+        panel.reload()
+        try snap("08-emoji-action-menu")
     }
     #endif
 }

@@ -6,7 +6,10 @@ enum LauncherMetrics {
     static let width: CGFloat = 660
     static let capsuleHeight: CGFloat = 54
     static let capsuleCornerRadius: CGFloat = 26
+    static let modeRailHeight: CGFloat = 34
+    static let modeRailCornerRadius: CGFloat = 15
     static let drawerCornerRadius: CGFloat = 18
+    static let emojiDrawerHeight: CGFloat = 368
     static let surfaceGap: CGFloat = 8
     static let capsuleHorizontalInset: CGFloat = 18
     static let searchGlyphSize: CGFloat = 18
@@ -119,51 +122,58 @@ final class LauncherGlassSurface: NSView {
     }
 }
 
-// MARK: - Inline Calculator Answer Pill
+// MARK: - Interactive Pill / Tile Base
 
-/// Right-aligned inline answer pill (`= 558 ↵`) rendered inside the Direction B search capsule.
-final class LauncherCalcPillButton: NSView {
-    private let valueLabel = NSTextField(labelWithString: "")
-    private let returnCap = LauncherKeycapView(text: "↵")
-    private var isEmphasized = false
+/// Shared base for non-activating Launcher controls with hover, press-inside,
+/// VoiceOver press, and appearance-change handling.
+@MainActor
+class LauncherInteractiveView: NSView {
+    private let tracksHover: Bool
     private var isTrackingPress = false
-    private var isPressedInside = false
+    private(set) var isHovered = false
+    private(set) var isPressedInside = false
+
     var onPress: (() -> Void)?
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
+    init(frame: NSRect = .zero, tracksHover: Bool = true) {
+        self.tracksHover = tracksHover
+        super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 14
-
-        valueLabel.font = .systemFont(ofSize: 13.5, weight: .semibold)
-        valueLabel.lineBreakMode = .byTruncatingMiddle
-        valueLabel.maximumNumberOfLines = 1
-        valueLabel.setContentHuggingPriority(.required, for: .horizontal)
-        valueLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        valueLabel.setAccessibilityElement(false)
-        valueLabel.cell?.setAccessibilityElement(false)
-
-        let stack = NSStackView(views: [valueLabel, returnCap])
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 6
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            heightAnchor.constraint(equalToConstant: 28),
-            widthAnchor.constraint(lessThanOrEqualToConstant: 260),
-        ])
-
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        applyColors()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func resetInteractionState() {
+        isHovered = false
+        isTrackingPress = false
+        isPressedInside = false
+    }
+
+    func applyColors() {}
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard tracksHover else { return }
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        ))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard tracksHover else { return }
+        isHovered = true
+        applyColors()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard tracksHover else { return }
+        isHovered = false
+        applyColors()
+    }
 
     override func mouseDown(with event: NSEvent) {
         isTrackingPress = true
@@ -196,12 +206,93 @@ final class LauncherCalcPillButton: NSView {
         return true
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    /// Applies shared dark/light and Increase Contrast fill/border for selectable pills and tiles,
+    /// returning `true` when foreground content should render in high-contrast white.
+    @discardableResult
+    func applySelectablePillLayerStyle(
+        selected: Bool,
+        highContrast: Bool,
+        selectedBorderWidth: CGFloat = 0.5,
+        highContrastBorderWidth: CGFloat = 1,
+        selectedDarkFillAlpha: CGFloat = 0.28,
+        selectedDarkBorderAlpha: CGFloat = 0.58,
+        selectedLightBorderAlpha: CGFloat = 0.36
+    ) -> Bool {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        if selected {
+            if highContrast {
+                layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+                layer?.borderWidth = highContrastBorderWidth
+                layer?.borderColor = NSColor.labelColor.cgColor
+                return true
+            }
+            layer?.backgroundColor = NSColor.controlAccentColor
+                .withAlphaComponent(isDark ? selectedDarkFillAlpha : 0.16).cgColor
+            layer?.borderWidth = selectedBorderWidth
+            layer?.borderColor = NSColor.controlAccentColor
+                .withAlphaComponent(isDark ? selectedDarkBorderAlpha : selectedLightBorderAlpha).cgColor
+            return false
+        }
+        let alpha: CGFloat = isPressedInside ? 0.14 : (isHovered ? 0.08 : 0)
+        layer?.backgroundColor = alpha > 0 ? NSColor.labelColor.withAlphaComponent(alpha).cgColor : nil
+        layer?.borderWidth = 0
+        layer?.borderColor = nil
+        return false
+    }
+}
+
+// MARK: - Inline Calculator Answer Pill
+
+/// Right-aligned inline answer pill (`= 558 ↵`) rendered inside the Direction B search capsule.
+final class LauncherCalcPillButton: LauncherInteractiveView {
+    private let valueLabel = NSTextField(labelWithString: "")
+    private let returnCap = LauncherKeycapView(text: "↵")
+    private var isEmphasized = false
+
+    init(frame frameRect: NSRect = .zero) {
+        super.init(frame: frameRect, tracksHover: false)
+        layer?.cornerRadius = 14
+
+        valueLabel.font = .systemFont(ofSize: 13.5, weight: .semibold)
+        valueLabel.lineBreakMode = .byTruncatingMiddle
+        valueLabel.maximumNumberOfLines = 1
+        valueLabel.setContentHuggingPriority(.required, for: .horizontal)
+        valueLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        valueLabel.setAccessibilityElement(false)
+        valueLabel.cell?.setAccessibilityElement(false)
+
+        let stack = NSStackView(views: [valueLabel, returnCap])
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: 28),
+            widthAnchor.constraint(lessThanOrEqualToConstant: 260),
+        ])
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        applyColors()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
     func configure(result: LauncherCalculationResult?, selected: Bool) {
         guard let result else {
             isHidden = true
             isEmphasized = false
-            isTrackingPress = false
-            isPressedInside = false
+            resetInteractionState()
             return
         }
         isHidden = false
@@ -213,7 +304,7 @@ final class LauncherCalcPillButton: NSView {
         applyColors()
     }
 
-    private func applyColors() {
+    override func applyColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             if isEmphasized {
                 layer?.backgroundColor = NSColor.controlAccentColor.cgColor
@@ -230,11 +321,6 @@ final class LauncherCalcPillButton: NSView {
             }
             layer?.opacity = (isEmphasized && isPressedInside) ? 0.82 : 1
         }
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyColors()
     }
 }
 

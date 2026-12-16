@@ -6,6 +6,7 @@ enum HotkeyAction: Equatable {
     case tile(TilingAction)
     case showClipboardHistory
     case toggleLauncher
+    case toggleEmojiPicker
 }
 
 @MainActor
@@ -87,7 +88,7 @@ final class HotkeyManager {
             case .dictationEscape: dictationEnabled && dictationCancellable
             case .tileLeft, .tileRight, .tileTop, .tileBottom, .maximize, .center: tilingEnabled
             case .captureFullScreen, .captureArea: screenshotsEnabled
-            case .openLauncher: launcherEnabled
+            case .openLauncher, .openEmojiPicker: launcherEnabled
             case .clipboardHistory: clipboardHistoryEnabled
             }
             if enabled, let combination = current[shortcut] {

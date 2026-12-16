@@ -1,6 +1,6 @@
 # Launcher
 
-> Status: Phase 1 implemented; Phases 2–4 planned. Interactive UX prototypes live in [launcher-prototypes.html](launcher-prototypes.html).
+> Status: Phases 1–2 implemented; Phases 3–4 planned. Interactive UX prototypes live in [launcher-prototypes.html](launcher-prototypes.html).
 
 Launcher is an opt-in seventh tool in Mysli (`MysliTool.launcher`). It provides a fast, offline, keyboard-first floating bar for five workflows: app launching, offline math and conversions, an emoji and symbol picker, front-app menu bar search, and local file search—plus dynamic Mysli actions, running-app controls, and recent meeting titles.
 
@@ -57,7 +57,7 @@ Extensions or plugin store, web search bangs, snippets, floating scratchpad note
 
 ### Sub-modes
 
-Entered via the quick-mode rail (`Tab` / `Shift+Tab` or click), typing the command name + `Return`, typing a 1-character prefix (`'` File Search, `>` Search Menu Items, `:` Emoji & Symbols), or pressing a direct shortcut. `Backspace` on an empty sub-mode query or `Escape` pops back to `All`; `Escape` in `All` dismisses the panel.
+Entered via the quick-mode rail (`Tab` / `Shift+Tab` or click), typing the command name + `Return`, typing a 1-character prefix (`'` File Search, `>` Search Menu Items, `:` Emoji & Symbols), or pressing a direct shortcut. `Backspace` on an empty sub-mode query or `Escape` pops back to `All`; `Escape` dismisses the panel directly in `All` or when opened straight into a sub-mode via its direct shortcut.
 
 - **Emoji & Symbols (`:` or `Control+Command+Space`):** visual grid with a **Top 10 frecency** row above categorized emoji and common symbols (arrows, math, macOS keycaps `⌘ ⌥ ⌃ ⇧`, typography, currency signs). `Return` inserts directly into the frontmost app; `Command+Return` (or `Command+K`) copies without pasting. Default skin tone is set on the **Launcher** Settings page (yellow by default).
 - **Search Menu Items (`>`):** lists enabled items from the frontmost app's menu bar with breadcrumb paths (e.g. `File → Export As → PDF…`) and shortcut hints. `Return` invokes `AXPress`.

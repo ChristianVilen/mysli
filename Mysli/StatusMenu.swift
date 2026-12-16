@@ -196,7 +196,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
                                       action: #selector(showScreenshotShortcuts), keyEquivalent: "")
                 item.target = self
                 hotkeyWarningItems.append(item)
-            case .systemConflict where issue.shortcut.isLauncher && issue.isDefaultSystemConflict:
+            case .systemConflict where issue.isDefaultSpotlightConflict:
                 let item = NSMenuItem(title: "⚠️ \(issue.label) is used by macOS",
                                       action: #selector(showLauncherShortcuts), keyEquivalent: "")
                 item.target = self
@@ -218,7 +218,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
                 $0.shortcut.isScreenshot && $0.isDefaultSystemConflict
             }
             let isDefaultLauncherConflict: (HotkeyRegistrationIssue) -> Bool = {
-                $0.shortcut.isLauncher && $0.isDefaultSystemConflict
+                $0.isDefaultSpotlightConflict
             }
             if conflicts.contains(where: isDefaultScreenshotConflict) {
                 addLine("In Screenshots, turn off the matching macOS shortcut", indented: true)

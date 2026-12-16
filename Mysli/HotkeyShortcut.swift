@@ -206,7 +206,7 @@ enum HotkeyShortcut: String, CaseIterable {
     case captureFullScreen, captureArea, clipboardHistory
     case tileLeft, tileRight, tileTop, tileBottom, maximize, center
     case dictation, dictationEscape
-    case openLauncher
+    case openLauncher, openEmojiPicker
 
     static var defaultCombinations: [HotkeyShortcut: KeyCombination] {
         Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.defaultCombination) })
@@ -231,7 +231,7 @@ enum HotkeyShortcut: String, CaseIterable {
         case .tileTop: return UInt32(kVK_UpArrow)
         case .tileBottom: return UInt32(kVK_DownArrow)
         case .maximize: return UInt32(kVK_Return)
-        case .openLauncher: return UInt32(kVK_Space)
+        case .openLauncher, .openEmojiPicker: return UInt32(kVK_Space)
         }
     }
 
@@ -249,7 +249,7 @@ enum HotkeyShortcut: String, CaseIterable {
 
     var isScreenshot: Bool { self == .captureFullScreen || self == .captureArea }
 
-    var isLauncher: Bool { self == .openLauncher }
+    var isLauncher: Bool { self == .openLauncher || self == .openEmojiPicker }
 
     var modifiers: UInt32 {
         switch self {
@@ -257,6 +257,8 @@ enum HotkeyShortcut: String, CaseIterable {
             return 0
         case .openLauncher:
             return UInt32(cmdKey)
+        case .openEmojiPicker:
+            return UInt32(controlKey | cmdKey)
         case .tileLeft, .tileRight, .tileTop, .tileBottom, .maximize, .center, .dictation:
             return UInt32(controlKey | optionKey)
         case .captureFullScreen, .captureArea, .clipboardHistory:
@@ -279,6 +281,7 @@ enum HotkeyShortcut: String, CaseIterable {
         case .maximize: return "maximize"
         case .center: return "center"
         case .openLauncher: return "launcher"
+        case .openEmojiPicker: return "emoji & symbols"
         }
     }
 
@@ -297,6 +300,7 @@ enum HotkeyShortcut: String, CaseIterable {
         case .maximize: return "Maximize or restore"
         case .center: return "Center window"
         case .openLauncher: return "Open Launcher"
+        case .openEmojiPicker: return "Open Emoji & Symbols"
         }
     }
 
@@ -320,6 +324,7 @@ enum HotkeyShortcut: String, CaseIterable {
         case .maximize: return .action(.tile(.maximize))
         case .center: return .action(.tile(.center))
         case .openLauncher: return .action(.toggleLauncher)
+        case .openEmojiPicker: return .action(.toggleEmojiPicker)
         }
     }
 }
@@ -359,5 +364,9 @@ struct HotkeyRegistrationIssue: Equatable {
 
     var isDefaultSystemConflict: Bool {
         combination == shortcut.defaultCombination && failure == .systemConflict
+    }
+
+    var isDefaultSpotlightConflict: Bool {
+        shortcut == .openLauncher && isDefaultSystemConflict
     }
 }

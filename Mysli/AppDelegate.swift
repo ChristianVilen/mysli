@@ -36,6 +36,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var clipboardPanel = ClipboardPanel(controller: clipboardHistory)
     private lazy var launcherAppIndex = LauncherAppIndex()
     private lazy var launcherFrecency = LauncherFrecencyStore()
+    private lazy var launcherEmojiIndex = LauncherEmojiIndex()
     private var launcherController: LauncherController?
     private var launcherPanel: LauncherPanel?
     private lazy var knownWords = KnownWordsFile(url: { [settings] in settings.knownWordsFile })
@@ -542,6 +543,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             case .tile(let tilingAction): self.windowTiling.tile(tilingAction)
             case .showClipboardHistory: self.toggleClipboardPanel()
             case .toggleLauncher: self.toggleLauncherPanel()
+            case .toggleEmojiPicker: self.toggleEmojiPickerPanel()
             }
         }
         hotkeyManager.screenshotsEnabled = settings.screenshotShortcutsEnabled
@@ -571,7 +573,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func makeLauncherController() -> LauncherController {
-        LauncherController(
+        let emojiInserter = LauncherEmojiInserter(
+            pasteboard: dictationPasteboard,
+            copyToPasteboard: LauncherEmojiInserter.systemCopyToPasteboard
+        )
+        return LauncherController(
             appIndex: launcherAppIndex,
             mysliState: { [weak self] in self?.currentLauncherMysliState() ?? LauncherMysliState() },
             appName: appName,
@@ -580,7 +586,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             actions: .live(
                 runMysliAction: { [weak self] in self?.runLauncherMysliAction($0) },
                 openMeeting: { [weak self] in self?.viewMeeting(MeetingFolder(url: $0)) }
-            )
+            ),
+            emojiIndex: launcherEmojiIndex,
+            emojiInserter: emojiInserter,
+            emojiSkinTone: { [settings] in settings.launcherEmojiSkinTone }
         )
     }
 
@@ -598,6 +607,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func toggleLauncherPanel() {
         guard settings.launcherEnabled else { return }
         ensureLauncherPanel().toggle()
+    }
+
+    private func toggleEmojiPickerPanel() {
+        guard settings.launcherEnabled else { return }
+        ensureLauncherPanel().toggle(mode: .emoji)
     }
 
     private func runLauncherMysliAction(_ actionID: LauncherMysliActionID) {
@@ -815,7 +829,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.showScreenshotConflicts(
             hotkeyManager.issues.filter { $0.shortcut.isScreenshot && $0.isDefaultSystemConflict }.map(\.shortcut))
         settingsWindow.showLauncherConflicts(
-            hotkeyManager.issues.filter { $0.shortcut.isLauncher && $0.isDefaultSystemConflict }.map(\.shortcut))
+            hotkeyManager.issues.filter(\.isDefaultSpotlightConflict).map(\.shortcut))
         let warning = StatusWarning(
             health: health,
             screenRecordingMissing: permissionHandlingEnabled

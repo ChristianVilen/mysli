@@ -358,12 +358,79 @@ final class HotkeyManagerTests: XCTestCase {
         XCTAssertTrue(system.reservedShortcuts.isEmpty)
 
         manager.launcherEnabled = true
-        XCTAssertEqual(system.reservedShortcuts, [.openLauncher])
+        XCTAssertEqual(system.reservedShortcuts, [.openLauncher, .openEmojiPicker])
         system.press(.openLauncher)
-        XCTAssertEqual(actions, [.toggleLauncher])
+        system.press(.openEmojiPicker)
+        XCTAssertEqual(actions, [.toggleLauncher, .toggleEmojiPicker])
 
         manager.launcherEnabled = false
         XCTAssertTrue(system.reservedShortcuts.isEmpty)
+    }
+
+    func testOpenEmojiPickerShortcutDefaultsCustomizationAndRouting() {
+        XCTAssertEqual(
+            HotkeyShortcut.openEmojiPicker.defaultCombination,
+            KeyCombination(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | cmdKey))
+        )
+        XCTAssertTrue(HotkeyShortcut.openEmojiPicker.isCustomizable)
+        XCTAssertTrue(HotkeyShortcut.openEmojiPicker.isLauncher)
+
+        let system = FakeHotkeySystem()
+        var current = HotkeyShortcut.defaultCombinations
+        let customEmoji = KeyCombination(keyCode: UInt32(kVK_ANSI_E), modifiers: UInt32(controlKey | optionKey))
+        let manager = HotkeyManager(registrar: CarbonHotkeyRegistrar(api: system.api), combinations: { current })
+        manager.screenshotsEnabled = false
+        manager.tilingEnabled = false
+        manager.clipboardHistoryEnabled = false
+        defer { manager.stop() }
+        var actions: [HotkeyAction] = []
+        manager.onAction = { actions.append($0) }
+
+        manager.start()
+        XCTAssertNil(system.registeredCombinations[.openEmojiPicker])
+
+        manager.launcherEnabled = true
+        XCTAssertEqual(system.registeredCombinations[.openEmojiPicker], HotkeyShortcut.openEmojiPicker.defaultCombination)
+        system.press(.openEmojiPicker)
+        XCTAssertEqual(actions, [.toggleEmojiPicker])
+
+        current[.openEmojiPicker] = customEmoji
+        manager.refresh()
+        XCTAssertEqual(system.registeredCombinations[.openEmojiPicker], customEmoji)
+        system.press(.openEmojiPicker)
+        XCTAssertEqual(actions, [.toggleEmojiPicker, .toggleEmojiPicker])
+
+        manager.launcherEnabled = false
+        XCTAssertNil(system.registeredCombinations[.openEmojiPicker])
+    }
+
+    func testDefaultEmojiPickerShortcutRegistersDespiteMacOSSymbolicHotkey() {
+        let system = FakeHotkeySystem()
+        system.conflicts.insert(.openEmojiPicker)
+        let customConflict = KeyCombination(keyCode: UInt32(kVK_ANSI_E), modifiers: UInt32(controlKey | optionKey))
+        system.conflictCombinations.insert(customConflict)
+
+        var current = HotkeyShortcut.defaultCombinations
+        let manager = HotkeyManager(registrar: CarbonHotkeyRegistrar(api: system.api), combinations: { current })
+        manager.screenshotsEnabled = false
+        manager.tilingEnabled = false
+        manager.clipboardHistoryEnabled = false
+        manager.launcherEnabled = true
+        defer { manager.stop() }
+        var actions: [HotkeyAction] = []
+        manager.onAction = { actions.append($0) }
+
+        manager.start()
+        XCTAssertTrue(manager.issues.isEmpty)
+        XCTAssertEqual(system.registeredCombinations[.openEmojiPicker], HotkeyShortcut.openEmojiPicker.defaultCombination)
+        system.press(.openEmojiPicker)
+        XCTAssertEqual(actions, [.toggleEmojiPicker])
+
+        // Rebinding to another macOS symbolic hotkey still reports a system conflict.
+        current[.openEmojiPicker] = customConflict
+        manager.refresh()
+        XCTAssertEqual(manager.issues, [.init(shortcut: .openEmojiPicker, combination: customConflict, failure: .systemConflict)])
+        XCTAssertNil(system.registeredCombinations[.openEmojiPicker])
     }
 }
 

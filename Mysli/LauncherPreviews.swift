@@ -18,20 +18,40 @@ import SwiftUI
     LauncherPreview.panel(query: "saf", openActionMenu: true)
 }
 
+#Preview("Launcher · Emoji & Symbols") {
+    LauncherPreview.panel(query: "", mode: .emoji, seedFrequentEmoji: true)
+}
+
+#Preview("Launcher · Emoji Search") {
+    LauncherPreview.panel(query: "fire", mode: .emoji)
+}
+
 #Preview("Launcher · Settings (Spotlight Conflict)") {
     LauncherPreview.settingsPage(withSpotlightConflict: true)
 }
 
 @MainActor
 private enum LauncherPreview {
-    static func panel(query: String, openActionMenu: Bool = false) -> NSViewController {
+    static func panel(
+        query: String,
+        mode: LauncherMode = .all,
+        openActionMenu: Bool = false,
+        seedFrequentEmoji: Bool = false
+    ) -> NSViewController {
         let discoverer = InertDiscoverer()
         let appIndex = LauncherAppIndex(discoverer: discoverer)
         let running = InertRunningApps()
         let store = LauncherFrecencyStore(
             fileURL: FileManager.default.temporaryDirectory
-                .appendingPathComponent("mysli-preview-\(UUID().uuidString).json")
+                .appendingPathComponent("mysli-preview-unused.json"),
+            persistToDisk: false
         )
+        let emojiEntries = sampleEmojiEntries()
+        if seedFrequentEmoji {
+            for entry in emojiEntries.prefix(6) {
+                store.recordPick(itemID: entry.id, kind: .emoji, rawQuery: "")
+            }
+        }
         let controller = LauncherController(
             appIndex: appIndex,
             runningApps: running,
@@ -43,13 +63,16 @@ private enum LauncherPreview {
                 localTimeZone: TimeZone(identifier: "Europe/Helsinki")!
             ),
             frecencyStore: store,
-            actions: .inert
+            actions: .inert,
+            emojiIndex: LauncherEmojiIndex(entries: emojiEntries),
+            emojiInserter: .inert(canInsert: true)
         )
         controller.seedPreviewState(
             apps: sampleApps(),
             mysli: LauncherMysliActions.items(for: LauncherMysliState(enabledTools: Set(MysliTool.allCases), keepAwakeActive: true)),
             meetings: sampleMeetings(),
             query: query,
+            mode: mode,
             openActionMenu: openActionMenu
         )
 
@@ -137,6 +160,27 @@ private enum LauncherPreview {
                 secondaryActions: [.revealInFinder, .copyPath],
                 allowInEmptySuggestions: false
             )
+        ]
+    }
+
+    static func sampleEmojiEntries() -> [LauncherEmojiEntry] {
+        [
+            LauncherEmojiEntry(baseGlyph: "🔥", name: "Fire", keywords: ["flame", "hot", "lit"], category: .nature),
+            LauncherEmojiEntry(baseGlyph: "👍", name: "Thumbs Up", keywords: ["yes", "approve", "ok"], category: .people, skinToneVariants: ["👍🏻", "👍🏼", "👍🏽", "👍🏾", "👍🏿"]),
+            LauncherEmojiEntry(baseGlyph: "😀", name: "Grinning Face", keywords: ["smile", "happy"], category: .smileys),
+            LauncherEmojiEntry(baseGlyph: "😂", name: "Face with Tears of Joy", keywords: ["laugh", "lol"], category: .smileys),
+            LauncherEmojiEntry(baseGlyph: "🎉", name: "Party Popper", keywords: ["celebrate", "tada"], category: .activities),
+            LauncherEmojiEntry(baseGlyph: "🚀", name: "Rocket", keywords: ["launch", "ship", "space"], category: .travel),
+            LauncherEmojiEntry(baseGlyph: "✨", name: "Sparkles", keywords: ["magic", "shine"], category: .activities),
+            LauncherEmojiEntry(baseGlyph: "❤️", name: "Red Heart", keywords: ["love"], category: .smileys),
+            LauncherEmojiEntry(baseGlyph: "🚒", name: "Fire Engine", keywords: ["truck", "fire"], category: .travel),
+            LauncherEmojiEntry(baseGlyph: "🧨", name: "Firecracker", keywords: ["fire", "boom"], category: .activities),
+            LauncherEmojiEntry(baseGlyph: "⌘", name: "Command Key", keywords: ["cmd", "mac", "shortcut"], category: .symbols, isSymbol: true),
+            LauncherEmojiEntry(baseGlyph: "⌥", name: "Option Key", keywords: ["alt", "mac"], category: .symbols, isSymbol: true),
+            LauncherEmojiEntry(baseGlyph: "⌃", name: "Control Key", keywords: ["ctrl", "mac"], category: .symbols, isSymbol: true),
+            LauncherEmojiEntry(baseGlyph: "⇧", name: "Shift Key", keywords: ["shift", "mac"], category: .symbols, isSymbol: true),
+            LauncherEmojiEntry(baseGlyph: "→", name: "Rightwards Arrow", keywords: ["arrow", "right"], category: .symbols, isSymbol: true),
+            LauncherEmojiEntry(baseGlyph: "✓", name: "Check Mark", keywords: ["check", "done"], category: .symbols, isSymbol: true),
         ]
     }
 }

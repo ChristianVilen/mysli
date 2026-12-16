@@ -23,14 +23,16 @@ enum LauncherRanker {
         apps: [IndexedEntry],
         mysli: [IndexedEntry],
         systemSettings: [IndexedEntry],
+        modeEntries: [IndexedEntry] = [],
         frecencyBoost: (String, String) -> Double
     ) -> [LauncherRow] {
         // Screen-sharing safety: NEVER include meeting titles in empty-query suggestions.
         let eligibleApps = apps.map(\.item).filter { $0.allowInEmptySuggestions && $0.category != .meeting }
         let eligibleMysli = mysli.map(\.item).filter { $0.allowInEmptySuggestions && $0.category != .meeting }
         let eligibleSettings = systemSettings.map(\.item).filter { $0.allowInEmptySuggestions && $0.category != .meeting }
+        let eligibleModes = modeEntries.map(\.item).filter { $0.allowInEmptySuggestions && $0.category != .meeting }
 
-        let allEligible = eligibleApps + eligibleMysli + eligibleSettings
+        let allEligible = eligibleApps + eligibleMysli + eligibleModes + eligibleSettings
 
         var frecencyCandidates: [(item: LauncherItem, boost: Double)] = []
         for item in allEligible {
@@ -57,24 +59,33 @@ enum LauncherRanker {
             }
         }
 
+        let remainingModes = eligibleModes.filter { !usedIDs.contains($0.id) }
+        let nonModeLimit = max(suggestions.count, maxEmptySuggestions - remainingModes.count)
+
         let fallbackApps = eligibleApps.sorted { lhs, rhs in
             if lhs.isRunning != rhs.isRunning { return lhs.isRunning && !rhs.isRunning }
             return tieBreak(lhs, rhs)
         }
-        let appTarget = min(maxEmptySuggestions, max(suggestions.count, 6))
+        let appTarget = min(nonModeLimit, max(suggestions.count, 6))
         for item in fallbackApps where suggestions.count < appTarget {
             if usedIDs.insert(item.id).inserted {
                 suggestions.append(LauncherMatchedItem(item: item, matchedUTF16Ranges: [], score: 0))
             }
         }
 
-        for item in eligibleMysli where suggestions.count < maxEmptySuggestions {
+        for item in eligibleMysli where suggestions.count < nonModeLimit {
             if usedIDs.insert(item.id).inserted {
                 suggestions.append(LauncherMatchedItem(item: item, matchedUTF16Ranges: [], score: 0))
             }
         }
 
-        for item in fallbackApps where suggestions.count < maxEmptySuggestions {
+        for item in fallbackApps where suggestions.count < nonModeLimit {
+            if usedIDs.insert(item.id).inserted {
+                suggestions.append(LauncherMatchedItem(item: item, matchedUTF16Ranges: [], score: 0))
+            }
+        }
+
+        for item in remainingModes where suggestions.count < maxEmptySuggestions {
             if usedIDs.insert(item.id).inserted {
                 suggestions.append(LauncherMatchedItem(item: item, matchedUTF16Ranges: [], score: 0))
             }
@@ -90,6 +101,7 @@ enum LauncherRanker {
         mysli: [IndexedEntry],
         systemSettings: [IndexedEntry],
         meetings: [IndexedEntry],
+        modeEntries: [IndexedEntry] = [],
         appName: String,
         frecencyBoost: (String, String) -> Double
     ) -> [LauncherRow] {
@@ -99,11 +111,12 @@ enum LauncherRanker {
                 apps: apps,
                 mysli: mysli,
                 systemSettings: systemSettings,
+                modeEntries: modeEntries,
                 frecencyBoost: frecencyBoost
             )
         }
 
-        let allEntries = apps + mysli + systemSettings + meetings
+        let allEntries = apps + mysli + modeEntries + systemSettings + meetings
         var matched: [LauncherMatchedItem] = []
         matched.reserveCapacity(min(allEntries.count, 64))
 
