@@ -1,10 +1,10 @@
 import Cocoa
 import ApplicationServices
 
-/// Stable identity for an `AXUIElement`, for use as a dictionary key (e.g. the
-/// controller's saved-frame map). AXUIElement is a CFTypeRef without value
-/// semantics, so identity/equality go through `CFHash`/`CFEqual` rather than
-/// Swift's default `Hashable` synthesis.
+/// Stable identity for an `AXUIElement`, for use as a dictionary key (e.g.
+/// per-window tiling and split-resize state). AXUIElement is a CFTypeRef
+/// without value semantics, so identity/equality go through `CFHash`/`CFEqual`
+/// rather than Swift's default `Hashable` synthesis.
 struct WindowHandle: Hashable {
     let element: AXUIElement
 
@@ -27,18 +27,45 @@ struct FocusedWindow {
 @MainActor
 protocol WindowControlling {
     func focusedWindow() -> FocusedWindow?
-    /// Moves/resizes `handle` to `frame` (NS space), then re-reads the
-    /// window's actual resulting frame and returns it (also NS space) — some
-    /// apps snap to a cell grid or otherwise adjust what was asked for, and
-    /// callers may want to compare against what actually happened. A failed
-    /// set is logged but doesn't stop the re-read, so the caller still gets
-    /// back whatever frame the window actually ended up at. Returns nil only
-    /// if the re-read (or the NS/AX conversion) itself fails.
+    /// Reads the current frame of `handle` in NS screen coordinates, or nil
+    /// when the window no longer exists or its frame cannot be read.
+    func frame(of handle: WindowHandle) -> CGRect?
+    /// Moves/resizes `handle` from `currentFrame` to `frame` (both NS space),
+    /// then re-reads the window's actual resulting frame and returns it (also
+    /// NS space) — some apps snap to a cell grid or otherwise adjust what was
+    /// asked for, and callers may want to compare against what actually
+    /// happened. A failed set is logged but doesn't stop the re-read, so the
+    /// caller still gets back whatever frame the window actually ended up at.
+    /// Returns nil when the window cannot be moved (full-screen or unsettable
+    /// attributes) or if the re-read (or NS/AX conversion) itself fails.
     @discardableResult
-    func setFrame(_ frame: CGRect, of handle: WindowHandle) -> CGRect?
+    func setFrame(_ frame: CGRect, of handle: WindowHandle, from currentFrame: CGRect) -> CGRect?
 }
 
-/// Accessibility-API glue for reading and moving the frontmost window.
+@MainActor
+protocol WindowFrameObserving: AnyObject {
+    func observe(
+        _ handle: WindowHandle,
+        onFrameChanged: @escaping @MainActor () -> Void,
+        onDestroyed: @escaping @MainActor () -> Void
+    )
+    func stopObserving(_ handle: WindowHandle)
+    func stopAll()
+}
+
+/// Low-level Accessibility operations for moving/resizing one window, in AX
+/// (top-left origin) coordinates. Extracted so the cross-display step order
+/// can be unit-tested without touching real windows.
+struct AXWindowFrameOps {
+    let isFullScreen: () -> Bool
+    let isPositionSettable: () -> Bool
+    let isSizeSettable: () -> Bool
+    let setPosition: (CGPoint) -> Void
+    let setSize: (CGSize) -> Void
+    let readFrame: () -> CGRect?
+}
+
+/// Accessibility-API glue for reading and moving windows.
 /// All coordinates crossing this boundary are NS space (bottom-left origin);
 /// conversion to/from AX's top-left-origin global space happens internally.
 @MainActor
@@ -72,26 +99,31 @@ struct AccessibilityWindowControl: WindowControlling {
         let app = AXUIElementCreateApplication(frontmost.processIdentifier)
         AXUIElementSetMessagingTimeout(app, messagingTimeout)
 
-        guard let window = Self.axElement(kAXFocusedWindowAttribute as CFString, from: app, label: "focused window") else {
+        guard let window = Self.axElement(kAXFocusedWindowAttribute as CFString, from: app, label: "focused window"),
+              let nsFrame = readNSFrame(of: window, primaryScreenHeight: primaryScreenHeight) else {
             return nil
         }
-        // A timeout applies only to the element it is set on, not to elements read from it.
-        AXUIElementSetMessagingTimeout(window, messagingTimeout)
-        guard let position = Self.axPoint(kAXPositionAttribute as CFString, from: window, label: "window position") else {
-            return nil
-        }
-        guard let size = Self.axSize(kAXSizeAttribute as CFString, from: window, label: "window size") else {
-            return nil
-        }
-
-        // AX (top-left origin) -> NS (bottom-left origin)
-        let axFrame = CGRect(origin: position, size: size)
-        let nsFrame = ScreenCoordinates.flipVertical(axFrame, primaryScreenHeight: primaryScreenHeight)
         return FocusedWindow(element: window, frame: nsFrame)
     }
 
+    func frame(of handle: WindowHandle) -> CGRect? {
+        guard let primaryScreenHeight = Self.primaryScreenHeight() else { return nil }
+        return readNSFrame(of: handle.element, primaryScreenHeight: primaryScreenHeight)
+    }
+
+    private func readNSFrame(of element: AXUIElement, primaryScreenHeight: CGFloat) -> CGRect? {
+        // A timeout applies only to the element it is set on, not to elements read from it.
+        AXUIElementSetMessagingTimeout(element, messagingTimeout)
+        guard let position = Self.axPoint(kAXPositionAttribute as CFString, from: element, label: "window position"),
+              let size = Self.axSize(kAXSizeAttribute as CFString, from: element, label: "window size") else {
+            return nil
+        }
+        let axFrame = CGRect(origin: position, size: size)
+        return ScreenCoordinates.flipVertical(axFrame, primaryScreenHeight: primaryScreenHeight)
+    }
+
     @discardableResult
-    func setFrame(_ frame: CGRect, of handle: WindowHandle) -> CGRect? {
+    func setFrame(_ frame: CGRect, of handle: WindowHandle, from currentFrame: CGRect) -> CGRect? {
         guard let primaryScreenHeight = Self.primaryScreenHeight() else {
             Log.tiling.error("No screens available; cannot set window frame")
             return nil
@@ -100,59 +132,148 @@ struct AccessibilityWindowControl: WindowControlling {
         let element = handle.element
         AXUIElementSetMessagingTimeout(element, messagingTimeout)
 
-        var positionSettable: DarwinBoolean = false
-        let positionSettableError = AXUIElementIsAttributeSettable(element, kAXPositionAttribute as CFString, &positionSettable)
-        var sizeSettable: DarwinBoolean = false
-        let sizeSettableError = AXUIElementIsAttributeSettable(element, kAXSizeAttribute as CFString, &sizeSettable)
-        guard positionSettableError == .success, positionSettable.boolValue,
-              sizeSettableError == .success, sizeSettable.boolValue else {
-            Log.tiling.error("Window position/size not settable; leaving window untouched")
-            return nil
-        }
-
         // NS (bottom-left origin) -> AX (top-left origin); the flip is its
         // own inverse, so both directions are the same transform.
-        let axFrame = ScreenCoordinates.flipVertical(frame, primaryScreenHeight: primaryScreenHeight)
-        var position = axFrame.origin
-        var size = axFrame.size
-        guard let positionValue = AXValueCreate(.cgPoint, &position),
-              let sizeValue = AXValueCreate(.cgSize, &size) else {
-            Log.tiling.error("Failed to create AXValue for target position/size")
+        let targetAX = ScreenCoordinates.flipVertical(frame, primaryScreenHeight: primaryScreenHeight)
+        let currentAX = ScreenCoordinates.flipVertical(currentFrame, primaryScreenHeight: primaryScreenHeight)
+
+        let ops = AXWindowFrameOps(
+            isFullScreen: {
+                Self.axBool("AXFullScreen" as CFString, from: element)
+            },
+            isPositionSettable: {
+                Self.isAttributeSettable(kAXPositionAttribute as CFString, on: element)
+            },
+            isSizeSettable: {
+                Self.isAttributeSettable(kAXSizeAttribute as CFString, on: element)
+            },
+            setPosition: { point in
+                var mutable = point
+                guard let value = AXValueCreate(.cgPoint, &mutable) else {
+                    Log.tiling.error("Failed to create AXValue for target position")
+                    return
+                }
+                let error = AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value)
+                if error != .success {
+                    Log.tiling.error("Failed to set window position (AXError \(error.rawValue))")
+                }
+            },
+            setSize: { size in
+                var mutable = size
+                guard let value = AXValueCreate(.cgSize, &mutable) else {
+                    Log.tiling.error("Failed to create AXValue for target size")
+                    return
+                }
+                let error = AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
+                if error != .success {
+                    Log.tiling.error("Failed to set window size (AXError \(error.rawValue))")
+                }
+            },
+            readFrame: {
+                guard let pos = Self.axPoint(kAXPositionAttribute as CFString, from: element, label: "window position after set"),
+                      let size = Self.axSize(kAXSizeAttribute as CFString, from: element, label: "window size after set") else {
+                    return nil
+                }
+                return CGRect(origin: pos, size: size)
+            }
+        )
+
+        guard let achievedAX = Self.applyAXFrame(target: targetAX, from: currentAX, ops: ops) else {
+            return nil
+        }
+        return ScreenCoordinates.flipVertical(achievedAX, primaryScreenHeight: primaryScreenHeight)
+    }
+
+    /// Applies `target` (in AX coordinates) to a window currently at `current`:
+    /// - Skips native macOS full-screen windows.
+    /// - Uses a position-only move when the size does not change (e.g. Center
+    ///   on fixed-size windows whose `kAXSizeAttribute` is not settable).
+    /// - When resizing, shrinks any dimension that is getting smaller *before*
+    ///   moving so a wide window moving to another display's far half doesn't
+    ///   overhang the desktop edge and get clamped back; grows only *after*
+    ///   moving onto the destination display so the target display's bounds
+    ///   apply; then runs one corrective pass if the achieved frame drifted.
+    static func applyAXFrame(target: CGRect, from current: CGRect, ops: AXWindowFrameOps) -> CGRect? {
+        if ops.isFullScreen() {
+            Log.tiling.info("Skipping full-screen window")
+            return nil
+        }
+        guard ops.isPositionSettable() else {
+            Log.tiling.error("Window position not settable; leaving window untouched")
             return nil
         }
 
-        // Position, then size, then position again: setting the size can
-        // shift a window that's near a screen edge, so re-asserting the
-        // position afterward is a common window-manager reliability trick.
-        let setPosition1Error = AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, positionValue)
-        if setPosition1Error != .success {
-            Log.tiling.error("Failed to set window position (AXError \(setPosition1Error.rawValue))")
-        }
-        let setSizeError = AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, sizeValue)
-        if setSizeError != .success {
-            Log.tiling.error("Failed to set window size (AXError \(setSizeError.rawValue))")
-        }
-        let setPosition2Error = AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, positionValue)
-        if setPosition2Error != .success {
-            Log.tiling.error("Failed to re-set window position (AXError \(setPosition2Error.rawValue))")
+        let resizeNeeded = abs(target.width - current.width) > 0.5
+            || abs(target.height - current.height) > 0.5
+        guard resizeNeeded else {
+            ops.setPosition(target.origin)
+            guard let achieved = ops.readFrame() else { return nil }
+            if !TilingLayoutEngine.isWithinTolerance(achieved.origin, target.origin) {
+                ops.setPosition(target.origin)
+                return ops.readFrame()
+            }
+            return achieved
         }
 
-        guard let achievedPosition = Self.axPoint(kAXPositionAttribute as CFString, from: element, label: "window position after set") else {
-            return nil
-        }
-        guard let achievedSize = Self.axSize(kAXSizeAttribute as CFString, from: element, label: "window size after set") else {
+        guard ops.isSizeSettable() else {
+            Log.tiling.error("Window size not settable; leaving window untouched")
             return nil
         }
 
-        let achievedAXFrame = CGRect(origin: achievedPosition, size: achievedSize)
-        return ScreenCoordinates.flipVertical(achievedAXFrame, primaryScreenHeight: primaryScreenHeight)
+        let preShrinkSize = CGSize(
+            width: min(current.width, target.width),
+            height: min(current.height, target.height)
+        )
+        let didPreShrink = abs(preShrinkSize.width - current.width) > 0.5
+            || abs(preShrinkSize.height - current.height) > 0.5
+        if didPreShrink {
+            ops.setSize(preShrinkSize)
+        }
+
+        ops.setPosition(target.origin)
+        let alreadyAtTargetSize = didPreShrink
+            && abs(preShrinkSize.width - target.width) <= 0.5
+            && abs(preShrinkSize.height - target.height) <= 0.5
+        if !alreadyAtTargetSize {
+            ops.setSize(target.size)
+        }
+
+        guard let achieved = ops.readFrame() else { return nil }
+        let positionOff = !TilingLayoutEngine.isWithinTolerance(achieved.origin, target.origin)
+        let sizeOff = !TilingLayoutEngine.isWithinTolerance(achieved.size, target.size)
+        guard positionOff || sizeOff else { return achieved }
+
+        if positionOff {
+            ops.setPosition(target.origin)
+        }
+        if sizeOff {
+            ops.setSize(target.size)
+            if positionOff {
+                ops.setPosition(target.origin)
+            }
+        }
+        return ops.readFrame()
     }
 
     // MARK: - AX read helpers
 
+    private static func isAttributeSettable(_ attribute: CFString, on element: AXUIElement) -> Bool {
+        var settable: DarwinBoolean = false
+        let error = AXUIElementIsAttributeSettable(element, attribute, &settable)
+        return error == .success && settable.boolValue
+    }
+
+    private static func axBool(_ attribute: CFString, from element: AXUIElement) -> Bool {
+        var ref: CFTypeRef?
+        let error = AXUIElementCopyAttributeValue(element, attribute, &ref)
+        guard error == .success, let value = ref, CFGetTypeID(value) == CFBooleanGetTypeID() else {
+            return false
+        }
+        return CFBooleanGetValue((value as! CFBoolean))
+    }
+
     /// Reads an attribute expected to hold another `AXUIElement` (e.g. the
-    /// focused application, the focused window), logging the attribute name
-    /// and `AXError` on failure.
+    /// focused window), logging the attribute name and `AXError` on failure.
     private static func axElement(_ attribute: CFString, from element: AXUIElement, label: String) -> AXUIElement? {
         var ref: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(element, attribute, &ref)
@@ -212,5 +333,210 @@ struct AccessibilityWindowControl: WindowControlling {
     /// callers bail out instead of silently flipping coordinates around 0).
     private static func primaryScreenHeight() -> CGFloat? {
         NSScreen.screens.first?.frame.height
+    }
+}
+
+/// Observes resize, move, minimize, and destroy events on tiled windows using
+/// `AXObserver` (no event taps or polling). Coalesces rapid drag notifications
+/// so left-edge `Moved` + `Resized` bursts collapse into one frame read, and
+/// cleans up automatically when observed apps hide/terminate or displays change.
+@MainActor
+final class AccessibilityWindowFrameObserver: WindowFrameObserving {
+    private final class Registration {
+        let handle: WindowHandle
+        let pid: pid_t
+        let observer: AXObserver
+        let onFrameChanged: @MainActor () -> Void
+        let onDestroyed: @MainActor () -> Void
+        var pendingTimer: Timer?
+
+        init(
+            handle: WindowHandle,
+            pid: pid_t,
+            observer: AXObserver,
+            onFrameChanged: @escaping @MainActor () -> Void,
+            onDestroyed: @escaping @MainActor () -> Void
+        ) {
+            self.handle = handle
+            self.pid = pid
+            self.observer = observer
+            self.onFrameChanged = onFrameChanged
+            self.onDestroyed = onDestroyed
+        }
+    }
+
+    private static let observedNotifications: [CFString] = [
+        kAXResizedNotification as CFString,
+        kAXMovedNotification as CFString,
+        kAXUIElementDestroyedNotification as CFString,
+        kAXWindowMiniaturizedNotification as CFString
+    ]
+
+    private static let coalesceInterval: TimeInterval = 0.016
+
+    private var registrations: [WindowHandle: Registration] = [:]
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var screenObserver: NSObjectProtocol?
+
+    isolated deinit {
+        stopAll()
+    }
+
+    func observe(
+        _ handle: WindowHandle,
+        onFrameChanged: @escaping @MainActor () -> Void,
+        onDestroyed: @escaping @MainActor () -> Void
+    ) {
+        stopObserving(handle)
+
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(handle.element, &pid) == .success, pid != 0 else { return }
+
+        var observerRef: AXObserver?
+        let createError = AXObserverCreate(pid, axObserverCallback, &observerRef)
+        guard createError == .success, let axObserver = observerRef else { return }
+
+        let registration = Registration(
+            handle: handle,
+            pid: pid,
+            observer: axObserver,
+            onFrameChanged: onFrameChanged,
+            onDestroyed: onDestroyed
+        )
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        var registeredAny = false
+        for notification in Self.observedNotifications {
+            let err = AXObserverAddNotification(axObserver, handle.element, notification, refcon)
+            if err == .success || err == .notificationAlreadyRegistered {
+                registeredAny = true
+            }
+        }
+        guard registeredAny else { return }
+
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(axObserver), .commonModes)
+        registrations[handle] = registration
+        installLifecycleObserversIfNeeded()
+    }
+
+    func stopObserving(_ handle: WindowHandle) {
+        guard let registration = registrations.removeValue(forKey: handle) else { return }
+        tearDown(registration)
+        if registrations.isEmpty {
+            removeLifecycleObservers()
+        }
+    }
+
+    func stopAll() {
+        let active = registrations.values
+        registrations.removeAll()
+        for registration in active {
+            tearDown(registration)
+        }
+        removeLifecycleObservers()
+    }
+
+    private func tearDown(_ registration: Registration) {
+        registration.pendingTimer?.invalidate()
+        registration.pendingTimer = nil
+        // Detach from the run loop first so no further callbacks can race teardown.
+        CFRunLoopRemoveSource(
+            CFRunLoopGetMain(),
+            AXObserverGetRunLoopSource(registration.observer),
+            .commonModes
+        )
+        for notification in Self.observedNotifications {
+            AXObserverRemoveNotification(registration.observer, registration.handle.element, notification)
+        }
+    }
+
+    private func installLifecycleObserversIfNeeded() {
+        guard workspaceObservers.isEmpty else { return }
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        let appEvents: [NSNotification.Name] = [
+            NSWorkspace.didTerminateApplicationNotification,
+            NSWorkspace.didHideApplicationNotification
+        ]
+        for name in appEvents {
+            let token = workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+                guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+                let pid = app.processIdentifier
+                MainActor.assumeIsolated {
+                    self?.invalidateRegistrations(forPID: pid)
+                }
+            }
+            workspaceObservers.append(token)
+        }
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.invalidateAllRegistrations()
+            }
+        }
+    }
+
+    private func removeLifecycleObservers() {
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        for token in workspaceObservers {
+            workspaceCenter.removeObserver(token)
+        }
+        workspaceObservers.removeAll()
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+            self.screenObserver = nil
+        }
+    }
+
+    private func invalidateRegistrations(forPID pid: pid_t) {
+        let affected = registrations.values.filter { $0.pid == pid }
+        for registration in affected {
+            registration.onDestroyed()
+        }
+    }
+
+    private func invalidateAllRegistrations() {
+        let affected = Array(registrations.values)
+        for registration in affected {
+            registration.onDestroyed()
+        }
+    }
+
+    fileprivate func handleNotification(element: AXUIElement, notification: CFString) {
+        let handle = WindowHandle(element: element)
+        guard let registration = registrations[handle] else { return }
+
+        if CFEqual(notification, kAXUIElementDestroyedNotification as CFString)
+            || CFEqual(notification, kAXWindowMiniaturizedNotification as CFString) {
+            registration.pendingTimer?.invalidate()
+            registration.pendingTimer = nil
+            registration.onDestroyed()
+            return
+        }
+
+        if registration.pendingTimer != nil { return }
+        let timer = Timer(timeInterval: Self.coalesceInterval, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let reg = self.registrations[handle] else { return }
+                reg.pendingTimer = nil
+                reg.onFrameChanged()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        registration.pendingTimer = timer
+    }
+}
+
+private func axObserverCallback(
+    _ observer: AXObserver,
+    _ element: AXUIElement,
+    _ notification: CFString,
+    _ refcon: UnsafeMutableRawPointer?
+) {
+    guard let refcon else { return }
+    let target = Unmanaged<AccessibilityWindowFrameObserver>.fromOpaque(refcon).takeUnretainedValue()
+    MainActor.assumeIsolated {
+        target.handleNotification(element: element, notification: notification)
     }
 }

@@ -24,15 +24,23 @@ final class WindowTilingControllerTests: XCTestCase {
         _ windowControl: MockWindowControlling,
         screens: [ScreenGeometry]? = nil,
         mainIndex: Int? = 0,
-        snapOutline: TilingSnapOutlining? = nil
+        stageManager: MockStageManagerDetecting? = nil,
+        windowList: MockWindowListProvider? = nil,
+        snapOutline: TilingSnapOutlining? = nil,
+        frameObserver: WindowFrameObserving? = nil,
+        now: @escaping () -> Date = Date.init,
+        maxTrackedWindows: Int = 64
     ) -> WindowTilingController {
         WindowTilingController(
             windowControl: windowControl,
-            stageManager: MockStageManagerDetecting(),
-            windowList: MockWindowListProvider(),
+            stageManager: stageManager ?? MockStageManagerDetecting(),
+            windowList: windowList ?? MockWindowListProvider(),
             engine: TilingLayoutEngine(),
             screens: FakeScreens(all: screens ?? [screen], mainIndex: mainIndex),
-            snapOutline: snapOutline ?? MockTilingSnapOutlining()
+            snapOutline: snapOutline ?? MockTilingSnapOutlining(),
+            frameObserver: frameObserver ?? FakeWindowFrameObserver(),
+            now: now,
+            maxTrackedWindows: maxTrackedWindows
         )
     }
 
@@ -52,27 +60,12 @@ final class WindowTilingControllerTests: XCTestCase {
 
         XCTAssertEqual(mock.setFrameCalls.count, 1)
 
-        // Second press: the window now happens to be sitting exactly at the
-        // ideal target (maybe the AX move actually landed but the re-read
-        // that reports the achieved frame failed, so setFrame still
-        // returned nil — a plausible partial failure). This specific
-        // follow-up is what discriminates the fix from the bug it replaced:
-        // the pre-fix controller stored `previousFrame` unconditionally
-        // whenever `savePrevious` was true, regardless of whether setFrame
-        // succeeded, so it would have `originalFrame` on record here, and
-        // its resolve() compared currentFrame only against the ideal
-        // target (no achieved-frame concept yet) — so with currentFrame
-        // now reading as "at the ideal target", the pre-fix code would
-        // resolve this as a RESTORE back to `originalFrame`
-        // (setFrameCalls[1].frame == originalFrame). The fix only records
-        // state when setFrame actually returns an achieved frame, so
-        // nothing was saved from the failed first press, and this reads as
-        // a fresh maximize instead (setFrameCalls[1].frame == idealTarget).
+        // Second press: the window now sits at the ideal target (no restore state
+        // was saved on the failed first press), so it must not restore to originalFrame.
         mock.focusedWindowToReturn = focusedWindow(frame: idealTarget)
         controller.tile(.maximize)
 
-        XCTAssertEqual(mock.setFrameCalls.count, 2)
-        XCTAssertEqual(mock.setFrameCalls[1].frame, idealTarget)
+        XCTAssertEqual(mock.setFrameCalls.count, 1)
     }
 
     func testMaximizeThatLeavesTheWindowInPlaceSavesNothing() {
@@ -184,124 +177,289 @@ final class WindowTilingControllerTests: XCTestCase {
         XCTAssertEqual(mock.setFrameCalls[2].frame, originalFrame)
     }
 
-    // MARK: - Halves never touch the map
+    // MARK: - Halves clear maximize restore state
 
-    func testHalfTilingNeverTouchesSavedFrameMap() {
+    func testHalfTilingClearsMaximizeRestoreSoSubsequentMaximizeAndCenterWork() {
         let mock = MockWindowControlling()
         let controller = makeController(mock)
-        let idealTarget = screen.visibleFrame
-        let leftHalfTarget = CGRect(
-            x: screen.visibleFrame.minX,
-            y: screen.visibleFrame.minY,
-            width: screen.visibleFrame.width / 2,
-            height: screen.visibleFrame.height
-        )
+        let original = CGRect(x: 200, y: 200, width: 400, height: 300)
+        // Simulate a window whose maximum size is 800x600.
+        let cappedMax = CGRect(x: 0, y: 25, width: 800, height: 600)
 
-        mock.focusedWindowToReturn = focusedWindow(
-            frame: CGRect(x: screen.frame.minX + 10, y: screen.frame.minY + 10, width: 300, height: 300)
-        )
-        mock.achievedFrameToReturn = leftHalfTarget
+        mock.focusedWindowToReturn = focusedWindow(frame: original)
+        mock.achievedFrameToReturn = cappedMax
+        controller.tile(.maximize)
+
+        // Half-tiling clears the saved maximize restore state so returning to the
+        // same frame does not trick center into treating the window as maximized.
+        mock.focusedWindowToReturn = focusedWindow(frame: cappedMax)
+        mock.achievedFrameToReturn = CGRect(x: 960, y: 25, width: 800, height: 600)
+        controller.tile(.half(.right))
+
+        mock.focusedWindowToReturn = focusedWindow(frame: CGRect(x: 960, y: 25, width: 800, height: 600))
+        mock.achievedFrameToReturn = cappedMax
         controller.tile(.half(.left))
 
-        XCTAssertEqual(mock.setFrameCalls.count, 1)
-        XCTAssertEqual(mock.setFrameCalls[0].frame, leftHalfTarget)
+        mock.focusedWindowToReturn = focusedWindow(frame: cappedMax)
+        mock.achievedFrameToReturn = CGRect(x: 560, y: 253, width: 800, height: 600)
+        controller.tile(.center)
 
-        // The window is now sitting exactly at what left-half asked for. If
-        // leftHalf had written to the saved-frame map the way maximize does,
-        // a maximize press now could misread this as "already maximized"
-        // and restore instead of moving. It shouldn't have written anything.
-        mock.focusedWindowToReturn = focusedWindow(frame: leftHalfTarget)
+        XCTAssertEqual(mock.setFrameCalls.count, 4)
+        XCTAssertEqual(mock.setFrameCalls[3].frame, CGRect(x: 560, y: 253, width: 800, height: 600))
+
+        // Maximize after half-tiling maximizes fresh rather than restoring.
+        mock.focusedWindowToReturn = focusedWindow(frame: CGRect(x: 560, y: 253, width: 800, height: 600))
+        mock.achievedFrameToReturn = screen.visibleFrame
+        controller.tile(.maximize)
+        XCTAssertEqual(mock.setFrameCalls[4].frame, screen.visibleFrame)
+    }
+
+    // MARK: - Multi-display hop wiring
+
+    func testGridSnappingAppHopsAcrossDualMonitorsAndStepsBackCleanly() {
+        let left27 = ScreenGeometry(
+            frame: CGRect(x: 0, y: 0, width: 2560, height: 1440),
+            visibleFrame: CGRect(x: 0, y: 0, width: 2560, height: 1415)
+        )
+        let right27 = ScreenGeometry(
+            frame: CGRect(x: 2560, y: 0, width: 2560, height: 1440),
+            visibleFrame: CGRect(x: 2560, y: 0, width: 2560, height: 1415)
+        )
+        let mock = MockWindowControlling()
+        let controller = makeController(mock, screens: [left27, right27])
+
+        let floatingOnLeft = CGRect(x: 200, y: 200, width: 900, height: 700)
+        // Terminal snaps 19pt shorter than visibleFrame.height and 8pt narrower.
+        let snappedRightOfLeft = CGRect(x: 1280, y: 19, width: 1272, height: 1396)
+        let snappedLeftOfRight = CGRect(x: 2560, y: 19, width: 1272, height: 1396)
+        let snappedRightOfRight = CGRect(x: 3840, y: 19, width: 1272, height: 1396)
+
+        mock.focusedWindowToReturn = focusedWindow(frame: floatingOnLeft)
+        mock.achievedFrameToReturn = snappedRightOfLeft
+        controller.tile(.half(.right))
+
+        mock.focusedWindowToReturn = focusedWindow(frame: snappedRightOfLeft)
+        mock.achievedFrameToReturn = snappedLeftOfRight
+        controller.tile(.half(.right))
+
+        mock.focusedWindowToReturn = focusedWindow(frame: snappedLeftOfRight)
+        mock.achievedFrameToReturn = snappedRightOfRight
+        controller.tile(.half(.right))
+
+        mock.focusedWindowToReturn = focusedWindow(frame: snappedRightOfRight)
+        mock.achievedFrameToReturn = snappedLeftOfRight
+        controller.tile(.half(.left))
+
+        mock.focusedWindowToReturn = focusedWindow(frame: snappedLeftOfRight)
+        mock.achievedFrameToReturn = snappedRightOfLeft
+        controller.tile(.half(.left))
+
+        XCTAssertEqual(mock.setFrameCalls.map(\.frame), [
+            CGRect(x: 1280, y: 0, width: 1280, height: 1415),
+            CGRect(x: 2560, y: 0, width: 1280, height: 1415),
+            CGRect(x: 3840, y: 0, width: 1280, height: 1415),
+            CGRect(x: 2560, y: 0, width: 1280, height: 1415),
+            CGRect(x: 1280, y: 0, width: 1280, height: 1415)
+        ])
+    }
+
+    func testFailedCrossDisplayHopDoesNotRecordOppositeHalfOnSourceScreen() {
+        let left27 = ScreenGeometry(
+            frame: CGRect(x: 0, y: 0, width: 2560, height: 1440),
+            visibleFrame: CGRect(x: 0, y: 0, width: 2560, height: 1415)
+        )
+        let right27 = ScreenGeometry(
+            frame: CGRect(x: 2560, y: 0, width: 2560, height: 1440),
+            visibleFrame: CGRect(x: 2560, y: 0, width: 2560, height: 1415)
+        )
+        let mock = MockWindowControlling()
+        let controller = makeController(mock, screens: [left27, right27])
+
+        // Window is at right half of left27; hop to right27 is rejected by the app, leaving it shifted 20pt on left27.
+        let rightOfLeft = CGRect(x: 1280, y: 0, width: 1280, height: 1415)
+        let stuckOnLeft = CGRect(x: 1300, y: 0, width: 1260, height: 1415)
+        mock.focusedWindowToReturn = focusedWindow(frame: rightOfLeft)
+        mock.achievedFrameToReturn = stuckOnLeft
+        controller.tile(.half(.right))
+
+        // Pressing Left next must tile to left27's left half rather than hopping to right27.
+        mock.focusedWindowToReturn = focusedWindow(frame: stuckOnLeft)
+        mock.achievedFrameToReturn = CGRect(x: 0, y: 0, width: 1280, height: 1415)
+        controller.tile(.half(.left))
+
+        XCTAssertEqual(mock.setFrameCalls[1].frame, CGRect(x: 0, y: 0, width: 1280, height: 1415))
+    }
+
+    func testRestoreAfterDisplayDisconnectClampsOffScreenSavedFrameOntoCurrentDisplay() {
+        let laptop = ScreenGeometry(
+            frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 945)
+        )
+        let external27 = ScreenGeometry(
+            frame: CGRect(x: 1512, y: 0, width: 2560, height: 1440),
+            visibleFrame: CGRect(x: 1512, y: 0, width: 2560, height: 1415)
+        )
+        let screens = MutableFakeScreens(all: [laptop, external27], mainIndex: 0)
+        let mock = MockWindowControlling()
+        let controller = WindowTilingController(
+            windowControl: mock,
+            stageManager: MockStageManagerDetecting(),
+            windowList: MockWindowListProvider(),
+            engine: TilingLayoutEngine(),
+            screens: screens,
+            snapOutline: MockTilingSnapOutlining(),
+            frameObserver: FakeWindowFrameObserver()
+        )
+
+        let originalOnExternal = CGRect(x: 2000, y: 200, width: 900, height: 700)
+        mock.focusedWindowToReturn = focusedWindow(frame: originalOnExternal)
+        mock.achievedFrameToReturn = external27.visibleFrame
+        controller.tile(.maximize)
+
+        // Unplug external27 -> restore clamps x from 2000 into [0, 1512 - 900 = 612].
+        screens.all = [laptop]
+        let expectedClamped = CGRect(x: 612, y: 200, width: 900, height: 700)
+        mock.focusedWindowToReturn = focusedWindow(frame: external27.visibleFrame)
+        mock.achievedFrameToReturn = expectedClamped
         controller.tile(.maximize)
 
         XCTAssertEqual(mock.setFrameCalls.count, 2)
-        XCTAssertEqual(mock.setFrameCalls[1].frame, idealTarget)
+        XCTAssertEqual(mock.setFrameCalls[1].frame, expectedClamped)
     }
 
-    // MARK: - Multi-display hop (synthetic two-screen layout)
-
-    func testSecondHalfPressHopsToSameHalfOfAdjacentScreen() {
-        let screenA = ScreenGeometry(
-            frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
-            visibleFrame: CGRect(x: 0, y: 25, width: 1920, height: 1055)
-        )
-        let screenB = ScreenGeometry(
-            frame: CGRect(x: 1920, y: 0, width: 1440, height: 900),
-            visibleFrame: CGRect(x: 1920, y: 25, width: 1440, height: 875)
-        )
+    func testWindowListIsQueriedOnlyWhenStageManagerIsEnabled() {
         let mock = MockWindowControlling()
-        let controller = makeController(mock, screens: [screenA, screenB])
+        let stageManager = MockStageManagerDetecting()
+        let windowList = MockWindowListProvider()
+        let controller = makeController(mock, stageManager: stageManager, windowList: windowList)
 
-        // The window is already snapped to A's left half; pressing left again
-        // hops to the left half of the next screen leftward, wrapping to B.
-        let leftHalfOfA = TilingLayoutEngine.halfFrame(.left, of: screenA.visibleFrame)
-        mock.focusedWindowToReturn = focusedWindow(frame: leftHalfOfA)
-        mock.achievedFrameToReturn = leftHalfOfA
+        let original = CGRect(x: 100, y: 100, width: 400, height: 300)
+        mock.focusedWindowToReturn = focusedWindow(frame: original)
+        mock.achievedFrameToReturn = CGRect(x: 0, y: 25, width: 960, height: 1055)
+        controller.tile(.half(.left))
+        mock.achievedFrameToReturn = screen.visibleFrame
+        controller.tile(.maximize)
+        XCTAssertEqual(windowList.callCount, 0)
+
+        stageManager.isStageManagerEnabled = true
+        mock.achievedFrameToReturn = CGRect(x: 960, y: 25, width: 960, height: 1055)
+        controller.tile(.half(.right))
+        XCTAssertEqual(windowList.callCount, 1)
+
+        mock.achievedFrameToReturn = screen.visibleFrame
+        controller.tile(.maximize)
+        XCTAssertEqual(windowList.callCount, 2)
+    }
+
+    func testSecondMonitorRespectsStageManagerFor5050SplitAndDisplayHop() {
+        let primary27 = ScreenGeometry(
+            frame: CGRect(x: 0, y: 0, width: 2560, height: 1440),
+            visibleFrame: CGRect(x: 0, y: 0, width: 2560, height: 1410)
+        )
+        let secondary27 = ScreenGeometry(
+            frame: CGRect(x: -2560, y: 265, width: 2560, height: 1440),
+            visibleFrame: CGRect(x: -2560, y: 265, width: 2560, height: 1410)
+        )
+        let stageManager = MockStageManagerDetecting()
+        stageManager.isStageManagerEnabled = true
+        let windowList = MockWindowListProvider()
+        windowList.windows = [
+            WindowInfo(windowID: 1, frame: CGRect(x: -2400, y: 300, width: 1000, height: 1000), ownerName: "AppA", layer: 0),
+            WindowInfo(windowID: 2, frame: CGRect(x: -1200, y: 300, width: 1000, height: 1000), ownerName: "AppB", layer: 0),
+            WindowInfo(windowID: 3, frame: CGRect(x: 200, y: 100, width: 1200, height: 1000), ownerName: "AppC", layer: 0)
+        ]
+        let mock = MockWindowControlling()
+        let controller = makeController(
+            mock,
+            screens: [primary27, secondary27],
+            stageManager: stageManager,
+            windowList: windowList
+        )
+
+        // 2560x1410 with Stage Manager: leftInset = 179, edgeInset = 14 -> width = 2367 (1183 + 1184), height = 1382.
+        let expectedLeft = CGRect(x: -2381, y: 279, width: 1183, height: 1382)
+        let expectedRight = CGRect(x: -1198, y: 279, width: 1184, height: 1382)
+        let expectedPrimaryLeft = CGRect(x: 179, y: 14, width: 1183, height: 1382)
+
+        mock.focusedWindowToReturn = focusedWindow(frame: CGRect(x: -2400, y: 300, width: 1000, height: 1000))
+        mock.achievedFrameToReturn = expectedLeft
         controller.tile(.half(.left))
 
-        XCTAssertEqual(mock.setFrameCalls.count, 1)
-        XCTAssertEqual(mock.setFrameCalls[0].frame, TilingLayoutEngine.halfFrame(.left, of: screenB.visibleFrame))
+        mock.focusedWindowToReturn = focusedWindow(frame: CGRect(x: -1200, y: 300, width: 1000, height: 1000))
+        mock.achievedFrameToReturn = expectedRight
+        controller.tile(.half(.right))
+
+        // Hopping onto primary (1 existing window + 1 arriving = 2) lands in primary's Stage Manager left half.
+        mock.focusedWindowToReturn = focusedWindow(frame: expectedRight)
+        mock.achievedFrameToReturn = expectedPrimaryLeft
+        controller.tile(.half(.right))
+
+        XCTAssertEqual(mock.setFrameCalls.map(\.frame), [expectedLeft, expectedRight, expectedPrimaryLeft])
     }
 
-    func testVerticallyStackedDisplaysHopBetweenUpperAndLowerScreensOnRepeatPress() {
-        let lowerScreen = ScreenGeometry(
-            frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
-            visibleFrame: CGRect(x: 0, y: 25, width: 1440, height: 850)
-        )
-        let upperScreen = ScreenGeometry(
-            frame: CGRect(x: -560, y: 900, width: 2560, height: 1440),
-            visibleFrame: CGRect(x: -560, y: 900, width: 2560, height: 1415)
-        )
+    func testSideBySideTiledWindowsCoupleForSharedBorderResizeAndStopWhenDisabled() {
         let mock = MockWindowControlling()
-        let controller = makeController(mock, screens: [lowerScreen, upperScreen])
+        let observer = FakeWindowFrameObserver()
+        let leftEl = AXUIElementCreateApplication(2001)
+        let rightEl = AXUIElementCreateApplication(2002)
+        let leftHandle = WindowHandle(element: leftEl)
+        let rightHandle = WindowHandle(element: rightEl)
+        let controller = makeController(mock, frameObserver: observer)
 
-        // First topHalf press snaps to the upper half of the lower display.
-        let initialFrame = CGRect(x: 100, y: 100, width: 600, height: 400)
-        let topHalfOfLower = TilingLayoutEngine.halfFrame(.up, of: lowerScreen.visibleFrame)
-        mock.focusedWindowToReturn = focusedWindow(frame: initialFrame)
-        mock.achievedFrameToReturn = topHalfOfLower
-        controller.tile(.half(.up))
+        let leftHalf = CGRect(x: 0, y: 25, width: 960, height: 1055)
+        let rightHalf = CGRect(x: 960, y: 25, width: 960, height: 1055)
 
-        XCTAssertEqual(mock.setFrameCalls.count, 1)
-        XCTAssertEqual(mock.setFrameCalls[0].frame, topHalfOfLower)
+        mock.framesByHandle[leftHandle] = CGRect(x: 50, y: 50, width: 500, height: 400)
+        mock.focusedWindowToReturn = FocusedWindow(element: leftEl, frame: mock.framesByHandle[leftHandle]!)
+        mock.achievedFrameToReturn = leftHalf
+        controller.tile(.half(.left))
 
-        // Second topHalf press hops to the top half of the upper display.
-        let topHalfOfUpper = TilingLayoutEngine.halfFrame(.up, of: upperScreen.visibleFrame)
-        mock.focusedWindowToReturn = focusedWindow(frame: topHalfOfLower)
-        mock.achievedFrameToReturn = topHalfOfUpper
-        controller.tile(.half(.up))
+        mock.framesByHandle[rightHandle] = CGRect(x: 600, y: 50, width: 500, height: 400)
+        mock.focusedWindowToReturn = FocusedWindow(element: rightEl, frame: mock.framesByHandle[rightHandle]!)
+        mock.achievedFrameToReturn = rightHalf
+        controller.tile(.half(.right))
 
-        XCTAssertEqual(mock.setFrameCalls.count, 2)
-        XCTAssertEqual(mock.setFrameCalls[1].frame, topHalfOfUpper)
+        let draggedLeft = CGRect(x: 0, y: 25, width: 1080, height: 1055)
+        let expectedRight = CGRect(x: 1080, y: 25, width: 840, height: 1055)
+        mock.framesByHandle[leftHandle] = draggedLeft
+        mock.achievedFrameToReturn = expectedRight
+        observer.fireFrameChanged(for: leftHandle)
 
-        // Third topHalf press wraps back to the top half of the lower display.
-        mock.focusedWindowToReturn = focusedWindow(frame: topHalfOfUpper)
-        mock.achievedFrameToReturn = topHalfOfLower
-        controller.tile(.half(.up))
+        XCTAssertEqual(mock.setFrameCalls.last?.handle, rightHandle)
+        XCTAssertEqual(mock.setFrameCalls.last?.frame, expectedRight)
 
-        XCTAssertEqual(mock.setFrameCalls.count, 3)
-        XCTAssertEqual(mock.setFrameCalls[2].frame, topHalfOfLower)
+        controller.stopObserving()
+        XCTAssertTrue(observer.handlers.isEmpty)
     }
 
-    func testBottomHalfHopsDownToNegativeYLowerDisplayOnRepeatPress() {
-        let upperPrimary = ScreenGeometry(
-            frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
-            visibleFrame: CGRect(x: 0, y: 0, width: 1920, height: 1055)
-        )
-        let lowerSecondary = ScreenGeometry(
-            frame: CGRect(x: 240, y: -900, width: 1440, height: 900),
-            visibleFrame: CGRect(x: 240, y: -875, width: 1440, height: 875)
-        )
+    func testTrackedWindowStatesEvictLeastRecentlyUsedBeyondCap() {
         let mock = MockWindowControlling()
-        let controller = makeController(mock, screens: [upperPrimary, lowerSecondary])
+        let controller = makeController(mock, maxTrackedWindows: 2)
+        let el1 = AXUIElementCreateApplication(1001)
+        let el2 = AXUIElementCreateApplication(1002)
+        let el3 = AXUIElementCreateApplication(1003)
+        let original = CGRect(x: 100, y: 100, width: 400, height: 300)
+        let achieved = CGRect(x: 0, y: 25, width: 1900, height: 1040)
 
-        let bottomHalfOfUpper = TilingLayoutEngine.halfFrame(.down, of: upperPrimary.visibleFrame)
-        let bottomHalfOfLower = TilingLayoutEngine.halfFrame(.down, of: lowerSecondary.visibleFrame)
-        mock.focusedWindowToReturn = focusedWindow(frame: bottomHalfOfUpper)
-        mock.achievedFrameToReturn = bottomHalfOfLower
-        controller.tile(.half(.down))
+        // Track el1, then el2, then re-touch el1 so el2 becomes the least recently used.
+        for el in [el1, el2, el1, el3] {
+            mock.focusedWindowToReturn = FocusedWindow(element: el, frame: original)
+            mock.achievedFrameToReturn = achieved
+            controller.tile(.maximize)
+        }
 
-        XCTAssertEqual(mock.setFrameCalls.count, 1)
-        XCTAssertEqual(mock.setFrameCalls[0].frame, bottomHalfOfLower)
+        // Check el1 first (before el2's re-maximize takes a slot): el1 was refreshed
+        // before el3 arrived, so it survived eviction and restores cleanly.
+        mock.focusedWindowToReturn = FocusedWindow(element: el1, frame: achieved)
+        mock.achievedFrameToReturn = original
+        controller.tile(.maximize)
+        XCTAssertEqual(mock.setFrameCalls.last?.frame, original)
+
+        // el2 was evicted (LRU), so pressing maximize on el2 re-maximizes instead of restoring.
+        mock.focusedWindowToReturn = FocusedWindow(element: el2, frame: achieved)
+        mock.achievedFrameToReturn = screen.visibleFrame
+        controller.tile(.maximize)
+        XCTAssertEqual(mock.setFrameCalls.last?.frame, screen.visibleFrame)
     }
 
     func testNoScreensDoesNothing() {
@@ -356,15 +514,15 @@ final class WindowTilingControllerTests: XCTestCase {
         XCTAssertEqual(outline.flashCalls[1].targetFrame, original)
         XCTAssertEqual(setFrameCountsAtFlash, [1, 2])
 
-        // Vertical display hop flashes the upper display's top half after setFrame completes.
+        // Vertical display hop flashes the upper display's near (bottom) half after setFrame completes.
         let topHalfOfLower = TilingLayoutEngine.halfFrame(.up, of: lowerScreen.visibleFrame)
-        let topHalfOfUpper = TilingLayoutEngine.halfFrame(.up, of: upperScreen.visibleFrame)
+        let bottomHalfOfUpper = TilingLayoutEngine.halfFrame(.down, of: upperScreen.visibleFrame)
         mock.focusedWindowToReturn = focusedWindow(frame: topHalfOfLower)
-        mock.achievedFrameToReturn = topHalfOfUpper
+        mock.achievedFrameToReturn = bottomHalfOfUpper
         controller.tile(.half(.up))
 
         XCTAssertEqual(outline.flashCalls.count, 3)
-        XCTAssertEqual(outline.flashCalls[2].targetFrame, topHalfOfUpper)
+        XCTAssertEqual(outline.flashCalls[2].targetFrame, bottomHalfOfUpper)
         XCTAssertEqual(setFrameCountsAtFlash, [1, 2, 3])
     }
 
@@ -405,5 +563,15 @@ private final class MockTilingSnapOutlining: TilingSnapOutlining {
     func flash(targetFrame: CGRect, screens: [ScreenGeometry]) {
         flashCalls.append((targetFrame, screens))
         onFlash?(targetFrame, screens)
+    }
+}
+
+private final class MutableFakeScreens: Screens {
+    var all: [ScreenGeometry]
+    var mainIndex: Int?
+
+    init(all: [ScreenGeometry], mainIndex: Int?) {
+        self.all = all
+        self.mainIndex = mainIndex
     }
 }

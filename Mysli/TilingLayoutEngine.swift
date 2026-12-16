@@ -16,6 +16,23 @@ enum TilingDirection: Equatable {
     case right
     case up
     case down
+
+    var opposite: TilingDirection {
+        switch self {
+        case .left: .right
+        case .right: .left
+        case .up: .down
+        case .down: .up
+        }
+    }
+}
+
+/// Destination screen metadata for a cross-display half hop.
+struct TilingAdjacentScreen: Equatable {
+    let visibleFrame: CGRect
+    /// Visible normal windows that will be on this screen once the hopping
+    /// window arrives (existing count + 1).
+    let windowCount: Int
 }
 
 /// All rectangles the engine takes and returns are in the same coordinate
@@ -26,24 +43,31 @@ struct TilingContext {
     /// Visible normal windows on that screen, including the window being tiled.
     let windowCount: Int
     let stageManagerEnabled: Bool
-    /// Visible frame of the screen a second half-press hops to: the next
-    /// screen in the pressed direction, wrapping. Nil when there is no other
-    /// screen or the action has no direction.
-    let adjacentVisibleFrame: CGRect?
+    /// Next screen along the pressed axis, wrapping. Nil when there is no other
+    /// screen along that axis or the action has no direction.
+    let adjacent: TilingAdjacentScreen?
 
-    /// With a single window Stage Manager hides its strip, so maximize can
-    /// use the full visible frame even when Stage Manager is on.
+    /// With a single window Stage Manager hides its strip, so tiling can use
+    /// the full visible frame even when Stage Manager is on.
     var stageStripTakesSpace: Bool {
         stageManagerEnabled && windowCount >= 2
     }
 }
 
+/// Kind of move produced by `TilingLayoutEngine`, telling the controller what
+/// per-window bookkeeping to update once the move actually lands.
+enum TilingMoveKind: Equatable {
+    /// Landed on `direction`'s half of the destination screen (for a cross-bezel
+    /// hop, this is the opposite of the pressed direction).
+    case half(TilingDirection, hopped: Bool)
+    case maximize
+    case center
+}
+
 /// What the caller should do to a window in response to a tiling action.
-/// The engine decides; the caller owns saved-frame bookkeeping.
+/// The engine decides; the caller owns per-window bookkeeping.
 enum TilingResolution: Equatable {
-    /// When `savePrevious` is true, the caller should remember the window's
-    /// current frame before moving it.
-    case move(to: CGRect, savePrevious: Bool)
+    case move(to: CGRect, kind: TilingMoveKind)
     case restore(to: CGRect)
 }
 
@@ -52,18 +76,29 @@ enum TilingResolution: Equatable {
 /// frame it actually landed on. The two can differ — some apps snap sizes
 /// (Terminal's character grid) — so "already maximized" has to be judged
 /// against what's really on screen, not the frame Mysli requested.
-struct TilingRestoreState {
+struct TilingRestoreState: Equatable {
     let previousFrame: CGRect
+    let achievedFrame: CGRect
+}
+
+/// Per-window state kept after a half-tile: which half the window landed on,
+/// the ideal target that produced it, and the actual frame it achieved. Lets
+/// grid-snapping or min-size apps step across displays on a repeat press while
+/// still refitting on the current display when the work area changes (for
+/// example, when the Stage Manager strip appears or the Dock moves).
+struct TilingHalfState: Equatable {
+    let direction: TilingDirection
+    let requestedTarget: CGRect
     let achievedFrame: CGRect
 }
 
 /// Pure, stateless window-tiling layout math and per-action decisions.
 struct TilingLayoutEngine {
     /// Fraction of `visibleFrame.width` reserved on the left for the Stage
-    /// Manager strip when maximizing with Stage Manager active.
+    /// Manager strip when the strip is active.
     private static let stageManagerLeftInsetFraction: CGFloat = 0.07
     /// Fraction of `visibleFrame.height` reserved at the top, bottom, and
-    /// right (each) when maximizing with Stage Manager active. Height-based
+    /// right (each) when the Stage Manager strip is active. Height-based
     /// for all three so the gaps come out equal in points.
     private static let stageManagerEdgeInsetFraction: CGFloat = 0.01
 
@@ -72,89 +107,132 @@ struct TilingLayoutEngine {
     /// exact precision, so an exact equality check would never match.
     private static let frameMatchTolerance: CGFloat = 2.0
 
-    func maximizeFrame(in context: TilingContext) -> CGRect {
-        guard context.stageStripTakesSpace else { return context.visibleFrame }
-        let leftInset = Self.stageManagerLeftInsetFraction * context.visibleFrame.width
-        let edgeInset = Self.stageManagerEdgeInsetFraction * context.visibleFrame.height
+    func workArea(in context: TilingContext) -> CGRect {
+        Self.workArea(for: context.visibleFrame, stageStripTakesSpace: context.stageStripTakesSpace)
+    }
+
+    static func workArea(for visibleFrame: CGRect, stageStripTakesSpace: Bool) -> CGRect {
+        guard stageStripTakesSpace else { return visibleFrame }
+        let leftInset = (stageManagerLeftInsetFraction * visibleFrame.width).rounded()
+        let edgeInset = (stageManagerEdgeInsetFraction * visibleFrame.height).rounded()
         return CGRect(
-            x: context.visibleFrame.minX + leftInset,
-            y: context.visibleFrame.minY + edgeInset,
-            width: context.visibleFrame.width - leftInset - edgeInset,
-            height: context.visibleFrame.height - 2 * edgeInset
+            x: visibleFrame.minX + leftInset,
+            y: visibleFrame.minY + edgeInset,
+            width: visibleFrame.width - leftInset - edgeInset,
+            height: visibleFrame.height - 2 * edgeInset
         )
     }
 
-    /// Nil means do nothing (center on an already maximize-sized window).
-    ///
-    /// The hop check runs against the ideal half target: an app that snaps
-    /// its size by more than the tolerance (Terminal) never hops, just gets
-    /// the half re-applied. Maximize is judged against
-    /// `restoreState.achievedFrame` instead; see `TilingRestoreState`.
+    /// Nil means do nothing (already at destination with nowhere to hop, or
+    /// center on an already maximize-sized window).
     func resolve(
         action: TilingAction,
         currentFrame: CGRect,
         restoreState: TilingRestoreState?,
+        lastHalf: TilingHalfState?,
         context: TilingContext
     ) -> TilingResolution? {
         switch action {
         case .half(let direction):
-            return resolveHalf(direction, currentFrame: currentFrame, context: context)
+            return resolveHalf(direction, currentFrame: currentFrame, lastHalf: lastHalf, context: context)
         case .maximize:
             if let restoreState, Self.isWithinTolerance(currentFrame, restoreState.achievedFrame) {
                 return .restore(to: restoreState.previousFrame)
             }
-            return .move(to: maximizeFrame(in: context), savePrevious: true)
-        case .center:
-            if Self.isWithinTolerance(currentFrame.size, maximizeFrame(in: context).size) {
+            let target = workArea(in: context)
+            if Self.isWithinTolerance(currentFrame, target) {
                 return nil
             }
+            return .move(to: target, kind: .maximize)
+        case .center:
+            let area = workArea(in: context)
+            if Self.isWithinTolerance(currentFrame.size, area.size) {
+                return nil
+            }
+            if let restoreState, Self.isWithinTolerance(currentFrame, restoreState.achievedFrame) {
+                return nil
+            }
+            let idealX = (area.midX - currentFrame.width / 2).rounded()
+            let idealY = (area.midY - currentFrame.height / 2).rounded()
+            // Keep the title bar below the menu bar when centering a window taller than the area.
+            let clampedY = min(idealY, area.maxY - currentFrame.height)
             let centered = CGRect(
-                x: context.visibleFrame.midX - currentFrame.width / 2,
-                y: context.visibleFrame.midY - currentFrame.height / 2,
+                x: idealX,
+                y: clampedY,
                 width: currentFrame.width,
                 height: currentFrame.height
             )
-            return .move(to: centered, savePrevious: false)
+            if Self.isWithinTolerance(currentFrame, centered) {
+                return nil
+            }
+            return .move(to: centered, kind: .center)
         }
     }
 
-    private func resolveHalf(_ direction: TilingDirection, currentFrame: CGRect, context: TilingContext) -> TilingResolution {
-        let target = Self.halfFrame(direction, of: context.visibleFrame)
-        if let adjacent = context.adjacentVisibleFrame, Self.isWithinTolerance(currentFrame, target) {
-            return .move(to: Self.halfFrame(direction, of: adjacent), savePrevious: false)
+    private func resolveHalf(
+        _ direction: TilingDirection,
+        currentFrame: CGRect,
+        lastHalf: TilingHalfState?,
+        context: TilingContext
+    ) -> TilingResolution? {
+        let target = Self.halfFrame(direction, of: workArea(in: context))
+        let matchesLastHalf: Bool
+        if let lastHalf,
+           lastHalf.direction == direction,
+           Self.isWithinTolerance(target, lastHalf.requestedTarget),
+           Self.isWithinTolerance(currentFrame, lastHalf.achievedFrame) {
+            matchesLastHalf = true
+        } else {
+            matchesLastHalf = false
         }
-        return .move(to: target, savePrevious: false)
+        let alreadyAtTarget = Self.isWithinTolerance(currentFrame, target) || matchesLastHalf
+        if alreadyAtTarget {
+            guard let adjacent = context.adjacent else { return nil }
+            let adjacentStageStrip = context.stageManagerEnabled && adjacent.windowCount >= 2
+            let adjacentArea = Self.workArea(for: adjacent.visibleFrame, stageStripTakesSpace: adjacentStageStrip)
+            // Step across the shared bezel onto the adjacent screen's near half
+            // (e.g. L-right + Right -> R-left, L-left + Left -> R-right).
+            let landedDirection = direction.opposite
+            return .move(to: Self.halfFrame(landedDirection, of: adjacentArea), kind: .half(landedDirection, hopped: true))
+        }
+        return .move(to: target, kind: .half(direction, hopped: false))
     }
 
     static func halfFrame(_ direction: TilingDirection, of visibleFrame: CGRect) -> CGRect {
         switch direction {
         case .left:
+            let width = floor(visibleFrame.width / 2)
             return CGRect(
                 x: visibleFrame.minX,
                 y: visibleFrame.minY,
-                width: visibleFrame.width / 2,
+                width: width,
                 height: visibleFrame.height
             )
         case .right:
+            let leftWidth = floor(visibleFrame.width / 2)
+            let x = visibleFrame.minX + leftWidth
             return CGRect(
-                x: visibleFrame.midX,
+                x: x,
                 y: visibleFrame.minY,
-                width: visibleFrame.width / 2,
+                width: visibleFrame.maxX - x,
                 height: visibleFrame.height
             )
-        case .up:
-            return CGRect(
-                x: visibleFrame.minX,
-                y: visibleFrame.midY,
-                width: visibleFrame.width,
-                height: visibleFrame.height / 2
-            )
         case .down:
+            let height = floor(visibleFrame.height / 2)
             return CGRect(
                 x: visibleFrame.minX,
                 y: visibleFrame.minY,
                 width: visibleFrame.width,
-                height: visibleFrame.height / 2
+                height: height
+            )
+        case .up:
+            let bottomHeight = floor(visibleFrame.height / 2)
+            let y = visibleFrame.minY + bottomHeight
+            return CGRect(
+                x: visibleFrame.minX,
+                y: y,
+                width: visibleFrame.width,
+                height: visibleFrame.maxY - y
             )
         }
     }
@@ -165,8 +243,13 @@ struct TilingLayoutEngine {
             && isWithinTolerance(lhs.size, rhs.size)
     }
 
-    private static func isWithinTolerance(_ lhs: CGSize, _ rhs: CGSize) -> Bool {
+    static func isWithinTolerance(_ lhs: CGSize, _ rhs: CGSize) -> Bool {
         abs(lhs.width - rhs.width) <= frameMatchTolerance
             && abs(lhs.height - rhs.height) <= frameMatchTolerance
+    }
+
+    static func isWithinTolerance(_ lhs: CGPoint, _ rhs: CGPoint) -> Bool {
+        abs(lhs.x - rhs.x) <= frameMatchTolerance
+            && abs(lhs.y - rhs.y) <= frameMatchTolerance
     }
 }
