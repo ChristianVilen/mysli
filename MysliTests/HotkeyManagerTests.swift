@@ -499,6 +499,73 @@ final class HotkeyManagerTests: XCTestCase {
         XCTAssertFalse(reset.isCustomized)
         XCTAssertNil(defaults.object(forKey: "customShortcuts"))
     }
+
+    func testOpenFileSearchShortcutIsUnboundByDefaultAndRegistersWhenBound() {
+        XCTAssertNil(HotkeyShortcut.openFileSearch.defaultCombination)
+        XCTAssertNil(HotkeyShortcut.defaultCombinations[.openFileSearch])
+        XCTAssertTrue(HotkeyShortcut.openFileSearch.isCustomizable)
+        XCTAssertTrue(HotkeyShortcut.openFileSearch.isLauncher)
+
+        let system = FakeHotkeySystem()
+        var current = HotkeyShortcut.defaultCombinations
+        let customFiles = KeyCombination(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(controlKey | optionKey))
+        let manager = HotkeyManager(registrar: CarbonHotkeyRegistrar(api: system.api), combinations: { current })
+        manager.screenshotsEnabled = false
+        manager.tilingEnabled = false
+        manager.clipboardHistoryEnabled = false
+        defer { manager.stop() }
+        var actions: [HotkeyAction] = []
+        manager.onAction = { actions.append($0) }
+
+        manager.start()
+        manager.launcherEnabled = true
+        XCTAssertNil(system.registeredCombinations[.openFileSearch])
+        XCTAssertEqual(system.reservedShortcuts, [.openLauncher, .openEmojiPicker])
+
+        current[.openFileSearch] = customFiles
+        manager.refresh()
+        XCTAssertEqual(system.registeredCombinations[.openFileSearch], customFiles)
+        system.press(.openFileSearch)
+        XCTAssertEqual(actions, [.toggleFileSearch])
+
+        manager.launcherEnabled = false
+        XCTAssertNil(system.registeredCombinations[.openFileSearch])
+    }
+
+    func testSettingsOpenFileSearchUnboundByDefaultLifecycle() {
+        let suite = "HotkeyManagerTests.OpenFileSearch"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
+
+        let initial = settings.shortcutState(for: .openFileSearch)
+        XCTAssertNil(initial.combination)
+        XCTAssertFalse(initial.isCustomized)
+        XCTAssertNil(settings.shortcutCombinations[.openFileSearch])
+        XCTAssertNil(defaults.object(forKey: "customShortcuts"))
+
+        let customFiles = KeyCombination(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(controlKey | optionKey))
+        XCTAssertNil(settings.setKeyCombination(customFiles, for: .openFileSearch))
+        let bound = settings.shortcutState(for: .openFileSearch)
+        XCTAssertEqual(bound.combination, customFiles)
+        XCTAssertTrue(bound.isCustomized)
+        XCTAssertEqual(settings.shortcutCombinations[.openFileSearch], customFiles)
+
+        settings.unbindShortcut(.openFileSearch)
+        let unbound = settings.shortcutState(for: .openFileSearch)
+        XCTAssertNil(unbound.combination)
+        XCTAssertFalse(unbound.isCustomized)
+        XCTAssertNil(defaults.object(forKey: "customShortcuts"))
+
+        XCTAssertNil(settings.setKeyCombination(customFiles, for: .openFileSearch))
+        XCTAssertNil(settings.resetShortcut(.openFileSearch))
+        let reset = settings.shortcutState(for: .openFileSearch)
+        XCTAssertNil(reset.combination)
+        XCTAssertFalse(reset.isCustomized)
+        XCTAssertNil(defaults.object(forKey: "customShortcuts"))
+    }
 }
 
 @MainActor

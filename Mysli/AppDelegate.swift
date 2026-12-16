@@ -545,6 +545,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             case .toggleLauncher: self.toggleLauncherPanel()
             case .toggleEmojiPicker: self.toggleEmojiPickerPanel()
             case .toggleMenuSearch: self.toggleMenuSearchPanel()
+            case .toggleFileSearch: self.toggleLauncherPanel()
             }
         }
         hotkeyManager.screenshotsEnabled = settings.screenshotShortcutsEnabled

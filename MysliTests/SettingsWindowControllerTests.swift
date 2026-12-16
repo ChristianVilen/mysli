@@ -794,6 +794,31 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertEqual(defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary, before)
     }
 
+    func testLauncherFileSearchShortcutStartsUnboundInControlsAndSearchWithoutWritingDefaults() throws {
+        let before = defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary
+        sut.show()
+
+        sut.sidebar.searchField.stringValue = "quick look"
+        fire(sut.sidebar.searchField)
+        XCTAssertTrue(sut.sidebar.resultItems.contains { $0.title == "Launcher" })
+
+        sut.sidebar.searchField.stringValue = "open file search"
+        fire(sut.sidebar.searchField)
+        XCTAssertEqual(sut.sidebar.resultItems.first?.title, "Open File Search")
+        fire(sut.sidebar.tableView)
+        XCTAssertEqual(sut.selectedPage, .launcher)
+
+        let fileRow = try XCTUnwrap(sut.pages.shortcutRows(for: .launcher).first { $0.shortcut == .openFileSearch })
+        XCTAssertTrue(sut.window?.firstResponder === fileRow.recorder)
+        XCTAssertTrue(sut.pages.shortcutControls(for: .launcher).contains { $0 === fileRow.recorder })
+        XCTAssertEqual(fileRow.recorder.title, "Not set")
+        XCTAssertFalse(fileRow.clearButton.isEnabled)
+        XCTAssertFalse(fileRow.resetButton.isEnabled)
+
+        sut.refresh()
+        XCTAssertEqual(defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary, before)
+    }
+
     func testReduceTransparencyUsesSolidBackgroundsAndIncreaseContrastStrengthensBorders() throws {
         let root = try XCTUnwrap(sut.pages.scrollView(for: .general).superview as? SettingsBackground)
         let groups = descendants(root).compactMap { $0 as? SettingsGlass }

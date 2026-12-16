@@ -5,7 +5,7 @@ import Cocoa
 /// `SettingsPageRegistry`.
 @MainActor
 final class LauncherSettingsView: NSStackView {
-    private static let launcherDetail = "Search apps, System Settings, front-app menus, Mysli actions, emoji & symbols, and offline calculations from the keyboard."
+    private static let launcherDetail = "Search apps, local files, System Settings, front-app menus, Mysli actions, emoji & symbols, and offline calculations from the keyboard."
     private static let skinToneDetail = "Applied to skin-tone-capable emoji in the Emoji & Symbols picker."
     private static let historyDetail = "Clear learned app rankings and short-prefix history stored on this Mac."
 
@@ -52,7 +52,7 @@ final class LauncherSettingsView: NSStackView {
 
         SettingsLayout.add(SettingsLayout.group([launcherRow, skinToneRow, historyRow]), to: self)
         SettingsLayout.add(conflictSection, to: self)
-        SettingsLayout.add(SettingsNote("Everything runs offline on this Mac. Direct emoji insertion and Search Menu Items use Accessibility when granted—otherwise emoji copies to the clipboard and Menu Search offers a link to Mysli Permissions."), to: self)
+        SettingsLayout.add(SettingsNote("Everything runs offline on this Mac. Local file search excludes your meetings folder by default. Direct emoji insertion and Search Menu Items use Accessibility when granted—otherwise emoji copies to the clipboard and Menu Search offers a link to Mysli Permissions."), to: self)
 
         refresh()
     }
@@ -65,7 +65,7 @@ final class LauncherSettingsView: NSStackView {
     ) -> [SettingsSearchDestination] {
         [
             .init(item: .init(page: .launcher, title: "Launcher", detail: launcherDetail,
-                              keywords: ["spotlight app launch search calculator convert quick open"])) {
+                              keywords: ["spotlight app launch search calculator convert quick open", "files", "file search", "quick look"])) {
                 let view = page()
                 return .init(view: view.launcherRow, control: view.launcherEnabled)
             },

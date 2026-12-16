@@ -3,7 +3,7 @@ import Cocoa
 /// Direction B floating Launcher panel: detached Liquid Glass search capsule + morphing results drawer.
 ///
 /// Takes key status without activating Mysli so the user's previous app remains frontmost.
-/// Command key equivalents (`⌘K`, `⌘Return`) route through `StatusMenu.applicationMenu()`,
+/// Command key equivalents (`⌘K`, `⌘Return`, `⌘Y`) route through `StatusMenu.applicationMenu()`,
 /// while `⌘C` stays on the search field's text editor.
 @MainActor
 final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
@@ -152,6 +152,8 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     @objc func runLauncherSecondaryAction(_ sender: Any?) {
         controller.runPrimarySecondaryAction()
     }
+
+    @objc func toggleLauncherQuickLook(_ sender: Any?) {}
 
     // MARK: - Presentation
 

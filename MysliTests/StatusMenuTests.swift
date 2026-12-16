@@ -131,6 +131,9 @@ final class StatusMenuTests: XCTestCase {
         XCTAssertEqual(cmdK.action, #selector(LauncherCommandHandling.toggleLauncherActions(_:)))
         let cmdReturn = try XCTUnwrap(editItems.first { $0.keyEquivalent == "\r" && $0.keyEquivalentModifierMask == .command })
         XCTAssertEqual(cmdReturn.action, #selector(LauncherCommandHandling.runLauncherSecondaryAction(_:)))
+        let cmdY = try XCTUnwrap(editItems.first { $0.keyEquivalent == "y" && $0.keyEquivalentModifierMask == .command })
+        XCTAssertEqual(cmdY.title, "Quick Look")
+        XCTAssertEqual(cmdY.action, #selector(LauncherCommandHandling.toggleLauncherQuickLook(_:)))
     }
 
     func testMeetingNotesSectionFollowsKeepAwake() throws {
