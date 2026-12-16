@@ -365,4 +365,8 @@ struct HotkeyRegistrationIssue: Equatable {
     var isDefaultSystemConflict: Bool {
         combination == shortcut.defaultCombination && failure == .systemConflict
     }
+
+    var isDefaultSpotlightConflict: Bool {
+        shortcut == .openLauncher && isDefaultSystemConflict
+    }
 }

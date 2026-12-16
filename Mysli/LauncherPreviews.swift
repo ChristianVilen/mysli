@@ -43,7 +43,8 @@ private enum LauncherPreview {
         let running = InertRunningApps()
         let store = LauncherFrecencyStore(
             fileURL: FileManager.default.temporaryDirectory
-                .appendingPathComponent("mysli-preview-\(UUID().uuidString).json")
+                .appendingPathComponent("mysli-preview-unused.json"),
+            persistToDisk: false
         )
         let emojiEntries = sampleEmojiEntries()
         if seedFrequentEmoji {

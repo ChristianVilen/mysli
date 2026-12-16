@@ -83,6 +83,7 @@ final class LauncherFrecencyStore: @unchecked Sendable {
     }
 
     let fileURL: URL
+    private let persistToDisk: Bool
     private let now: @Sendable () -> Date
     private let stateLock: OSAllocatedUnfairLock<StoredHistory>
     private let writeQueue = DispatchQueue(
@@ -101,11 +102,13 @@ final class LauncherFrecencyStore: @unchecked Sendable {
 
     init(
         fileURL: URL = LauncherFrecencyStore.defaultFileURL(),
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        persistToDisk: Bool = true
     ) {
         self.fileURL = fileURL
+        self.persistToDisk = persistToDisk
         self.now = now
-        let loaded = Self.loadHistory(from: fileURL)
+        let loaded = persistToDisk ? Self.loadHistory(from: fileURL) : StoredHistory()
         self.stateLock = OSAllocatedUnfairLock(initialState: loaded)
     }
 
@@ -156,10 +159,12 @@ final class LauncherFrecencyStore: @unchecked Sendable {
                 Self.prunePrefixesIfNeeded(&state.prefixes, at: timestamp)
             }
 
-            let snapshot = state
-            let targetURL = fileURL
-            writeQueue.async {
-                Self.saveHistory(snapshot, to: targetURL)
+            if persistToDisk {
+                let snapshot = state
+                let targetURL = fileURL
+                writeQueue.async {
+                    Self.saveHistory(snapshot, to: targetURL)
+                }
             }
         }
     }
@@ -221,9 +226,11 @@ final class LauncherFrecencyStore: @unchecked Sendable {
     func clear() {
         stateLock.withLock { state in
             state = StoredHistory()
-            let targetURL = fileURL
-            writeQueue.async {
-                Self.removeHistory(at: targetURL)
+            if persistToDisk {
+                let targetURL = fileURL
+                writeQueue.async {
+                    Self.removeHistory(at: targetURL)
+                }
             }
         }
     }

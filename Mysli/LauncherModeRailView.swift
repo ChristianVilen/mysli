@@ -10,8 +10,6 @@ final class LauncherModeRailView: NSView {
     private let pillsStack = NSStackView()
     private let hintLabel = NSTextField(labelWithString: "Tab cycles modes")
     private var pillButtons: [LauncherMode: ModePillView] = [:]
-    private let increaseContrast: () -> Bool
-    private var selectedMode: LauncherMode = .all
 
     var onSelectMode: ((LauncherMode) -> Void)?
 
@@ -19,7 +17,6 @@ final class LauncherModeRailView: NSView {
         reduceTransparency: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency },
         increaseContrast: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
     ) {
-        self.increaseContrast = increaseContrast
         self.surface = LauncherGlassSurface(
             cornerRadius: LauncherMetrics.modeRailCornerRadius,
             reduceTransparency: reduceTransparency,
@@ -75,7 +72,6 @@ final class LauncherModeRailView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func configure(selectedMode: LauncherMode) {
-        self.selectedMode = selectedMode
         for (mode, pill) in pillButtons {
             pill.setSelected(mode == selectedMode)
         }
@@ -96,22 +92,21 @@ final class LauncherModeRailView: NSView {
 
 /// Compact inline badge (`← Emoji`) displayed inside the search capsule while a sub-mode is active.
 @MainActor
-final class LauncherModeBadgeView: NSView {
+final class LauncherModeBadgeView: LauncherInteractiveView {
     private let chevron = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "Emoji")
     private let increaseContrast: () -> Bool
-    private var isHovered = false
-    private var isTrackingPress = false
-    private var isPressedInside = false
 
-    var onExitMode: (() -> Void)?
+    var onExitMode: (() -> Void)? {
+        get { onPress }
+        set { onPress = newValue }
+    }
 
     init(
         increaseContrast: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
     ) {
         self.increaseContrast = increaseContrast
-        super.init(frame: .zero)
-        wantsLayer = true
+        super.init(frame: .zero, tracksHover: true)
         layer?.cornerRadius = 12
         translatesAutoresizingMaskIntoConstraints = false
 
@@ -164,64 +159,7 @@ final class LauncherModeBadgeView: NSView {
         applyColors()
     }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        for area in trackingAreas { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(
-            rect: .zero,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        applyColors()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        applyColors()
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        isTrackingPress = true
-        isPressedInside = true
-        applyColors()
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard isTrackingPress else { return }
-        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
-        if inside != isPressedInside {
-            isPressedInside = inside
-            applyColors()
-        }
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard isTrackingPress else { return }
-        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
-        isTrackingPress = false
-        isPressedInside = false
-        applyColors()
-        if inside {
-            onExitMode?()
-        }
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        onExitMode?()
-        return true
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyColors()
-    }
-
-    private func applyColors() {
+    override func applyColors() {
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let highContrast = increaseContrast()
         effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -247,24 +185,16 @@ final class LauncherModeBadgeView: NSView {
 // MARK: - Private Mode Pill
 
 @MainActor
-private final class ModePillView: NSView {
-    private let mode: LauncherMode
+private final class ModePillView: LauncherInteractiveView {
     private let increaseContrast: () -> Bool
     private let titleLabel = NSTextField(labelWithString: "")
     private let prefixBadge: LauncherKeycapView?
     private var isSelected = false
-    private var isHovered = false
-    private var isTrackingPress = false
-    private var isPressedInside = false
-
-    var onPress: (() -> Void)?
 
     init(mode: LauncherMode, increaseContrast: @escaping () -> Bool) {
-        self.mode = mode
         self.increaseContrast = increaseContrast
         self.prefixBadge = mode.prefixHint.map(LauncherKeycapView.init(text:))
-        super.init(frame: .zero)
-        wantsLayer = true
+        super.init(frame: .zero, tracksHover: true)
         layer?.cornerRadius = 11
 
         titleLabel.stringValue = mode.title
@@ -309,91 +239,18 @@ private final class ModePillView: NSView {
         applyColors()
     }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        for area in trackingAreas { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(
-            rect: .zero,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        applyColors()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        applyColors()
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        isTrackingPress = true
-        isPressedInside = true
-        applyColors()
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard isTrackingPress else { return }
-        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
-        if inside != isPressedInside {
-            isPressedInside = inside
-            applyColors()
-        }
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard isTrackingPress else { return }
-        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
-        isTrackingPress = false
-        isPressedInside = false
-        applyColors()
-        if inside {
-            onPress?()
-        }
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        onPress?()
-        return true
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyColors()
-    }
-
-    func applyColors() {
-        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let highContrast = increaseContrast()
+    override func applyColors() {
         titleLabel.font = .systemFont(ofSize: 12, weight: isSelected ? .semibold : .medium)
-
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            if isSelected {
-                if highContrast {
-                    layer?.backgroundColor = NSColor.controlAccentColor.cgColor
-                    layer?.borderWidth = 1
-                    layer?.borderColor = NSColor.labelColor.cgColor
-                    titleLabel.textColor = .white
-                    prefixBadge?.setEmphasized(true)
-                } else {
-                    layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(isDark ? 0.30 : 0.16).cgColor
-                    layer?.borderWidth = 0.5
-                    layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(isDark ? 0.62 : 0.40).cgColor
-                    titleLabel.textColor = .labelColor
-                    prefixBadge?.setEmphasized(false)
-                }
-            } else {
-                let hoverAlpha: CGFloat = isPressedInside ? 0.14 : (isHovered ? 0.08 : 0)
-                layer?.backgroundColor = hoverAlpha > 0 ? NSColor.labelColor.withAlphaComponent(hoverAlpha).cgColor : nil
-                layer?.borderWidth = 0
-                layer?.borderColor = nil
-                titleLabel.textColor = isHovered ? .labelColor : .secondaryLabelColor
-                prefixBadge?.setEmphasized(false)
-            }
+            let highContrastSelected = applySelectablePillLayerStyle(
+                selected: isSelected,
+                highContrast: increaseContrast(),
+                selectedDarkFillAlpha: 0.30,
+                selectedDarkBorderAlpha: 0.62,
+                selectedLightBorderAlpha: 0.40
+            )
+            titleLabel.textColor = highContrastSelected ? .white : (isSelected || isHovered ? .labelColor : .secondaryLabelColor)
+            prefixBadge?.setEmphasized(highContrastSelected)
         }
     }
 }

@@ -31,7 +31,7 @@ final class LauncherEmojiGridView: NSView, NSCollectionViewDataSource, NSCollect
     private let selectedDetailLabel = NSTextField(labelWithString: "")
     private let primaryKeycap = LauncherKeycapView(text: "↵")
     private let primaryHintLabel = NSTextField(labelWithString: "Insert")
-    private let secondaryGroup = NSStackView()
+    private var secondaryGroup: NSStackView!
     private let secondaryKeycap = LauncherKeycapView(text: "⌘↵")
     private let secondaryHintLabel = NSTextField(labelWithString: "Copy")
     private let actionsKeycap = LauncherKeycapView(text: "⌘K")
@@ -113,10 +113,10 @@ final class LauncherEmojiGridView: NSView, NSCollectionViewDataSource, NSCollect
             oldItem.setTileSelected(false)
         }
         if let newIndexPath {
+            scrollTileIntoView(newIndexPath)
             if let newItem = collectionView.item(at: newIndexPath) as? LauncherEmojiTileItem {
                 newItem.setTileSelected(true)
             }
-            scrollTileIntoView(newIndexPath)
         }
         updateStatusStrip(entry: selectedEntry)
     }
@@ -195,11 +195,17 @@ final class LauncherEmojiGridView: NSView, NSCollectionViewDataSource, NSCollect
         layout collectionViewLayout: NSCollectionViewLayout,
         referenceSizeForHeaderInSection section: Int
     ) -> NSSize {
-        let width = max(scrollView.contentSize.width, 560)
-        return NSSize(width: width, height: Self.sectionHeaderHeight)
+        NSSize(width: effectiveGridWidth, height: Self.sectionHeaderHeight)
     }
 
     // MARK: - Layout & Helpers
+
+    private var effectiveGridWidth: CGFloat {
+        let availableWidth = scrollView.contentSize.width
+        return availableWidth > 100
+            ? availableWidth
+            : (LauncherMetrics.width - Self.gridHorizontalInset * 2)
+    }
 
     private func entry(at indexPath: IndexPath?) -> LauncherEmojiEntry? {
         guard let indexPath,
@@ -211,10 +217,7 @@ final class LauncherEmojiGridView: NSView, NSCollectionViewDataSource, NSCollect
     }
 
     private func updateGridItemSizeIfNeeded() {
-        let availableWidth = scrollView.contentSize.width
-        let effectiveWidth = availableWidth > 100
-            ? availableWidth
-            : (LauncherMetrics.width - Self.gridHorizontalInset * 2)
+        let effectiveWidth = effectiveGridWidth
         guard abs(effectiveWidth - lastLayoutWidth) > 0.5 else { return }
         lastLayoutWidth = effectiveWidth
 
@@ -398,10 +401,7 @@ final class LauncherEmojiGridView: NSView, NSCollectionViewDataSource, NSCollect
         accessibilityNoteLabel.isHidden = true
 
         let primaryGroup = makeHintGroup(keycap: primaryKeycap, label: primaryHintLabel)
-        secondaryGroup.orientation = .horizontal
-        secondaryGroup.alignment = .centerY
-        secondaryGroup.spacing = 4
-        secondaryGroup.setViews([secondaryKeycap, secondaryHintLabel], in: .leading)
+        secondaryGroup = makeHintGroup(keycap: secondaryKeycap, label: secondaryHintLabel)
         let actionsGroup = makeHintGroup(keycap: actionsKeycap, label: actionsHintLabel)
 
         let rightStack = NSStackView(views: [accessibilityNoteLabel, primaryGroup, secondaryGroup, actionsGroup])
@@ -494,10 +494,10 @@ private final class LauncherEmojiSectionHeaderView: NSView, NSCollectionViewElem
 // MARK: - Emoji Tile Item
 
 private final class LauncherEmojiTileItem: NSCollectionViewItem {
-    private var tileView: EmojiTileView { view as! EmojiTileView }
+    private let tileView = EmojiTileView(frame: NSRect(x: 0, y: 0, width: 58, height: 46))
 
     override func loadView() {
-        view = EmojiTileView(frame: NSRect(x: 0, y: 0, width: 58, height: 46))
+        view = tileView
     }
 
     func configure(
@@ -525,19 +525,13 @@ private final class LauncherEmojiTileItem: NSCollectionViewItem {
     }
 }
 
-private final class EmojiTileView: NSView {
+private final class EmojiTileView: LauncherInteractiveView {
     private let glyphLabel = NSTextField(labelWithString: "")
     private var increaseContrast: () -> Bool = { false }
     private var isTileSelected = false
-    private var isSymbol = false
-    private var isHovered = false
-    private var isTrackingPress = false
-    private var isPressedInside = false
-    private var onActivate: (() -> Void)?
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
+    init(frame frameRect: NSRect) {
+        super.init(frame: frameRect, tracksHover: true)
         layer?.cornerRadius = 9
 
         glyphLabel.alignment = .center
@@ -566,12 +560,9 @@ private final class EmojiTileView: NSView {
         onActivate: @escaping () -> Void
     ) {
         self.increaseContrast = increaseContrast
-        self.onActivate = onActivate
-        self.isSymbol = entry.isSymbol
+        self.onPress = onActivate
         self.isTileSelected = selected
-        self.isHovered = false
-        self.isTrackingPress = false
-        self.isPressedInside = false
+        resetInteractionState()
 
         glyphLabel.stringValue = entry.glyph(for: skinTone)
         glyphLabel.font = entry.isSymbol
@@ -589,87 +580,18 @@ private final class EmojiTileView: NSView {
         applyColors()
     }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        for area in trackingAreas { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(
-            rect: .zero,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        applyColors()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        applyColors()
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        isTrackingPress = true
-        isPressedInside = true
-        applyColors()
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard isTrackingPress else { return }
-        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
-        if inside != isPressedInside {
-            isPressedInside = inside
-            applyColors()
-        }
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard isTrackingPress else { return }
-        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
-        isTrackingPress = false
-        isPressedInside = false
-        applyColors()
-        if inside {
-            onActivate?()
-        }
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        onActivate?()
-        return true
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyColors()
-    }
-
-    func applyColors() {
-        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let highContrast = increaseContrast()
-
+    override func applyColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            if isTileSelected {
-                if highContrast {
-                    layer?.backgroundColor = NSColor.controlAccentColor.cgColor
-                    layer?.borderWidth = 1.5
-                    layer?.borderColor = NSColor.labelColor.cgColor
-                    glyphLabel.textColor = .white
-                } else {
-                    layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(isDark ? 0.28 : 0.16).cgColor
-                    layer?.borderWidth = 1.25
-                    layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(isDark ? 0.78 : 0.65).cgColor
-                    glyphLabel.textColor = .labelColor
-                }
-            } else {
-                let alpha: CGFloat = isPressedInside ? 0.14 : (isHovered ? 0.08 : 0)
-                layer?.backgroundColor = alpha > 0 ? NSColor.labelColor.withAlphaComponent(alpha).cgColor : nil
-                layer?.borderWidth = 0
-                layer?.borderColor = nil
-                glyphLabel.textColor = .labelColor
-            }
+            let highContrastSelected = applySelectablePillLayerStyle(
+                selected: isTileSelected,
+                highContrast: increaseContrast(),
+                selectedBorderWidth: 1.25,
+                highContrastBorderWidth: 1.5,
+                selectedDarkFillAlpha: 0.28,
+                selectedDarkBorderAlpha: 0.78,
+                selectedLightBorderAlpha: 0.65
+            )
+            glyphLabel.textColor = highContrastSelected ? .white : .labelColor
         }
     }
 }
@@ -677,23 +599,17 @@ private final class EmojiTileView: NSView {
 // MARK: - Category Filter Pill
 
 @MainActor
-private final class EmojiCategoryPillView: NSView {
+private final class EmojiCategoryPillView: LauncherInteractiveView {
     private let category: LauncherEmojiCategory
     private let increaseContrast: () -> Bool
     private let glyphLabel = NSTextField(labelWithString: "")
     private let titleLabel = NSTextField(labelWithString: "")
     private var isSelected = false
-    private var isHovered = false
-    private var isTrackingPress = false
-    private var isPressedInside = false
-
-    var onPress: (() -> Void)?
 
     init(category: LauncherEmojiCategory, increaseContrast: @escaping () -> Bool) {
         self.category = category
         self.increaseContrast = increaseContrast
-        super.init(frame: .zero)
-        wantsLayer = true
+        super.init(frame: .zero, tracksHover: true)
         layer?.cornerRadius = 10
 
         glyphLabel.stringValue = category.pillGlyph
@@ -746,91 +662,18 @@ private final class EmojiCategoryPillView: NSView {
         applyColors()
     }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        for area in trackingAreas { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(
-            rect: .zero,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        applyColors()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        applyColors()
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        isTrackingPress = true
-        isPressedInside = true
-        applyColors()
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard isTrackingPress else { return }
-        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
-        if inside != isPressedInside {
-            isPressedInside = inside
-            applyColors()
-        }
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard isTrackingPress else { return }
-        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
-        isTrackingPress = false
-        isPressedInside = false
-        applyColors()
-        if inside {
-            onPress?()
-        }
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        onPress?()
-        return true
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyColors()
-    }
-
-    func applyColors() {
-        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let highContrast = increaseContrast()
+    override func applyColors() {
         titleLabel.font = .systemFont(ofSize: 11.5, weight: isSelected ? .semibold : .medium)
-
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            if isSelected {
-                if highContrast {
-                    layer?.backgroundColor = NSColor.controlAccentColor.cgColor
-                    layer?.borderWidth = 1
-                    layer?.borderColor = NSColor.labelColor.cgColor
-                    titleLabel.textColor = .white
-                    glyphLabel.textColor = .white
-                } else {
-                    layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(isDark ? 0.28 : 0.16).cgColor
-                    layer?.borderWidth = 0.5
-                    layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(isDark ? 0.58 : 0.36).cgColor
-                    titleLabel.textColor = .labelColor
-                    glyphLabel.textColor = .labelColor
-                }
-            } else {
-                let alpha: CGFloat = isPressedInside ? 0.14 : (isHovered ? 0.08 : 0)
-                layer?.backgroundColor = alpha > 0 ? NSColor.labelColor.withAlphaComponent(alpha).cgColor : nil
-                layer?.borderWidth = 0
-                layer?.borderColor = nil
-                titleLabel.textColor = isHovered ? .labelColor : .secondaryLabelColor
-                glyphLabel.textColor = isHovered ? .labelColor : .secondaryLabelColor
-            }
+            let highContrastSelected = applySelectablePillLayerStyle(
+                selected: isSelected,
+                highContrast: increaseContrast()
+            )
+            let textColor: NSColor = highContrastSelected
+                ? .white
+                : (isSelected || isHovered ? .labelColor : .secondaryLabelColor)
+            titleLabel.textColor = textColor
+            glyphLabel.textColor = textColor
         }
     }
 }

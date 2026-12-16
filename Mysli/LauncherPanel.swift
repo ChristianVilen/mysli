@@ -161,14 +161,14 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
 
     func show(mode: LauncherMode = .all) {
         assert(controller.onStateChanged != nil, "call bindController() before show()")
-        if let anchor = targetAnchor(mouseLocation: NSEvent.mouseLocation) {
+        let wasVisible = isVisible
+        if !wasVisible, let anchor = targetAnchor(mouseLocation: NSEvent.mouseLocation) {
             anchoredTopLeft = anchor.topLeft
             anchoredVisibleFrame = anchor.visibleFrame
         }
         controller.prepareForPresentation(initialMode: mode)
 
         let animateEntrance = !reduceMotion()
-        let wasVisible = isVisible
         if !wasVisible {
             setAlphaImmediately(animateEntrance ? 0 : 1)
         }
@@ -203,17 +203,8 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     }
 
     func toggle(mode: LauncherMode = .all) {
-        if isVisible {
-            if mode == .emoji && controller.mode != .emoji {
-                controller.prepareForPresentation(initialMode: .emoji)
-                makeKeyAndOrderFront(nil)
-                makeFirstResponder(searchField)
-                if controller.consumeSelectAllFlag() {
-                    searchField.selectText(nil)
-                }
-            } else {
-                dismiss()
-            }
+        if isVisible && (mode == .all || controller.mode == mode) {
+            dismiss()
         } else {
             show(mode: mode)
         }
@@ -626,18 +617,10 @@ extension LauncherPanel: NSTextFieldDelegate {
         case #selector(NSResponder.deleteBackward(_:)):
             return controller.handleBackspaceOnEmptyQuery()
         case #selector(NSResponder.moveUp(_:)):
-            if controller.mode == .emoji {
-                controller.moveEmojiUp()
-            } else {
-                controller.moveSelectionUp()
-            }
+            controller.moveSelectionUp()
             return true
         case #selector(NSResponder.moveDown(_:)):
-            if controller.mode == .emoji {
-                controller.moveEmojiDown()
-            } else {
-                controller.moveSelectionDown()
-            }
+            controller.moveSelectionDown()
             return true
         case #selector(NSResponder.moveLeft(_:)):
             guard controller.mode == .emoji, !controller.isActionMenuOpen else { return false }

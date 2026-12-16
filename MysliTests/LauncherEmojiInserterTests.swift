@@ -8,43 +8,15 @@ final class LauncherEmojiInserterTests: XCTestCase {
         case pasteFailed
     }
 
-    private final class FakeUnicodeSender: UnicodeKeystrokeSending {
-        var sent: [String] = []
-        var errorToThrow: Error?
-
-        func sendUnicode(_ text: String) throws {
-            sent.append(text)
-            if let errorToThrow {
-                throw errorToThrow
-            }
-        }
-    }
-
-    @MainActor
-    private final class FakePasteboard: DictationPasting {
-        var isBusy = false
-        var pasted: [PasteText] = []
-        var errorToThrow: Error?
-
-        func paste(_ text: PasteText) async throws {
-            pasted.append(text)
-            if let errorToThrow {
-                throw errorToThrow
-            }
-        }
-
-        func whenIdle() async {}
-    }
-
     private var unicodeSender: FakeUnicodeSender!
-    private var pasteboard: FakePasteboard!
+    private var pasteboard: FakeEmojiPasteboard!
     private var copied: [String]!
     private var delayedWork: [@MainActor () -> Void]!
 
     override func setUp() {
         super.setUp()
         unicodeSender = FakeUnicodeSender()
-        pasteboard = FakePasteboard()
+        pasteboard = FakeEmojiPasteboard()
         copied = []
         delayedWork = []
     }

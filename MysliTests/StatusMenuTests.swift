@@ -116,6 +116,11 @@ final class StatusMenuTests: XCTestCase {
         XCTAssertNotNil(item(titled: "In Spotlight, turn off the matching macOS shortcut"))
         click(warning)
         XCTAssertEqual(shownLauncher, 1)
+
+        // Emoji picker conflicts must show generic shortcut guidance, never Spotlight guidance.
+        sut.updateHotkeyHealth(.init(issues: [.init(shortcut: .openEmojiPicker, failure: .systemConflict)]))
+        XCTAssertNil(item(titled: "In Spotlight, turn off the matching macOS shortcut"))
+        XCTAssertNotNil(item(titled: "Turn off or change the matching macOS shortcut"))
     }
 
     func testApplicationMenuHasNoTopLevelLauncherMenuAndRoutesLauncherCommandsUnderEdit() throws {

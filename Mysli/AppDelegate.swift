@@ -829,7 +829,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.showScreenshotConflicts(
             hotkeyManager.issues.filter { $0.shortcut.isScreenshot && $0.isDefaultSystemConflict }.map(\.shortcut))
         settingsWindow.showLauncherConflicts(
-            hotkeyManager.issues.filter { $0.shortcut == .openLauncher && $0.isDefaultSystemConflict }.map(\.shortcut))
+            hotkeyManager.issues.filter(\.isDefaultSpotlightConflict).map(\.shortcut))
         let warning = StatusWarning(
             health: health,
             screenRecordingMissing: permissionHandlingEnabled

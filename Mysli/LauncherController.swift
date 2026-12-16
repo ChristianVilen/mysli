@@ -37,9 +37,7 @@ struct LauncherActionExecutor {
             copyToPasteboard: { text in
                 // Deliberately writes without transient markers so copied calc results and paths
                 // enter Clipboard History normally.
-                let pb = NSPasteboard.general
-                pb.clearContents()
-                pb.setString(text, forType: .string)
+                LauncherEmojiInserter.systemCopyToPasteboard(text)
             },
             runMysliAction: runMysliAction,
             openMeeting: openMeeting
@@ -104,7 +102,9 @@ final class LauncherController {
     private var lastQuery = ""
     private var lastMode: LauncherMode = .all
     private var presentationMode: LauncherMode = .all
+    private var rootSourcesRefreshed = false
     private var queryRestoredWithoutTyping = false
+    private var emojiGrid = LauncherEmojiGridState()
 
     private(set) var mode: LauncherMode = .all
     private(set) var query = ""
@@ -112,11 +112,13 @@ final class LauncherController {
     private(set) var calculation: LauncherCalculationResult?
     private(set) var rows: [LauncherRow] = []
     private(set) var selection: Selection = .none
-    private(set) var emojiCategory: LauncherEmojiCategory = .all
-    private(set) var emojiSections: [LauncherEmojiSection] = []
-    private(set) var selectedEmojiIndexPath: IndexPath?
     private(set) var actionMenu: ActionMenuState?
     private(set) var isPresented = false
+
+    var emojiCategory: LauncherEmojiCategory { emojiGrid.category }
+    var emojiSections: [LauncherEmojiSection] { emojiGrid.sections }
+    var selectedEmojiIndexPath: IndexPath? { emojiGrid.selectedIndexPath }
+    var selectedEmojiEntry: LauncherEmojiEntry? { emojiGrid.selectedEntry }
 
     var onStateChanged: (() -> Void)?
     var onSelectionChanged: (() -> Void)?
@@ -132,15 +134,6 @@ final class LauncherController {
     var actionMenuSelectionIndex: Int { actionMenu?.selectionIndex ?? 0 }
     var currentSkinTone: LauncherEmojiSkinTone { emojiSkinTone() }
     var canInsertEmojiDirectly: Bool { emojiInserter.canInsertDirectly }
-
-    var selectedEmojiEntry: LauncherEmojiEntry? {
-        guard let indexPath = selectedEmojiIndexPath,
-              emojiSections.indices.contains(indexPath.section),
-              emojiSections[indexPath.section].entries.indices.contains(indexPath.item) else {
-            return nil
-        }
-        return emojiSections[indexPath.section].entries[indexPath.item]
-    }
 
     var selectedMatchedItem: LauncherMatchedItem? {
         guard case .row(let index) = selection,
@@ -210,8 +203,9 @@ final class LauncherController {
         isPresented = true
         actionMenu = nil
         presentationMode = initialMode
+        rootSourcesRefreshed = false
         mode = initialMode
-        emojiCategory = .all
+        emojiGrid.category = .all
 
         let currentTime = now()
         let withinWindow: Bool
@@ -226,30 +220,9 @@ final class LauncherController {
         shouldSelectAllOnPresent = (initialMode == .emoji) || shouldRestore
         queryRestoredWithoutTyping = shouldRestore
 
-        refreshRunningAppStates()
-
-        let state = mysliState()
-        mysliEntries = LauncherMysliActions.items(for: state, appName: appName)
-            .map(LauncherRanker.IndexedEntry.init)
-
         cancelMeetingRefresh()
-        if state.enabledTools.contains(.meetings) {
-            let generation = meetingRefreshGeneration
-            let root = meetingsFolder()
-            if let customRefreshMeetings {
-                customRefreshMeetings(root) { [weak self] items in
-                    self?.meetingsDidLoad(items, generation: generation)
-                }
-            } else {
-                let source = meetingSource
-                meetingRefreshTask = Task { @MainActor [weak self] in
-                    let items = await source.loadItems(in: root)
-                    guard !Task.isCancelled else { return }
-                    self?.meetingsDidLoad(items, generation: generation)
-                }
-            }
-        } else {
-            meetingEntries = []
+        if initialMode == .all {
+            refreshRootSourcesIfNeeded()
         }
 
         recompute(notify: true, preservingSelection: false)
@@ -258,6 +231,7 @@ final class LauncherController {
     func noteDismissed() {
         guard isPresented else { return }
         isPresented = false
+        rootSourcesRefreshed = false
         cancelMeetingRefresh()
         let showedMeeting = mode == .all && rows.contains { $0.matchedItem?.item.category == .meeting }
         if showedMeeting {
@@ -292,9 +266,10 @@ final class LauncherController {
     func setMode(_ newMode: LauncherMode, query newQuery: String = "") {
         if newMode == .all {
             presentationMode = .all
+            refreshRootSourcesIfNeeded()
         }
         mode = newMode
-        emojiCategory = .all
+        emojiGrid.category = .all
         actionMenu = nil
         query = newQuery
         shouldSelectAllOnPresent = false
@@ -317,7 +292,7 @@ final class LauncherController {
     }
 
     func setQuery(_ newQuery: String) {
-        if mode == .all, let emojiQuery = Self.emojiPrefixRemainder(from: newQuery) {
+        if mode == .all, let emojiQuery = LauncherEmojiGridState.prefixRemainder(from: newQuery) {
             setMode(.emoji, query: emojiQuery)
             return
         }
@@ -331,17 +306,17 @@ final class LauncherController {
 
     func setEmojiCategory(_ category: LauncherEmojiCategory) {
         guard mode == .emoji else { return }
-        guard emojiCategory != category || actionMenu != nil else { return }
-        emojiCategory = category
+        guard emojiGrid.category != category || actionMenu != nil else { return }
+        emojiGrid.category = category
         actionMenu = nil
         recompute(notify: true, preservingSelection: false)
     }
 
     func selectEmoji(at indexPath: IndexPath) {
-        guard mode == .emoji, isValidEmojiIndexPath(indexPath) else { return }
+        guard mode == .emoji, emojiGrid.isValid(indexPath) else { return }
         let menuWasOpen = actionMenu != nil
         actionMenu = nil
-        selectedEmojiIndexPath = indexPath
+        emojiGrid.select(indexPath)
         if menuWasOpen {
             onStateChanged?()
         } else {
@@ -350,33 +325,41 @@ final class LauncherController {
     }
 
     func activateEmoji(at indexPath: IndexPath) {
-        guard mode == .emoji, isValidEmojiIndexPath(indexPath) else { return }
+        guard mode == .emoji, emojiGrid.isValid(indexPath) else { return }
         actionMenu = nil
-        selectedEmojiIndexPath = indexPath
+        emojiGrid.select(indexPath)
         if let entry = selectedEmojiEntry {
             pickEmoji(entry, tone: currentSkinTone, insertDirectly: true)
         }
     }
 
-    func moveEmojiLeft() { moveEmojiHorizontally(delta: -1) }
-    func moveEmojiRight() { moveEmojiHorizontally(delta: 1) }
-
-    func moveEmojiDown() {
-        if actionMenu != nil { stepSelection(delta: 1); return }
-        moveEmojiVertically(delta: 1)
+    func moveEmojiLeft() {
+        guard mode == .emoji, actionMenu == nil else { return }
+        if emojiGrid.moveHorizontally(delta: -1) { onSelectionChanged?() }
     }
 
-    func moveEmojiUp() {
-        if actionMenu != nil { stepSelection(delta: -1); return }
-        moveEmojiVertically(delta: -1)
+    func moveEmojiRight() {
+        guard mode == .emoji, actionMenu == nil else { return }
+        if emojiGrid.moveHorizontally(delta: 1) { onSelectionChanged?() }
     }
+
+    func moveEmojiDown() { moveSelectionDown() }
+    func moveEmojiUp() { moveSelectionUp() }
 
     func moveSelectionDown() {
-        mode == .emoji && actionMenu == nil ? moveEmojiDown() : stepSelection(delta: 1)
+        if mode == .emoji && actionMenu == nil {
+            if emojiGrid.moveVertically(delta: 1, columns: Self.emojiGridColumns) { onSelectionChanged?() }
+        } else {
+            stepSelection(delta: 1)
+        }
     }
 
     func moveSelectionUp() {
-        mode == .emoji && actionMenu == nil ? moveEmojiUp() : stepSelection(delta: -1)
+        if mode == .emoji && actionMenu == nil {
+            if emojiGrid.moveVertically(delta: -1, columns: Self.emojiGridColumns) { onSelectionChanged?() }
+        } else {
+            stepSelection(delta: -1)
+        }
     }
 
     func selectRow(_ index: Int) {
@@ -497,8 +480,10 @@ final class LauncherController {
         self.mysliEntries = mysli.map(LauncherRanker.IndexedEntry.init)
         self.meetingEntries = meetings.map(LauncherRanker.IndexedEntry.init)
         self.isPresented = true
+        self.presentationMode = mode
+        self.rootSourcesRefreshed = true
         self.mode = mode
-        self.emojiCategory = emojiCategory
+        self.emojiGrid.category = emojiCategory
         self.query = query
         self.queryRestoredWithoutTyping = false
         self.actionMenu = nil
@@ -649,98 +634,6 @@ final class LauncherController {
         }
     }
 
-    private static func emojiPrefixRemainder(from rawQuery: String) -> String? {
-        let strippedLeading = rawQuery.drop { $0 == " " || $0 == "\t" }
-        guard strippedLeading.first == ":" else { return nil }
-        var remainder = strippedLeading.dropFirst()
-        if remainder.first == " " {
-            remainder = remainder.dropFirst()
-        }
-        return String(remainder)
-    }
-
-    private func isValidEmojiIndexPath(_ indexPath: IndexPath) -> Bool {
-        emojiSections.indices.contains(indexPath.section)
-            && emojiSections[indexPath.section].entries.indices.contains(indexPath.item)
-    }
-
-    private func firstEmojiIndexPath() -> IndexPath? {
-        for (sectionIndex, section) in emojiSections.enumerated() where !section.entries.isEmpty {
-            return IndexPath(item: 0, section: sectionIndex)
-        }
-        return nil
-    }
-
-    private func emojiIndexPath(forEntryID id: String) -> IndexPath? {
-        for (sectionIndex, section) in emojiSections.enumerated() {
-            if let itemIndex = section.entries.firstIndex(where: { $0.id == id }) {
-                return IndexPath(item: itemIndex, section: sectionIndex)
-            }
-        }
-        return nil
-    }
-
-    private func setSelectedEmojiIndexPath(_ indexPath: IndexPath?) {
-        guard indexPath != selectedEmojiIndexPath else { return }
-        selectedEmojiIndexPath = indexPath
-        onSelectionChanged?()
-    }
-
-    private func moveEmojiHorizontally(delta: Int) {
-        guard mode == .emoji, actionMenu == nil, !emojiSections.isEmpty else { return }
-        guard let current = selectedEmojiIndexPath else {
-            setSelectedEmojiIndexPath(firstEmojiIndexPath())
-            return
-        }
-        let nextItem = current.item + delta
-        let count = emojiSections[current.section].entries.count
-        if (0..<count).contains(nextItem) {
-            setSelectedEmojiIndexPath(IndexPath(item: nextItem, section: current.section))
-        } else if delta > 0, current.section + 1 < emojiSections.count,
-                  !emojiSections[current.section + 1].entries.isEmpty {
-            setSelectedEmojiIndexPath(IndexPath(item: 0, section: current.section + 1))
-        } else if delta < 0, current.section > 0 {
-            let prevCount = emojiSections[current.section - 1].entries.count
-            if prevCount > 0 {
-                setSelectedEmojiIndexPath(IndexPath(item: prevCount - 1, section: current.section - 1))
-            }
-        }
-    }
-
-    private func moveEmojiVertically(delta: Int) {
-        guard mode == .emoji, !emojiSections.isEmpty else { return }
-        guard let current = selectedEmojiIndexPath else {
-            setSelectedEmojiIndexPath(firstEmojiIndexPath())
-            return
-        }
-        let cols = Self.emojiGridColumns
-        let count = emojiSections[current.section].entries.count
-        let row = current.item / cols
-        let col = current.item % cols
-        let lastRow = max(0, (count - 1) / cols)
-
-        if delta > 0 {
-            if row < lastRow {
-                setSelectedEmojiIndexPath(IndexPath(item: min((row + 1) * cols + col, count - 1), section: current.section))
-            } else if current.section + 1 < emojiSections.count {
-                let nextCount = emojiSections[current.section + 1].entries.count
-                if nextCount > 0 {
-                    setSelectedEmojiIndexPath(IndexPath(item: min(col, nextCount - 1), section: current.section + 1))
-                }
-            }
-        } else {
-            if row > 0 {
-                setSelectedEmojiIndexPath(IndexPath(item: (row - 1) * cols + col, section: current.section))
-            } else if current.section > 0 {
-                let prevCount = emojiSections[current.section - 1].entries.count
-                if prevCount > 0 {
-                    let prevLastRow = (prevCount - 1) / cols
-                    setSelectedEmojiIndexPath(IndexPath(item: min(prevLastRow * cols + col, prevCount - 1), section: current.section - 1))
-                }
-            }
-        }
-    }
-
     private static func frecencyKind(for category: LauncherItemCategory) -> LauncherFrecencyKind {
         switch category {
         case .app: .app
@@ -751,6 +644,37 @@ final class LauncherController {
     }
 
     // MARK: - Indexing & Recompute
+
+    private func refreshRootSourcesIfNeeded() {
+        guard !rootSourcesRefreshed else { return }
+        rootSourcesRefreshed = true
+
+        refreshRunningAppStates()
+
+        let state = mysliState()
+        mysliEntries = LauncherMysliActions.items(for: state, appName: appName)
+            .map(LauncherRanker.IndexedEntry.init)
+
+        cancelMeetingRefresh()
+        if state.enabledTools.contains(.meetings) {
+            let generation = meetingRefreshGeneration
+            let root = meetingsFolder()
+            if let customRefreshMeetings {
+                customRefreshMeetings(root) { [weak self] items in
+                    self?.meetingsDidLoad(items, generation: generation)
+                }
+            } else {
+                let source = meetingSource
+                meetingRefreshTask = Task { @MainActor [weak self] in
+                    let items = await source.loadItems(in: root)
+                    guard !Task.isCancelled else { return }
+                    self?.meetingsDidLoad(items, generation: generation)
+                }
+            }
+        } else {
+            meetingEntries = []
+        }
+    }
 
     private func cancelMeetingRefresh() {
         meetingRefreshTask?.cancel()
@@ -798,8 +722,7 @@ final class LauncherController {
             return
         }
 
-        emojiSections = []
-        selectedEmojiIndexPath = nil
+        emojiGrid.clear()
 
         let previousSelection = selection
         let previousSelectedItemID = selectedItem?.id
@@ -874,19 +797,13 @@ final class LauncherController {
         calculation = nil
         rows = []
         selection = .none
-        emojiSections = emojiIndex.sections(
+        let sections = emojiIndex.sections(
             query: query,
-            category: emojiCategory,
+            category: emojiGrid.category,
             frecencyStore: frecencyStore,
             frequentLimit: Self.emojiGridColumns
         )
-
-        let defaultPath = firstEmojiIndexPath()
-        if preservingSelection, let previousEntryID, let preserved = emojiIndexPath(forEntryID: previousEntryID) {
-            selectedEmojiIndexPath = preserved
-        } else {
-            selectedEmojiIndexPath = defaultPath
-        }
+        emojiGrid.reload(sections: sections, preservingSelection: preservingSelection)
 
         if preservingSelection, let previousMenu {
             let sameTarget = previousEntryID != nil && selectedEmojiEntry?.id == previousEntryID
