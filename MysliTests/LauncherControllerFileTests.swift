@@ -1,4 +1,5 @@
 import Cocoa
+import os
 import XCTest
 @testable import Mysli
 
@@ -11,7 +12,7 @@ final class LauncherControllerFileTests: XCTestCase {
     private var runningApps: FakeRunningAppController!
     private var fileIndex: FakeLauncherFileIndex!
     private var thumbnailLoader: FakeFileThumbnailLoader!
-    private var quickLook: FakeQuickLookPresenter!
+    private var contentLoader: FakeFileContentLoader!
 
     override func setUp() {
         super.setUp()
@@ -45,7 +46,7 @@ final class LauncherControllerFileTests: XCTestCase {
         runningApps = FakeRunningAppController()
         fileIndex = FakeLauncherFileIndex()
         thumbnailLoader = FakeFileThumbnailLoader()
-        quickLook = FakeQuickLookPresenter()
+        contentLoader = FakeFileContentLoader()
     }
 
     override func tearDown() {
@@ -60,7 +61,7 @@ final class LauncherControllerFileTests: XCTestCase {
         runningApps = nil
         fileIndex = nil
         thumbnailLoader = nil
-        quickLook = nil
+        contentLoader = nil
         super.tearDown()
     }
 
@@ -78,7 +79,7 @@ final class LauncherControllerFileTests: XCTestCase {
             emojiInserter: .inert(),
             fileIndex: fileIndex,
             thumbnailLoader: thumbnailLoader,
-            quickLook: quickLook
+            contentLoader: contentLoader
         )
     }
 
@@ -273,7 +274,8 @@ final class LauncherControllerFileTests: XCTestCase {
         }
         XCTAssertEqual(copiedText, [LauncherFileFixtures.launcherDoc.path])
 
-        // ⌘Y Quick Look stays open (does NOT dismiss Launcher) and tracks selection changes
+        // ⌘Y expanded preview stays inside Launcher (does NOT dismiss) and keeps file selection locked
+        contentLoader.resultsByPath[LauncherFileFixtures.launcherDoc.path] = .text("# Launcher", language: .markdown, truncated: false)
         var dismissed = false
         controller.onPanelShouldClose = { dismissed = true }
         controller.prepareForPresentation(initialMode: .files)
@@ -282,16 +284,17 @@ final class LauncherControllerFileTests: XCTestCase {
 
         controller.toggleQuickLook()
         XCTAssertFalse(dismissed)
-        XCTAssertEqual(quickLook.toggledFiles, [LauncherFileFixtures.launcherDoc])
-        XCTAssertTrue(controller.isQuickLookVisible)
+        XCTAssertTrue(controller.isExpandedFilePreviewOpen)
+        XCTAssertEqual(controller.expandedFilePreviewModel?.visual, .text("# Launcher", language: .markdown, truncated: false))
 
+        // Arrows while expanded scroll the preview and must NEVER jump to the next file
         controller.moveSelectionDown()
-        controller.refreshFilePreview(iconProvider: { _ in nil }, scale: 2.0)
-        XCTAssertEqual(quickLook.updatedFiles.last, LauncherFileFixtures.panelSwift)
+        XCTAssertEqual(controller.selectedFileMetadata, LauncherFileFixtures.launcherDoc)
+        XCTAssertEqual(controller.expandedFilePreviewModel?.name, LauncherFileFixtures.launcherDoc.name)
 
         controller.noteDismissed()
-        XCTAssertGreaterThanOrEqual(quickLook.closeCount, 1)
-        XCTAssertFalse(controller.isQuickLookVisible)
+        XCTAssertFalse(controller.isExpandedFilePreviewOpen)
+        XCTAssertNil(controller.expandedFilePreviewModel)
     }
 
     // MARK: - SF_DATALESS Placeholder Protection & Preview Cancellation
@@ -308,6 +311,7 @@ final class LauncherControllerFileTests: XCTestCase {
         controller.refreshFilePreview(iconProvider: { _ in nil }, scale: 2.0)
 
         XCTAssertTrue(thumbnailLoader.requestedPaths.isEmpty)
+        XCTAssertTrue(contentLoader.requests.isEmpty)
         XCTAssertEqual(controller.filePreviewModel?.visual, .iCloudPlaceholder)
         XCTAssertEqual(controller.filePreviewModel?.isDataless, true)
 
@@ -315,33 +319,44 @@ final class LauncherControllerFileTests: XCTestCase {
         controller.toggleActionMenu()
         XCTAssertFalse(controller.actionMenuItems.contains { $0.id == "secondary.quickLook" })
         controller.toggleQuickLook()
-        XCTAssertTrue(quickLook.toggledFiles.isEmpty)
+        XCTAssertFalse(controller.isExpandedFilePreviewOpen)
+        XCTAssertTrue(contentLoader.requests.isEmpty)
     }
 
     func testSelectionChangeCancelsInFlightThumbnailAndIgnoresStaleResult() async {
         thumbnailLoader.automaticResult = nil
-        fileIndex.defaultSearchResults = LauncherFileFixtures.sampleMatches()
+        let pdfA = LauncherFileFixtures.designPDF
+        let pdfB = LauncherFileMetadata(
+            url: URL(fileURLWithPath: "/Users/test/Documents/Spec.pdf"),
+            name: "Spec.pdf",
+            parentPath: "~/Documents",
+            isDirectory: false,
+            isDataless: false,
+            size: 120_000,
+            modifiedAt: LauncherFileFixtures.modifiedDate
+        )
+        fileIndex.defaultSearchResults = [
+            LauncherFileMatch(file: pdfA, score: 200, matchedUTF16Ranges: []),
+            LauncherFileMatch(file: pdfB, score: 180, matchedUTF16Ranges: []),
+        ]
         let controller = makeController()
         controller.prepareForPresentation(initialMode: .files)
-        controller.setQuery("launcher")
-        await settleAsyncTasks { controller.selectedFileMetadata == LauncherFileFixtures.launcherDoc }
+        controller.setQuery("pdf")
+        await settleAsyncTasks { controller.selectedFileMetadata == pdfA }
 
         controller.refreshFilePreview(iconProvider: { _ in nil }, scale: 2.0)
-        XCTAssertEqual(thumbnailLoader.requestedPaths, [LauncherFileFixtures.launcherDoc.path])
+        XCTAssertEqual(thumbnailLoader.requestedPaths, [pdfA.path])
 
-        // Move selection to second file before first thumbnail completes
+        // Move selection to second PDF before first thumbnail completes
         controller.moveSelectionDown()
         controller.refreshFilePreview(iconProvider: { _ in nil }, scale: 2.0)
         XCTAssertEqual(thumbnailLoader.cancelledCount, 1)
-        XCTAssertEqual(thumbnailLoader.requestedPaths, [
-            LauncherFileFixtures.launcherDoc.path,
-            LauncherFileFixtures.panelSwift.path,
-        ])
+        XCTAssertEqual(thumbnailLoader.requestedPaths, [pdfA.path, pdfB.path])
 
         // Delivering stale thumbnail for first file must NOT overwrite second file's preview
         let staleImg = NSImage(size: NSSize(width: 40, height: 40))
         thumbnailLoader.finishNext(with: .thumbnail(staleImg))
-        XCTAssertEqual(controller.filePreviewModel?.name, LauncherFileFixtures.panelSwift.name)
+        XCTAssertEqual(controller.filePreviewModel?.name, pdfB.name)
         XCTAssertNotEqual(controller.filePreviewModel?.visual, .thumbnail(staleImg))
 
         // Delivering current thumbnail updates preview cleanly
@@ -350,7 +365,7 @@ final class LauncherControllerFileTests: XCTestCase {
         XCTAssertEqual(controller.filePreviewModel?.visual, .thumbnail(freshImg))
     }
 
-    // MARK: - Mode Cycling & Panel Quick Look Key-Resign Guard
+    // MARK: - Mode Cycling & Single-Window Expanded Preview Lifecycle
 
     func testModeCyclingIncludesFilesAndEscapeRulesMatchDirectVsTab() {
         let controller = makeController()
@@ -380,36 +395,39 @@ final class LauncherControllerFileTests: XCTestCase {
         XCTAssertTrue(closed)
     }
 
-    func testPanelResignKeyDismissesWhenQuickLookIsNotKeyAndStaysWhenQuickLookIsKey() async {
-        fileIndex.defaultSearchResults = LauncherFileFixtures.sampleMatches()
+    func testPanelResignKeyDismissesUnifiedDrawerAndClearsExpandedPreview() async {
+        contentLoader.resultsByPath[LauncherFileFixtures.panelSwift.path] = .text(
+            "let answer = 42",
+            language: .code(.swift),
+            truncated: false
+        )
+        fileIndex.defaultSearchResults = [LauncherFileFixtures.sampleMatches()[1]]
         let controller = makeController()
         let panel = LauncherPanel(
             controller: controller,
             screens: FakeScreens(),
             iconCache: LauncherIconCache(loader: { _ in nil }),
-            reduceMotion: { true },
-            scheduleFocusCheck: { block in block() }
+            reduceMotion: { true }
         )
         defer { panel.close() }
         panel.bindController()
 
         controller.prepareForPresentation(initialMode: .files)
-        controller.setQuery("launcher")
-        await settleAsyncTasks { controller.selectedFileMetadata == LauncherFileFixtures.launcherDoc }
+        controller.setQuery("panel")
+        await settleAsyncTasks { controller.selectedFileMetadata == LauncherFileFixtures.panelSwift }
 
-        // Open Quick Look and simulate QL taking key focus
         panel.toggleLauncherQuickLook(nil)
-        quickLook.isKeyWindow = true
-        panel.resignKey()
-        XCTAssertTrue(controller.isPresented, "Panel must stay presented when resigning key to Quick Look")
+        XCTAssertTrue(controller.isExpandedFilePreviewOpen)
+        XCTAssertTrue(controller.isPresented)
 
-        // Clicking another app causes Quick Look to resign key -> both panels dismiss cleanly
-        quickLook.simulateResignKey()
-        XCTAssertFalse(controller.isPresented, "Panel must dismiss when neither Launcher nor Quick Look is key")
-        XCTAssertFalse(controller.isQuickLookVisible)
+        // Single-window panel dismisses cleanly on resignKey without multi-window juggling
+        panel.resignKey()
+        XCTAssertFalse(controller.isPresented)
+        XCTAssertFalse(controller.isExpandedFilePreviewOpen)
     }
 
-    func testEscapeClosesQuickLookBeforeLeavingFilesMode() async {
+    func testEscapeClosesExpandedPreviewBeforeLeavingFilesModeAndTypingCollapsesIt() async {
+        contentLoader.resultsByPath[LauncherFileFixtures.launcherDoc.path] = .text("# Doc", language: .markdown, truncated: false)
         fileIndex.defaultSearchResults = LauncherFileFixtures.sampleMatches()
         let controller = makeController()
         controller.prepareForPresentation(initialMode: .all)
@@ -418,18 +436,55 @@ final class LauncherControllerFileTests: XCTestCase {
         await settleAsyncTasks { controller.selectedFileMetadata == LauncherFileFixtures.launcherDoc }
 
         controller.toggleQuickLook()
-        XCTAssertTrue(controller.isQuickLookVisible)
+        XCTAssertTrue(controller.isExpandedFilePreviewOpen)
 
         controller.escapePressed()
-        XCTAssertFalse(controller.isQuickLookVisible)
-        XCTAssertEqual(controller.mode, .files, "First Escape closes Quick Look without leaving Files mode")
+        XCTAssertFalse(controller.isExpandedFilePreviewOpen)
+        XCTAssertEqual(controller.mode, .files, "First Escape collapses expanded preview without leaving Files mode")
+
+        // Re-open and verify typing collapses expanded preview back to search immediately
+        controller.toggleQuickLook()
+        XCTAssertTrue(controller.isExpandedFilePreviewOpen)
+        controller.setQuery("panel")
+        XCTAssertFalse(controller.isExpandedFilePreviewOpen)
+        XCTAssertEqual(controller.mode, .files)
 
         controller.escapePressed()
         XCTAssertEqual(controller.mode, .all)
     }
 
+    func testExpandedPreviewArrowsNeverJumpFilesWhileActionMenuStillNavigates() async {
+        contentLoader.resultsByPath[LauncherFileFixtures.launcherDoc.path] = .text("# Doc", language: .markdown, truncated: false)
+        fileIndex.defaultSearchResults = [
+            LauncherFileFixtures.sampleMatches()[0],
+            LauncherFileFixtures.sampleMatches()[1],
+        ]
+        let controller = makeController()
+        controller.prepareForPresentation(initialMode: .all)
+        controller.setQuery("saf")
+        await settleAsyncTasks { controller.rows.contains { $0.matchedItem?.item.id == LauncherFileFixtures.launcherDoc.path } }
+
+        let firstFileRow = try! XCTUnwrap(controller.rows.firstIndex { $0.matchedItem?.item.id == LauncherFileFixtures.launcherDoc.path })
+        controller.selectRow(firstFileRow)
+        controller.toggleQuickLook()
+        XCTAssertTrue(controller.isExpandedFilePreviewOpen)
+
+        // Up/Down never jump away from the previewed file (neither up into Apps nor down to next file)
+        controller.moveSelectionUp()
+        XCTAssertEqual(controller.selectedFileMetadata, LauncherFileFixtures.launcherDoc)
+        controller.moveSelectionDown()
+        XCTAssertEqual(controller.selectedFileMetadata, LauncherFileFixtures.launcherDoc)
+
+        // Opening ⌘K over expanded preview still allows arrow navigation inside the action menu
+        controller.toggleActionMenu()
+        XCTAssertTrue(controller.isActionMenuOpen)
+        XCTAssertEqual(controller.actionMenuSelectionIndex, 0)
+        controller.moveSelectionDown()
+        XCTAssertEqual(controller.actionMenuSelectionIndex, 1)
+    }
+
     func testDiskDiscoveredDatalessDropsQuickLookFromRowsAndActionMenu() async {
-        thumbnailLoader.automaticResult = .placeholder
+        contentLoader.automaticResult = .dataless
         fileIndex.defaultSearchResults = [LauncherFileFixtures.sampleMatches()[0]]
         let controller = makeController()
         controller.prepareForPresentation(initialMode: .files)
@@ -439,14 +494,14 @@ final class LauncherControllerFileTests: XCTestCase {
         controller.toggleActionMenu()
         XCTAssertTrue(controller.actionMenuItems.contains { $0.id == "secondary.quickLook" })
 
-        // Preview load discovers SF_DATALESS on disk -> drops Quick Look from rows, action menu, and ⌘Y
+        // Content load discovers SF_DATALESS on disk -> drops Quick Look from rows, action menu, and ⌘Y
         controller.refreshFilePreview(iconProvider: { _ in nil }, scale: 2.0)
         XCTAssertEqual(controller.filePreviewModel?.visual, .iCloudPlaceholder)
         XCTAssertEqual(controller.selectedFileMetadata?.isDataless, true)
         XCTAssertFalse(controller.actionMenuItems.contains { $0.id == "secondary.quickLook" })
 
         controller.toggleQuickLook()
-        XCTAssertTrue(quickLook.toggledFiles.isEmpty)
+        XCTAssertFalse(controller.isExpandedFilePreviewOpen)
     }
 
     func testFilesModeSetQueryClearsStaleMatchesBeforeAsyncSearchResolves() async {
@@ -529,45 +584,326 @@ final class LauncherControllerFileTests: XCTestCase {
         XCTAssertFalse(controller.consumeSelectAllFlag())
     }
 
-    func testSystemQuickLookPresenterReopensAfterUserClosesWindow() async throws {
-        let fileA = tempDir.appendingPathComponent("Alpha.swift")
-        let fileB = tempDir.appendingPathComponent("Beta.swift")
-        try "let a = 1\n".write(to: fileA, atomically: true, encoding: .utf8)
-        try "let b = 2\n".write(to: fileB, atomically: true, encoding: .utf8)
+    func testSystemFileContentLoaderReadsBoundedTextRejectsBinariesListsFoldersAndSkipsDataless() async throws {
+        // 1. Bounded UTF-8 text with multi-byte emoji at truncation boundary + CRLF normalization.
+        let swiftFile = tempDir.appendingPathComponent("Sample.swift")
+        try "import Cocoa\r\n// café 🔥\r\nlet x = \"trailing\\".write(to: swiftFile, atomically: true, encoding: .utf8)
+        let truncated = SystemFileContentLoader.readBoundedUTF8Text(
+            at: swiftFile,
+            language: .code(.swift),
+            maxBytes: 22,
+            maxLines: 50
+        )
+        if case .text(let snippet, let lang, let isTruncated) = truncated {
+            XCTAssertEqual(lang, .code(.swift))
+            XCTAssertTrue(isTruncated)
+            XCTAssertTrue(snippet.hasPrefix("import Cocoa\n"))
+            XCTAssertFalse(snippet.contains("\r"))
+        } else {
+            XCTFail("Expected bounded text preview, got \(String(describing: truncated))")
+        }
 
-        let metaA = LauncherFileMetadata(
-            url: fileA,
-            name: fileA.lastPathComponent,
+        // Highlighter must never crash on trailing backslash escape at EOF.
+        let full = SystemFileContentLoader.readBoundedUTF8Text(at: swiftFile, language: .code(.swift), maxBytes: 4096, maxLines: 50)
+        if case .text(let fullText, let lang, let isTruncated) = full {
+            XCTAssertFalse(isTruncated)
+            let styled = LauncherSyntaxHighlighter.attributedString(for: fullText, language: lang, fontSize: 12)
+            XCTAssertEqual(styled.string, fullText)
+        } else {
+            XCTFail("Expected full text preview")
+        }
+
+        // 2. Misnamed binary with NUL byte is rejected cleanly.
+        let fakeText = tempDir.appendingPathComponent("binary.txt")
+        try Data([0x48, 0x69, 0x00, 0x7F]).write(to: fakeText)
+        XCTAssertNil(SystemFileContentLoader.readBoundedUTF8Text(at: fakeText, language: .plainText, maxBytes: 1024, maxLines: 50))
+
+        // 3. Folder peek sorts directories first, skips .DS_Store & dotfiles, and reports totalCount.
+        let folder = tempDir.appendingPathComponent("Project", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("Sources", isDirectory: true), withIntermediateDirectories: true)
+        try "readme".write(to: folder.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        try "data".write(to: folder.appendingPathComponent("App.swift"), atomically: true, encoding: .utf8)
+        try "junk".write(to: folder.appendingPathComponent(".DS_Store"), atomically: true, encoding: .utf8)
+        let folderResult = SystemFileContentLoader.loadFolderEntries(at: folder, maxEntries: 2)
+        if case .folder(let entries, let totalCount) = folderResult {
+            XCTAssertEqual(totalCount, 3)
+            XCTAssertEqual(entries.map(\.name), ["Sources", "App.swift"])
+            XCTAssertEqual(entries.map(\.isDirectory), [true, false])
+        } else {
+            XCTFail("Expected folder preview")
+        }
+
+        // 4. Dataless file skips disk read entirely.
+        let datalessChecked = OSAllocatedUnfairLock(initialState: false)
+        let loader = SystemFileContentLoader(isDatalessOnDisk: { _ in
+            datalessChecked.withLock { $0 = true }
+            return true
+        })
+        let meta = LauncherFileMetadata(
+            url: swiftFile,
+            name: "Sample.swift",
             parentPath: tempDir.path,
             isDirectory: false,
             isDataless: false,
-            size: 10,
+            size: 40,
             modifiedAt: Date()
         )
-        let metaB = LauncherFileMetadata(
-            url: fileB,
-            name: fileB.lastPathComponent,
-            parentPath: tempDir.path,
-            isDirectory: false,
-            isDataless: false,
-            size: 10,
-            modifiedAt: Date()
+        let received = await withCheckedContinuation { continuation in
+            _ = loader.loadContent(for: meta, scope: .expanded) { result in
+                continuation.resume(returning: result)
+            }
+        }
+        XCTAssertTrue(datalessChecked.withLock { $0 })
+        XCTAssertEqual(received, .dataless)
+    }
+
+    func testInlinePreviewPaneAndExpandedPreviewRenderTextAndFolderContents() {
+        let inlinePane = LauncherFilePreviewPane(reduceMotion: { true })
+        let codeModel = LauncherFileSession.makePreviewModel(
+            for: LauncherFileFixtures.panelSwift,
+            visual: .text("let hello = 1", language: .code(.swift), truncated: true)
+        )
+        inlinePane.update(codeModel, animated: false)
+        XCTAssertEqual(inlinePane.displayedText, "let hello = 1")
+        XCTAssertEqual(inlinePane.displayedFolderRowCount, 0)
+
+        let folderModel = LauncherFileSession.makePreviewModel(
+            for: LauncherFileFixtures.docsFolder,
+            visual: .folder(
+                entries: [
+                    LauncherFolderPreviewEntry(name: "launcher.md", isDirectory: false, size: 18_420, modifiedAt: LauncherFileFixtures.modifiedDate),
+                    LauncherFolderPreviewEntry(name: "guides", isDirectory: true, size: nil, modifiedAt: nil),
+                ],
+                totalCount: 5
+            )
+        )
+        inlinePane.update(folderModel, animated: false)
+        XCTAssertNil(inlinePane.displayedText)
+        XCTAssertEqual(inlinePane.displayedFolderRowCount, 3, "2 entries + 1 overflow caption row")
+
+        let expanded = LauncherExpandedFilePreviewView(reduceMotion: { true })
+        expanded.frame = NSRect(x: 0, y: 0, width: 660, height: 420)
+        let longCode = (1...80).map { "let line\($0) = \($0)" }.joined(separator: "\n")
+        let longModel = LauncherFileSession.makePreviewModel(
+            for: LauncherFileFixtures.panelSwift,
+            visual: .text(longCode, language: .code(.swift), truncated: false)
+        )
+        expanded.update(longModel, animated: false)
+        expanded.layoutSubtreeIfNeeded()
+        XCTAssertEqual(expanded.displayedText, longCode)
+        XCTAssertFalse(expanded.isShowingQuickLook)
+
+        // Keyboard arrow/page/top/bottom scrolling moves the native scroll view cleanly.
+        XCTAssertEqual(expanded.nativeScrollOffsetY, 0)
+        expanded.scrollBody(points: 44)
+        XCTAssertGreaterThan(expanded.nativeScrollOffsetY, 0)
+        expanded.scrollBodyToTop()
+        XCTAssertEqual(expanded.nativeScrollOffsetY, 0)
+
+        expanded.update(folderModel, animated: false)
+        XCTAssertNil(expanded.displayedText)
+        XCTAssertEqual(expanded.displayedFolderRowCount, 3)
+
+        expanded.clear()
+        XCTAssertNil(expanded.displayedText)
+        XCTAssertEqual(expanded.displayedFolderRowCount, 0)
+    }
+
+    func testRecomputeCollapsesExpandedPreviewWhenSelectedFileDisappearsAndBackspaceClosesPreviewFirst() async {
+        contentLoader.resultsByPath[LauncherFileFixtures.launcherDoc.path] = .text("# Doc", language: .markdown, truncated: false)
+        fileIndex.defaultSearchResults = [LauncherFileFixtures.sampleMatches()[0]]
+        fileIndex.recentResults = [LauncherFileFixtures.launcherDoc]
+        let controller = makeController()
+        controller.prepareForPresentation(initialMode: .all)
+        controller.cycleMode(forward: true)
+        await settleAsyncTasks { controller.selectedFileMetadata == LauncherFileFixtures.launcherDoc }
+
+        // Backspace on empty query while expanded closes expanded preview without exiting Files mode.
+        controller.toggleQuickLook()
+        XCTAssertTrue(controller.isExpandedFilePreviewOpen)
+        XCTAssertTrue(controller.handleBackspaceOnEmptyQuery())
+        XCTAssertFalse(controller.isExpandedFilePreviewOpen)
+        XCTAssertEqual(controller.mode, .files)
+
+        // When recompute changes selection away from the expanded file (e.g. clearHistory in All mode
+        // or same-mode setMode), expanded preview collapses so Return never acts on a mismatched item.
+        controller.toggleQuickLook()
+        XCTAssertTrue(controller.isExpandedFilePreviewOpen)
+        controller.setMode(.files, query: "")
+        XCTAssertFalse(controller.isExpandedFilePreviewOpen)
+    }
+
+    func testContentLoaderCancellationStaleCallbacksFallbackAndExpandedDatalessPropagation() async {
+        contentLoader.automaticResult = nil
+        thumbnailLoader.automaticResult = nil
+        fileIndex.defaultSearchResults = [
+            LauncherFileFixtures.sampleMatches()[0],
+            LauncherFileFixtures.sampleMatches()[1],
+        ]
+        let controller = makeController()
+        controller.prepareForPresentation(initialMode: .files)
+        controller.setQuery("launcher")
+        await settleAsyncTasks { controller.selectedFileMetadata == LauncherFileFixtures.launcherDoc }
+
+        // 1. Switching selection cancels in-flight inline content load and ignores stale result.
+        controller.refreshFilePreview(iconProvider: { _ in nil }, scale: 2.0)
+        XCTAssertEqual(contentLoader.requests, [
+            FakeFileContentLoader.Request(path: LauncherFileFixtures.launcherDoc.path, scope: .inline)
+        ])
+
+        controller.moveSelectionDown()
+        controller.refreshFilePreview(iconProvider: { _ in nil }, scale: 2.0)
+        XCTAssertEqual(contentLoader.cancelledCount, 1)
+
+        contentLoader.finishNext(with: .text("stale doc", language: .markdown, truncated: false))
+        XCTAssertEqual(controller.filePreviewModel?.name, LauncherFileFixtures.panelSwift.name)
+        XCTAssertNotEqual(controller.filePreviewModel?.visual, .text("stale doc", language: .markdown, truncated: false))
+
+        // 2. Inline .unavailable on a misnamed text/code file falls back to thumbnailLoader.
+        contentLoader.finishNext(with: .unavailable)
+        XCTAssertEqual(thumbnailLoader.requestedPaths, [LauncherFileFixtures.panelSwift.path])
+        let thumb = NSImage(size: NSSize(width: 48, height: 48))
+        thumbnailLoader.finishNext(with: .thumbnail(thumb))
+        XCTAssertEqual(controller.filePreviewModel?.visual, .thumbnail(thumb))
+
+        // 3. Expanded load discovering .dataless updates both expanded and inline models and drops Quick Look.
+        controller.toggleQuickLook()
+        XCTAssertTrue(controller.isExpandedFilePreviewOpen)
+        contentLoader.finishNext(with: .dataless)
+        XCTAssertEqual(controller.expandedFilePreviewModel?.visual, .iCloudPlaceholder)
+        XCTAssertEqual(controller.filePreviewModel?.visual, .iCloudPlaceholder)
+        XCTAssertEqual(controller.selectedFileMetadata?.isDataless, true)
+        controller.toggleActionMenu()
+        XCTAssertFalse(controller.actionMenuItems.contains { $0.id == "secondary.quickLook" })
+    }
+
+    func testExactLineLimitUTF8RejectionImageDimensionsAndInertContentLoader() throws {
+        // Exact maxLines + trailing newline must NOT report truncated.
+        let exactLines = tempDir.appendingPathComponent("exact.txt")
+        try "line 1\nline 2\nline 3\n".write(to: exactLines, atomically: true, encoding: .utf8)
+        let exactResult = SystemFileContentLoader.readBoundedUTF8Text(
+            at: exactLines,
+            language: .plainText,
+            maxBytes: 1024,
+            maxLines: 3
+        )
+        XCTAssertEqual(exactResult, .text("line 1\nline 2\nline 3\n", language: .plainText, truncated: false))
+
+        let overLimit = SystemFileContentLoader.readBoundedUTF8Text(
+            at: exactLines,
+            language: .plainText,
+            maxBytes: 1024,
+            maxLines: 2
+        )
+        XCTAssertEqual(overLimit, .text("line 1\nline 2", language: .plainText, truncated: true))
+
+        // Invalid UTF-8 lead bytes (0xC0, 0xFF) at truncation boundary are NOT silently stripped.
+        XCTAssertEqual(SystemFileContentLoader.trimIncompleteTrailingUTF8([0x41, 0xFF], length: 2), 2)
+        XCTAssertEqual(SystemFileContentLoader.trimIncompleteTrailingUTF8([0x41, 0xC0], length: 2), 2)
+        // Valid incomplete 4-byte emoji lead byte IS trimmed cleanly.
+        XCTAssertEqual(SystemFileContentLoader.trimIncompleteTrailingUTF8([0x41, 0xF0, 0x9F], length: 3), 1)
+
+        // Header-only PNG image dimensions.
+        let pngURL = tempDir.appendingPathComponent("pixel.png")
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 32,
+            pixelsHigh: 18,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        let pngData = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        try pngData.write(to: pngURL)
+        XCTAssertEqual(
+            SystemFileContentLoader.readImageDimensions(at: pngURL),
+            LauncherImageDimensions(width: 32, height: 18)
         )
 
-        let presenter = SystemQuickLookPresenter(isDatalessOnDisk: { _ in false })
-        defer { presenter.close() }
+        // InertFileContentLoader never returns .quickLookReady (keeps tests & previews isolated from QL XPC).
+        var inertResult: LauncherFileContentResult?
+        _ = InertFileContentLoader().loadContent(for: LauncherFileFixtures.designPDF, scope: .expanded) {
+            inertResult = $0
+        }
+        XCTAssertEqual(inertResult, .unavailable)
+    }
 
-        presenter.togglePreview(for: metaA, relativeTo: nil)
-        await settleAsyncTasks { presenter.isVisible }
-        XCTAssertTrue(presenter.isVisible)
+    func testLanguageDetectionAndSyntaxHighlighterEdgeCases() {
+        let makefile = LauncherFileMetadata(url: URL(fileURLWithPath: "/tmp/Makefile"), name: "Makefile", parentPath: "/tmp", isDirectory: false, isDataless: false, size: 10, modifiedAt: nil)
+        let appBundle = LauncherFileMetadata(url: URL(fileURLWithPath: "/Applications/Safari.app"), name: "Safari.app", parentPath: "/Applications", isDirectory: true, isDataless: false, size: 0, modifiedAt: nil)
+        XCTAssertEqual(LauncherCodeLanguage.detect(for: makefile), .code(.hashScript))
+        XCTAssertTrue(LauncherCodeLanguage.isPackageDirectory(appBundle))
+        XCTAssertNil(LauncherCodeLanguage.detect(for: LauncherFileFixtures.designPDF))
 
-        // Simulate clicking the red close button / Cmd+W (NSWindow.close(), not orderOut).
-        presenter.previewWindow?.close()
-        XCTAssertFalse(presenter.isVisible)
+        // Unterminated comments, JSON keys vs values, markdown fences/code spans, and minified fallback.
+        let json = "{\"key\": \"val\", \"ok\": true}"
+        let jsonStyled = LauncherSyntaxHighlighter.attributedString(for: json, language: .code(.json), fontSize: 12)
+        XCTAssertEqual(jsonStyled.string, json)
 
-        // Reopening on another file must not abort with QLPreviewDeactivatedInternalState.
-        presenter.togglePreview(for: metaB, relativeTo: nil)
-        await settleAsyncTasks { presenter.isVisible }
-        XCTAssertTrue(presenter.isVisible)
+        let unterminated = "/* unterminated comment with 🔥"
+        let swiftStyled = LauncherSyntaxHighlighter.attributedString(for: unterminated, language: .code(.swift), fontSize: 12)
+        XCTAssertEqual(swiftStyled.string, unterminated)
+
+        let html = "<!-- unterminated <div"
+        let htmlStyled = LauncherSyntaxHighlighter.attributedString(for: html, language: .code(.markup), fontSize: 12)
+        XCTAssertEqual(htmlStyled.string, html)
+
+        let md = "# Title\n- `code` item\n```\nlet a = 1\n```"
+        let mdStyled = LauncherSyntaxHighlighter.attributedString(for: md, language: .markdown, fontSize: 12)
+        XCTAssertEqual(mdStyled.string, md)
+
+        let minified = String(repeating: "a", count: 2_500)
+        let minStyled = LauncherSyntaxHighlighter.attributedString(for: minified, language: .code(.cLike), fontSize: 12)
+        XCTAssertEqual(minStyled.string, minified)
+    }
+
+    func testPanelCommandRoutingScrollsExpandedPreviewAndValidatesQuickLookMenuItem() async {
+        let longCode = (1...80).map { "let line\($0) = \($0)" }.joined(separator: "\n")
+        contentLoader.resultsByPath[LauncherFileFixtures.launcherDoc.path] = .text(longCode, language: .markdown, truncated: false)
+        fileIndex.defaultSearchResults = [
+            LauncherFileFixtures.sampleMatches()[0],
+            LauncherFileFixtures.sampleMatches()[1],
+        ]
+        let controller = makeController()
+        let panel = LauncherPanel(
+            controller: controller,
+            screens: FakeScreens(),
+            iconCache: LauncherIconCache(loader: { _ in nil }),
+            reduceMotion: { true }
+        )
+        defer { panel.close() }
+        panel.bindController()
+
+        let qlMenuItem = NSMenuItem(
+            title: "Quick Look",
+            action: #selector(LauncherCommandHandling.toggleLauncherQuickLook(_:)),
+            keyEquivalent: "y"
+        )
+
+        controller.prepareForPresentation(initialMode: .files)
+        controller.setQuery("launcher")
+        await settleAsyncTasks { controller.selectedFileMetadata == LauncherFileFixtures.launcherDoc }
+        XCTAssertTrue(panel.validateMenuItem(qlMenuItem))
+
+        panel.toggleLauncherQuickLook(nil)
+        XCTAssertTrue(controller.isExpandedFilePreviewOpen)
+        XCTAssertTrue(panel.validateMenuItem(qlMenuItem))
+
+        let editor = NSTextView()
+        XCTAssertTrue(panel.control(panel.searchField, textView: editor, doCommandBy: #selector(NSResponder.moveDown(_:))))
+        XCTAssertTrue(panel.control(panel.searchField, textView: editor, doCommandBy: #selector(NSResponder.scrollPageDown(_:))))
+        XCTAssertTrue(panel.control(panel.searchField, textView: editor, doCommandBy: #selector(NSResponder.scrollPageUp(_:))))
+        XCTAssertEqual(controller.selectedFileMetadata, LauncherFileFixtures.launcherDoc, "Scrolling commands must not jump to next file")
+
+        // When ⌘K action menu opens over expanded preview, moveDown navigates the menu instead.
+        panel.toggleLauncherActions(nil)
+        XCTAssertTrue(controller.isActionMenuOpen)
+        XCTAssertEqual(controller.actionMenuSelectionIndex, 0)
+        XCTAssertTrue(panel.control(panel.searchField, textView: editor, doCommandBy: #selector(NSResponder.moveDown(_:))))
+        XCTAssertEqual(controller.actionMenuSelectionIndex, 1)
     }
 }

@@ -71,21 +71,14 @@ final class LauncherController {
     var selectedEmojiIndexPath: IndexPath? { emojiGrid.selectedIndexPath }
     var selectedEmojiEntry: LauncherEmojiEntry? { emojiGrid.selectedEntry }
     var isMenuLoading: Bool { menuSession.isLoading }
-    var isQuickLookVisible: Bool { fileSession.isQuickLookVisible }
-    var isQuickLookKeyWindow: Bool { fileSession.isQuickLookKeyWindow }
+    var isExpandedFilePreviewOpen: Bool { fileSession.isExpandedPreviewOpen }
     var canToggleQuickLook: Bool {
+        if fileSession.isExpandedPreviewOpen { return true }
         guard let file = selectedFileMetadata else { return false }
         return !file.isDataless
     }
-    var onQuickLookDidResignKey: (() -> Void)? {
-        get { fileSession.onQuickLookDidResignKey }
-        set { fileSession.onQuickLookDidResignKey = newValue }
-    }
-    var onQuickLookWillClose: ((_ wasKey: Bool) -> Void)? {
-        get { fileSession.onQuickLookWillClose }
-        set { fileSession.onQuickLookWillClose = newValue }
-    }
     var filePreviewModel: LauncherFilePreviewModel? { fileSession.previewModel }
+    var expandedFilePreviewModel: LauncherFilePreviewModel? { fileSession.expandedPreviewModel }
     var selectedFileMetadata: LauncherFileMetadata? {
         guard case .openFile(_, let metadata) = selectedItem?.primaryAction else { return nil }
         return metadata
@@ -108,7 +101,7 @@ final class LauncherController {
     var onSelectionChanged: (() -> Void)?
     var onPreviewChanged: (() -> Void)?
     var onPanelShouldClose: (() -> Void)?
-    var anchorFrameProvider: (() -> NSRect?)?
+    var fileIconProvider: ((String) -> NSImage?)?
 
     var isCalculationSelected: Bool { selection == .calculation }
     var selectedRowIndex: Int? {
@@ -156,7 +149,7 @@ final class LauncherController {
         menuBarSource: LauncherMenuBarSource = LauncherMenuBarSource(),
         fileIndex: any LauncherFileIndexing = InertLauncherFileIndex(),
         thumbnailLoader: any LauncherFileThumbnailLoading = InertFileThumbnailLoader(),
-        quickLook: any LauncherQuickLookPresenting = InertQuickLookPresenter()
+        contentLoader: any LauncherFileContentLoading = InertFileContentLoader()
     ) {
         self.appIndex = appIndex
         self.runningApps = runningApps
@@ -179,7 +172,7 @@ final class LauncherController {
         self.fileSession = LauncherFileSession(
             fileIndex: fileIndex,
             thumbnailLoader: thumbnailLoader,
-            quickLook: quickLook
+            contentLoader: contentLoader
         )
 
         rebuildAppEntries(from: appIndex.items)
@@ -274,9 +267,7 @@ final class LauncherController {
             presentationMode = .all
             refreshRootSourcesIfNeeded()
         }
-        if newMode != mode {
-            fileSession.closeQuickLook()
-        }
+        fileSession.closeExpandedPreview()
         if newMode == .menu {
             beginMenuLoadIfNeeded()
         } else {
@@ -320,6 +311,15 @@ final class LauncherController {
     }
 
     func handleBackspaceOnEmptyQuery() -> Bool {
+        if actionMenu != nil {
+            actionMenu = nil
+            onStateChanged?()
+            return true
+        }
+        if fileSession.closeExpandedPreview() {
+            onStateChanged?()
+            return true
+        }
         guard mode != .all, query.isEmpty else { return false }
         setMode(.all, query: "")
         return true
@@ -331,6 +331,7 @@ final class LauncherController {
         shouldSelectAllOnPresent = false
         queryRestoredWithoutTyping = false
         actionMenu = nil
+        fileSession.closeExpandedPreview()
         if mode == .all || mode == .files {
             fileSession.clearMatchesForNewQuery()
         }
@@ -447,8 +448,8 @@ final class LauncherController {
             onStateChanged?()
             return
         }
-        if fileSession.isQuickLookVisible {
-            fileSession.closeQuickLook()
+        if fileSession.closeExpandedPreview() {
+            onStateChanged?()
             return
         }
         if mode != .all && mode != presentationMode {
@@ -471,25 +472,34 @@ final class LauncherController {
         onStateChanged?()
     }
 
-    func toggleQuickLook(relativeTo anchorFrame: NSRect? = nil) {
-        if fileSession.isQuickLookVisible {
-            if actionMenu != nil {
-                actionMenu = nil
-                onStateChanged?()
-            }
-            if let file = selectedFileMetadata, !file.isDataless {
-                fileSession.toggleQuickLook(for: file, relativeTo: anchorFrame)
-            } else {
-                fileSession.closeQuickLook()
-            }
-            return
-        }
-        guard let file = selectedFileMetadata, !file.isDataless else { return }
+    func toggleQuickLook() {
         if actionMenu != nil {
             actionMenu = nil
-            onStateChanged?()
+            if fileSession.isExpandedPreviewOpen {
+                fileSession.closeExpandedPreview()
+                onStateChanged?()
+                return
+            }
         }
-        fileSession.toggleQuickLook(for: file, relativeTo: anchorFrame)
+        let iconLookup: @MainActor (String) -> NSImage? = { [weak self] path in
+            self?.fileIconProvider?(path)
+        }
+        fileSession.toggleExpandedPreview(
+            for: selectedFileMetadata,
+            iconProvider: iconLookup,
+            onStateChanged: { [weak self] in self?.onStateChanged?() },
+            onPreviewChanged: { [weak self] in self?.onPreviewChanged?() },
+            onDatalessDiscovered: { [weak self] in
+                guard let self, self.isPresented else { return }
+                self.recompute(notify: true, preservingSelection: true)
+            }
+        )
+    }
+
+    func closeExpandedFilePreview() {
+        guard fileSession.closeExpandedPreview() else { return }
+        actionMenu = nil
+        onStateChanged?()
     }
 
     func refreshFilePreview(iconProvider: @escaping @MainActor (String) -> NSImage?, scale: CGFloat) {
@@ -500,6 +510,9 @@ final class LauncherController {
             scale: scale,
             onPreviewChanged: { [weak self] in
                 self?.onPreviewChanged?()
+            },
+            onExpandedCollapsed: { [weak self] in
+                self?.onStateChanged?()
             },
             onDatalessDiscovered: { [weak self] in
                 guard let self, self.isPresented else { return }
@@ -556,7 +569,8 @@ final class LauncherController {
         fileMatches: [LauncherFileMatch] = [],
         recentFiles: [LauncherFileMetadata] = [],
         fileIndexState: LauncherFileIndexState = .ready(entryCount: 149_409),
-        filePreviewVisual: LauncherFilePreviewModel.Visual? = nil
+        filePreviewVisual: LauncherFilePreviewModel.Visual? = nil,
+        expandedFilePreviewVisual: LauncherFilePreviewModel.Visual? = nil
     ) {
         menuSession.seedPreviewState(
             frontApp: frontApp,
@@ -568,7 +582,8 @@ final class LauncherController {
             matches: fileMatches,
             recent: recentFiles,
             indexState: fileIndexState,
-            previewVisual: filePreviewVisual
+            previewVisual: filePreviewVisual,
+            expandedPreviewVisual: expandedFilePreviewVisual
         )
         self.appEntries = apps.map(LauncherRanker.IndexedEntry.init)
         self.mysliEntries = mysli.map(LauncherRanker.IndexedEntry.init)
@@ -598,6 +613,11 @@ final class LauncherController {
             menu.selectionIndex = (menu.selectionIndex + delta + menu.items.count) % menu.items.count
             actionMenu = menu
             onSelectionChanged?()
+            return
+        }
+
+        // Arrows scroll the expanded preview rather than jumping to another file.
+        if fileSession.isExpandedPreviewOpen {
             return
         }
 
@@ -690,13 +710,7 @@ final class LauncherController {
 
     private func executeSecondaryAction(_ secondary: LauncherSecondaryAction, on item: LauncherItem) {
         if secondary.kind == .quickLook {
-            if actionMenu != nil {
-                actionMenu = nil
-                onStateChanged?()
-            }
-            if case .openFile(_, let metadata) = item.primaryAction {
-                fileSession.toggleQuickLook(for: metadata, relativeTo: anchorFrameProvider?())
-            }
+            toggleQuickLook()
             return
         }
 
@@ -933,6 +947,11 @@ final class LauncherController {
             selection = defaultSelection
         }
 
+        if fileSession.isExpandedPreviewOpen,
+           selectedFileMetadata?.path != fileSession.expandedPreviewModel?.path {
+            fileSession.closeExpandedPreview()
+        }
+
         if notify {
             onStateChanged?()
         }
@@ -961,6 +980,11 @@ final class LauncherController {
             reconcileActionMenu(previousMenu, actionID: previousMenuActionID, targetStillSelected: sameTarget)
         } else {
             actionMenu = nil
+        }
+
+        if fileSession.isExpandedPreviewOpen,
+           selectedFileMetadata?.path != fileSession.expandedPreviewModel?.path {
+            fileSession.closeExpandedPreview()
         }
 
         if notify {
