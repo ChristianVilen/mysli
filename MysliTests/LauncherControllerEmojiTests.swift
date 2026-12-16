@@ -130,14 +130,20 @@ final class LauncherControllerEmojiTests: XCTestCase {
         XCTAssertEqual(controller.mode, .all)
         XCTAssertFalse(controller.handleBackspaceOnEmptyQuery())
 
-        // Tab / Shift+Tab cycle All -> Menu -> Emoji -> All, clearing stale queries.
+        // Tab / Shift+Tab cycle All -> Files -> Menu -> Emoji -> All, preserving & highlighting the query.
         controller.setQuery("safari")
         controller.cycleMode(forward: true)
+        XCTAssertEqual(controller.mode, .files)
+        XCTAssertEqual(controller.query, "safari")
+        XCTAssertTrue(controller.consumeSelectAllFlag())
+        controller.cycleMode(forward: true)
         XCTAssertEqual(controller.mode, .menu)
-        XCTAssertEqual(controller.query, "")
+        XCTAssertEqual(controller.query, "safari")
+        XCTAssertTrue(controller.consumeSelectAllFlag())
         controller.cycleMode(forward: true)
         XCTAssertEqual(controller.mode, .emoji)
-        XCTAssertEqual(controller.query, "")
+        XCTAssertEqual(controller.query, "safari")
+        XCTAssertTrue(controller.consumeSelectAllFlag())
 
         controller.setQuery("fire")
         XCTAssertFalse(controller.handleBackspaceOnEmptyQuery(), "Backspace on non-empty query edits text instead of popping mode")

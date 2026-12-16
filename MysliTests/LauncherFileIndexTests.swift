@@ -1,0 +1,603 @@
+import Cocoa
+import CoreServices
+import os
+import XCTest
+@testable import Mysli
+
+private final class FakeFileWatcher: LauncherFileWatching, @unchecked Sendable {
+    private struct State {
+        var isStarted = false
+        var startCount = 0
+        var stopCount = 0
+        var roots: [URL] = []
+        var onEvents: (@Sendable ([LauncherFileEvent]) -> Void)?
+    }
+
+    private let lock = OSAllocatedUnfairLock(initialState: State())
+
+    var isStarted: Bool { lock.withLock { $0.isStarted } }
+    var startCount: Int { lock.withLock { $0.startCount } }
+    var stopCount: Int { lock.withLock { $0.stopCount } }
+
+    func start(roots: [URL], onEvents: @escaping @Sendable ([LauncherFileEvent]) -> Void) -> Bool {
+        lock.withLock { state in
+            state.isStarted = true
+            state.startCount += 1
+            state.roots = roots
+            state.onEvents = onEvents
+        }
+        return true
+    }
+
+    func stop() {
+        lock.withLock { state in
+            state.isStarted = false
+            state.stopCount += 1
+            state.onEvents = nil
+        }
+    }
+
+    func emit(_ events: [LauncherFileEvent]) {
+        let handler = lock.withLock { $0.onEvents }
+        handler?(events)
+    }
+}
+
+final class LauncherFileIndexTests: XCTestCase {
+    private var tempDir: URL!
+    private var meetingsDir: URL!
+
+    override func setUp() {
+        super.setUp()
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LauncherFileIndexTests-\(UUID().uuidString)", isDirectory: true)
+        meetingsDir = tempDir.appendingPathComponent("meetings", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() {
+        if let tempDir {
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+        super.tearDown()
+    }
+
+    // MARK: - Helpers
+
+    @discardableResult
+    private func createDir(_ relativePath: String) throws -> URL {
+        let url = tempDir.appendingPathComponent(relativePath, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    @discardableResult
+    private func createFile(
+        _ relativePath: String,
+        content: String = "hello",
+        modifiedAt: Date? = nil
+    ) throws -> URL {
+        let url = tempDir.appendingPathComponent(relativePath, isDirectory: false)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(content.utf8).write(to: url)
+        if let modifiedAt {
+            try FileManager.default.setAttributes([.modificationDate: modifiedAt], ofItemAtPath: url.path)
+        }
+        return url
+    }
+
+    private func makeIndex(
+        excludedFolder: URL? = nil,
+        watcher: FakeFileWatcher = FakeFileWatcher()
+    ) -> (LauncherFileIndex, FakeFileWatcher) {
+        let index = LauncherFileIndex(
+            roots: [tempDir],
+            excludedFolder: excludedFolder ?? meetingsDir,
+            watcher: watcher,
+            homeDirectory: tempDir
+        )
+        return (index, watcher)
+    }
+
+    // MARK: - 1. Crawl Accuracy, Exclusions & Package Leaf Stopping
+
+    func testCrawlAccuracyExcludesHiddenNoiseAndStopsAtPackages() async throws {
+        let mtime = Date(timeIntervalSince1970: 1_765_000_000)
+        try createFile("notes.txt", content: "1234567890", modifiedAt: mtime)
+        try createFile("work/mysli/docs/launcher.md", content: "design doc", modifiedAt: mtime)
+        // Packages: indexed by name, internal files NOT indexed
+        try createFile("Apps/Demo.app/Contents/Info.plist", content: "plist")
+        try createFile("work/App.xcodeproj/project.pbxproj", content: "pbx")
+        // Hidden files & directories: skipped
+        try createFile(".env", content: "SECRET=1")
+        try createFile(".git/config", content: "git")
+        try createFile("work/.hidden-dir/inside.txt", content: "hidden")
+        // Noisy directories: skipped
+        try createFile("work/node_modules/pkg/index.js", content: "js")
+        try createFile("Library/Preferences/com.example.plist", content: "pref")
+
+        let (index, _) = makeIndex()
+        index.start()
+        await index.waitForCurrentCrawl()
+        defer { index.stop() }
+
+        let state = await index.state()
+        if case .ready(let count) = state {
+            // notes.txt, work, mysli, docs, launcher.md, Apps, Demo.app, App.xcodeproj = 8 entries
+            XCTAssertEqual(count, 8)
+        } else {
+            XCTFail("Expected ready state, got \(state)")
+        }
+
+        let notesHits = await index.search(query: "notes.txt", limit: 10)
+        XCTAssertEqual(notesHits.count, 1)
+        let notes = try XCTUnwrap(notesHits.first?.file)
+        XCTAssertEqual(notes.name, "notes.txt")
+        XCTAssertEqual(notes.parentPath, "~")
+        XCTAssertFalse(notes.isDirectory)
+        XCTAssertFalse(notes.isDataless)
+        XCTAssertEqual(notes.size, 10)
+        XCTAssertEqual(notes.modifiedAt?.timeIntervalSince1970, mtime.timeIntervalSince1970)
+
+        let docHits = await index.search(query: "launcher.md", limit: 10)
+        XCTAssertEqual(docHits.first?.file.parentPath, "~/work/mysli/docs")
+
+        // Packages themselves are indexed, internal contents are not
+        let demoAppHits = await index.search(query: "Demo.app", limit: 10)
+        XCTAssertEqual(demoAppHits.map(\.file.name), ["Demo.app"])
+        let xcodeProjHits = await index.search(query: "App.xcodeproj", limit: 10)
+        XCTAssertEqual(xcodeProjHits.map(\.file.name), ["App.xcodeproj"])
+
+        let plistHits = await index.search(query: "Info.plist", limit: 10)
+        XCTAssertTrue(plistHits.isEmpty)
+        let pbxHits = await index.search(query: "project.pbxproj", limit: 10)
+        XCTAssertTrue(pbxHits.isEmpty)
+
+        // Hidden & noisy entries excluded
+        let envHits = await index.search(query: "env", limit: 10)
+        XCTAssertTrue(envHits.isEmpty)
+        let jsHits = await index.search(query: "index.js", limit: 10)
+        XCTAssertTrue(jsHits.isEmpty)
+        let prefHits = await index.search(query: "com.example", limit: 10)
+        XCTAssertTrue(prefHits.isEmpty)
+        let hiddenInside = await index.search(query: "inside.txt", limit: 10)
+        XCTAssertTrue(hiddenInside.isEmpty)
+    }
+
+    // MARK: - 2. Meetings Folder Exclusion & Dynamic Update
+
+    func testMeetingsFolderExcludedInitiallyAndOnDynamicUpdate() async throws {
+        try createFile("meetings/2026-12-15-board-sync/summary.md", content: "secret")
+        let altMeetings = try createDir("private-syncs")
+        try createFile("private-syncs/2026-12-16-roadmap/notes.md", content: "roadmap")
+        try createFile("public/roadmap.md", content: "public")
+
+        let (index, _) = makeIndex(excludedFolder: meetingsDir)
+        index.start()
+        await index.waitForCurrentCrawl()
+        defer { index.stop() }
+
+        // Initial meetings folder and its descendants must not appear
+        let meetingsDirHits = await index.search(query: "meetings", limit: 10)
+        XCTAssertTrue(meetingsDirHits.isEmpty)
+        let secretSummary = await index.search(query: "summary.md", limit: 10)
+        XCTAssertTrue(secretSummary.isEmpty)
+
+        // Alternate folder is initially indexed
+        let beforeUpdate = await index.search(query: "notes.md", limit: 10)
+        XCTAssertEqual(beforeUpdate.map(\.file.name), ["notes.md"])
+
+        // Dynamically changing Settings.meetingsFolder immediately excludes it and prunes existing entries
+        index.updateExcludedFolder(altMeetings)
+        let afterUpdateNotes = await index.search(query: "notes.md", limit: 10)
+        XCTAssertTrue(afterUpdateNotes.isEmpty)
+        let afterUpdateFolder = await index.search(query: "private-syncs", limit: 10)
+        XCTAssertTrue(afterUpdateFolder.isEmpty)
+        let publicStillPresent = await index.search(query: "roadmap.md", limit: 10)
+        XCTAssertEqual(publicStillPresent.map(\.file.name), ["roadmap.md"])
+    }
+
+    // MARK: - 3. Unicode NFD/NFC & Finnish Diacritics
+
+    func testUnicodeDiacriticsAndNFDMatchWithAccurateUTF16Ranges() async throws {
+        // Write NFD filename (as macOS filesystems often store accented characters)
+        let nfdName = "Päätös.pdf".decomposedStringWithCanonicalMapping
+        try createFile("docs/\(nfdName)", content: "finnish")
+
+        let (index, _) = makeIndex()
+        index.start()
+        await index.waitForCurrentCrawl()
+        defer { index.stop() }
+
+        let asciiHits = await index.search(query: "paatos", limit: 10)
+        XCTAssertEqual(asciiHits.count, 1)
+        let asciiMatch = try XCTUnwrap(asciiHits.first)
+        XCTAssertEqual(asciiMatch.file.name.precomposedStringWithCanonicalMapping, "Päätös.pdf")
+        XCTAssertFalse(asciiMatch.matchedUTF16Ranges.isEmpty)
+        let nsName = asciiMatch.file.name as NSString
+        let highlighted = asciiMatch.matchedUTF16Ranges.map { nsName.substring(with: $0) }.joined()
+        XCTAssertEqual(highlighted.precomposedStringWithCanonicalMapping, "Päätös")
+
+        let diacriticHits = await index.search(query: "päätös", limit: 10)
+        XCTAssertEqual(diacriticHits.count, 1)
+        XCTAssertEqual(diacriticHits.first?.matchedUTF16Ranges, asciiMatch.matchedUTF16Ranges)
+    }
+
+    // MARK: - 4. Single-Token Filename Bound vs Path & Multi-Word Queries
+
+    func testSingleTokenFilenameOnlyVersusPathAndMultiWordQueries() async throws {
+        try createFile("work/mysli/docs/launcher.md", content: "spec")
+        try createFile("work/mysli/README.md", content: "readme")
+        try createFile("archive/other.txt", content: "other")
+
+        let (index, _) = makeIndex()
+        index.start()
+        await index.waitForCurrentCrawl()
+        defer { index.stop() }
+
+        // Single-token "docs" matches the "docs" folder itself, NOT "launcher.md" via parent path
+        let singleToken = await index.search(query: "docs", limit: 10)
+        XCTAssertEqual(singleToken.map(\.file.name), ["docs"])
+
+        // Slash path query "docs/launcher" matches launcher.md under docs and highlights leaf name
+        let slashHits = await index.search(query: "docs/launcher", limit: 10)
+        XCTAssertEqual(slashHits.map(\.file.name), ["launcher.md"])
+        let slashMatch = try XCTUnwrap(slashHits.first)
+        let slashHighlight = slashMatch.matchedUTF16Ranges.map { (slashMatch.file.name as NSString).substring(with: $0) }.joined()
+        XCTAssertEqual(slashHighlight, "launcher")
+
+        // Multi-word query "mysli launcher" matches launcher.md via ancestor + filename
+        let multiWordHits = await index.search(query: "mysli launcher", limit: 10)
+        XCTAssertEqual(multiWordHits.map(\.file.name), ["launcher.md"])
+        XCTAssertFalse(multiWordHits.first?.matchedUTF16Ranges.isEmpty ?? true)
+    }
+
+    // MARK: - 5. FSEvents Incremental Updates & Full-Recrawl Flags
+
+    func testFSEventsCreateDeleteRenameMustScanAndFullRecrawlFlags() async throws {
+        let alphaURL = try createFile("alpha-dir/alpha.txt", content: "v1")
+        let (index, watcher) = makeIndex()
+        index.start()
+        await index.waitForCurrentCrawl()
+        defer { index.stop() }
+
+        XCTAssertTrue(watcher.isStarted)
+
+        // File create
+        let betaURL = try createFile("alpha-dir/beta.txt", content: "new")
+        watcher.emit([LauncherFileEvent(path: betaURL.path, flags: FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated))])
+        let created = await index.search(query: "beta.txt", limit: 10)
+        XCTAssertEqual(created.map(\.file.name), ["beta.txt"])
+
+        // File delete (tombstone)
+        try FileManager.default.removeItem(at: alphaURL)
+        watcher.emit([LauncherFileEvent(path: alphaURL.path, flags: FSEventStreamEventFlags(kFSEventStreamEventFlagItemRemoved))])
+        let deleted = await index.search(query: "alpha.txt", limit: 10)
+        XCTAssertTrue(deleted.isEmpty)
+
+        // Folder rename (offloads recursive crawl off actor)
+        let oldFolder = tempDir.appendingPathComponent("alpha-dir", isDirectory: true)
+        let newFolder = tempDir.appendingPathComponent("omega-dir", isDirectory: true)
+        try FileManager.default.moveItem(at: oldFolder, to: newFolder)
+        watcher.emit([
+            LauncherFileEvent(path: oldFolder.path, flags: FSEventStreamEventFlags(kFSEventStreamEventFlagItemRenamed)),
+            LauncherFileEvent(path: newFolder.path, flags: FSEventStreamEventFlags(kFSEventStreamEventFlagItemRenamed)),
+        ])
+        await index.waitForCurrentCrawl()
+        let renamedHits = await index.search(query: "omega-dir/beta", limit: 10)
+        XCTAssertEqual(renamedHits.map(\.file.name), ["beta.txt"])
+        let oldPathHits = await index.search(query: "alpha-dir/beta", limit: 10)
+        XCTAssertTrue(oldPathHits.isEmpty)
+
+        // MustScanSubDirs on subdirectory (offloads recursive crawl off actor)
+        try createFile("omega-dir/deep/gamma.txt", content: "deep")
+        watcher.emit([LauncherFileEvent(path: newFolder.path, flags: FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs))])
+        await index.waitForCurrentCrawl()
+        let mustScanHits = await index.search(query: "gamma.txt", limit: 10)
+        XCTAssertEqual(mustScanHits.map(\.file.name), ["gamma.txt"])
+
+        // Events inside excluded meetings folder are ignored
+        let secretFile = try createFile("meetings/new-meeting/transcript.md", content: "private")
+        watcher.emit([LauncherFileEvent(path: secretFile.path, flags: FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated))])
+        let secretHits = await index.search(query: "transcript.md", limit: 10)
+        XCTAssertTrue(secretHits.isEmpty)
+
+        // KernelDropped triggers full background recrawl
+        try createFile("after-drop.txt", content: "dropped")
+        watcher.emit([LauncherFileEvent(path: tempDir.path, flags: FSEventStreamEventFlags(kFSEventStreamEventFlagKernelDropped))])
+        await index.waitForCurrentCrawl()
+        let droppedHits = await index.search(query: "after-drop.txt", limit: 10)
+        XCTAssertEqual(droppedHits.map(\.file.name), ["after-drop.txt"])
+
+        // RootChanged triggers full background recrawl
+        try createFile("after-root-change.txt", content: "root")
+        watcher.emit([LauncherFileEvent(path: tempDir.path, flags: FSEventStreamEventFlags(kFSEventStreamEventFlagRootChanged))])
+        await index.waitForCurrentCrawl()
+        let rootChangedHits = await index.search(query: "after-root-change.txt", limit: 10)
+        XCTAssertEqual(rootChangedHits.map(\.file.name), ["after-root-change.txt"])
+    }
+
+    // MARK: - 6. Recent Files & Frecency Precedence
+
+    func testRecentFilesOrdersValidFrecencyFirstAndSkipsMissingOrExcluded() async throws {
+        let oldest = try createFile("a-oldest.txt", modifiedAt: Date(timeIntervalSince1970: 1_700_000_100))
+        let middle = try createFile("b-middle.txt", modifiedAt: Date(timeIntervalSince1970: 1_700_000_200))
+        let newest = try createFile("c-newest.txt", modifiedAt: Date(timeIntervalSince1970: 1_700_000_300))
+        let excluded = try createFile("meetings/secret.txt", modifiedAt: Date(timeIntervalSince1970: 1_700_000_999))
+        let missingPath = tempDir.appendingPathComponent("does-not-exist.txt").path
+
+        let (index, _) = makeIndex()
+        index.start()
+        await index.waitForCurrentCrawl()
+        defer { index.stop() }
+
+        let recents = await index.recentFiles(
+            frecencyPaths: [missingPath, excluded.path, oldest.path],
+            limit: 3
+        )
+        XCTAssertEqual(recents.map(\.url), [oldest, newest, middle])
+    }
+
+    // MARK: - 7. Stop Releases Watcher & In-Memory Tree
+
+    func testStopStopsWatcherAndClearsInMemoryEntries() async throws {
+        try createFile("report.pdf", content: "pdf")
+        let (index, watcher) = makeIndex()
+        index.start()
+        await index.waitForCurrentCrawl()
+
+        let before = await index.search(query: "report", limit: 10)
+        XCTAssertEqual(before.count, 1)
+
+        index.stop()
+        XCTAssertFalse(watcher.isStarted)
+        XCTAssertEqual(watcher.stopCount, 1)
+
+        let stateAfterStop = await index.state()
+        XCTAssertEqual(stateAfterStop, .idle)
+        let after = await index.search(query: "report", limit: 10)
+        XCTAssertTrue(after.isEmpty)
+    }
+
+    // MARK: - 8. SF_DATALESS Guards in Thumbnail Loader & Quick Look Presenter
+
+    @MainActor
+    func testThumbnailLoaderNeverInvokesGeneratorForDatalessFile() async {
+        let checkCount = OSAllocatedUnfairLock(initialState: 0)
+        let generateCount = OSAllocatedUnfairLock(initialState: 0)
+
+        let loader = SystemFileThumbnailLoader(
+            isDatalessOnDisk: { _ in
+                checkCount.withLock { $0 += 1 }
+                return false
+            },
+            generateThumbnail: { _, _, _, completion in
+                generateCount.withLock { $0 += 1 }
+                completion(nil)
+                return NSObject()
+            },
+            cancelThumbnail: { _ in }
+        )
+
+        let datalessFile = LauncherFileMetadata(
+            url: tempDir.appendingPathComponent("cloud.pdf"),
+            name: "cloud.pdf",
+            parentPath: "~",
+            isDirectory: false,
+            isDataless: true,
+            size: 1024,
+            modifiedAt: nil
+        )
+
+        var received: LauncherFileThumbnailResult?
+        let token = loader.loadThumbnail(for: datalessFile, size: CGSize(width: 64, height: 64), scale: 2) { result in
+            received = result
+        }
+        XCTAssertNil(token)
+        XCTAssertEqual(received, .placeholder)
+        XCTAssertEqual(checkCount.withLock { $0 }, 0)
+        XCTAssertEqual(generateCount.withLock { $0 }, 0)
+
+        // Also guard files evicted after indexing (isDataless == false in metadata, true on disk via lstat)
+        let evictedLoader = SystemFileThumbnailLoader(
+            isDatalessOnDisk: { _ in
+                checkCount.withLock { $0 += 1 }
+                return true
+            },
+            generateThumbnail: { _, _, _, completion in
+                generateCount.withLock { $0 += 1 }
+                completion(nil)
+                return NSObject()
+            },
+            cancelThumbnail: { _ in }
+        )
+        let localMetadata = LauncherFileMetadata(
+            url: tempDir.appendingPathComponent("evicted.pdf"),
+            name: "evicted.pdf",
+            parentPath: "~",
+            isDirectory: false,
+            isDataless: false,
+            size: 2048,
+            modifiedAt: nil
+        )
+
+        let evictedResult = await withCheckedContinuation { continuation in
+            _ = evictedLoader.loadThumbnail(for: localMetadata, size: CGSize(width: 64, height: 64), scale: 2) { result in
+                continuation.resume(returning: result)
+            }
+        }
+        XCTAssertEqual(evictedResult, .placeholder)
+        XCTAssertEqual(checkCount.withLock { $0 }, 1)
+        XCTAssertEqual(generateCount.withLock { $0 }, 0)
+    }
+
+    @MainActor
+    func testQuickLookPresenterRefusesDatalessFilesWithoutOpeningPanel() async {
+        let diskCheckCount = OSAllocatedUnfairLock(initialState: 0)
+        var checkCompleted: CheckedContinuation<Void, Never>?
+        let presenter = SystemQuickLookPresenter(isDatalessOnDisk: { _ in
+            diskCheckCount.withLock { $0 += 1 }
+            Task { @MainActor in
+                checkCompleted?.resume()
+                checkCompleted = nil
+            }
+            return true
+        })
+
+        let datalessFile = LauncherFileMetadata(
+            url: tempDir.appendingPathComponent("cloud.pdf"),
+            name: "cloud.pdf",
+            parentPath: "~",
+            isDirectory: false,
+            isDataless: true,
+            size: 1024,
+            modifiedAt: nil
+        )
+        presenter.togglePreview(for: datalessFile, relativeTo: nil)
+        XCTAssertFalse(presenter.isVisible)
+        XCTAssertEqual(diskCheckCount.withLock { $0 }, 0)
+
+        let evictedFile = LauncherFileMetadata(
+            url: tempDir.appendingPathComponent("evicted.pdf"),
+            name: "evicted.pdf",
+            parentPath: "~",
+            isDirectory: false,
+            isDataless: false,
+            size: 1024,
+            modifiedAt: nil
+        )
+        await withCheckedContinuation { continuation in
+            checkCompleted = continuation
+            presenter.togglePreview(for: evictedFile, relativeTo: nil)
+        }
+        await Task.yield()
+        XCTAssertFalse(presenter.isVisible)
+        XCTAssertEqual(diskCheckCount.withLock { $0 }, 1)
+    }
+
+    @MainActor
+    func testThumbnailLoaderCachesResultAndSupportsCancellationAndClearCache() async throws {
+        let generateCount = OSAllocatedUnfairLock(initialState: 0)
+        let cancelCount = OSAllocatedUnfairLock(initialState: 0)
+        var secondStarted: CheckedContinuation<Void, Never>?
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil,
+            width: 8,
+            height: 8,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let sampleCGImage = try XCTUnwrap(ctx.makeImage())
+
+        let loader = SystemFileThumbnailLoader(
+            isDatalessOnDisk: { _ in false },
+            generateThumbnail: { _, _, _, completion in
+                let call = generateCount.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                if call == 1 {
+                    completion(sampleCGImage)
+                } else {
+                    Task { @MainActor in
+                        secondStarted?.resume()
+                        secondStarted = nil
+                    }
+                }
+                return NSObject()
+            },
+            cancelThumbnail: { _ in cancelCount.withLock { $0 += 1 } }
+        )
+
+        let file = LauncherFileMetadata(
+            url: tempDir.appendingPathComponent("image.png"),
+            name: "image.png",
+            parentPath: "~",
+            isDirectory: false,
+            isDataless: false,
+            size: 512,
+            modifiedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+
+        let first = await withCheckedContinuation { continuation in
+            _ = loader.loadThumbnail(for: file, size: CGSize(width: 32, height: 32), scale: 2) { result in
+                continuation.resume(returning: result)
+            }
+        }
+        if case .thumbnail = first {} else { XCTFail("Expected thumbnail, got \(first)") }
+        XCTAssertEqual(generateCount.withLock { $0 }, 1)
+
+        // Cache hit serves synchronously without re-invoking generator
+        var cachedResult: LauncherFileThumbnailResult?
+        let cachedToken = loader.loadThumbnail(for: file, size: CGSize(width: 32, height: 32), scale: 2) { result in
+            cachedResult = result
+        }
+        XCTAssertNil(cachedToken)
+        if case .thumbnail = cachedResult {} else { XCTFail("Expected cached thumbnail") }
+        XCTAssertEqual(generateCount.withLock { $0 }, 1)
+
+        // Clearing cache forces a fresh underlying request; cancelling it cancels the underlying request.
+        loader.clearCache()
+        var cancelledCallbackFired = false
+        var inflightToken: AnyObject?
+        await withCheckedContinuation { continuation in
+            secondStarted = continuation
+            inflightToken = loader.loadThumbnail(for: file, size: CGSize(width: 32, height: 32), scale: 2, completion: { _ in
+                cancelledCallbackFired = true
+            })
+        }
+        let token = try XCTUnwrap(inflightToken)
+        loader.cancel(token)
+        await Task.yield()
+        XCTAssertFalse(cancelledCallbackFired)
+        XCTAssertEqual(cancelCount.withLock { $0 }, 1)
+    }
+
+    // MARK: - 9. Review Regression Tests (Exclusion Case/Unicode, Stop/Start Race, Re-Indexing)
+
+    func testMeetingsExclusionHandlesCaseInsensitiveAndUnicodePathsAndReindexesPreviousFolder() async throws {
+        try createFile("Päätökset/2026-12-16/summary.md", content: "private")
+        try createFile("other-notes/public.md", content: "public")
+
+        // Pass differently-cased + NFD-decomposed excluded URL
+        let nfdName = "PÄÄTÖKSET".decomposedStringWithCanonicalMapping
+        let excludedURL = tempDir.appendingPathComponent(nfdName, isDirectory: true)
+        let (index, _) = makeIndex(excludedFolder: excludedURL)
+        index.start()
+        await index.waitForCurrentCrawl()
+        defer { index.stop() }
+
+        let privateHits = await index.search(query: "summary.md", limit: 10)
+        XCTAssertTrue(privateHits.isEmpty, "Case/NFD variant of excluded folder must never be indexed")
+
+        // Moving excluded folder to other-notes prunes other-notes AND re-indexes Päätökset
+        index.updateExcludedFolder(tempDir.appendingPathComponent("other-notes", isDirectory: true))
+        await index.waitForCurrentCrawl()
+
+        let nowExcluded = await index.search(query: "public.md", limit: 10)
+        XCTAssertTrue(nowExcluded.isEmpty)
+        let nowReindexed = await index.search(query: "summary.md", limit: 10)
+        XCTAssertEqual(nowReindexed.map(\.file.name), ["summary.md"])
+    }
+
+    func testRapidStopAndStartNeverDeadlocksInIndexingState() async throws {
+        try createFile("fast.txt", content: "ok")
+        let (index, _) = makeIndex()
+        index.start()
+        index.stop()
+        index.start()
+        await index.waitForCurrentCrawl()
+        defer { index.stop() }
+
+        let state = await index.state()
+        if case .ready(let count) = state {
+            XCTAssertGreaterThanOrEqual(count, 1)
+        } else {
+            XCTFail("Expected .ready after rapid stop()+start(), got \(state)")
+        }
+        let hits = await index.search(query: "fast.txt", limit: 10)
+        XCTAssertEqual(hits.map(\.file.name), ["fast.txt"])
+    }
+}

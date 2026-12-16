@@ -597,6 +597,70 @@ final class LauncherControllerTests: XCTestCase {
         )
         panel.reload()
         try snap("10-menu-accessibility")
+
+        let fakeThumb = NSImage(size: NSSize(width: 220, height: 124), flipped: false) { rect in
+            NSColor.controlAccentColor.withAlphaComponent(0.18).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
+            NSColor.labelColor.withAlphaComponent(0.75).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 18, y: 88, width: 120, height: 10), xRadius: 3, yRadius: 3).fill()
+            NSColor.secondaryLabelColor.withAlphaComponent(0.45).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 18, y: 68, width: 180, height: 6), xRadius: 2, yRadius: 2).fill()
+            NSBezierPath(roundedRect: NSRect(x: 18, y: 54, width: 164, height: 6), xRadius: 2, yRadius: 2).fill()
+            NSBezierPath(roundedRect: NSRect(x: 18, y: 40, width: 140, height: 6), xRadius: 2, yRadius: 2).fill()
+            return true
+        }
+        controller.seedPreviewState(
+            apps: [],
+            query: "launcher",
+            mode: .files,
+            fileMatches: LauncherFileFixtures.sampleMatches(),
+            filePreviewVisual: .thumbnail(fakeThumb)
+        )
+        panel.reload()
+        try snap("11-files-split")
+
+        controller.seedPreviewState(
+            apps: [],
+            query: "archive",
+            mode: .files,
+            fileMatches: [LauncherFileMatch(file: LauncherFileFixtures.iCloudArchive, score: 200, matchedUTF16Ranges: [NSRange(location: 3, length: 7)])]
+        )
+        panel.reload()
+        try snap("12-files-icloud")
+
+        controller.seedPreviewState(
+            apps: [
+                LauncherItem(
+                    id: "com.apple.Safari",
+                    category: .app,
+                    title: "Safari",
+                    subtitle: "Application",
+                    symbolName: "safari",
+                    isRunning: true,
+                    primaryAction: .openApp(url: URL(fileURLWithPath: "/Applications/Safari.app"), bundleID: "com.apple.Safari"),
+                    secondaryActions: [.revealInFinder, .copyPath]
+                )
+            ],
+            query: "saf",
+            mode: .all,
+            fileMatches: [
+                LauncherFileMatch(
+                    file: LauncherFileMetadata(
+                        url: URL(fileURLWithPath: "/Users/test/Documents/Safari-Notes.md"),
+                        name: "Safari-Notes.md",
+                        parentPath: "~/Documents",
+                        isDirectory: false,
+                        isDataless: false,
+                        size: 4_200,
+                        modifiedAt: LauncherFileFixtures.modifiedDate
+                    ),
+                    score: 180,
+                    matchedUTF16Ranges: [NSRange(location: 0, length: 3)]
+                )
+            ]
+        )
+        panel.reload()
+        try snap("13-all-with-files")
     }
     #endif
 }

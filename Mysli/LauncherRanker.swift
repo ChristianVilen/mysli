@@ -204,6 +204,7 @@ enum LauncherRanker {
         case .systemSetting: 2
         case .meeting: 3
         case .menuItem: 4
+        case .file: 5
         }
     }
 }

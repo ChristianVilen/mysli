@@ -206,7 +206,7 @@ enum HotkeyShortcut: String, CaseIterable {
     case captureFullScreen, captureArea, clipboardHistory
     case tileLeft, tileRight, tileTop, tileBottom, maximize, center
     case dictation, dictationEscape
-    case openLauncher, openEmojiPicker, openMenuSearch
+    case openLauncher, openEmojiPicker, openMenuSearch, openFileSearch
 
     static var defaultCombinations: [HotkeyShortcut: KeyCombination] {
         Dictionary(uniqueKeysWithValues: allCases.compactMap { shortcut in
@@ -234,6 +234,7 @@ enum HotkeyShortcut: String, CaseIterable {
         case .openLauncher: KeyCombination(keyCode: UInt32(kVK_Space), modifiers: UInt32(cmdKey))
         case .openEmojiPicker: KeyCombination(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | cmdKey))
         case .openMenuSearch: nil
+        case .openFileSearch: nil
         }
     }
 
@@ -246,7 +247,7 @@ enum HotkeyShortcut: String, CaseIterable {
 
     var isScreenshot: Bool { self == .captureFullScreen || self == .captureArea }
 
-    var isLauncher: Bool { self == .openLauncher || self == .openEmojiPicker || self == .openMenuSearch }
+    var isLauncher: Bool { self == .openLauncher || self == .openEmojiPicker || self == .openMenuSearch || self == .openFileSearch }
 
     /// Short description used in parenthetical menu warnings and logs.
     var shortDescription: String {
@@ -265,6 +266,7 @@ enum HotkeyShortcut: String, CaseIterable {
         case .openLauncher: return "launcher"
         case .openEmojiPicker: return "emoji & symbols"
         case .openMenuSearch: return "search menu items"
+        case .openFileSearch: return "file search"
         }
     }
 
@@ -285,6 +287,7 @@ enum HotkeyShortcut: String, CaseIterable {
         case .openLauncher: return "Open Launcher"
         case .openEmojiPicker: return "Open Emoji & Symbols"
         case .openMenuSearch: return "Open Search Menu Items"
+        case .openFileSearch: return "Open File Search"
         }
     }
 
@@ -308,6 +311,7 @@ enum HotkeyShortcut: String, CaseIterable {
         case .openLauncher: return .action(.toggleLauncher)
         case .openEmojiPicker: return .action(.toggleEmojiPicker)
         case .openMenuSearch: return .action(.toggleMenuSearch)
+        case .openFileSearch: return .action(.toggleFileSearch)
         }
     }
 }

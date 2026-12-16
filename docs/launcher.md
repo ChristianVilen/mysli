@@ -1,6 +1,6 @@
 # Launcher
 
-> Status: Phases 1–3 implemented; Phase 4 planned. Interactive UX prototypes live in [launcher-prototypes.html](launcher-prototypes.html).
+> Status: Phases 1–4 implemented. Interactive UX prototypes live in [launcher-prototypes.html](launcher-prototypes.html).
 
 Launcher is an opt-in seventh tool in Mysli (`MysliTool.launcher`). It provides a fast, offline, keyboard-first floating bar for five workflows: app launching, offline math and conversions, an emoji and symbol picker, front-app menu bar search, and local file search—plus dynamic Mysli actions, running-app controls, and recent meeting titles.
 
@@ -11,7 +11,7 @@ Build in four verifiable phases, putting file search last so low-risk daily valu
 1. **Phase 1 — Core Launcher:** AppKit capsule + morphing drawer (`NSGlassEffectView`), `Command+Space` registration & conflict guide, Apps & System Settings, Mysli actions (including Window Tiling actions and running-app Quit / Hide / Force Quit), recent meeting titles, `Command+K` action menu, offline Calculator & Conversions, and frecency persistence.
 2. **Phase 2 — Emoji & Symbols:** `Control+Command+Space` picker, bundled CLDR + symbols dataset, Top 10 frecency row, default skin tone setting, and direct insertion / paste-and-restore.
 3. **Phase 3 — Search Menu Items:** On-demand `AXMenuBar` walk with `AXUIElementSetMessagingTimeout` and `AXPress` execution.
-4. **Phase 4 — File Search:** Start by benchmarking Spotlight (`NSMetadataQuery` on `kMDItemFSName` with wildcards, ranked by our fuzzy matcher) and verifying real TCC behavior for `~/Documents` and `QLThumbnailGenerator`. Build the custom `getattrlistbulk` + `FSEvents` tree index only if measured Spotlight latency or fuzzy quality falls short.
+4. **Phase 4 — File Search:** Benchmarked tuned Spotlight (`MDQuery` with `maxCount=200` and unsorted `NSMetadataQuery`) against a `getattrlistbulk(2)` in-memory tree index on 149k real home-directory entries. Spotlight hit a 63–274 ms median latency floor (135 ms `mds` scan floor on specific queries) and truncated short queries, while the custom tree crawled in 0.84 s warm / 2.28 s cold (~13 MB RAM) and answered all queries in 0.63–2.50 ms median. Shipped the pure in-memory `getattrlistbulk` + `FSEvents` tree index (no disk snapshot needed), split preview pane, `SF_DATALESS` iCloud guard, and `⌘Y` Quick Look.
 
 ## Scope
 
@@ -22,7 +22,7 @@ Build in four verifiable phases, putting file search last so low-risk daily valu
 - **Emoji & Symbol picker:** visual grid with a pinned **Top 10 frequent/recent** row, CLDR keyword search, common symbols, default skin tone setting, and direct insertion into the frontmost app.
 - **Search Menu Items:** on-demand Accessibility walk of the frontmost app's menu bar (`AXMenuBar`), triggering the chosen item via `AXPress`. The tightly scoped `AXPress` decision is recorded in `AGENTS.md` so the Teams rule ("never perform actions") still applies:
   > Search Menu Items may call `AXPress` only on an enabled menu item of the frontmost app's menu bar, captured when the launcher opens, and only after the user picks that item. It never caches menus to disk or logs menu titles.
-- **Local file search (Phase 4):** Spotlight-first filename search with fuzzy re-ranking, Quick Look preview pane, and custom tree index only if benchmarks warrant it.
+- **Local file search:** Pure in-memory `getattrlistbulk` + `FSEvents` tree index (`LauncherFileIndex`, excluding `Settings.meetingsFolder` by default), two-stage fuzzy re-ranking, split preview pane (`LauncherFilePreviewPane`), `SF_DATALESS` iCloud placeholder guard, and `⌘Y` Quick Look (`QLPreviewView` in a non-activating floating panel).
 - **Mysli actions & recent meetings:** dynamic commands matching only enabled Mysli tools (recording start/pause/resume/stop, Keep Awake presets, Window Tiling commands, Screenshots, Clipboard History, Paste Last Dictation, Settings pages) plus jumping to recent meetings by title.
 
 ### Explicitly excluded
@@ -109,20 +109,14 @@ Measure key-down to first rendered frame on screen:
 
 ### File Search (Phase 4)
 
-- **Default privacy exclusion:** exclude the active `Settings.meetingsFolder` from File Search by default (meeting folder names can contain meeting titles, which must not leak into file results during screen sharing or into any file-index snapshot; meetings already have their own query-matched path in the launcher).
-- **Step 1 — Spotlight-first benchmark:** query `NSMetadataQuery` on `kMDItemFSName` with wildcards (`"*r*o*a*d*"cd`) and re-rank candidates with our fuzzy matcher. Gives zero crawl, zero memory overhead, live updates, and user Spotlight exclusions automatically. First confirm empirically whether `NSMetadataQuery` + `QLThumbnailGenerator` on `~/Documents` triggers macOS folder prompts for Mysli.
-- **Step 2 — Custom index (only if Spotlight benchmarks miss targets):**
-  - **Tree representation:** store each entry as `(parentIndex, nameOffset, nameLen, foldedMask, flags)` rather than full paths (~15–20 MB for 500k files; O(1) folder renames).
-  - **No CoW stalls:** avoid mutating a shared `[UInt8]` while a search holds a copy (use fixed-size chunks, append-only arena with tombstones, or serialize mutations between queries on one actor).
-  - **Short-query bound:** for 1–2 character queries, match filenames only (and cap/fast-path large match sets); match full reconstructed paths only when the query contains `/` or two or more words.
-  - **`FSEvents` resilience:** handle `kFSEventStreamEventFlagMustScanSubDirs`, `RootChanged`, dropped events, and volume mount/unmount.
-  - **Optional disk snapshot (only if measured login crawl is slow):** crawl a real `~` at low priority first; keep the index in memory only if the crawl finishes in a few seconds without visible CPU load. Add a disk snapshot + `sinceWhen` event ID only if measurements justify it:
-    - Store in `~/Library/Caches/<Bundle.appName>/` (rebuildable, purgeable, skipped by Time Machine) with `0600` file permissions.
-    - Store only names, the tree, `mtime`, and size.
-    - Delete it when the user turns Launcher off, changes indexed folders, or clicks **Clear Launcher History**.
-    - Fall back to a full crawl if the format version or volume UUID mismatches or the file is damaged—never trust the file blindly.
-    - Unit-test the on-disk format contract.
-  - **iCloud placeholders:** check `SF_DATALESS` before calling `QLThumbnailGenerator` or Quick Look so Mysli never triggers silent iCloud downloads.
+- **Default privacy exclusion:** exclude the active `Settings.meetingsFolder` from File Search by default (matched case-insensitively on NFC-normalized paths and POSIX `realpath(3)` symlink resolutions, and re-crawled when changed in Settings). Meeting folder names can contain meeting titles, which must not leak into file results during screen sharing.
+- **Benchmark outcome:** release-mode (`swiftc -O`) interleaved benchmarks on 149,409 home-directory entries measured tuned Spotlight (`MDQuery` with `maxCount=200` and unsorted `NSMetadataQuery`) at 63–274 ms median (135 ms `mds` scan floor on specific queries) with arbitrary short-query truncation, whereas the custom `getattrlistbulk(2)` tree crawled in 0.84 s warm / 2.28 s cold (~13.2 MB RAM) and answered every query in 0.63–2.50 ms median.
+- **Pure in-memory tree index (`LauncherFileIndex`):**
+  - **Tree representation:** stores each entry as `(parentIndex, rawOffset, rawLen, foldedOffset, foldedLen, bitmask, flags, modTime, size)` rather than full paths; no disk snapshot is written because the full crawl completes in ~1 s.
+  - **No CoW stalls:** all live-tree mutations and queries serialize on one `LauncherFileIndexActor`, while full crawls run `@concurrent` off-actor and swap in atomically.
+  - **Two-stage search:** single-word queries match filenames only directly over the folded byte arena before running `LauncherFuzzyMatcher` on the top coarse shortlist; queries with `/` or multiple words match reconstructed relative paths.
+  - **`FSEvents` resilience:** `SystemFSEventsWatcher` handles `kFSEventStreamEventFlagMustScanSubDirs`, `RootChanged`, dropped events, mount/unmount, directory mutations, and buffering events during active crawls, offloading recursive rescans to background crawls and compacting tombstones automatically.
+  - **iCloud placeholders:** checks `SF_DATALESS` (from `ATTR_CMN_FLAGS` during crawl and off-main-actor `lstat`/`stat` including symlink targets) before calling `QLThumbnailGenerator` or `QLPreviewView` so Mysli never triggers silent iCloud downloads.
 
 ## Privacy, permissions, and persistence
 
@@ -142,6 +136,6 @@ Three competing interactive browser prototypes live in [launcher-prototypes.html
 
 ## Planned verification
 
-- **Unit tests (fakes, <0.1 s each):** NFD/NFC + Finnish diacritic folding & highlight offset mapping; fuzzy matcher & short-query bounds; calculator/unit/timezone/date parser (including decimal comma and non-trigger cases like `2048`, `1password`, `2fa`); dynamic Mysli action filtering; screen-sharing rule (no meeting titles on empty query, `Settings.meetingsFolder` excluded from File Search); `AXMenuBar` flattening, timeout, and node caps over fake AX snapshots; frecency decay, short-prefix learning (verifying meetings/files are excluded), and Top 10 ordering; shortcut conflict & `StatusMenu.applicationMenu()` routing; paste-and-restore isolation; tree index, `SF_DATALESS` placeholder skipping, and on-disk snapshot format contract (if custom index/snapshot is built).
+- **Unit tests (fakes, <0.1 s each):** NFD/NFC + Finnish diacritic folding & highlight offset mapping; fuzzy matcher & short-query bounds; calculator/unit/timezone/date parser (including decimal comma and non-trigger cases like `2048`, `1password`, `2fa`); dynamic Mysli action filtering; screen-sharing rule (no meeting titles on empty query, `Settings.meetingsFolder` excluded from File Search); `AXMenuBar` flattening, timeout, and node caps over fake AX snapshots; frecency decay, short-prefix learning (verifying meetings/files are excluded), and Top 10 ordering; shortcut conflict & `StatusMenu.applicationMenu()` routing (`⌘K`, `⌘Return`, `⌘Y`); paste-and-restore isolation; `getattrlistbulk` tree index, `FSEvents` resilience, `SF_DATALESS` placeholder skipping, and `QLPreviewView` focus/resign handling.
 - **UI verification:** native AppKit `#Preview` surfaces and opt-in light/dark snapshot tests.
-- **Manual checks (not covered by unit tests):** `os_signpost` key-down-to-frame latency; fast typing race (`⌘Space`, `saf`, `Return` in <150 ms with zero dropped keys or bleed to previous app); `Command+Space` / `Control+Command+Space` across full-screen spaces; Spotlight `NSMetadataQuery` + `QLThumbnailGenerator` TCC behavior on `~/Documents`; live `AXMenuBar` traversal in heavy/hung apps; Emoji insertion (`CGEventKeyboardSetUnicodeString` vs `DictationPasteboard`) across native & Electron apps; Quick Look; and VoiceOver navigation (including `Command+K` actions).
+- **Manual checks (not covered by unit tests):** `os_signpost` key-down-to-frame latency; fast typing race (`⌘Space`, `saf`, `Return` in <150 ms with zero dropped keys or bleed to previous app); `Command+Space` / `Control+Command+Space` across full-screen spaces; `getattrlistbulk` + `QLThumbnailGenerator` macOS TCC folder prompts on `~/Documents`/`~/Desktop`/`~/Downloads`; live `AXMenuBar` traversal in heavy/hung apps; Emoji insertion (`CGEventKeyboardSetUnicodeString` vs `DictationPasteboard`) across native & Electron apps; live Quick Look (`⌘Y`) and real iCloud `SF_DATALESS` files; and VoiceOver navigation (including `Command+K` actions).

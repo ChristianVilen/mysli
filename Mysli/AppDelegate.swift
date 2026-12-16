@@ -35,6 +35,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let clipboardHistory = ClipboardHistoryController()
     private lazy var clipboardPanel = ClipboardPanel(controller: clipboardHistory)
     private lazy var launcherAppIndex = LauncherAppIndex()
+    private lazy var launcherFileIndex = LauncherFileIndex(excludedFolder: settings.meetingsFolder)
     private lazy var launcherFrecency = LauncherFrecencyStore()
     private lazy var launcherEmojiIndex = LauncherEmojiIndex()
     private var launcherController: LauncherController?
@@ -246,6 +247,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             clipboardHistory.disable()
             if settings.launcherEnabled {
                 launcherAppIndex.stop()
+                launcherFileIndex.stop()
             }
             launcherPanel?.close()
             calendarReminderStartup?.cancel()
@@ -483,8 +485,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         settingsWindow.onMeetingsFolderChanged = { [weak self] _ in
-            self?.meetingNotes.meetingsFolderChanged()
-            self?.meetingViewer?.refresh()
+            guard let self else { return }
+            self.meetingNotes.meetingsFolderChanged()
+            self.meetingViewer?.refresh()
+            if self.settings.launcherEnabled {
+                self.launcherFileIndex.updateExcludedFolder(self.settings.meetingsFolder)
+            }
         }
         settingsWindow.onActionItemsViewChanged = { [weak self] in
             self?.meetingViewer?.refresh()
@@ -545,6 +551,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             case .toggleLauncher: self.toggleLauncherPanel()
             case .toggleEmojiPicker: self.toggleEmojiPickerPanel()
             case .toggleMenuSearch: self.toggleMenuSearchPanel()
+            case .toggleFileSearch: self.toggleFileSearchPanel()
             }
         }
         hotkeyManager.screenshotsEnabled = settings.screenshotShortcutsEnabled
@@ -556,11 +563,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func enableLauncher() {
         launcherAppIndex.start()
+        launcherFileIndex.updateExcludedFolder(settings.meetingsFolder)
+        launcherFileIndex.start()
     }
 
     private func disableLauncher() {
         launcherPanel?.dismiss()
         launcherAppIndex.stop()
+        launcherFileIndex.stop()
     }
 
     private func ensureLauncherPanel() -> LauncherPanel {
@@ -590,7 +600,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             ),
             emojiIndex: launcherEmojiIndex,
             emojiInserter: emojiInserter,
-            emojiSkinTone: { [settings] in settings.launcherEmojiSkinTone }
+            emojiSkinTone: { [settings] in settings.launcherEmojiSkinTone },
+            fileIndex: launcherFileIndex,
+            thumbnailLoader: SystemFileThumbnailLoader(),
+            quickLook: SystemQuickLookPresenter()
         )
     }
 
@@ -618,6 +631,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func toggleMenuSearchPanel() {
         guard settings.launcherEnabled else { return }
         ensureLauncherPanel().toggle(mode: .menu)
+    }
+
+    private func toggleFileSearchPanel() {
+        guard settings.launcherEnabled else { return }
+        ensureLauncherPanel().toggle(mode: .files)
     }
 
     private func runLauncherMysliAction(_ actionID: LauncherMysliActionID) {

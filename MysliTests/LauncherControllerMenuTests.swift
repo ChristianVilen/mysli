@@ -146,7 +146,9 @@ final class LauncherControllerMenuTests: XCTestCase {
 
         controller.prepareForPresentation(initialMode: .all)
 
-        // Tab cycles All -> Menu -> Emoji -> All, Shift+Tab reverses.
+        // Tab cycles All -> Files -> Menu -> Emoji -> All, Shift+Tab reverses.
+        controller.cycleMode(forward: true)
+        XCTAssertEqual(controller.mode, .files)
         controller.cycleMode(forward: true)
         XCTAssertEqual(controller.mode, .menu)
         XCTAssertEqual(controller.query, "")
@@ -174,9 +176,13 @@ final class LauncherControllerMenuTests: XCTestCase {
         controller.cycleMode(forward: false)
         XCTAssertEqual(controller.mode, .menu)
         controller.cycleMode(forward: false)
+        XCTAssertEqual(controller.mode, .files)
+        controller.cycleMode(forward: false)
         XCTAssertEqual(controller.mode, .all)
+        XCTAssertEqual(controller.query, "export")
 
-        // Picking "Search Menu Items" from root enters Menu without dismissing.
+        // Picking "Search Menu Items" from root enters Menu without dismissing and clears the mode query.
+        controller.setQuery("")
         XCTAssertTrue(controller.visibleItems.contains { $0.id == LauncherItem.menuModeEntry.id })
         controller.setQuery("search menu")
         XCTAssertEqual(controller.selectedItem?.id, LauncherItem.menuModeEntry.id)

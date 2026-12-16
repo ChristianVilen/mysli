@@ -55,6 +55,7 @@ struct StatusItemDescription {
 @MainActor @objc protocol LauncherCommandHandling {
     func toggleLauncherActions(_ sender: Any?)
     func runLauncherSecondaryAction(_ sender: Any?)
+    func toggleLauncherQuickLook(_ sender: Any?)
 }
 
 /// A feature's own group of menu items, ending with its own separator.
@@ -267,7 +268,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
                                  keyEquivalent: "k"),
                       NSMenuItem(title: "Run Secondary Action",
                                  action: #selector(LauncherCommandHandling.runLauncherSecondaryAction(_:)),
-                                 keyEquivalent: "\r")])
+                                 keyEquivalent: "\r"),
+                      NSMenuItem(title: "Quick Look",
+                                 action: #selector(LauncherCommandHandling.toggleLauncherQuickLook(_:)),
+                                 keyEquivalent: "y")])
         ]
         let mainMenu = NSMenu()
         for (title, items) in menus {

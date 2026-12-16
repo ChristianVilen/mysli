@@ -1,13 +1,16 @@
+import Cocoa
 import Foundation
 
 enum LauncherMode: String, CaseIterable, Sendable, Equatable, Hashable {
     case all
+    case files
     case menu
     case emoji
 
     var title: String {
         switch self {
         case .all: "All"
+        case .files: "Files"
         case .menu: "Menu"
         case .emoji: "Emoji & Symbols"
         }
@@ -16,6 +19,7 @@ enum LauncherMode: String, CaseIterable, Sendable, Equatable, Hashable {
     var badgeTitle: String {
         switch self {
         case .all: "All"
+        case .files: "Files"
         case .menu: "Menu"
         case .emoji: "Emoji"
         }
@@ -28,6 +32,7 @@ enum LauncherItemCategory: String, Sendable, Equatable, Hashable {
     case mysliAction
     case meeting
     case menuItem
+    case file
 }
 
 enum LauncherPrimaryAction: Sendable, Equatable, Hashable {
@@ -37,6 +42,7 @@ enum LauncherPrimaryAction: Sendable, Equatable, Hashable {
     case openMeeting(folderURL: URL)
     case switchMode(LauncherMode)
     case runMenuItem(id: String, fullPath: String)
+    case openFile(url: URL, metadata: LauncherFileMetadata)
 }
 
 enum LauncherSecondaryActionKind: String, Sendable, Equatable, Hashable {
@@ -45,6 +51,8 @@ enum LauncherSecondaryActionKind: String, Sendable, Equatable, Hashable {
     case hideApp
     case forceQuitApp
     case copyPath
+    case copyFile
+    case quickLook
     case copyMenuPath
 }
 
@@ -78,6 +86,19 @@ struct LauncherSecondaryAction: Sendable, Equatable, Hashable, Identifiable {
         title: "Copy Path",
         symbolName: "doc.on.doc",
         kind: .copyPath
+    )
+
+    static let copyFile = LauncherSecondaryAction(
+        title: "Copy File",
+        symbolName: "doc.on.clipboard",
+        kind: .copyFile
+    )
+
+    static let quickLook = LauncherSecondaryAction(
+        title: "Quick Look",
+        symbolName: "eye",
+        kind: .quickLook,
+        shortcutHint: "⌘Y"
     )
 
     static let hideApp = LauncherSecondaryAction(
@@ -154,6 +175,17 @@ struct LauncherItem: Sendable, Equatable, Identifiable {
         self.recordsFrecency = category == .menuItem ? false : recordsFrecency
     }
 
+    static let filesModeEntry = LauncherItem(
+        id: "mysli.mode.files",
+        category: .mysliAction,
+        title: "File Search",
+        subtitle: "Search local files and folders",
+        searchAliases: ["files", "file", "find", "folders", "documents"],
+        symbolName: "doc.text.magnifyingglass",
+        primaryAction: .switchMode(.files),
+        allowInEmptySuggestions: true
+    )
+
     static let menuModeEntry = LauncherItem(
         id: "mysli.mode.menu",
         category: .mysliAction,
@@ -177,6 +209,7 @@ struct LauncherItem: Sendable, Equatable, Identifiable {
     )
 
     static let modeEntries: [LauncherItem] = [
+        .filesModeEntry,
         .menuModeEntry,
         .emojiModeEntry,
     ]
@@ -257,6 +290,8 @@ struct LauncherActionMenuItem: Equatable, Sendable, Identifiable {
             ("Open \(item.title)", item.symbolName ?? "arrow.right.circle")
         case .runMenuItem:
             ("Run \(item.title)", "menubar.rectangle")
+        case .openFile(_, let metadata):
+            ("Open \(item.title)", metadata.isDirectory ? "folder" : "doc")
         }
 
         var result = [
@@ -344,4 +379,82 @@ struct LauncherActionMenuItem: Equatable, Sendable, Identifiable {
         }
         return items
     }
+}
+
+/// Injectable execution boundary for Launcher side effects so production wires real macOS / Mysli
+/// services and unit tests inject deterministic fakes without launching apps or touching pasteboards.
+@MainActor
+struct LauncherActionExecutor {
+    var openApp: (URL, String?) -> Void
+    var openURL: (URL) -> Void
+    var revealInFinder: (URL) -> Void
+    var copyToPasteboard: (String) -> Void
+    var copyFileToPasteboard: (URL) -> Void
+    var runMysliAction: (LauncherMysliActionID) -> Void
+    var openMeeting: (URL) -> Void
+
+    init(
+        openApp: @escaping (URL, String?) -> Void,
+        openURL: @escaping (URL) -> Void,
+        revealInFinder: @escaping (URL) -> Void,
+        copyToPasteboard: @escaping (String) -> Void,
+        copyFileToPasteboard: @escaping (URL) -> Void = { _ in },
+        runMysliAction: @escaping (LauncherMysliActionID) -> Void,
+        openMeeting: @escaping (URL) -> Void
+    ) {
+        self.openApp = openApp
+        self.openURL = openURL
+        self.revealInFinder = revealInFinder
+        self.copyToPasteboard = copyToPasteboard
+        self.copyFileToPasteboard = copyFileToPasteboard
+        self.runMysliAction = runMysliAction
+        self.openMeeting = openMeeting
+    }
+
+    static func live(
+        runMysliAction: @escaping (LauncherMysliActionID) -> Void,
+        openMeeting: @escaping (URL) -> Void
+    ) -> LauncherActionExecutor {
+        LauncherActionExecutor(
+            openApp: { url, _ in
+                let config = NSWorkspace.OpenConfiguration()
+                config.activates = true
+                NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in
+                    if let error {
+                        Log.launcher.error("Could not open application: \(ErrorTag(error))")
+                    }
+                }
+            },
+            openURL: { url in
+                if !NSWorkspace.shared.open(url) {
+                    Log.launcher.error("Could not open launcher URL")
+                }
+            },
+            revealInFinder: { url in
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            },
+            copyToPasteboard: { text in
+                // Deliberately writes without transient markers so copied calc results and paths
+                // enter Clipboard History normally.
+                LauncherEmojiInserter.systemCopyToPasteboard(text)
+            },
+            copyFileToPasteboard: { url in
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.writeObjects([url as NSURL])
+            },
+            runMysliAction: runMysliAction,
+            openMeeting: openMeeting
+        )
+    }
+
+    static let inert = LauncherActionExecutor(
+        openApp: { _, _ in },
+        openURL: { _ in },
+        revealInFinder: { _ in },
+        copyToPasteboard: { _ in },
+        copyFileToPasteboard: { _ in },
+        runMysliAction: { _ in },
+        openMeeting: { _ in }
+    )
 }
