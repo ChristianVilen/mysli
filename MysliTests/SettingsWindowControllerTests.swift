@@ -684,7 +684,8 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertEqual(Set(rows.flatMap(\.shortcuts)), Set(HotkeyShortcut.allCases))
         for page in shortcutPages { _ = sut.pages.scrollView(for: page) }
         let recorderButtons = shortcutPages.flatMap { sut.pages.shortcutRows(for: $0).map(\.recorder) }
-            + [sut.launcherPage.openLauncherShortcut.recorder, sut.launcherPage.openEmojiShortcut.recorder]
+            + [sut.launcherPage.openLauncherShortcut.recorder, sut.launcherPage.openEmojiShortcut.recorder,
+               sut.launcherPage.openMenuSearchShortcut.recorder]
         let staticKeys = shortcutPages.flatMap { page in
             descendants(sut.pages.scrollView(for: page)).filter { $0.isAccessibilityElement() && $0.accessibilityRole() == .group }
         }
@@ -749,6 +750,21 @@ final class SettingsWindowControllerTests: XCTestCase {
 
         page.refresh()
         XCTAssertEqual(page.emojiSkinTone.selectedItem?.representedObject as? LauncherEmojiSkinTone, .mediumDark)
+    }
+
+    func testLauncherMenuSearchShortcutStartsUnboundInControlsAndSearchWithoutWritingDefaults() {
+        let before = defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary
+        sut.show(.launcher)
+        let page = sut.launcherPage
+
+        XCTAssertTrue(page.controls.contains { $0 === page.openMenuSearchShortcut.recorder })
+        XCTAssertTrue(page.searchDestinations.contains { $0.item.title == "Open Search Menu Items" })
+        XCTAssertEqual(page.openMenuSearchShortcut.recorder.title, "Not set")
+        XCTAssertFalse(page.openMenuSearchShortcut.clearButton.isEnabled)
+        XCTAssertFalse(page.openMenuSearchShortcut.resetButton.isEnabled)
+
+        page.refresh()
+        XCTAssertEqual(defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary, before)
     }
 
     func testReduceTransparencyUsesSolidBackgroundsAndIncreaseContrastStrengthensBorders() throws {

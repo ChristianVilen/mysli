@@ -29,7 +29,7 @@ final class CustomShortcutsTests: XCTestCase {
 
     func testReadingDefaultsAndMalformedEntriesNeverWritesDefaults() {
         for shortcut in HotkeyShortcut.allCases {
-            XCTAssertEqual(settings.keyCombination(for: shortcut), shortcut.defaultCombination)
+            XCTAssertEqual(settings.keyCombination(for: shortcut), shortcut.defaultBinding)
             XCTAssertFalse(settings.isCustomized(shortcut))
         }
         XCTAssertNil(defaults.object(forKey: "customShortcuts"))

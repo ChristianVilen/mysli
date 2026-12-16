@@ -583,9 +583,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         pages.register(.help) { [unowned self] in helpPage }
         destinations += pages.pageAndGuideDestinations(besides: destinations)
             .filter { !($0.item.page == .launcher && $0.item.kind == .page) }
-        // The first search makes the views of the Launcher, AI, Permissions, and Help pages, for their own results.
-        sidebar.makeCatalog = { [unowned self, destinations] in
-            destinations + launcherPage.searchDestinations + aiPage.searchDestinations + speechModelRow.searchDestinations
+        // The first search makes the views of the AI, Permissions, and Help pages, for their own results;
+        // Launcher supplies lazy destinations so unrelated searches do not build its view hierarchy.
+        let launcherDestinations = LauncherSettingsView.lazySearchDestinations(
+            page: { [unowned self] in launcherPage },
+            conflictAvailable: { [weak self] in self?.launcher.made?.conflictSection.isHidden == false }
+        )
+        sidebar.makeCatalog = { [unowned self, destinations, launcherDestinations] in
+            destinations + launcherDestinations + aiPage.searchDestinations + speechModelRow.searchDestinations
                 + updatesSection.searchDestinations + permissionsPage.searchDestinations + helpPage.searchDestinations
         }
         sidebar.onSearchChanged = { [weak self] in self?.updateKeyViewLoop() }
@@ -698,6 +703,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         pages.refreshShortcuts()
         launcher.made?.openLauncherShortcut.refresh()
         launcher.made?.openEmojiShortcut.refresh()
+        launcher.made?.openMenuSearchShortcut.refresh()
         onShortcutsChanged?()
     }
 

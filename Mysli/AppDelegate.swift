@@ -544,6 +544,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             case .showClipboardHistory: self.toggleClipboardPanel()
             case .toggleLauncher: self.toggleLauncherPanel()
             case .toggleEmojiPicker: self.toggleEmojiPickerPanel()
+            case .toggleMenuSearch: self.toggleMenuSearchPanel()
             }
         }
         hotkeyManager.screenshotsEnabled = settings.screenshotShortcutsEnabled
@@ -612,6 +613,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func toggleEmojiPickerPanel() {
         guard settings.launcherEnabled else { return }
         ensureLauncherPanel().toggle(mode: .emoji)
+    }
+
+    private func toggleMenuSearchPanel() {
+        // Phase 3 integration wires toggle(mode: .menu)
+        toggleLauncherPanel()
     }
 
     private func runLauncherMysliAction(_ actionID: LauncherMysliActionID) {

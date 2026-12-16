@@ -206,14 +206,24 @@ enum HotkeyShortcut: String, CaseIterable {
     case captureFullScreen, captureArea, clipboardHistory
     case tileLeft, tileRight, tileTop, tileBottom, maximize, center
     case dictation, dictationEscape
-    case openLauncher, openEmojiPicker
+    case openLauncher, openEmojiPicker, openMenuSearch
 
     static var defaultCombinations: [HotkeyShortcut: KeyCombination] {
-        Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.defaultCombination) })
+        Dictionary(uniqueKeysWithValues: allCases.compactMap { shortcut in
+            shortcut.defaultBinding.map { (shortcut, $0) }
+        })
     }
 
     /// Escape while cancelling dictation is reserved transiently and has no modifier, so it stays fixed.
     var isCustomizable: Bool { self != .dictationEscape }
+
+    /// The binding active before customization, or `nil` for optional shortcuts that start unbound.
+    var defaultBinding: KeyCombination? {
+        switch self {
+        case .openMenuSearch: return nil
+        default: return defaultCombination
+        }
+    }
 
     var defaultCombination: KeyCombination {
         KeyCombination(keyCode: keyCode, modifiers: modifiers)
@@ -232,6 +242,7 @@ enum HotkeyShortcut: String, CaseIterable {
         case .tileBottom: return UInt32(kVK_DownArrow)
         case .maximize: return UInt32(kVK_Return)
         case .openLauncher, .openEmojiPicker: return UInt32(kVK_Space)
+        case .openMenuSearch: return UInt32(kVK_ANSI_M)
         }
     }
 
@@ -249,7 +260,7 @@ enum HotkeyShortcut: String, CaseIterable {
 
     var isScreenshot: Bool { self == .captureFullScreen || self == .captureArea }
 
-    var isLauncher: Bool { self == .openLauncher || self == .openEmojiPicker }
+    var isLauncher: Bool { self == .openLauncher || self == .openEmojiPicker || self == .openMenuSearch }
 
     var modifiers: UInt32 {
         switch self {
@@ -259,7 +270,7 @@ enum HotkeyShortcut: String, CaseIterable {
             return UInt32(cmdKey)
         case .openEmojiPicker:
             return UInt32(controlKey | cmdKey)
-        case .tileLeft, .tileRight, .tileTop, .tileBottom, .maximize, .center, .dictation:
+        case .tileLeft, .tileRight, .tileTop, .tileBottom, .maximize, .center, .dictation, .openMenuSearch:
             return UInt32(controlKey | optionKey)
         case .captureFullScreen, .captureArea, .clipboardHistory:
             return UInt32(cmdKey | shiftKey)
@@ -282,6 +293,7 @@ enum HotkeyShortcut: String, CaseIterable {
         case .center: return "center"
         case .openLauncher: return "launcher"
         case .openEmojiPicker: return "emoji & symbols"
+        case .openMenuSearch: return "search menu items"
         }
     }
 
@@ -301,6 +313,7 @@ enum HotkeyShortcut: String, CaseIterable {
         case .center: return "Center window"
         case .openLauncher: return "Open Launcher"
         case .openEmojiPicker: return "Open Emoji & Symbols"
+        case .openMenuSearch: return "Open Search Menu Items"
         }
     }
 
@@ -325,6 +338,7 @@ enum HotkeyShortcut: String, CaseIterable {
         case .center: return .action(.tile(.center))
         case .openLauncher: return .action(.toggleLauncher)
         case .openEmojiPicker: return .action(.toggleEmojiPicker)
+        case .openMenuSearch: return .action(.toggleMenuSearch)
         }
     }
 }
@@ -363,7 +377,7 @@ struct HotkeyRegistrationIssue: Equatable {
     var label: String { shortcut.label(for: combination) }
 
     var isDefaultSystemConflict: Bool {
-        combination == shortcut.defaultCombination && failure == .systemConflict
+        combination == shortcut.defaultBinding && failure == .systemConflict
     }
 
     var isDefaultSpotlightConflict: Bool {
