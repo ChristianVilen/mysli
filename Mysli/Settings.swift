@@ -363,7 +363,7 @@ final class Settings {
     }
 
     /// Stored overrides for customizable shortcuts: either `["unbound": true]` or `["keyCode": Int, "modifiers": Int]`.
-    /// Reads never write defaults; malformed entries fall back to the default combination.
+    /// Reads never write defaults; malformed entries fall back to the default combination (or unbound when none exists).
     private static let customShortcutsKey = "customShortcuts"
 
     private enum StoredShortcutOverride: Equatable {
@@ -378,14 +378,14 @@ final class Settings {
             guard let shortcut = HotkeyShortcut(rawValue: key), shortcut.isCustomizable,
                   let entry = value as? [String: Any] else { continue }
             if (entry["unbound"] as? Bool) == true {
-                if shortcut.defaultBinding != nil {
+                if shortcut.defaultCombination != nil {
                     overrides[shortcut] = .unbound
                 }
             } else if let keyCode = (entry["keyCode"] as? NSNumber)?.intValue,
                       let modifiers = (entry["modifiers"] as? NSNumber)?.intValue,
                       keyCode >= 0, modifiers > 0 {
                 let combination = KeyCombination(keyCode: UInt32(keyCode), modifiers: UInt32(modifiers))
-                if combination.hasModifier, combination != shortcut.defaultBinding {
+                if combination.hasModifier, combination != shortcut.defaultCombination {
                     overrides[shortcut] = .custom(combination)
                 }
             }
@@ -412,11 +412,11 @@ final class Settings {
 
     /// The effective key combination and whether it differs from default, read in a single defaults lookup.
     func shortcutState(for shortcut: HotkeyShortcut) -> (combination: KeyCombination?, isCustomized: Bool) {
-        guard shortcut.isCustomizable else { return (shortcut.defaultBinding, false) }
+        guard shortcut.isCustomizable else { return (shortcut.defaultCombination, false) }
         switch storedShortcutOverrides()[shortcut] {
         case .custom(let combination): return (combination, true)
-        case .unbound: return (nil, shortcut.defaultBinding != nil)
-        case nil: return (shortcut.defaultBinding, false)
+        case .unbound: return (nil, true)
+        case nil: return (shortcut.defaultCombination, false)
         }
     }
 
@@ -435,18 +435,12 @@ final class Settings {
         let overrides = storedShortcutOverrides()
         var result: [HotkeyShortcut: KeyCombination] = [:]
         for shortcut in HotkeyShortcut.allCases {
-            if !shortcut.isCustomizable {
-                if let binding = shortcut.defaultBinding {
-                    result[shortcut] = binding
-                }
-            } else {
-                switch overrides[shortcut] {
-                case .custom(let combination): result[shortcut] = combination
-                case .unbound: break
-                case nil:
-                    if let binding = shortcut.defaultBinding {
-                        result[shortcut] = binding
-                    }
+            switch overrides[shortcut] {
+            case .custom(let combination): result[shortcut] = combination
+            case .unbound: break
+            case nil:
+                if let combination = shortcut.defaultCombination {
+                    result[shortcut] = combination
                 }
             }
         }
@@ -469,7 +463,7 @@ final class Settings {
     func setKeyCombination(_ combination: KeyCombination, for shortcut: HotkeyShortcut) -> ShortcutValidationError? {
         if let error = validateKeyCombination(combination, for: shortcut) { return error }
         var overrides = storedShortcutOverrides()
-        if combination == shortcut.defaultBinding {
+        if combination == shortcut.defaultCombination {
             overrides.removeValue(forKey: shortcut)
         } else {
             overrides[shortcut] = .custom(combination)
@@ -482,7 +476,7 @@ final class Settings {
     func unbindShortcut(_ shortcut: HotkeyShortcut) {
         guard shortcut.isCustomizable else { return }
         var overrides = storedShortcutOverrides()
-        if shortcut.defaultBinding == nil {
+        if shortcut.defaultCombination == nil {
             overrides.removeValue(forKey: shortcut)
         } else {
             overrides[shortcut] = .unbound
@@ -494,8 +488,8 @@ final class Settings {
     @discardableResult
     func resetShortcut(_ shortcut: HotkeyShortcut) -> ShortcutValidationError? {
         guard shortcut.isCustomizable else { return .notCustomizable }
-        if let defaultBinding = shortcut.defaultBinding,
-           let error = validateKeyCombination(defaultBinding, for: shortcut) {
+        if let defaultCombination = shortcut.defaultCombination,
+           let error = validateKeyCombination(defaultCombination, for: shortcut) {
             return error
         }
         var overrides = storedShortcutOverrides()

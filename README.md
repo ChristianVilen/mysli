@@ -480,7 +480,7 @@ The panel shows the same rows as the Permissions page. It follows the System Set
 - **Screen Recording** allows screenshots and the Mac audio track of a meeting. macOS can ask you to quit and reopen Mysli.
 - **Calendar** lets Mysli read event titles and times. Mysli also looks in the notes, location, and URL of an event for a video link, and keeps only a yes or no. It never changes your calendar.
 - **Notifications** is required only for calendar reminders. Other tools ask when you first start something that notifies.
-- Teams speaker names uses Accessibility but adds no required row.
+- Teams speaker names, Launcher's Search Menu Items, and direct emoji insertion use Accessibility when granted, without adding a required row.
 
 A red dot with a white bar at the lower left of the menu bar icon means that Mysli could not register a shortcut. An orange triangle in the same place means that the Accessibility or Screen Recording permission is missing. VoiceOver and the tooltip of the icon name each problem.
 

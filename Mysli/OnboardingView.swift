@@ -371,7 +371,7 @@ final class OnboardingView: NSView {
             case .keepAwake: "Keep the Mac awake for a set time."
             case .meetings: "Record calls on this Mac. The summary tool you choose gets the transcript and your typed notes."
             case .dictation: "Hold a key to dictate. Send the words to Claude, then paste them."
-            case .launcher: "Launch apps, run offline calculations, and trigger \(appName) actions with Command + Space."
+            case .launcher: "Launch apps, search menus, insert emoji & symbols, run calculations, and trigger \(appName) actions with Command + Space."
             }
             let button = OnboardingCheckmarkButton(title: tool.title, accent: tool.onboardingTint, target: self, action: #selector(toolChanged(_:)))
             button.tag = index

@@ -51,9 +51,15 @@ enum SettingsShortcuts {
 
     /// One keycap for each modifier and one for the key, which can name more than one shortcut.
     static func keys(_ shortcuts: [HotkeyShortcut]) -> NSView {
-        let key = Keycap(symbol: shortcuts.map(\.keycap.symbol).joined(separator: " / "),
-                         name: shortcuts.map(\.keycap.name).joined(separator: " or "))
-        let keycaps = shortcuts[0].modifierKeycaps + [key]
+        let combinations = shortcuts.compactMap(\.defaultCombination)
+        let keycaps: [Keycap]
+        if let first = combinations.first {
+            let key = Keycap(symbol: combinations.map(\.keycap.symbol).joined(separator: " / "),
+                             name: combinations.map(\.keycap.name).joined(separator: " or "))
+            keycaps = first.modifierKeycaps + [key]
+        } else {
+            keycaps = []
+        }
         let keys = NSStackView(views: keycaps.map(keycapView))
         keys.spacing = 4
         keys.setAccessibilityElement(true)

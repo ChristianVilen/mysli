@@ -25,7 +25,9 @@ final class CarbonHotkeyRegistrar {
     isolated deinit { stop() }
 
     func reconcile(desired: Set<HotkeyShortcut>) -> [HotkeyRegistrationIssue] {
-        reconcile(desired: Dictionary(uniqueKeysWithValues: desired.map { ($0, $0.defaultCombination) }))
+        reconcile(desired: Dictionary(uniqueKeysWithValues: desired.compactMap { shortcut in
+            shortcut.defaultCombination.map { (shortcut, $0) }
+        }))
     }
 
     func reconcile(desired: [HotkeyShortcut: KeyCombination]) -> [HotkeyRegistrationIssue] {
@@ -56,7 +58,9 @@ final class CarbonHotkeyRegistrar {
 
     /// The shortcuts that an enabled macOS shortcut uses, also those that Mysli does not register now.
     func systemConflicts(among shortcuts: Set<HotkeyShortcut>) -> Set<HotkeyShortcut> {
-        systemConflicts(for: Dictionary(uniqueKeysWithValues: shortcuts.map { ($0, $0.defaultCombination) }))
+        systemConflicts(for: Dictionary(uniqueKeysWithValues: shortcuts.compactMap { shortcut in
+            shortcut.defaultCombination.map { (shortcut, $0) }
+        }))
     }
 
     func systemConflicts(for desired: [HotkeyShortcut: KeyCombination]) -> Set<HotkeyShortcut> {
@@ -78,7 +82,7 @@ final class CarbonHotkeyRegistrar {
     // Exception: macOS always lists Control+Command+Space (Edit ▸ Emoji & Symbols) as enabled with
     // no Keyboard Settings toggle to disable it; openEmojiPicker intentionally takes it over.
     private func systemIssues(for desired: [HotkeyShortcut: KeyCombination]) -> [HotkeyShortcut: (combination: KeyCombination, failure: HotkeyRegistrationFailure)] {
-        let checked = desired.filter { !($0.key == .openEmojiPicker && $0.value == $0.key.defaultCombination) }
+        let checked = desired.filter { !($0.key == .openEmojiPicker && $0.key.defaultCombination == $0.value) }
         guard !checked.isEmpty else { return [:] }
         var array: Unmanaged<CFArray>?
         let status = api.copySystemHotkeys(&array)

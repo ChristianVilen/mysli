@@ -17,11 +17,12 @@ final class SettingsPageRegistry {
         builders[page] = build
     }
 
-    /// A tool page shows `views`, then its shortcuts, then its guides. Returns the search results of the shortcuts.
+    /// A tool page shows `views`, then its shortcuts (with an optional note), then its guides. Returns the search results of the shortcuts.
     func registerToolPage(_ page: SettingsPage,
                           settings: Settings? = nil,
                           onShortcutChanged: (() -> Void)? = nil,
                           onShortcutRecordingChanged: ((ShortcutRecorderRow, Bool) -> Void)? = nil,
+                          shortcutsNote: String? = nil,
                           views: @escaping () -> [NSView]) -> [SettingsSearchDestination] {
         var lazyRecorderRows: [SettingsLazy<ShortcutRecorderRow>] = []
         let shortcuts: [(title: String, keys: [HotkeyShortcut], makeView: () -> NSView, focus: () -> NSView?)] =
@@ -47,11 +48,14 @@ final class SettingsPageRegistry {
             if !shortcuts.isEmpty {
                 SettingsLayout.add(SettingsLayout.sectionTitle("Shortcuts"), to: content)
                 SettingsLayout.add(SettingsLayout.group(shortcuts.map { $0.makeView() }), to: content)
+                if let shortcutsNote {
+                    SettingsLayout.add(SettingsNote(shortcutsNote), to: content)
+                }
             }
             return content
         }
         return shortcuts.map { title, keys, makeView, focus in
-            let names = keys.flatMap { $0.modifierKeycaps + [$0.keycap] }.map(\.name)
+            let names = keys.flatMap { $0.defaultCombination?.allKeycaps ?? [] }.map(\.name)
             return SettingsSearchDestination(item: .init(page: page, title: title, keywords: names)) {
                 .init(view: makeView(), control: focus())
             }

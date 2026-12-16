@@ -434,7 +434,7 @@ final class HotkeyManagerTests: XCTestCase {
     }
 
     func testOpenMenuSearchShortcutIsUnboundByDefaultAndRegistersWhenBound() {
-        XCTAssertNil(HotkeyShortcut.openMenuSearch.defaultBinding)
+        XCTAssertNil(HotkeyShortcut.openMenuSearch.defaultCombination)
         XCTAssertNil(HotkeyShortcut.defaultCombinations[.openMenuSearch])
         XCTAssertTrue(HotkeyShortcut.openMenuSearch.isCustomizable)
         XCTAssertTrue(HotkeyShortcut.openMenuSearch.isLauncher)
@@ -528,7 +528,7 @@ final class FakeHotkeySystem {
         CarbonHotkeyAPI(
             copySystemHotkeys: { array in
                 if let failure = self.lookupFailure { return failure }
-                let combinations = Set(self.conflicts.map(\.defaultCombination)).union(self.conflictCombinations)
+                let combinations = Set(self.conflicts.compactMap(\.defaultCombination)).union(self.conflictCombinations)
                 let bindings: [[String: Any]] = combinations.map {
                     [kHISymbolicHotKeyEnabled: true, kHISymbolicHotKeyCode: $0.keyCode,
                      kHISymbolicHotKeyModifiers: $0.modifiers]
@@ -594,4 +594,13 @@ final class FakeHotkeySystem {
     }
 
     func press(_ shortcut: HotkeyShortcut) { callbacks[shortcut]?() }
+}
+
+extension HotkeyRegistrationIssue {
+    init(shortcut: HotkeyShortcut, failure: HotkeyRegistrationFailure) {
+        guard let combination = shortcut.defaultCombination else {
+            preconditionFailure("\(shortcut) has no default combination; pass combination explicitly")
+        }
+        self.init(shortcut: shortcut, combination: combination, failure: failure)
+    }
 }

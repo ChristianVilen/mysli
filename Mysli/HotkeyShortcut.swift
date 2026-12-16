@@ -210,7 +210,7 @@ enum HotkeyShortcut: String, CaseIterable {
 
     static var defaultCombinations: [HotkeyShortcut: KeyCombination] {
         Dictionary(uniqueKeysWithValues: allCases.compactMap { shortcut in
-            shortcut.defaultBinding.map { (shortcut, $0) }
+            shortcut.defaultCombination.map { (shortcut, $0) }
         })
     }
 
@@ -218,38 +218,24 @@ enum HotkeyShortcut: String, CaseIterable {
     var isCustomizable: Bool { self != .dictationEscape }
 
     /// The binding active before customization, or `nil` for optional shortcuts that start unbound.
-    var defaultBinding: KeyCombination? {
+    var defaultCombination: KeyCombination? {
         switch self {
-        case .openMenuSearch: return nil
-        default: return defaultCombination
+        case .dictation: KeyCombination(keyCode: UInt32(kVK_ANSI_D), modifiers: UInt32(controlKey | optionKey))
+        case .dictationEscape: KeyCombination(keyCode: UInt32(kVK_Escape), modifiers: 0)
+        case .captureFullScreen: KeyCombination(keyCode: UInt32(kVK_ANSI_3), modifiers: UInt32(cmdKey | shiftKey))
+        case .captureArea: KeyCombination(keyCode: UInt32(kVK_ANSI_4), modifiers: UInt32(cmdKey | shiftKey))
+        case .clipboardHistory: KeyCombination(keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(cmdKey | shiftKey))
+        case .tileLeft: KeyCombination(keyCode: UInt32(kVK_LeftArrow), modifiers: UInt32(controlKey | optionKey))
+        case .tileRight: KeyCombination(keyCode: UInt32(kVK_RightArrow), modifiers: UInt32(controlKey | optionKey))
+        case .tileTop: KeyCombination(keyCode: UInt32(kVK_UpArrow), modifiers: UInt32(controlKey | optionKey))
+        case .tileBottom: KeyCombination(keyCode: UInt32(kVK_DownArrow), modifiers: UInt32(controlKey | optionKey))
+        case .maximize: KeyCombination(keyCode: UInt32(kVK_Return), modifiers: UInt32(controlKey | optionKey))
+        case .center: KeyCombination(keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(controlKey | optionKey))
+        case .openLauncher: KeyCombination(keyCode: UInt32(kVK_Space), modifiers: UInt32(cmdKey))
+        case .openEmojiPicker: KeyCombination(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | cmdKey))
+        case .openMenuSearch: nil
         }
     }
-
-    var defaultCombination: KeyCombination {
-        KeyCombination(keyCode: keyCode, modifiers: modifiers)
-    }
-
-    var keyCode: UInt32 {
-        switch self {
-        case .dictation: return UInt32(kVK_ANSI_D)
-        case .dictationEscape: return UInt32(kVK_Escape)
-        case .captureFullScreen: return UInt32(kVK_ANSI_3)
-        case .captureArea: return UInt32(kVK_ANSI_4)
-        case .clipboardHistory, .center: return UInt32(kVK_ANSI_C)
-        case .tileLeft: return UInt32(kVK_LeftArrow)
-        case .tileRight: return UInt32(kVK_RightArrow)
-        case .tileTop: return UInt32(kVK_UpArrow)
-        case .tileBottom: return UInt32(kVK_DownArrow)
-        case .maximize: return UInt32(kVK_Return)
-        case .openLauncher, .openEmojiPicker: return UInt32(kVK_Space)
-        case .openMenuSearch: return UInt32(kVK_ANSI_M)
-        }
-    }
-
-    var keycap: Keycap { defaultCombination.keycap }
-
-    /// In the order macOS menus show modifiers.
-    var modifierKeycaps: [Keycap] { defaultCombination.modifierKeycaps }
 
     var isTiling: Bool {
         switch self {
@@ -261,21 +247,6 @@ enum HotkeyShortcut: String, CaseIterable {
     var isScreenshot: Bool { self == .captureFullScreen || self == .captureArea }
 
     var isLauncher: Bool { self == .openLauncher || self == .openEmojiPicker || self == .openMenuSearch }
-
-    var modifiers: UInt32 {
-        switch self {
-        case .dictationEscape:
-            return 0
-        case .openLauncher:
-            return UInt32(cmdKey)
-        case .openEmojiPicker:
-            return UInt32(controlKey | cmdKey)
-        case .tileLeft, .tileRight, .tileTop, .tileBottom, .maximize, .center, .dictation, .openMenuSearch:
-            return UInt32(controlKey | optionKey)
-        case .captureFullScreen, .captureArea, .clipboardHistory:
-            return UInt32(cmdKey | shiftKey)
-        }
-    }
 
     /// Short description used in parenthetical menu warnings and logs.
     var shortDescription: String {
@@ -320,8 +291,6 @@ enum HotkeyShortcut: String, CaseIterable {
     func label(for combination: KeyCombination) -> String {
         "\(combination.compactLabel) (\(shortDescription))"
     }
-
-    var label: String { label(for: defaultCombination) }
 
     var binding: HotkeyBinding {
         switch self {
@@ -368,16 +337,16 @@ struct HotkeyRegistrationIssue: Equatable {
     let combination: KeyCombination
     let failure: HotkeyRegistrationFailure
 
-    init(shortcut: HotkeyShortcut, combination: KeyCombination? = nil, failure: HotkeyRegistrationFailure) {
+    init(shortcut: HotkeyShortcut, combination: KeyCombination, failure: HotkeyRegistrationFailure) {
         self.shortcut = shortcut
-        self.combination = combination ?? shortcut.defaultCombination
+        self.combination = combination
         self.failure = failure
     }
 
     var label: String { shortcut.label(for: combination) }
 
     var isDefaultSystemConflict: Bool {
-        combination == shortcut.defaultBinding && failure == .systemConflict
+        shortcut.defaultCombination == combination && failure == .systemConflict
     }
 
     var isDefaultSpotlightConflict: Bool {
