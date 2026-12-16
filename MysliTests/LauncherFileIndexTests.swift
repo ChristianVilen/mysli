@@ -359,7 +359,7 @@ final class LauncherFileIndexTests: XCTestCase {
         XCTAssertTrue(after.isEmpty)
     }
 
-    // MARK: - 8. SF_DATALESS Guards in Thumbnail Loader & Quick Look Presenter
+    // MARK: - 8. SF_DATALESS Guards in Thumbnail Loader & Content Loader
 
     @MainActor
     func testThumbnailLoaderNeverInvokesGeneratorForDatalessFile() async {

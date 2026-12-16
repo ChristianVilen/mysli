@@ -160,7 +160,7 @@ enum LauncherFileContentResult: Equatable, Sendable {
     case text(String, language: LauncherCodeLanguage, truncated: Bool)
     case folder(entries: [LauncherFolderPreviewEntry], totalCount: Int)
     case imageDimensions(LauncherImageDimensions)
-    case quickLookReady(URL)
+    case quickLookReady(URL, dimensions: LauncherImageDimensions? = nil)
     case dataless
     case unavailable
 }
@@ -184,6 +184,8 @@ protocol LauncherFileContentLoading: AnyObject {
 
 final class SystemFileContentLoader: LauncherFileContentLoading {
     typealias DatalessCheck = @Sendable (URL) -> Bool
+
+    private static let maxInspectedFolderEntries = 2_000
 
     private final class CachedResult: NSObject {
         let value: LauncherFileContentResult
@@ -223,6 +225,13 @@ final class SystemFileContentLoader: LauncherFileContentLoading {
             }
             task?.cancel()
         }
+    }
+
+    private enum SafePathCheck {
+        case regularFile(resolvedPath: String, stat: stat)
+        case directory
+        case dataless
+        case unsupported
     }
 
     private let cache = NSCache<NSString, CachedResult>()
@@ -312,7 +321,10 @@ final class SystemFileContentLoader: LauncherFileContentLoading {
             ) {
                 return textResult
             }
-            return scope == .expanded ? .quickLookReady(file.url) : .unavailable
+            if scope == .expanded {
+                return quickLookResultIfSafe(for: file)
+            }
+            return .unavailable
         }
 
         if scope == .inline {
@@ -322,7 +334,57 @@ final class SystemFileContentLoader: LauncherFileContentLoading {
             return .unavailable
         }
 
-        return .quickLookReady(file.url)
+        return quickLookResultIfSafe(for: file)
+    }
+
+    private static func quickLookResultIfSafe(for file: LauncherFileMetadata) -> LauncherFileContentResult {
+        switch inspectSafePath(file.url.path) {
+        case .dataless:
+            return .dataless
+        case .regularFile:
+            let dimensions = LauncherCodeLanguage.isImage(file) ? readImageDimensions(at: file.url) : nil
+            return .quickLookReady(file.url, dimensions: dimensions)
+        case .directory:
+            return .quickLookReady(file.url, dimensions: nil)
+        case .unsupported:
+            return .unavailable
+        }
+    }
+
+    /// Inspects `path` using metadata-only `lstat`/`realpath` without opening or materializing
+    /// file data. Rejects FIFOs, devices, sockets, broken symlinks, and `SF_DATALESS` placeholders.
+    private static func inspectSafePath(_ path: String) -> SafePathCheck {
+        var lst = stat()
+        guard lstat(path, &lst) == 0 else { return .unsupported }
+        if (lst.st_flags & LauncherFileCrawler.sfDatalessFlag) != 0 {
+            return .dataless
+        }
+
+        let targetPath: String
+        let st: stat
+        if (lst.st_mode & S_IFMT) == S_IFLNK {
+            guard let resolvedPtr = realpath(path, nil) else { return .unsupported }
+            defer { free(resolvedPtr) }
+            targetPath = String(cString: resolvedPtr)
+            var targetStat = stat()
+            guard lstat(targetPath, &targetStat) == 0 else { return .unsupported }
+            if (targetStat.st_flags & LauncherFileCrawler.sfDatalessFlag) != 0 {
+                return .dataless
+            }
+            st = targetStat
+        } else {
+            targetPath = path
+            st = lst
+        }
+
+        switch st.st_mode & S_IFMT {
+        case S_IFREG:
+            return .regularFile(resolvedPath: targetPath, stat: st)
+        case S_IFDIR:
+            return .directory
+        default:
+            return .unsupported
+        }
     }
 
     static func readBoundedUTF8Text(
@@ -331,13 +393,38 @@ final class SystemFileContentLoader: LauncherFileContentLoading {
         maxBytes: Int,
         maxLines: Int
     ) -> LauncherFileContentResult? {
-        let fd = open(url.path, O_RDONLY | O_NONBLOCK)
+        // Verify S_IFREG and !SF_DATALESS BEFORE calling open(2), because open() on an iCloud
+        // placeholder triggers silent fileproviderd downloads and open() on FIFOs/devices can
+        // block or trigger side effects.
+        let resolvedPath: String
+        let preStat: stat
+        switch inspectSafePath(url.path) {
+        case .dataless:
+            return .dataless
+        case .regularFile(let path, let st):
+            resolvedPath = path
+            preStat = st
+        case .directory, .unsupported:
+            return nil
+        }
+
+        var fd: Int32 = -1
+        while true {
+            fd = Darwin.open(resolvedPath, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+            if fd < 0 && errno == EINTR { continue }
+            break
+        }
         guard fd >= 0 else { return nil }
         defer { Darwin.close(fd) }
 
-        var st = stat()
-        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return nil }
-        if (st.st_flags & LauncherFileCrawler.sfDatalessFlag) != 0 {
+        var f = stat()
+        guard fstat(fd, &f) == 0,
+              (f.st_mode & S_IFMT) == S_IFREG,
+              f.st_dev == preStat.st_dev,
+              f.st_ino == preStat.st_ino else {
+            return nil
+        }
+        if (f.st_flags & LauncherFileCrawler.sfDatalessFlag) != 0 {
             return .dataless
         }
 
@@ -390,8 +477,11 @@ final class SystemFileContentLoader: LauncherFileContentLoading {
             if decoded[idx] == "\n" {
                 lineCount += 1
                 if lineCount >= maxLines {
-                    cutoffIndex = idx
-                    hitLineLimit = true
+                    // Only flag truncation when content remains after the maxLines-th newline.
+                    if decoded.index(after: idx) < decoded.endIndex {
+                        cutoffIndex = idx
+                        hitLineLimit = true
+                    }
                     break
                 }
             }
@@ -403,59 +493,112 @@ final class SystemFileContentLoader: LauncherFileContentLoading {
         return .text(decoded, language: language, truncated: hitByteLimit || hitLineLimit)
     }
 
-    private static func trimIncompleteTrailingUTF8(_ bytes: [UInt8], length: Int) -> Int {
+    static func trimIncompleteTrailingUTF8(_ bytes: [UInt8], length: Int) -> Int {
+        guard length > 0 else { return 0 }
         var i = length - 1
         var continuations = 0
-        while i >= 0 && continuations < 4 && (bytes[i] & 0xC0) == 0x80 {
+        while i >= 0 && continuations < 3 && (bytes[i] & 0xC0) == 0x80 {
             continuations += 1
             i -= 1
         }
         guard i >= 0 else { return length }
         let lead = bytes[i]
         let expectedLength: Int
-        if lead < 0x80 { expectedLength = 1 }
-        else if (lead & 0xE0) == 0xC0 { expectedLength = 2 }
-        else if (lead & 0xF0) == 0xE0 { expectedLength = 3 }
-        else if (lead & 0xF8) == 0xF0 { expectedLength = 4 }
-        else { return i }
+        if lead < 0x80 {
+            expectedLength = 1
+        } else if lead >= 0xC2 && lead <= 0xDF {
+            expectedLength = 2
+        } else if lead >= 0xE0 && lead <= 0xEF {
+            expectedLength = 3
+        } else if lead >= 0xF0 && lead <= 0xF4 {
+            expectedLength = 4
+        } else {
+            // Invalid UTF-8 lead byte (0x80..0xBF, 0xC0, 0xC1, 0xF5..0xFF): leave intact so
+            // String(bytes:encoding:.utf8) rejects corrupt/binary data instead of stripping it.
+            return length
+        }
 
         let actualLength = length - i
         return actualLength < expectedLength ? i : length
     }
 
     static func loadFolderEntries(at url: URL, maxEntries: Int) -> LauncherFileContentResult {
-        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isPackageKey, .fileSizeKey, .contentModificationDateKey]
-        guard let urls = try? FileManager.default.contentsOfDirectory(
+        switch inspectSafePath(url.path) {
+        case .dataless:
+            return .dataless
+        case .directory:
+            break
+        case .regularFile, .unsupported:
+            return .unavailable
+        }
+
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .fileSizeKey, .contentModificationDateKey]
+        guard let enumerator = FileManager.default.enumerator(
             at: url,
-            includingPropertiesForKeys: Array(keys),
-            options: [.skipsHiddenFiles]
+            includingPropertiesForKeys: keys,
+            options: [.skipsSubdirectoryDescendants, .skipsHiddenFiles]
         ) else {
             return .unavailable
         }
 
-        let entries: [LauncherFolderPreviewEntry] = urls.compactMap { child in
+        let keySet = Set(keys)
+        var entries: [LauncherFolderPreviewEntry] = []
+        entries.reserveCapacity(min(maxEntries * 2, 128))
+        var inspected = 0
+        var totalCount = 0
+
+        for case let child as URL in enumerator {
+            inspected += 1
+            if (inspected & 0x3F) == 0 && Task.isCancelled {
+                return .unavailable
+            }
             let name = child.lastPathComponent
-            guard name != ".DS_Store" else { return nil }
-            let values = try? child.resourceValues(forKeys: keys)
-            let isDir = (values?.isDirectory ?? false) && !(values?.isPackage ?? false)
-            let size: UInt64? = isDir ? nil : values?.fileSize.map { UInt64(max(0, $0)) }
-            return LauncherFolderPreviewEntry(
-                name: name,
-                isDirectory: isDir,
-                size: size,
-                modifiedAt: values?.contentModificationDate
-            )
-        }.sorted { lhs, rhs in
+            guard name != ".DS_Store" else { continue }
+            totalCount += 1
+            if entries.count < maxInspectedFolderEntries {
+                let values = try? child.resourceValues(forKeys: keySet)
+                let isDir = (values?.isDirectory ?? false) && !(values?.isPackage ?? false)
+                let size: UInt64? = isDir ? nil : values?.fileSize.map { UInt64(max(0, $0)) }
+                entries.append(LauncherFolderPreviewEntry(
+                    name: name,
+                    isDirectory: isDir,
+                    size: size,
+                    modifiedAt: values?.contentModificationDate
+                ))
+            }
+            if inspected >= maxInspectedFolderEntries {
+                // Keep counting remaining entries cheaply without fetching resourceValues.
+                while let next = enumerator.nextObject() as? URL {
+                    inspected += 1
+                    if (inspected & 0xFF) == 0 && Task.isCancelled { return .unavailable }
+                    if next.lastPathComponent != ".DS_Store" {
+                        totalCount += 1
+                    }
+                    if inspected >= maxInspectedFolderEntries * 5 {
+                        break
+                    }
+                }
+                break
+            }
+        }
+
+        entries.sort { lhs, rhs in
             if lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory }
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
 
-        return .folder(entries: Array(entries.prefix(maxEntries)), totalCount: entries.count)
+        return .folder(entries: Array(entries.prefix(maxEntries)), totalCount: totalCount)
     }
 
     static func readImageDimensions(at url: URL) -> LauncherImageDimensions? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+        // Verify S_IFREG and !SF_DATALESS before passing to CGImageSource so FIFOs/devices
+        // cannot block the cooperative thread pool and iCloud placeholders never materialize.
+        guard case .regularFile = inspectSafePath(url.path) else {
+            return nil
+        }
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
               let width = props[kCGImagePropertyPixelWidth] as? Int,
               let height = props[kCGImagePropertyPixelHeight] as? Int,
               width > 0, height > 0 else {
@@ -472,13 +615,7 @@ final class InertFileContentLoader: LauncherFileContentLoading {
         scope: LauncherPreviewScope,
         completion: @escaping @MainActor (LauncherFileContentResult) -> Void
     ) -> AnyObject? {
-        if file.isDataless {
-            completion(.dataless)
-        } else if scope == .expanded {
-            completion(.quickLookReady(file.url))
-        } else {
-            completion(.unavailable)
-        }
+        completion(file.isDataless ? .dataless : .unavailable)
         return nil
     }
 
@@ -489,6 +626,11 @@ final class InertFileContentLoader: LauncherFileContentLoading {
 // MARK: - Lightweight Native Syntax Highlighter
 
 enum LauncherSyntaxHighlighter {
+    /// Fall back to plain monospaced text when a single line exceeds this length (minified JS/JSON)
+    /// so main-thread highlighting and TextKit layout stay fast on 128 KB files.
+    private static let maxHighlightedLineLength = 2_000
+    private static let maxHighlightedUTF16Length = 65_536
+
     private static let swiftKeywords: Set<String> = [
         "actor", "as", "async", "await", "break", "case", "catch", "class", "continue",
         "default", "defer", "deinit", "do", "else", "enum", "extension", "fallthrough",
@@ -530,7 +672,7 @@ enum LauncherSyntaxHighlighter {
     ) -> NSAttributedString {
         switch language {
         case .plainText:
-            return plainAttributed(text: text, fontSize: fontSize)
+            return plainAttributed(text: text, fontSize: fontSize, monospaced: false)
         case .markdown:
             return highlightMarkdown(text: text, fontSize: fontSize, increaseContrast: increaseContrast)
         case .code(let kind):
@@ -538,17 +680,38 @@ enum LauncherSyntaxHighlighter {
         }
     }
 
-    private static func plainAttributed(text: String, fontSize: CGFloat) -> NSAttributedString {
+    private static func plainAttributed(text: String, fontSize: CGFloat, monospaced: Bool) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineHeightMultiple = 1.28
+        paragraph.lineHeightMultiple = monospaced ? 1.24 : 1.28
+        let font = monospaced
+            ? NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+            : NSFont.systemFont(ofSize: fontSize)
         return NSAttributedString(
             string: text,
             attributes: [
-                .font: NSFont.systemFont(ofSize: fontSize),
+                .font: font,
                 .foregroundColor: NSColor.labelColor,
                 .paragraphStyle: paragraph,
             ]
         )
+    }
+
+    private static func looksMinified(_ units: [UInt16]) -> Bool {
+        if units.count > maxHighlightedUTF16Length {
+            return true
+        }
+        var currentLine = 0
+        for u in units {
+            if u == 0x0A {
+                currentLine = 0
+            } else {
+                currentLine += 1
+                if currentLine > maxHighlightedLineLength {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private static func highlightMarkdown(
@@ -574,9 +737,15 @@ enum LauncherSyntaxHighlighter {
             ]
         )
 
+        let units = Array(text.utf16)
+        guard !looksMinified(units) else { return result }
+
         let nsText = text as NSString
         var inCodeFence = false
         var lineStart = 0
+
+        result.beginEditing()
+        defer { result.endEditing() }
 
         while lineStart < nsText.length {
             let lineRange = nsText.lineRange(for: NSRange(location: lineStart, length: 0))
@@ -601,9 +770,8 @@ enum LauncherSyntaxHighlighter {
                 }
             }
 
-            // Inline `code` spans on non-fenced lines
             if !inCodeFence && !trimmed.hasPrefix("```") {
-                tintInlineCodeSpans(in: result, nsText: nsText, lineRange: lineRange, codeFont: codeFont)
+                tintInlineCodeSpans(in: result, units: units, lineRange: lineRange, codeFont: codeFont)
             }
 
             lineStart = NSMaxRange(lineRange)
@@ -614,16 +782,16 @@ enum LauncherSyntaxHighlighter {
 
     private static func tintInlineCodeSpans(
         in result: NSMutableAttributedString,
-        nsText: NSString,
+        units: [UInt16],
         lineRange: NSRange,
         codeFont: NSFont
     ) {
         let end = NSMaxRange(lineRange)
         var i = lineRange.location
         while i < end {
-            if nsText.character(at: i) == 0x60 { // '`'
+            if units[i] == 0x60 { // '`'
                 var j = i + 1
-                while j < end && nsText.character(at: j) != 0x60 { j += 1 }
+                while j < end && units[j] != 0x60 { j += 1 }
                 if j < end {
                     let span = NSRange(location: i, length: j - i + 1)
                     result.addAttributes([.font: codeFont, .foregroundColor: NSColor.systemTeal], range: span)
@@ -641,6 +809,11 @@ enum LauncherSyntaxHighlighter {
         fontSize: CGFloat,
         increaseContrast: Bool
     ) -> NSAttributedString {
+        let units = Array(text.utf16)
+        if looksMinified(units) {
+            return plainAttributed(text: text, fontSize: fontSize, monospaced: true)
+        }
+
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineHeightMultiple = 1.24
         let baseFont = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
@@ -662,7 +835,7 @@ enum LauncherSyntaxHighlighter {
         )
 
         let nsText = text as NSString
-        let length = nsText.length
+        let length = units.count
         let keywords: Set<String> = switch kind {
         case .swift: swiftKeywords
         case .cLike: cLikeKeywords
@@ -671,16 +844,19 @@ enum LauncherSyntaxHighlighter {
         case .markup: []
         }
 
+        result.beginEditing()
+        defer { result.endEditing() }
+
         var i = 0
         while i < length {
-            let ch = nsText.character(at: i)
+            let ch = units[i]
 
             // Block comments /* ... */ (swift, cLike)
             if (kind == .swift || kind == .cLike),
-               ch == 0x2F, i + 1 < length, nsText.character(at: i + 1) == 0x2A {
+               ch == 0x2F, i + 1 < length, units[i + 1] == 0x2A {
                 let start = i
                 i += 2
-                while i + 1 < length && !(nsText.character(at: i) == 0x2A && nsText.character(at: i + 1) == 0x2F) {
+                while i + 1 < length && !(units[i] == 0x2A && units[i + 1] == 0x2F) {
                     i += 1
                 }
                 i = min(length, i + 2)
@@ -689,22 +865,22 @@ enum LauncherSyntaxHighlighter {
             }
 
             // Line comments: // (swift, cLike) or # (hashScript)
-            if ((kind == .swift || kind == .cLike) && ch == 0x2F && i + 1 < length && nsText.character(at: i + 1) == 0x2F)
+            if ((kind == .swift || kind == .cLike) && ch == 0x2F && i + 1 < length && units[i + 1] == 0x2F)
                 || (kind == .hashScript && ch == 0x23) {
                 let start = i
-                while i < length && nsText.character(at: i) != 0x0A { i += 1 }
+                while i < length && units[i] != 0x0A { i += 1 }
                 result.addAttribute(.foregroundColor, value: commentColor, range: NSRange(location: start, length: i - start))
                 continue
             }
 
             // HTML/XML comments <!-- ... -->
             if kind == .markup && ch == 0x3C && i + 3 < length
-                && nsText.character(at: i + 1) == 0x21
-                && nsText.character(at: i + 2) == 0x2D
-                && nsText.character(at: i + 3) == 0x2D {
+                && units[i + 1] == 0x21
+                && units[i + 2] == 0x2D
+                && units[i + 3] == 0x2D {
                 let start = i
                 i += 4
-                while i + 2 < length && !(nsText.character(at: i) == 0x2D && nsText.character(at: i + 1) == 0x2D && nsText.character(at: i + 2) == 0x3E) {
+                while i + 2 < length && !(units[i] == 0x2D && units[i + 1] == 0x2D && units[i + 2] == 0x3E) {
                     i += 1
                 }
                 i = min(length, i + 3)
@@ -712,13 +888,13 @@ enum LauncherSyntaxHighlighter {
                 continue
             }
 
-            // String literals: "...", '...' (skip apostrophes inside plain text/markup outside tags)
+            // String literals: "...", '...' (skip apostrophes inside JSON/markup)
             if ch == 0x22 || (ch == 0x27 && kind != .json && kind != .markup) {
                 let quote = ch
                 let start = i
                 i += 1
                 while i < length {
-                    let cur = nsText.character(at: i)
+                    let cur = units[i]
                     if cur == 0x5C { // backslash escape
                         i = min(length, i + 2)
                         continue
@@ -731,11 +907,10 @@ enum LauncherSyntaxHighlighter {
                     i += 1
                 }
                 let range = NSRange(location: start, length: i - start)
-                // In JSON, distinguish property keys ("foo":) from string values.
                 if kind == .json {
                     var look = i
-                    while look < length && (nsText.character(at: look) == 0x20 || nsText.character(at: look) == 0x09) { look += 1 }
-                    let color = (look < length && nsText.character(at: look) == 0x3A) ? typeOrTagColor : stringColor
+                    while look < length && (units[look] == 0x20 || units[look] == 0x09) { look += 1 }
+                    let color = (look < length && units[look] == 0x3A) ? typeOrTagColor : stringColor
                     result.addAttribute(.foregroundColor, value: color, range: range)
                 } else {
                     result.addAttribute(.foregroundColor, value: stringColor, range: range)
@@ -747,11 +922,11 @@ enum LauncherSyntaxHighlighter {
             if kind == .markup && ch == 0x3C {
                 let start = i
                 i += 1
-                if i < length && (nsText.character(at: i) == 0x2F || nsText.character(at: i) == 0x3F || nsText.character(at: i) == 0x21) {
+                if i < length && (units[i] == 0x2F || units[i] == 0x3F || units[i] == 0x21) {
                     i += 1
                 }
                 let nameStart = i
-                while i < length && isIdentifierPart(nsText.character(at: i), allowDash: true) { i += 1 }
+                while i < length && isIdentifierPart(units[i], allowDash: true) { i += 1 }
                 if i > nameStart {
                     result.addAttribute(.foregroundColor, value: typeOrTagColor, range: NSRange(location: start, length: i - start))
                 }
@@ -762,7 +937,7 @@ enum LauncherSyntaxHighlighter {
             if (kind == .swift || kind == .cLike) && (ch == 0x40 || ch == 0x23) {
                 let start = i
                 i += 1
-                while i < length && isIdentifierPart(nsText.character(at: i)) { i += 1 }
+                while i < length && isIdentifierPart(units[i]) { i += 1 }
                 if i > start + 1 {
                     result.addAttribute(.foregroundColor, value: keywordColor, range: NSRange(location: start, length: i - start))
                 }
@@ -774,7 +949,7 @@ enum LauncherSyntaxHighlighter {
                 let start = i
                 i += 1
                 while i < length {
-                    let cur = nsText.character(at: i)
+                    let cur = units[i]
                     if (cur >= 0x30 && cur <= 0x39) || cur == 0x2E || cur == 0x5F
                         || cur == 0x78 || cur == 0x58
                         || (cur >= 0x61 && cur <= 0x66) || (cur >= 0x41 && cur <= 0x46) {
@@ -791,7 +966,7 @@ enum LauncherSyntaxHighlighter {
             if isIdentifierStart(ch) {
                 let start = i
                 i += 1
-                while i < length && isIdentifierPart(nsText.character(at: i)) { i += 1 }
+                while i < length && isIdentifierPart(units[i]) { i += 1 }
                 let range = NSRange(location: start, length: i - start)
                 let word = nsText.substring(with: range)
                 if keywords.contains(word) {
@@ -808,11 +983,11 @@ enum LauncherSyntaxHighlighter {
         return result
     }
 
-    private static func isIdentifierStart(_ ch: unichar) -> Bool {
+    private static func isIdentifierStart(_ ch: UInt16) -> Bool {
         (ch >= 0x41 && ch <= 0x5A) || (ch >= 0x61 && ch <= 0x7A) || ch == 0x5F
     }
 
-    private static func isIdentifierPart(_ ch: unichar, allowDash: Bool = false) -> Bool {
+    private static func isIdentifierPart(_ ch: UInt16, allowDash: Bool = false) -> Bool {
         isIdentifierStart(ch) || (ch >= 0x30 && ch <= 0x39) || (allowDash && (ch == 0x2D || ch == 0x3A))
     }
 }

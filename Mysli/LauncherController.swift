@@ -267,9 +267,7 @@ final class LauncherController {
             presentationMode = .all
             refreshRootSourcesIfNeeded()
         }
-        if newMode != mode {
-            fileSession.closeExpandedPreview()
-        }
+        fileSession.closeExpandedPreview()
         if newMode == .menu {
             beginMenuLoadIfNeeded()
         } else {
@@ -313,6 +311,15 @@ final class LauncherController {
     }
 
     func handleBackspaceOnEmptyQuery() -> Bool {
+        if actionMenu != nil {
+            actionMenu = nil
+            onStateChanged?()
+            return true
+        }
+        if fileSession.closeExpandedPreview() {
+            onStateChanged?()
+            return true
+        }
         guard mode != .all, query.isEmpty else { return false }
         setMode(.all, query: "")
         return true
@@ -940,6 +947,11 @@ final class LauncherController {
             selection = defaultSelection
         }
 
+        if fileSession.isExpandedPreviewOpen,
+           selectedFileMetadata?.path != fileSession.expandedPreviewModel?.path {
+            fileSession.closeExpandedPreview()
+        }
+
         if notify {
             onStateChanged?()
         }
@@ -968,6 +980,11 @@ final class LauncherController {
             reconcileActionMenu(previousMenu, actionID: previousMenuActionID, targetStillSelected: sameTarget)
         } else {
             actionMenu = nil
+        }
+
+        if fileSession.isExpandedPreviewOpen,
+           selectedFileMetadata?.path != fileSession.expandedPreviewModel?.path {
+            fileSession.closeExpandedPreview()
         }
 
         if notify {

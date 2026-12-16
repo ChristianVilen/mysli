@@ -409,7 +409,7 @@ Launcher is an opt-in, offline, keyboard-first search bar for launching apps, fi
 | `Command+Return`        | Run the secondary action (Reveal in Finder for apps/files, or copy without pasting for emoji).             |
 | `Command+Y`             | Expand or collapse the integrated file preview inside the Launcher drawer (skipped for iCloud placeholders so nothing downloads). |
 | `Command+K`             | Open or close the action menu (Reveal/Copy Path/Copy File/Quick Look for files, Hide/Quit for apps, skin tones for emoji). |
-| `Escape`                | Close the action menu, return from a sub-mode, or dismiss Launcher.                                        |
+| `Escape`                | Close the action menu, collapse the expanded file preview, return from a sub-mode, or dismiss Launcher.    |
 
 - **10-second query memory:** reopening Launcher within 10 seconds restores and selects your previous query so typing immediately replaces it.
 - **Screen-sharing safety:** recent meeting titles appear only after you type a query, never in empty-query suggestions, and your active meetings folder is excluded from File Search by default.

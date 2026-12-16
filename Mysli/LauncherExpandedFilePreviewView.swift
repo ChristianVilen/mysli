@@ -14,6 +14,7 @@ final class LauncherExpandedFilePreviewView: NSView {
 
     private(set) var model: LauncherFilePreviewModel?
     private var displayedPath: String?
+    private var displayedVisual: LauncherFilePreviewModel.Visual?
     private var outgoingSnapshot: CALayer?
 
     // Minimal keyboard-first header
@@ -65,6 +66,9 @@ final class LauncherExpandedFilePreviewView: NSView {
             view.cell?.setAccessibilityElement(false)
         }
         self.iCloudStack = Self.makeVerticalStack([iCloudGlyph, iCloudTitle, iCloudCaption], alignment: .centerX, spacing: 6)
+        self.iCloudStack.setAccessibilityElement(true)
+        self.iCloudStack.setAccessibilityRole(.staticText)
+        self.iCloudStack.setAccessibilityLabel("Stored in iCloud. Not downloaded, preview skipped.")
 
         super.init(frame: .zero)
         wantsLayer = true
@@ -97,6 +101,7 @@ final class LauncherExpandedFilePreviewView: NSView {
 
     func update(_ model: LauncherFilePreviewModel?, animated: Bool = true) {
         let previousPath = displayedPath
+        let previousVisual = displayedVisual
         self.model = model
 
         guard let model else {
@@ -105,7 +110,9 @@ final class LauncherExpandedFilePreviewView: NSView {
         }
 
         let isNewFile = previousPath != nil && previousPath != model.path
+        let visualChanged = isNewFile || previousVisual != model.visual
         displayedPath = model.path
+        displayedVisual = model.visual
 
         // Skip bitmap snapshot crossfade when QLPreviewView is active (remote XPC layers).
         let usesQuickLook: Bool
@@ -115,8 +122,10 @@ final class LauncherExpandedFilePreviewView: NSView {
             && bodyContainer.bounds.width > 0 && bodyContainer.bounds.height > 0 {
             cancelTransition()
             outgoing = bodyContainer.coveringPicture()
-        } else {
+        } else if isNewFile {
             cancelTransition()
+            outgoing = nil
+        } else {
             outgoing = nil
         }
 
@@ -131,11 +140,20 @@ final class LauncherExpandedFilePreviewView: NSView {
         subtitleLabel.stringValue = subtitle
         subtitleLabel.toolTip = subtitle
 
-        applyVisual(model.visual, model: model)
+        if visualChanged {
+            applyVisual(model.visual, model: model)
+        }
 
         if let outgoing {
             outgoingSnapshot = outgoing
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [weak self, weak outgoing] in
+                if let self, let outgoing, self.outgoingSnapshot === outgoing {
+                    self.outgoingSnapshot = nil
+                }
+            }
             outgoing.fadeAway(duration: 0.12)
+            CATransaction.commit()
             bodyContainer.layer?.animate("opacity", from: 0, duration: 0.12)
         }
     }
@@ -144,6 +162,7 @@ final class LauncherExpandedFilePreviewView: NSView {
         cancelTransition()
         model = nil
         displayedPath = nil
+        displayedVisual = nil
         qlPreviewView?.previewItem = nil
         qlPreviewView?.isHidden = true
         textView.string = ""
@@ -284,8 +303,11 @@ final class LauncherExpandedFilePreviewView: NSView {
 
         case .quickLook(let url):
             if let qlView = ensureQuickLookView() {
+                let needsReload = qlView.isHidden || (qlView.previewItem as? URL) != url
                 qlView.isHidden = false
-                qlView.previewItem = url as NSURL
+                if needsReload {
+                    qlView.previewItem = url as NSURL
+                }
             } else {
                 iconFallbackView.image = model.icon ?? Self.defaultIcon(isDirectory: model.isDirectory)
                 iconFallbackView.isHidden = false
@@ -586,7 +608,9 @@ final class LauncherExpandedFilePreviewView: NSView {
             label.lineBreakMode = .byTruncatingTail
         }
         footerLeftLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        footerLeftLabel.setAccessibilityLabel("Up and down arrows to scroll, Escape or Command Y to go back")
         footerRightLabel.setContentHuggingPriority(.required, for: .horizontal)
+        footerRightLabel.setAccessibilityLabel("Return to open, Command Return to reveal in Finder, Command K for actions")
     }
 
     private static let byteFormatter: ByteCountFormatter = {
@@ -614,6 +638,7 @@ final class LauncherExpandedFilePreviewView: NSView {
             accessibilityDescription: nil
         )?.withSymbolConfiguration(.init(pointSize: 12.5, weight: .regular))
         glyph.contentTintColor = entry.isDirectory ? .controlAccentColor : .secondaryLabelColor
+        glyph.setAccessibilityElement(false)
         glyph.translatesAutoresizingMaskIntoConstraints = false
 
         let name = NSTextField(labelWithString: entry.name)

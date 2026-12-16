@@ -283,7 +283,7 @@ final class LauncherFileSession {
             return
         }
 
-        if previewedFilePath == file.path, let existing = previewModel {
+        if previewedFilePath == file.path, let existing = previewModel, existing.isDataless == file.isDataless {
             let liveIcon = iconProvider(file.path)
             // Upgrade loading or generic fallback visual once LauncherIconCache delivers the real icon,
             // or fill in the compact header icon once ready.
@@ -415,15 +415,54 @@ final class LauncherFileSession {
             inlineContentToken = contentLoader.loadContent(for: file, scope: .inline) { [weak self] result in
                 guard let self, self.previewGeneration == generation, self.previewedFilePath == file.path else { return }
                 self.inlineContentToken = nil
-                if case .imageDimensions(let dimensions) = result, let existing = self.previewModel {
+                switch result {
+                case .dataless:
+                    if let thumbToken = self.thumbnailToken {
+                        self.thumbnailLoader.cancel(thumbToken)
+                        self.thumbnailToken = nil
+                    }
+                    self.previewUsesFallbackVisual = false
+                    let newlyDiscovered = self.markPathDataless(file.path)
+                    let datalessFile = self.applyingDiscoveredDataless(file)
+                    let liveIcon = iconProvider(file.path) ?? self.previewModel?.icon
+                    self.previewModel = Self.makePreviewModel(for: datalessFile, icon: liveIcon, visual: .iCloudPlaceholder)
+                    if self.expandedFilePath == file.path {
+                        self.expandedPreviewModel = Self.makePreviewModel(for: datalessFile, icon: liveIcon, visual: .iCloudPlaceholder)
+                    }
+                    onPreviewChanged()
+                    if newlyDiscovered {
+                        onDatalessDiscovered()
+                    }
+                case .imageDimensions(let dimensions):
+                    guard let existing = self.previewModel,
+                          !existing.isDataless,
+                          existing.visual != .iCloudPlaceholder else {
+                        return
+                    }
+                    let effective = self.applyingDiscoveredDataless(file)
+                    guard !effective.isDataless else { return }
                     self.previewImageDimensions = dimensions
+                    let liveIcon = iconProvider(file.path) ?? existing.icon
                     self.previewModel = Self.makePreviewModel(
-                        for: file,
-                        icon: iconProvider(file.path) ?? existing.icon,
+                        for: effective,
+                        icon: liveIcon,
                         dimensions: dimensions,
                         visual: existing.visual
                     )
+                    if self.expandedFilePath == file.path,
+                       let expanded = self.expandedPreviewModel,
+                       !expanded.isDataless,
+                       expanded.visual != .iCloudPlaceholder {
+                        self.expandedPreviewModel = Self.makePreviewModel(
+                            for: effective,
+                            icon: liveIcon ?? expanded.icon,
+                            dimensions: dimensions,
+                            visual: expanded.visual
+                        )
+                    }
                     onPreviewChanged()
+                case .text, .folder, .quickLookReady, .unavailable:
+                    break
                 }
             }
         }
@@ -447,13 +486,17 @@ final class LauncherFileSession {
         guard !effective.isDataless else { return }
 
         isExpandedPreviewOpen = true
-        loadExpandedPreview(
+        let startAsyncLoad = prepareExpandedPreview(
             for: effective,
             iconProvider: iconProvider,
+            notifyImmediately: false,
             onPreviewChanged: onPreviewChanged,
             onDatalessDiscovered: onDatalessDiscovered
         )
+        // Notify state change first so LauncherPanel unhides and lays out expandedFilePreviewView
+        // before async (or synchronous fake) content delivery calls onPreviewChanged().
         onStateChanged()
+        startAsyncLoad?()
     }
 
     @discardableResult
@@ -472,7 +515,24 @@ final class LauncherFileSession {
         onPreviewChanged: @escaping @MainActor () -> Void,
         onDatalessDiscovered: @escaping @MainActor () -> Void
     ) {
-        if expandedFilePath == file.path, let existing = expandedPreviewModel {
+        let startAsyncLoad = prepareExpandedPreview(
+            for: file,
+            iconProvider: iconProvider,
+            notifyImmediately: true,
+            onPreviewChanged: onPreviewChanged,
+            onDatalessDiscovered: onDatalessDiscovered
+        )
+        startAsyncLoad?()
+    }
+
+    private func prepareExpandedPreview(
+        for file: LauncherFileMetadata,
+        iconProvider: @escaping @MainActor (String) -> NSImage?,
+        notifyImmediately: Bool,
+        onPreviewChanged: @escaping @MainActor () -> Void,
+        onDatalessDiscovered: @escaping @MainActor () -> Void
+    ) -> (() -> Void)? {
+        if expandedFilePath == file.path, let existing = expandedPreviewModel, existing.isDataless == file.isDataless {
             let liveIcon = iconProvider(file.path)
             if existing.icon == nil, let liveIcon {
                 expandedPreviewModel = Self.makePreviewModel(
@@ -481,9 +541,9 @@ final class LauncherFileSession {
                     dimensions: previewedFilePath == file.path ? previewImageDimensions : nil,
                     visual: existing.visual
                 )
-                onPreviewChanged()
+                if notifyImmediately { onPreviewChanged() }
             }
-            return
+            return nil
         }
 
         cancelExpandedPreviewLoad()
@@ -500,8 +560,8 @@ final class LauncherFileSession {
                 dimensions: knownDimensions,
                 visual: .iCloudPlaceholder
             )
-            onPreviewChanged()
-            return
+            if notifyImmediately { onPreviewChanged() }
+            return nil
         }
 
         // Seed immediately with already-loaded inline visual when opening the same file so there is zero flash.
@@ -522,78 +582,93 @@ final class LauncherFileSession {
             dimensions: knownDimensions,
             visual: seededVisual
         )
-        onPreviewChanged()
+        if notifyImmediately { onPreviewChanged() }
 
-        expandedContentToken = contentLoader.loadContent(for: file, scope: .expanded) { [weak self] result in
+        return { [weak self] in
             guard let self,
                   self.isExpandedPreviewOpen,
                   self.expandedGeneration == generation,
                   self.expandedFilePath == file.path else {
                 return
             }
-            self.expandedContentToken = nil
-            let resolvedIcon = iconProvider(file.path) ?? self.expandedPreviewModel?.icon
-            let dims = self.previewedFilePath == file.path ? self.previewImageDimensions : nil
-            switch result {
-            case .text(let content, let language, let truncated):
-                self.expandedPreviewModel = Self.makePreviewModel(
-                    for: file,
-                    icon: resolvedIcon,
-                    dimensions: dims,
-                    visual: .text(content, language: language, truncated: truncated)
-                )
-                onPreviewChanged()
-            case .folder(let entries, let totalCount):
-                self.expandedPreviewModel = Self.makePreviewModel(
-                    for: file,
-                    icon: resolvedIcon,
-                    dimensions: dims,
-                    visual: .folder(entries: entries, totalCount: totalCount)
-                )
-                onPreviewChanged()
-            case .quickLookReady(let url):
-                self.expandedPreviewModel = Self.makePreviewModel(
-                    for: file,
-                    icon: resolvedIcon,
-                    dimensions: dims,
-                    visual: .quickLook(url)
-                )
-                onPreviewChanged()
-            case .imageDimensions(let dimensions):
-                self.expandedPreviewModel = Self.makePreviewModel(
-                    for: file,
-                    icon: resolvedIcon,
-                    dimensions: dimensions,
-                    visual: .quickLook(file.url)
-                )
-                onPreviewChanged()
-            case .dataless:
-                let newlyDiscovered = self.markPathDataless(file.path)
-                let datalessFile = self.applyingDiscoveredDataless(file)
-                self.expandedPreviewModel = Self.makePreviewModel(
-                    for: datalessFile,
-                    icon: resolvedIcon,
-                    visual: .iCloudPlaceholder
-                )
-                if self.previewedFilePath == file.path {
-                    self.previewModel = Self.makePreviewModel(
+            self.expandedContentToken = self.contentLoader.loadContent(for: file, scope: .expanded) { [weak self] result in
+                guard let self,
+                      self.isExpandedPreviewOpen,
+                      self.expandedGeneration == generation,
+                      self.expandedFilePath == file.path else {
+                    return
+                }
+                self.expandedContentToken = nil
+                let resolvedIcon = iconProvider(file.path) ?? self.expandedPreviewModel?.icon
+                let dims = self.previewedFilePath == file.path ? self.previewImageDimensions : nil
+                switch result {
+                case .text(let content, let language, let truncated):
+                    self.expandedPreviewModel = Self.makePreviewModel(
+                        for: file,
+                        icon: resolvedIcon,
+                        dimensions: dims,
+                        visual: .text(content, language: language, truncated: truncated)
+                    )
+                    onPreviewChanged()
+                case .folder(let entries, let totalCount):
+                    self.expandedPreviewModel = Self.makePreviewModel(
+                        for: file,
+                        icon: resolvedIcon,
+                        dimensions: dims,
+                        visual: .folder(entries: entries, totalCount: totalCount)
+                    )
+                    onPreviewChanged()
+                case .quickLookReady(let url, let loadedDimensions):
+                    let effectiveDims = loadedDimensions ?? dims
+                    if let loadedDimensions, self.previewedFilePath == file.path {
+                        self.previewImageDimensions = loadedDimensions
+                    }
+                    self.expandedPreviewModel = Self.makePreviewModel(
+                        for: file,
+                        icon: resolvedIcon,
+                        dimensions: effectiveDims,
+                        visual: .quickLook(url)
+                    )
+                    onPreviewChanged()
+                case .imageDimensions(let dimensions):
+                    if self.previewedFilePath == file.path {
+                        self.previewImageDimensions = dimensions
+                    }
+                    self.expandedPreviewModel = Self.makePreviewModel(
+                        for: file,
+                        icon: resolvedIcon,
+                        dimensions: dimensions,
+                        visual: .icon(resolvedIcon ?? Self.fallbackSymbolImage(for: file))
+                    )
+                    onPreviewChanged()
+                case .dataless:
+                    let newlyDiscovered = self.markPathDataless(file.path)
+                    let datalessFile = self.applyingDiscoveredDataless(file)
+                    self.expandedPreviewModel = Self.makePreviewModel(
                         for: datalessFile,
                         icon: resolvedIcon,
                         visual: .iCloudPlaceholder
                     )
+                    if self.previewedFilePath == file.path {
+                        self.previewModel = Self.makePreviewModel(
+                            for: datalessFile,
+                            icon: resolvedIcon,
+                            visual: .iCloudPlaceholder
+                        )
+                    }
+                    onPreviewChanged()
+                    if newlyDiscovered {
+                        onDatalessDiscovered()
+                    }
+                case .unavailable:
+                    self.expandedPreviewModel = Self.makePreviewModel(
+                        for: file,
+                        icon: resolvedIcon,
+                        dimensions: dims,
+                        visual: .icon(resolvedIcon ?? Self.fallbackSymbolImage(for: file))
+                    )
+                    onPreviewChanged()
                 }
-                onPreviewChanged()
-                if newlyDiscovered {
-                    onDatalessDiscovered()
-                }
-            case .unavailable:
-                self.expandedPreviewModel = Self.makePreviewModel(
-                    for: file,
-                    icon: resolvedIcon,
-                    dimensions: dims,
-                    visual: .icon(resolvedIcon ?? Self.fallbackSymbolImage(for: file))
-                )
-                onPreviewChanged()
             }
         }
     }
@@ -631,6 +706,9 @@ final class LauncherFileSession {
             let newlyDiscovered = markPathDataless(file.path)
             let datalessFile = applyingDiscoveredDataless(file)
             previewModel = Self.makePreviewModel(for: datalessFile, icon: liveIcon, visual: .iCloudPlaceholder)
+            if expandedFilePath == file.path {
+                expandedPreviewModel = Self.makePreviewModel(for: datalessFile, icon: liveIcon, visual: .iCloudPlaceholder)
+            }
             onPreviewChanged()
             if newlyDiscovered {
                 onDatalessDiscovered()
@@ -696,10 +774,17 @@ final class LauncherFileSession {
                 )
                 onPreviewChanged()
             case .placeholder:
+                if let contentToken = self.inlineContentToken {
+                    self.contentLoader.cancel(contentToken)
+                    self.inlineContentToken = nil
+                }
                 self.previewUsesFallbackVisual = false
                 let newlyDiscovered = self.markPathDataless(file.path)
                 let datalessFile = self.applyingDiscoveredDataless(file)
                 self.previewModel = Self.makePreviewModel(for: datalessFile, icon: liveIcon, visual: .iCloudPlaceholder)
+                if self.expandedFilePath == file.path {
+                    self.expandedPreviewModel = Self.makePreviewModel(for: datalessFile, icon: liveIcon, visual: .iCloudPlaceholder)
+                }
                 onPreviewChanged()
                 if newlyDiscovered {
                     onDatalessDiscovered()
@@ -743,6 +828,9 @@ final class LauncherFileSession {
     private func markPathDataless(_ path: String) -> Bool {
         let inserted = discoveredDatalessPaths.insert(path).inserted
         guard inserted else { return false }
+        // Evict cached content/thumbnails so a newly-evicted iCloud file is never served from cache.
+        contentLoader.clearCache()
+        thumbnailLoader.clearCache()
         currentMatches = currentMatches.map { match in
             guard match.file.path == path else { return match }
             return LauncherFileMatch(

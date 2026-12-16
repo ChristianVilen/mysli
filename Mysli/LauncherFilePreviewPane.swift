@@ -51,6 +51,7 @@ final class LauncherFilePreviewPane: NSView {
     private let increaseContrast: () -> Bool
     private(set) var model: LauncherFilePreviewModel?
     private var displayedPath: String?
+    private var displayedVisual: LauncherFilePreviewModel.Visual?
     private var outgoingSnapshot: CALayer?
 
     private let leadingDivider = NSView()
@@ -122,18 +123,22 @@ final class LauncherFilePreviewPane: NSView {
 
     func update(_ model: LauncherFilePreviewModel?, animated: Bool = true) {
         let previousPath = displayedPath
+        let previousVisual = displayedVisual
         self.model = model
 
         guard let model else {
             cancelTransition()
             displayedPath = nil
+            displayedVisual = nil
             emptyContainer.isHidden = false
             contentContainer.isHidden = true
             return
         }
 
         let isNewFile = previousPath != nil && previousPath != model.path
+        let visualChanged = isNewFile || previousVisual != model.visual
         displayedPath = model.path
+        displayedVisual = model.visual
 
         emptyContainer.isHidden = true
         contentContainer.isHidden = false
@@ -142,8 +147,10 @@ final class LauncherFilePreviewPane: NSView {
         if animated && isNewFile && !reduceMotion() && previewContainer.bounds.width > 0 && previewContainer.bounds.height > 0 {
             cancelTransition()
             outgoing = previewContainer.coveringPicture()
-        } else {
+        } else if isNewFile {
             cancelTransition()
+            outgoing = nil
+        } else {
             outgoing = nil
         }
 
@@ -160,7 +167,9 @@ final class LauncherFilePreviewPane: NSView {
 
         modifiedRow.setValue(model.formattedModifiedDate)
         whereRow.setValue(model.parentPath, toolTip: model.parentPath)
-        applyVisual(model.visual, model: model)
+        if visualChanged {
+            applyVisual(model.visual, model: model)
+        }
 
         hintLabel.stringValue = model.isDataless ? Self.datalessHintText : Self.standardHintText
         hintLabel.setAccessibilityLabel(
@@ -345,11 +354,18 @@ final class LauncherFilePreviewPane: NSView {
 
     private func animateTransition(outgoing: CALayer) {
         outgoingSnapshot = outgoing
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self, weak outgoing] in
+            if let self, let outgoing, self.outgoingSnapshot === outgoing {
+                self.outgoingSnapshot = nil
+            }
+        }
         outgoing.fadeAway(duration: 0.12)
+        CATransaction.commit()
         previewContainer.layer?.animate("opacity", from: 0, duration: 0.12)
     }
 
-    private func cancelTransition() {
+    func cancelTransition() {
         outgoingSnapshot?.removeFromSuperlayer()
         outgoingSnapshot = nil
         previewContainer.layer?.removeMotion()
