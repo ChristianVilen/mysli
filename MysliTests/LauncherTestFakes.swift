@@ -1,3 +1,4 @@
+import Cocoa
 import Foundation
 import os
 @testable import Mysli
@@ -397,5 +398,214 @@ enum LauncherMenuFixtures {
                 LauncherMenuBarItem(id: "menu.5", title: "Re-Indent", path: ["Editor", "Structure"], shortcutHint: "⌃I"),
             ]
         )
+    }
+}
+
+final class FakeLauncherFileIndex: LauncherFileIndexing {
+    private struct State {
+        var indexState: LauncherFileIndexState = .ready(entryCount: 4)
+        var searchResultsByQuery: [String: [LauncherFileMatch]] = [:]
+        var defaultSearchResults: [LauncherFileMatch] = []
+        var recentResults: [LauncherFileMetadata] = []
+        var searchQueries: [String] = []
+        var recentFrecencyInputs: [[String]] = []
+        var excludedFolders: [URL] = []
+        var startCount = 0
+        var stopCount = 0
+        var suspendedContinuations: [CheckedContinuation<[LauncherFileMatch], Never>] = []
+        var suspendNextSearch = false
+    }
+
+    private let lock = OSAllocatedUnfairLock(initialState: State())
+
+    var indexState: LauncherFileIndexState {
+        get { lock.withLock(\.indexState) }
+        set { lock.withLock { $0.indexState = newValue } }
+    }
+
+    var defaultSearchResults: [LauncherFileMatch] {
+        get { lock.withLock(\.defaultSearchResults) }
+        set { lock.withLock { $0.defaultSearchResults = newValue } }
+    }
+
+    var recentResults: [LauncherFileMetadata] {
+        get { lock.withLock(\.recentResults) }
+        set { lock.withLock { $0.recentResults = newValue } }
+    }
+
+    var suspendNextSearch: Bool {
+        get { lock.withLock(\.suspendNextSearch) }
+        set { lock.withLock { $0.suspendNextSearch = newValue } }
+    }
+
+    var searchQueries: [String] { lock.withLock(\.searchQueries) }
+    var recentFrecencyInputs: [[String]] { lock.withLock(\.recentFrecencyInputs) }
+    var excludedFolders: [URL] { lock.withLock(\.excludedFolders) }
+    var startCount: Int { lock.withLock(\.startCount) }
+    var stopCount: Int { lock.withLock(\.stopCount) }
+    var hasSuspendedSearch: Bool { lock.withLock { !$0.suspendedContinuations.isEmpty } }
+
+    func setResults(_ matches: [LauncherFileMatch], forQuery query: String) {
+        lock.withLock { $0.searchResultsByQuery[query] = matches }
+    }
+
+    func resumeSuspendedSearch(with matches: [LauncherFileMatch]) {
+        let cont: CheckedContinuation<[LauncherFileMatch], Never>? = lock.withLock { state in
+            guard !state.suspendedContinuations.isEmpty else { return nil }
+            return state.suspendedContinuations.removeFirst()
+        }
+        cont?.resume(returning: matches)
+    }
+
+    func start() { lock.withLock { $0.startCount += 1 } }
+    func stop() { lock.withLock { $0.stopCount += 1 } }
+    func updateExcludedFolder(_ url: URL) { lock.withLock { $0.excludedFolders.append(url) } }
+
+    func search(query: String, limit: Int) async -> [LauncherFileMatch] {
+        let shouldSuspend: Bool = lock.withLock { state in
+            state.searchQueries.append(query)
+            if state.suspendNextSearch {
+                state.suspendNextSearch = false
+                return true
+            }
+            return false
+        }
+        if shouldSuspend {
+            let resumed: [LauncherFileMatch] = await withCheckedContinuation { cont in
+                lock.withLock { $0.suspendedContinuations.append(cont) }
+            }
+            return Array(resumed.prefix(limit))
+        }
+        let matches = lock.withLock { state in
+            state.searchResultsByQuery[query] ?? state.defaultSearchResults
+        }
+        return Array(matches.prefix(limit))
+    }
+
+    func recentFiles(frecencyPaths: [String], limit: Int) async -> [LauncherFileMetadata] {
+        let results = lock.withLock { state -> [LauncherFileMetadata] in
+            state.recentFrecencyInputs.append(frecencyPaths)
+            return state.recentResults
+        }
+        return Array(results.prefix(limit))
+    }
+
+    func state() async -> LauncherFileIndexState {
+        lock.withLock(\.indexState)
+    }
+}
+
+@MainActor
+final class FakeFileThumbnailLoader: LauncherFileThumbnailLoading {
+    final class Token {}
+
+    var requestedPaths: [String] = []
+    var cancelledCount = 0
+    var clearCacheCount = 0
+    var automaticResult: LauncherFileThumbnailResult? = .unavailable
+    private var pendingCompletions: [(path: String, completion: @MainActor (LauncherFileThumbnailResult) -> Void)] = []
+
+    func loadThumbnail(
+        for file: LauncherFileMetadata,
+        size: CGSize,
+        scale: CGFloat,
+        completion: @escaping @MainActor (LauncherFileThumbnailResult) -> Void
+    ) -> AnyObject? {
+        requestedPaths.append(file.path)
+        if let result = automaticResult {
+            completion(result)
+            return nil
+        }
+        let token = Token()
+        pendingCompletions.append((file.path, completion))
+        return token
+    }
+
+    func finishNext(with result: LauncherFileThumbnailResult) {
+        guard !pendingCompletions.isEmpty else { return }
+        let next = pendingCompletions.removeFirst()
+        next.completion(result)
+    }
+
+    func cancel(_ token: AnyObject) {
+        cancelledCount += 1
+    }
+
+    func clearCache() {
+        clearCacheCount += 1
+    }
+}
+
+@MainActor
+final class FakeQuickLookPresenter: LauncherQuickLookPresenting {
+    var isVisible = false
+    var toggledFiles: [LauncherFileMetadata] = []
+    var updatedFiles: [LauncherFileMetadata?] = []
+    var closeCount = 0
+
+    func togglePreview(for file: LauncherFileMetadata) {
+        toggledFiles.append(file)
+        isVisible.toggle()
+    }
+
+    func updatePreviewIfVisible(for file: LauncherFileMetadata?) {
+        updatedFiles.append(file)
+    }
+
+    func close() {
+        closeCount += 1
+        isVisible = false
+    }
+}
+
+enum LauncherFileFixtures {
+    static let modifiedDate = Date(timeIntervalSince1970: 1_765_800_000)
+
+    static let launcherDoc = LauncherFileMetadata(
+        url: URL(fileURLWithPath: "/Users/test/work/mysli/docs/launcher.md"),
+        name: "launcher.md",
+        parentPath: "~/work/mysli/docs",
+        isDirectory: false,
+        isDataless: false,
+        size: 18_420,
+        modifiedAt: modifiedDate
+    )
+
+    static let panelSwift = LauncherFileMetadata(
+        url: URL(fileURLWithPath: "/Users/test/work/mysli/Mysli/LauncherPanel.swift"),
+        name: "LauncherPanel.swift",
+        parentPath: "~/work/mysli/Mysli",
+        isDirectory: false,
+        isDataless: false,
+        size: 29_104,
+        modifiedAt: modifiedDate.addingTimeInterval(-3600)
+    )
+
+    static let docsFolder = LauncherFileMetadata(
+        url: URL(fileURLWithPath: "/Users/test/work/mysli/docs"),
+        name: "docs",
+        parentPath: "~/work/mysli",
+        isDirectory: true,
+        isDataless: false,
+        size: 0,
+        modifiedAt: modifiedDate.addingTimeInterval(-7200)
+    )
+
+    static let iCloudArchive = LauncherFileMetadata(
+        url: URL(fileURLWithPath: "/Users/test/Documents/Q4-Archive.zip"),
+        name: "Q4-Archive.zip",
+        parentPath: "~/Documents",
+        isDirectory: false,
+        isDataless: true,
+        size: 482_100_000,
+        modifiedAt: modifiedDate.addingTimeInterval(-86_400)
+    )
+
+    static func sampleMatches() -> [LauncherFileMatch] {
+        [
+            LauncherFileMatch(file: launcherDoc, score: 240, matchedUTF16Ranges: [NSRange(location: 0, length: 8)]),
+            LauncherFileMatch(file: panelSwift, score: 210, matchedUTF16Ranges: [NSRange(location: 0, length: 8)]),
+            LauncherFileMatch(file: docsFolder, score: 160, matchedUTF16Ranges: []),
+        ]
     }
 }

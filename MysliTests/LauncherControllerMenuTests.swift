@@ -146,7 +146,9 @@ final class LauncherControllerMenuTests: XCTestCase {
 
         controller.prepareForPresentation(initialMode: .all)
 
-        // Tab cycles All -> Menu -> Emoji -> All, Shift+Tab reverses.
+        // Tab cycles All -> Files -> Menu -> Emoji -> All, Shift+Tab reverses.
+        controller.cycleMode(forward: true)
+        XCTAssertEqual(controller.mode, .files)
         controller.cycleMode(forward: true)
         XCTAssertEqual(controller.mode, .menu)
         XCTAssertEqual(controller.query, "")
@@ -173,6 +175,8 @@ final class LauncherControllerMenuTests: XCTestCase {
         XCTAssertEqual(controller.mode, .emoji)
         controller.cycleMode(forward: false)
         XCTAssertEqual(controller.mode, .menu)
+        controller.cycleMode(forward: false)
+        XCTAssertEqual(controller.mode, .files)
         controller.cycleMode(forward: false)
         XCTAssertEqual(controller.mode, .all)
 

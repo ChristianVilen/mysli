@@ -1,59 +1,6 @@
 import Cocoa
 import os
 
-/// Injectable execution boundary for Launcher side effects so production wires real macOS / Mysli
-/// services and unit tests inject deterministic fakes without launching apps or touching pasteboards.
-@MainActor
-struct LauncherActionExecutor {
-    var openApp: (URL, String?) -> Void
-    var openURL: (URL) -> Void
-    var revealInFinder: (URL) -> Void
-    var copyToPasteboard: (String) -> Void
-    var runMysliAction: (LauncherMysliActionID) -> Void
-    var openMeeting: (URL) -> Void
-
-    static func live(
-        runMysliAction: @escaping (LauncherMysliActionID) -> Void,
-        openMeeting: @escaping (URL) -> Void
-    ) -> LauncherActionExecutor {
-        LauncherActionExecutor(
-            openApp: { url, _ in
-                let config = NSWorkspace.OpenConfiguration()
-                config.activates = true
-                NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in
-                    if let error {
-                        Log.launcher.error("Could not open application: \(ErrorTag(error))")
-                    }
-                }
-            },
-            openURL: { url in
-                if !NSWorkspace.shared.open(url) {
-                    Log.launcher.error("Could not open launcher URL")
-                }
-            },
-            revealInFinder: { url in
-                NSWorkspace.shared.activateFileViewerSelecting([url])
-            },
-            copyToPasteboard: { text in
-                // Deliberately writes without transient markers so copied calc results and paths
-                // enter Clipboard History normally.
-                LauncherEmojiInserter.systemCopyToPasteboard(text)
-            },
-            runMysliAction: runMysliAction,
-            openMeeting: openMeeting
-        )
-    }
-
-    static let inert = LauncherActionExecutor(
-        openApp: { _, _ in },
-        openURL: { _ in },
-        revealInFinder: { _ in },
-        copyToPasteboard: { _ in },
-        runMysliAction: { _ in },
-        openMeeting: { _ in }
-    )
-}
-
 /// Coordinates Launcher sources, fuzzy + frecency ranking, offline calculator evaluation,
 /// 10-second query memory, and primary / `⌘K` / `⌘↵` action execution.
 @MainActor
@@ -92,6 +39,7 @@ final class LauncherController {
     private let emojiSkinTone: () -> LauncherEmojiSkinTone
     private let frontmostApp: @MainActor () -> LauncherFrontApp?
     private let menuSession: LauncherMenuSession
+    private let fileSession: LauncherFileSession
     private let signposter = OSSignposter(subsystem: Log.subsystem, category: Log.launcher.category)
 
     private var appEntries: [LauncherRanker.IndexedEntry] = []
@@ -123,11 +71,21 @@ final class LauncherController {
     var selectedEmojiIndexPath: IndexPath? { emojiGrid.selectedIndexPath }
     var selectedEmojiEntry: LauncherEmojiEntry? { emojiGrid.selectedEntry }
     var isMenuLoading: Bool { menuSession.isLoading }
+    var isQuickLookVisible: Bool { fileSession.isQuickLookVisible }
+    var filePreviewModel: LauncherFilePreviewModel? { fileSession.previewModel }
+    var selectedFileMetadata: LauncherFileMetadata? {
+        guard case .openFile(_, let metadata) = selectedItem?.primaryAction else { return nil }
+        return metadata
+    }
     var emptyStateMessage: String {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if mode == .files {
+            return fileSession.emptyStateMessage(trimmedQuery: trimmed)
+        }
         if mode == .menu, let message = menuSession.emptyStateMessage(hasRows: !rows.isEmpty) {
             return message
         }
-        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if trimmed.isEmpty {
             return "No suggestions yet"
         }
         return "No matching apps, settings, or actions"
@@ -135,6 +93,7 @@ final class LauncherController {
 
     var onStateChanged: (() -> Void)?
     var onSelectionChanged: (() -> Void)?
+    var onPreviewChanged: (() -> Void)?
     var onPanelShouldClose: (() -> Void)?
 
     var isCalculationSelected: Bool { selection == .calculation }
@@ -180,7 +139,10 @@ final class LauncherController {
         emojiInserter: LauncherEmojiInserter = .inert(),
         emojiSkinTone: @escaping () -> LauncherEmojiSkinTone = { .default },
         frontmostApp: @escaping @MainActor () -> LauncherFrontApp? = { LauncherFrontApp.currentFrontmost() },
-        menuBarSource: LauncherMenuBarSource = LauncherMenuBarSource()
+        menuBarSource: LauncherMenuBarSource = LauncherMenuBarSource(),
+        fileIndex: any LauncherFileIndexing = InertLauncherFileIndex(),
+        thumbnailLoader: any LauncherFileThumbnailLoading = InertFileThumbnailLoader(),
+        quickLook: any LauncherQuickLookPresenting = InertQuickLookPresenter()
     ) {
         self.appIndex = appIndex
         self.runningApps = runningApps
@@ -200,6 +162,11 @@ final class LauncherController {
         self.emojiSkinTone = emojiSkinTone
         self.frontmostApp = frontmostApp
         self.menuSession = LauncherMenuSession(menuBarSource: menuBarSource)
+        self.fileSession = LauncherFileSession(
+            fileIndex: fileIndex,
+            thumbnailLoader: thumbnailLoader,
+            quickLook: quickLook
+        )
 
         rebuildAppEntries(from: appIndex.items)
         appIndex.onChange = { [weak self] items in
@@ -240,6 +207,7 @@ final class LauncherController {
         queryRestoredWithoutTyping = shouldRestore
 
         cancelMeetingRefresh()
+        fileSession.reset()
         if initialMode == .all {
             refreshRootSourcesIfNeeded()
         } else if initialMode == .menu {
@@ -247,6 +215,7 @@ final class LauncherController {
         }
 
         recompute(notify: true, preservingSelection: false)
+        scheduleFileSearchIfNeeded()
     }
 
     func noteDismissed() {
@@ -255,6 +224,7 @@ final class LauncherController {
         rootSourcesRefreshed = false
         cancelMeetingRefresh()
         menuSession.reset()
+        fileSession.reset()
         let showedMeeting = mode == .all && rows.contains { $0.matchedItem?.item.category == .meeting }
         if showedMeeting {
             lastQuery = ""
@@ -295,6 +265,11 @@ final class LauncherController {
         } else {
             menuSession.cancelIfLoading()
         }
+        if newMode == .files || newMode == .all {
+            fileSession.clearRootMatchesForNewQuery()
+        } else {
+            fileSession.reset()
+        }
         mode = newMode
         emojiGrid.category = .all
         actionMenu = nil
@@ -302,6 +277,7 @@ final class LauncherController {
         shouldSelectAllOnPresent = false
         queryRestoredWithoutTyping = false
         recompute(notify: true, preservingSelection: false)
+        scheduleFileSearchIfNeeded()
     }
 
     func switchToDirectMode(_ targetMode: LauncherMode) {
@@ -330,7 +306,11 @@ final class LauncherController {
         shouldSelectAllOnPresent = false
         queryRestoredWithoutTyping = false
         actionMenu = nil
+        if mode == .all {
+            fileSession.clearRootMatchesForNewQuery()
+        }
         recompute(notify: true, preservingSelection: false)
+        scheduleFileSearchIfNeeded()
     }
 
     func setEmojiCategory(_ category: LauncherEmojiCategory) {
@@ -462,6 +442,25 @@ final class LauncherController {
         onStateChanged?()
     }
 
+    func toggleQuickLook() {
+        if actionMenu != nil {
+            actionMenu = nil
+            onStateChanged?()
+        }
+        fileSession.toggleQuickLook(for: selectedFileMetadata)
+    }
+
+    func refreshFilePreview(iconProvider: (String) -> NSImage?, scale: CGFloat) {
+        fileSession.updatePreview(
+            for: selectedFileMetadata,
+            mode: mode,
+            iconProvider: iconProvider,
+            scale: scale
+        ) { [weak self] in
+            self?.onPreviewChanged?()
+        }
+    }
+
     func runPrimarySecondaryAction() {
         actionMenu = nil
 
@@ -506,13 +505,23 @@ final class LauncherController {
         openActionMenu: Bool = false,
         frontApp: LauncherFrontApp? = nil,
         menuSnapshot: LauncherMenuBarSnapshot? = nil,
-        menuAccessibilityDenied: Bool = false
+        menuAccessibilityDenied: Bool = false,
+        fileMatches: [LauncherFileMatch] = [],
+        recentFiles: [LauncherFileMetadata] = [],
+        fileIndexState: LauncherFileIndexState = .ready(entryCount: 149_409),
+        filePreviewVisual: LauncherFilePreviewModel.Visual? = nil
     ) {
         menuSession.seedPreviewState(
             frontApp: frontApp,
             menuSnapshot: menuSnapshot,
             menuAccessibilityDenied: menuAccessibilityDenied,
             mode: mode
+        )
+        fileSession.seedPreviewState(
+            matches: fileMatches,
+            recent: recentFiles,
+            indexState: fileIndexState,
+            previewVisual: filePreviewVisual
         )
         self.appEntries = apps.map(LauncherRanker.IndexedEntry.init)
         self.mysliEntries = mysli.map(LauncherRanker.IndexedEntry.init)
@@ -627,10 +636,23 @@ final class LauncherController {
             dismissAndRun { [actions] in actions.runMysliAction(actionID) }
         case .openMeeting(let folderURL):
             dismissAndRun { [actions] in actions.openMeeting(folderURL) }
+        case .openFile(let url, _):
+            dismissAndRun { [actions] in actions.openURL(url) }
         }
     }
 
     private func executeSecondaryAction(_ secondary: LauncherSecondaryAction, on item: LauncherItem) {
+        if secondary.kind == .quickLook {
+            if actionMenu != nil {
+                actionMenu = nil
+                onStateChanged?()
+            }
+            if case .openFile(_, let metadata) = item.primaryAction {
+                fileSession.toggleQuickLook(for: metadata)
+            }
+            return
+        }
+
         dismissAndRun { [actions, runningApps] in
             switch secondary.kind {
             case .revealInFinder:
@@ -641,12 +663,18 @@ final class LauncherController {
                 if let url = Self.fileURL(for: item) {
                     actions.copyToPasteboard(url.path)
                 }
+            case .copyFile:
+                if let url = Self.fileURL(for: item) {
+                    actions.copyFileToPasteboard(url)
+                }
             case .copyMenuPath:
                 if case .runMenuItem(_, let fullPath) = item.primaryAction {
                     actions.copyToPasteboard(fullPath)
                 }
             case .hideApp, .quitApp, .forceQuitApp:
                 _ = LauncherRunningApps.perform(secondary.kind, on: item, using: runningApps)
+            case .quickLook:
+                break
             }
         }
     }
@@ -664,6 +692,7 @@ final class LauncherController {
         switch item.primaryAction {
         case .openApp(let url, _): url
         case .openMeeting(let folderURL): folderURL
+        case .openFile(let url, _): url
         case .openSystemSetting, .runMysliAction, .switchMode, .runMenuItem: nil
         }
     }
@@ -675,6 +704,7 @@ final class LauncherController {
         case .mysliAction: .mysliAction
         case .meeting: .meeting
         case .menuItem: nil
+        case .file: .file
         }
     }
 
@@ -755,6 +785,22 @@ final class LauncherController {
         }
     }
 
+    private func scheduleFileSearchIfNeeded() {
+        guard isPresented, mode == .all || mode == .files else { return }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeMode = mode
+        fileSession.scheduleSearch(
+            mode: activeMode,
+            trimmedQuery: trimmed,
+            frecencyStore: frecencyStore
+        ) { [weak self] in
+            guard let self, self.isPresented, self.mode == activeMode else { return }
+            // In All mode, preserve synchronous app/calc selection so late-arriving files
+            // never steal Return. In Files mode, select the top match for the new query.
+            self.recompute(notify: true, preservingSelection: activeMode == .all)
+        }
+    }
+
     private func recompute(notify: Bool, preservingSelection: Bool) {
         let interval = signposter.beginInterval("QueryRerank")
         defer { signposter.endInterval("QueryRerank", interval) }
@@ -774,7 +820,13 @@ final class LauncherController {
         }
 
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if mode == .menu {
+        if mode == .files {
+            calculation = nil
+            rows = fileSession.filesModeRows(
+                trimmedQuery: trimmed,
+                frecencyBoost: frecencyStore.frecencyBoost(for:query:)
+            )
+        } else if mode == .menu {
             calculation = nil
             rows = menuSession.rows(trimmedQuery: trimmed, appName: appName)
         } else if trimmed.isEmpty {
@@ -788,7 +840,7 @@ final class LauncherController {
             )
         } else {
             calculation = calculator.evaluate(trimmed)
-            rows = LauncherRanker.searchRows(
+            var combined = LauncherRanker.searchRows(
                 for: trimmed,
                 apps: appEntries,
                 mysli: mysliEntries,
@@ -798,6 +850,11 @@ final class LauncherController {
                 appName: appName,
                 frecencyBoost: frecencyStore.frecencyBoost(for:query:)
             )
+            combined.append(contentsOf: fileSession.rootFileRows(
+                frecencyBoost: frecencyStore.frecencyBoost(for:query:),
+                query: trimmed
+            ))
+            rows = combined
         }
 
         let defaultSelection: Selection = if calculation != nil {

@@ -1,6 +1,6 @@
 # Launcher
 
-> Status: Phases 1–3 implemented; Phase 4 planned. Interactive UX prototypes live in [launcher-prototypes.html](launcher-prototypes.html).
+> Status: Phases 1–4 implemented. Interactive UX prototypes live in [launcher-prototypes.html](launcher-prototypes.html).
 
 Launcher is an opt-in seventh tool in Mysli (`MysliTool.launcher`). It provides a fast, offline, keyboard-first floating bar for five workflows: app launching, offline math and conversions, an emoji and symbol picker, front-app menu bar search, and local file search—plus dynamic Mysli actions, running-app controls, and recent meeting titles.
 
@@ -11,7 +11,7 @@ Build in four verifiable phases, putting file search last so low-risk daily valu
 1. **Phase 1 — Core Launcher:** AppKit capsule + morphing drawer (`NSGlassEffectView`), `Command+Space` registration & conflict guide, Apps & System Settings, Mysli actions (including Window Tiling actions and running-app Quit / Hide / Force Quit), recent meeting titles, `Command+K` action menu, offline Calculator & Conversions, and frecency persistence.
 2. **Phase 2 — Emoji & Symbols:** `Control+Command+Space` picker, bundled CLDR + symbols dataset, Top 10 frecency row, default skin tone setting, and direct insertion / paste-and-restore.
 3. **Phase 3 — Search Menu Items:** On-demand `AXMenuBar` walk with `AXUIElementSetMessagingTimeout` and `AXPress` execution.
-4. **Phase 4 — File Search:** Start by benchmarking Spotlight (`NSMetadataQuery` on `kMDItemFSName` with wildcards, ranked by our fuzzy matcher) and verifying real TCC behavior for `~/Documents` and `QLThumbnailGenerator`. Build the custom `getattrlistbulk` + `FSEvents` tree index only if measured Spotlight latency or fuzzy quality falls short.
+4. **Phase 4 — File Search:** Benchmarked tuned Spotlight (`MDQuery` with `maxCount=200` and unsorted `NSMetadataQuery`) against a `getattrlistbulk(2)` in-memory tree index on 149k real home-directory entries. Spotlight hit a 63–274 ms median latency floor (135 ms `mds` scan floor on specific queries) and truncated short queries, while the custom tree crawled in 0.84 s warm / 2.28 s cold (~13 MB RAM) and answered all queries in 0.63–2.50 ms median. Shipped the pure in-memory `getattrlistbulk` + `FSEvents` tree index (no disk snapshot needed), split preview pane, `SF_DATALESS` iCloud guard, and `⌘Y` Quick Look.
 
 ## Scope
 
@@ -22,7 +22,7 @@ Build in four verifiable phases, putting file search last so low-risk daily valu
 - **Emoji & Symbol picker:** visual grid with a pinned **Top 10 frequent/recent** row, CLDR keyword search, common symbols, default skin tone setting, and direct insertion into the frontmost app.
 - **Search Menu Items:** on-demand Accessibility walk of the frontmost app's menu bar (`AXMenuBar`), triggering the chosen item via `AXPress`. The tightly scoped `AXPress` decision is recorded in `AGENTS.md` so the Teams rule ("never perform actions") still applies:
   > Search Menu Items may call `AXPress` only on an enabled menu item of the frontmost app's menu bar, captured when the launcher opens, and only after the user picks that item. It never caches menus to disk or logs menu titles.
-- **Local file search (Phase 4):** Spotlight-first filename search with fuzzy re-ranking, Quick Look preview pane, and custom tree index only if benchmarks warrant it.
+- **Local file search:** Pure in-memory `getattrlistbulk` + `FSEvents` tree index (`LauncherFileIndex`, excluding `Settings.meetingsFolder` by default), two-stage fuzzy re-ranking, split preview pane (`LauncherFilePreviewPane`), `SF_DATALESS` iCloud placeholder guard, and `⌘Y` Quick Look (`QLPreviewPanel`).
 - **Mysli actions & recent meetings:** dynamic commands matching only enabled Mysli tools (recording start/pause/resume/stop, Keep Awake presets, Window Tiling commands, Screenshots, Clipboard History, Paste Last Dictation, Settings pages) plus jumping to recent meetings by title.
 
 ### Explicitly excluded

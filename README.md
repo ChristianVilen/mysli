@@ -396,26 +396,29 @@ Audio, text, and polish input and output stay in memory. Each request is a fresh
 
 ## Launcher
 
-Launcher is an opt-in, offline, keyboard-first search bar for launching apps, opening System Settings panes, searching the frontmost app's menu bar, inserting emoji and symbols, running enabled Mysli actions, jumping to recent meetings, and evaluating calculations and conversions. Turn it on in **Settings → Launcher** (or during setup). Everything runs offline on this Mac; direct emoji insertion and Search Menu Items use Accessibility when granted (otherwise emoji copies to the clipboard and Search Menu Items offers a link to Mysli's Permissions page).
+Launcher is an opt-in, offline, keyboard-first search bar for launching apps, finding local files and folders, opening System Settings panes, searching the frontmost app's menu bar, inserting emoji and symbols, running enabled Mysli actions, jumping to recent meetings, and evaluating calculations and conversions. Turn it on in **Settings → Launcher** (or during setup). Everything runs offline on this Mac; direct emoji insertion and Search Menu Items use Accessibility when granted (otherwise emoji copies to the clipboard and Search Menu Items offers a link to Mysli's Permissions page).
 
 | Shortcut                | Action                                                                                                     |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `Command+Space`         | Open or close Launcher (rebindable or clearable in **Settings → Launcher**).                               |
 | `Control+Command+Space` | Open Emoji & Symbols directly (rebindable or clearable in **Settings → Launcher**).                        |
+| *(Optional)*            | Open File Search directly (unbound by default; bind a direct shortcut in **Settings → Launcher**).         |
 | *(Optional)*            | Open Search Menu Items directly (unbound by default; bind a direct shortcut in **Settings → Launcher**).   |
-| `Tab` / `Shift+Tab`     | Cycle through the quick-mode rail (`All`, `Menu`, `Emoji & Symbols`).                                      |
-| `Return`                | Copy the inline calculation result, insert or copy the selected emoji/symbol, or run the selected item.    |
-| `Command+Return`        | Run the secondary action (Reveal in Finder for apps, or copy without pasting for emoji).                   |
-| `Command+K`             | Open or close the action menu (Hide/Quit/Force Quit for apps, skin tone override for emoji).               |
+| `Tab` / `Shift+Tab`     | Cycle through the quick-mode rail (`All`, `Files`, `Menu`, `Emoji & Symbols`).                             |
+| `Return`                | Copy the inline calculation result, insert or copy the selected emoji/symbol, open the file, or run the item. |
+| `Command+Return`        | Run the secondary action (Reveal in Finder for apps/files, or copy without pasting for emoji).             |
+| `Command+Y`             | Toggle Quick Look for the selected local file (skipped for iCloud placeholders so nothing downloads).      |
+| `Command+K`             | Open or close the action menu (Reveal/Copy Path/Copy File/Quick Look for files, Hide/Quit for apps, skin tones for emoji). |
 | `Escape`                | Close the action menu, return from a sub-mode, or dismiss Launcher.                                        |
 
 - **10-second query memory:** reopening Launcher within 10 seconds restores and selects your previous query so typing immediately replaces it.
-- **Screen-sharing safety:** recent meeting titles appear only after you type a query, never in empty-query suggestions.
+- **Screen-sharing safety:** recent meeting titles appear only after you type a query, never in empty-query suggestions, and your active meetings folder is excluded from File Search by default.
+- **Local File Search:** indexes your home folder in memory using `getattrlistbulk` and live `FSEvents` updates (never writing a file index to disk, skipping hidden/build directories and your meetings folder). Top matching files appear below apps and actions in `All` mode without stealing `Return` from synchronous app hits. Switch to **Files** mode (`Tab` or an optional direct shortcut) for a split drawer with a live right-hand preview and metadata pane. iCloud placeholder files (`SF_DATALESS`) skip thumbnails and Quick Look so Mysli never triggers silent downloads.
 - **Search Menu Items:** open Launcher and press `Tab` on the mode rail (or bind an optional direct shortcut in **Settings → Launcher**) to search enabled commands in the frontmost app's menu bar by title or breadcrumb path (for example `File → Export As → PDF…`), with menu shortcuts shown inline. Pressing `Return` triggers the picked menu item via Accessibility `AXPress`. When Accessibility is off, Search Menu Items shows an inline row that opens Mysli's **Permissions** page instead of triggering a system prompt. Menu bars are read on demand when you enter the mode and are never cached to disk or logged.
 - **Emoji & Symbols:** press `Control+Command+Space`, or open Launcher and press `Tab` to switch modes. Your Top 10 frequent and recent picks appear above categorized emoji and common symbols. Set your default skin tone in **Settings → Launcher** (or press `Command+K` for a one-off override). `Return` inserts directly into the frontmost app when Accessibility is granted and copies to the clipboard otherwise; `Command+Return` always copies without pasting. `Control+Command+Space` takes over macOS's Edit → Emoji & Symbols shortcut in every app, and Apple's built-in viewer stays available with `Globe+E`.
 - **Offline calculator and conversions:** type expressions such as `15% of 240`, `12,5 * 4`, `0xff to dec`, `100 km/h in mph`, `14:00 Helsinki in NYC`, or `today + 14 days`. Results appear inline in the search pill and pressing Return copies the answer to the clipboard.
 - **Spotlight shortcut conflict:** if macOS uses `Command+Space` for Spotlight, the **Launcher** page in Settings shows live status and step-by-step instructions to turn off **Show Spotlight search** in Keyboard Settings, or you can bind a different shortcut. Mysli never modifies macOS keyboard preferences.
-- **History:** Launcher stores compact local frecency rankings in `~/Library/Application Support/Mysli/launcher-history.json` (short-prefix learning never records meeting titles). Click **Clear Launcher History** on the Launcher Settings page to erase it.
+- **History:** Launcher stores compact local frecency rankings in `~/Library/Application Support/Mysli/launcher-history.json` (short-prefix learning never records meeting titles or file paths). Click **Clear Launcher History** on the Launcher Settings page to erase it.
 
 ## Settings
 

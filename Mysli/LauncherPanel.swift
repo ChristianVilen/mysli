@@ -36,10 +36,14 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         springBounce: LauncherMetrics.selectionSpringBounce
     ))
     private let scrollView = NSScrollView()
+    private let filePreviewPane: LauncherFilePreviewPane
     private let emojiGridView: LauncherEmojiGridView
     private let actionMenuOverlay: LauncherActionMenuOverlay
 
     private var drawerHeightConstraint: NSLayoutConstraint!
+    private var scrollViewFullTrailingConstraint: NSLayoutConstraint!
+    private var scrollViewSplitTrailingConstraint: NSLayoutConstraint!
+    private var filePreviewBottomConstraint: NSLayoutConstraint!
     private var actionMenuBottomConstraint: NSLayoutConstraint!
     private var tableFrameObserver: NSObjectProtocol?
     private var displayObserver: NSObjectProtocol?
@@ -86,6 +90,7 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
             reduceTransparency: reduceTransparency,
             increaseContrast: increaseContrast
         )
+        self.filePreviewPane = LauncherFilePreviewPane(increaseContrast: increaseContrast)
         self.emojiGridView = LauncherEmojiGridView(increaseContrast: increaseContrast)
         self.actionMenuOverlay = LauncherActionMenuOverlay(
             reduceTransparency: reduceTransparency,
@@ -131,11 +136,15 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     func bindController() {
         controller.onStateChanged = { [weak self] in self?.reload() }
         controller.onSelectionChanged = { [weak self] in self?.syncSelection(animated: true) }
+        controller.onPreviewChanged = { [weak self] in self?.syncFilePreviewPane() }
         controller.onPanelShouldClose = { [weak self] in self?.dismiss() }
     }
 
     override func resignKey() {
         super.resignKey()
+        if controller.isQuickLookVisible {
+            return
+        }
         dismiss()
     }
 
@@ -153,7 +162,9 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         controller.runPrimarySecondaryAction()
     }
 
-    @objc func toggleLauncherQuickLook(_ sender: Any?) {}
+    @objc func toggleLauncherQuickLook(_ sender: Any?) {
+        controller.toggleQuickLook()
+    }
 
     // MARK: - Presentation
 
@@ -227,6 +238,7 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
             }
         }
         let isEmoji = controller.mode == .emoji
+        let isFiles = controller.mode == .files
         searchField.placeholderAttributedString = searchPlaceholder(for: controller.mode)
         searchField.setAccessibilityLabel(searchAccessibilityLabel(for: controller.mode))
         modeRail.configure(selectedMode: controller.mode)
@@ -235,7 +247,20 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
 
         let showDrawer = shouldShowDrawer
         drawerSurface.isHidden = !showDrawer
+        if showDrawer {
+            drawerHeightConstraint.constant = desiredDrawerHeight()
+        }
         scrollView.isHidden = isEmoji || isCalcOnlyActionMenu
+        filePreviewPane.isHidden = !isFiles
+        if isFiles {
+            scrollViewFullTrailingConstraint.isActive = false
+            scrollViewSplitTrailingConstraint.isActive = true
+            filePreviewBottomConstraint.isActive = true
+        } else {
+            scrollViewSplitTrailingConstraint.isActive = false
+            filePreviewBottomConstraint.isActive = false
+            scrollViewFullTrailingConstraint.isActive = true
+        }
         emojiGridView.isHidden = !isEmoji
         actionMenuOverlay.update(
             items: controller.actionMenuItems,
@@ -243,9 +268,6 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
             visible: controller.isActionMenuOpen
         )
         actionMenuBottomConstraint.constant = isEmoji ? -40 : -10
-        if showDrawer {
-            drawerHeightConstraint.constant = desiredDrawerHeight()
-        }
 
         updatePanelFrameForCurrentHeight()
         contentView?.layoutSubtreeIfNeeded()
@@ -272,7 +294,9 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     private func searchPlaceholder(for mode: LauncherMode) -> NSAttributedString {
         let text: String = switch mode {
         case .all:
-            "Search apps, settings, actions, or calculate…"
+            "Search apps, files, settings, actions, or calculate…"
+        case .files:
+            "Search local files and folders…"
         case .menu:
             if let name = controller.capturedFrontApp?.localizedName {
                 "Search \(name) menus…"
@@ -294,6 +318,8 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         switch mode {
         case .all:
             return "Search Launcher"
+        case .files:
+            return "Search local files and folders"
         case .menu:
             if let name = controller.capturedFrontApp?.localizedName {
                 return "Search \(name) menus"
@@ -309,7 +335,7 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     }
 
     private var shouldShowDrawer: Bool {
-        if controller.mode == .emoji { return true }
+        if controller.mode == .emoji || controller.mode == .files { return true }
         if controller.isActionMenuOpen { return true }
         if !controller.rows.isEmpty { return true }
         // In Direction B, when an inline calc answer is shown and there are no list matches,
@@ -320,6 +346,13 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     private func desiredDrawerHeight() -> CGFloat {
         if controller.mode == .emoji {
             var height = LauncherMetrics.emojiDrawerHeight
+            if controller.isActionMenuOpen {
+                height = max(height, actionMenuOverlay.desiredHeight + 20)
+            }
+            return height
+        }
+        if controller.mode == .files {
+            var height = LauncherMetrics.filesDrawerHeight
             if controller.isActionMenuOpen {
                 height = max(height, actionMenuOverlay.desiredHeight + 20)
             }
@@ -403,6 +436,20 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
             tableView.deselectAll(nil)
             selectionHighlightView.hide()
         }
+        refreshFilePreviewForSelection()
+    }
+
+    private func refreshFilePreviewForSelection() {
+        let scale = backingScaleFactor > 0 ? backingScaleFactor : 2.0
+        controller.refreshFilePreview(iconProvider: { [iconCache] path in
+            iconCache.icon(forPath: path)
+        }, scale: scale)
+        syncFilePreviewPane()
+    }
+
+    private func syncFilePreviewPane() {
+        guard controller.mode == .files else { return }
+        filePreviewPane.update(controller.filePreviewModel)
     }
 
     private func repositionSelectionHighlightIfNeeded() {
@@ -435,8 +482,12 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
                 indexes.insert(index)
             }
         }
-        guard !indexes.isEmpty else { return }
-        tableView.reloadData(forRowIndexes: indexes, columnIndexes: IndexSet(integer: 0))
+        if !indexes.isEmpty {
+            tableView.reloadData(forRowIndexes: indexes, columnIndexes: IndexSet(integer: 0))
+        }
+        if controller.mode == .files, controller.selectedFileMetadata?.path == path {
+            refreshFilePreviewForSelection()
+        }
     }
 
     private func applyDisplayOptions() {
@@ -444,6 +495,7 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         modeBadge.applyDisplayOptions()
         modeRail.applyDisplayOptions()
         drawerSurface.applyDisplayOptions()
+        filePreviewPane.applyDisplayOptions()
         emojiGridView.applyDisplayOptions()
         actionMenuOverlay.applyDisplayOptions()
     }
@@ -596,10 +648,24 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         }
         actionMenuOverlay.translatesAutoresizingMaskIntoConstraints = false
 
+        filePreviewPane.isHidden = true
+
         drawerSurface.content.addSubview(scrollView)
+        drawerSurface.content.addSubview(filePreviewPane)
         drawerSurface.content.addSubview(emojiGridView)
         drawerSurface.content.addSubview(actionMenuOverlay)
 
+        scrollViewFullTrailingConstraint = scrollView.trailingAnchor.constraint(
+            equalTo: drawerSurface.content.trailingAnchor,
+            constant: -LauncherMetrics.tableHorizontalInset
+        )
+        scrollViewSplitTrailingConstraint = scrollView.trailingAnchor.constraint(
+            equalTo: filePreviewPane.leadingAnchor,
+            constant: -4
+        )
+        filePreviewBottomConstraint = filePreviewPane.bottomAnchor.constraint(
+            equalTo: drawerSurface.content.bottomAnchor
+        )
         actionMenuBottomConstraint = actionMenuOverlay.bottomAnchor.constraint(
             equalTo: drawerSurface.content.bottomAnchor,
             constant: -10
@@ -607,9 +673,13 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
 
         NSLayoutConstraint.activate([
             scrollView.leadingAnchor.constraint(equalTo: drawerSurface.content.leadingAnchor, constant: LauncherMetrics.tableHorizontalInset),
-            scrollView.trailingAnchor.constraint(equalTo: drawerSurface.content.trailingAnchor, constant: -LauncherMetrics.tableHorizontalInset),
+            scrollViewFullTrailingConstraint,
             scrollView.topAnchor.constraint(equalTo: drawerSurface.content.topAnchor, constant: LauncherMetrics.tableVerticalInset),
             scrollView.bottomAnchor.constraint(equalTo: drawerSurface.content.bottomAnchor, constant: -LauncherMetrics.tableVerticalInset),
+
+            filePreviewPane.trailingAnchor.constraint(equalTo: drawerSurface.content.trailingAnchor),
+            filePreviewPane.topAnchor.constraint(equalTo: drawerSurface.content.topAnchor),
+            filePreviewPane.widthAnchor.constraint(equalToConstant: LauncherMetrics.filePreviewPaneWidth),
 
             emojiGridView.leadingAnchor.constraint(equalTo: drawerSurface.content.leadingAnchor),
             emojiGridView.trailingAnchor.constraint(equalTo: drawerSurface.content.trailingAnchor),

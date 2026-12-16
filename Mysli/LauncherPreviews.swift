@@ -44,6 +44,22 @@ import SwiftUI
     )
 }
 
+#Preview("Launcher · File Search") {
+    LauncherPreview.panel(
+        query: "launcher",
+        mode: .files,
+        fileMatches: LauncherPreview.sampleFileMatches()
+    )
+}
+
+#Preview("Launcher · Files (iCloud Placeholder)") {
+    LauncherPreview.panel(
+        query: "archive",
+        mode: .files,
+        fileMatches: LauncherPreview.sampleDatalessFileMatches()
+    )
+}
+
 #Preview("Launcher · Settings (Spotlight Conflict)") {
     LauncherPreview.settingsPage(withSpotlightConflict: true)
 }
@@ -57,7 +73,8 @@ private enum LauncherPreview {
         seedFrequentEmoji: Bool = false,
         frontApp: LauncherFrontApp? = nil,
         menuSnapshot: LauncherMenuBarSnapshot? = nil,
-        menuAccessibilityDenied: Bool = false
+        menuAccessibilityDenied: Bool = false,
+        fileMatches: [LauncherFileMatch] = []
     ) -> NSViewController {
         let discoverer = InertDiscoverer()
         let appIndex = LauncherAppIndex(discoverer: discoverer)
@@ -97,7 +114,8 @@ private enum LauncherPreview {
             openActionMenu: openActionMenu,
             frontApp: frontApp,
             menuSnapshot: menuSnapshot,
-            menuAccessibilityDenied: menuAccessibilityDenied
+            menuAccessibilityDenied: menuAccessibilityDenied,
+            fileMatches: fileMatches
         )
 
         let icons = LauncherIconCache(loader: { _ in nil })
@@ -227,6 +245,69 @@ private enum LauncherPreview {
                 LauncherMenuBarItem(id: "menu.5", title: "Re-Indent", path: ["Editor", "Structure"], shortcutHint: "⌃I"),
             ]
         )
+    }
+
+    static func sampleFileMatches() -> [LauncherFileMatch] {
+        let modified = Date(timeIntervalSince1970: 1_765_800_000)
+        return [
+            LauncherFileMatch(
+                file: LauncherFileMetadata(
+                    url: URL(fileURLWithPath: "/Users/demo/work/mysli/docs/launcher.md"),
+                    name: "launcher.md",
+                    parentPath: "~/work/mysli/docs",
+                    isDirectory: false,
+                    isDataless: false,
+                    size: 18_420,
+                    modifiedAt: modified
+                ),
+                score: 240,
+                matchedUTF16Ranges: [NSRange(location: 0, length: 8)]
+            ),
+            LauncherFileMatch(
+                file: LauncherFileMetadata(
+                    url: URL(fileURLWithPath: "/Users/demo/work/mysli/Mysli/LauncherPanel.swift"),
+                    name: "LauncherPanel.swift",
+                    parentPath: "~/work/mysli/Mysli",
+                    isDirectory: false,
+                    isDataless: false,
+                    size: 29_104,
+                    modifiedAt: modified.addingTimeInterval(-3600)
+                ),
+                score: 210,
+                matchedUTF16Ranges: [NSRange(location: 0, length: 8)]
+            ),
+            LauncherFileMatch(
+                file: LauncherFileMetadata(
+                    url: URL(fileURLWithPath: "/Users/demo/work/mysli/docs"),
+                    name: "docs",
+                    parentPath: "~/work/mysli",
+                    isDirectory: true,
+                    isDataless: false,
+                    size: 0,
+                    modifiedAt: modified.addingTimeInterval(-7200)
+                ),
+                score: 160,
+                matchedUTF16Ranges: []
+            ),
+        ]
+    }
+
+    static func sampleDatalessFileMatches() -> [LauncherFileMatch] {
+        [
+            LauncherFileMatch(
+                file: LauncherFileMetadata(
+                    url: URL(fileURLWithPath: "/Users/demo/Documents/Q4-Archive.zip"),
+                    name: "Q4-Archive.zip",
+                    parentPath: "~/Documents",
+                    isDirectory: false,
+                    isDataless: true,
+                    size: 482_100_000,
+                    modifiedAt: Date(timeIntervalSince1970: 1_765_700_000)
+                ),
+                score: 200,
+                matchedUTF16Ranges: [NSRange(location: 3, length: 7)]
+            )
+        ]
     }
 }
 

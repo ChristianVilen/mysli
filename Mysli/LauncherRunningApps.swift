@@ -223,7 +223,7 @@ enum LauncherRunningApps {
             return controller.quitApp(bundleID: bundleID, bundleURL: url)
         case .forceQuitApp:
             return controller.forceQuitApp(bundleID: bundleID, bundleURL: url)
-        case .revealInFinder, .copyPath, .copyMenuPath:
+        case .revealInFinder, .copyPath, .copyFile, .quickLook, .copyMenuPath:
             return false
         }
     }

@@ -10,6 +10,8 @@ enum LauncherMetrics {
     static let modeRailCornerRadius: CGFloat = 15
     static let drawerCornerRadius: CGFloat = 18
     static let emojiDrawerHeight: CGFloat = 368
+    static let filesDrawerHeight: CGFloat = 368
+    static let filePreviewPaneWidth: CGFloat = 264
     static let surfaceGap: CGFloat = 8
     static let capsuleHorizontalInset: CGFloat = 18
     static let searchGlyphSize: CGFloat = 18
@@ -615,6 +617,7 @@ final class LauncherItemCellView: NSTableCellView {
         case .mysliAction: .controlAccentColor
         case .meeting: .systemPink
         case .menuItem: .systemTeal
+        case .file: .systemBlue
         }
     }
 
