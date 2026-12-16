@@ -1,5 +1,4 @@
 import Cocoa
-import QuickLookUI
 import UniformTypeIdentifiers
 
 /// Owns asynchronous local file search state, preview-pane thumbnail loading, and Quick Look
@@ -347,19 +346,11 @@ final class LauncherFileSession {
         }
     }
 
-    func toggleQuickLook(for file: LauncherFileMetadata?) {
+    func toggleQuickLook(for file: LauncherFileMetadata?, relativeTo anchorFrame: NSRect? = nil) {
         guard let rawFile = file else { return }
         let effective = applyingDiscoveredDataless(rawFile)
         guard !effective.isDataless else { return }
-        quickLook.togglePreview(for: effective)
-    }
-
-    func beginQuickLookControl(_ panel: QLPreviewPanel) {
-        quickLook.attachPreviewPanelControl(panel)
-    }
-
-    func endQuickLookControl(_ panel: QLPreviewPanel) {
-        quickLook.detachPreviewPanelControl(panel)
+        quickLook.togglePreview(for: effective, relativeTo: anchorFrame)
     }
 
     func closeQuickLook() {
@@ -524,9 +515,7 @@ final class InertQuickLookPresenter: LauncherQuickLookPresenting {
     @MainActor var isKeyWindow: Bool { false }
     @MainActor var onDidResignKey: (() -> Void)?
     @MainActor var onWillClose: ((_ wasKey: Bool) -> Void)?
-    @MainActor func togglePreview(for file: LauncherFileMetadata) {}
+    @MainActor func togglePreview(for file: LauncherFileMetadata, relativeTo anchorFrame: NSRect?) {}
     @MainActor func updatePreviewIfVisible(for file: LauncherFileMetadata?) {}
-    @MainActor func attachPreviewPanelControl(_ panel: QLPreviewPanel) {}
-    @MainActor func detachPreviewPanelControl(_ panel: QLPreviewPanel) {}
     @MainActor func close() {}
 }

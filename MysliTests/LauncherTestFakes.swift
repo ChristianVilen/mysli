@@ -1,7 +1,6 @@
 import Cocoa
 import Foundation
 import os
-import QuickLookUI
 @testable import Mysli
 
 @MainActor
@@ -545,11 +544,9 @@ final class FakeQuickLookPresenter: LauncherQuickLookPresenting {
     var onWillClose: ((_ wasKey: Bool) -> Void)?
     var toggledFiles: [LauncherFileMetadata] = []
     var updatedFiles: [LauncherFileMetadata?] = []
-    var beginControlCount = 0
-    var endControlCount = 0
     var closeCount = 0
 
-    func togglePreview(for file: LauncherFileMetadata) {
+    func togglePreview(for file: LauncherFileMetadata, relativeTo anchorFrame: NSRect?) {
         toggledFiles.append(file)
         isVisible.toggle()
         if !isVisible {
@@ -559,14 +556,6 @@ final class FakeQuickLookPresenter: LauncherQuickLookPresenting {
 
     func updatePreviewIfVisible(for file: LauncherFileMetadata?) {
         updatedFiles.append(file)
-    }
-
-    func attachPreviewPanelControl(_ panel: QLPreviewPanel) {
-        beginControlCount += 1
-    }
-
-    func detachPreviewPanelControl(_ panel: QLPreviewPanel) {
-        endControlCount += 1
     }
 
     func close() {

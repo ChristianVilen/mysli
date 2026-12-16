@@ -1,5 +1,4 @@
 import Cocoa
-import QuickLookUI
 
 /// Direction B floating Launcher panel: detached Liquid Glass search capsule + morphing results drawer.
 ///
@@ -146,6 +145,7 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         controller.onQuickLookDidResignKey = { [weak self] in self?.scheduleDismissIfUnfocused() }
         controller.onQuickLookWillClose = { [weak self] wasKey in self?.handleQuickLookWillClose(wasKey: wasKey) }
         controller.onPanelShouldClose = { [weak self] in self?.dismiss() }
+        controller.anchorFrameProvider = { [weak self] in self?.frame }
     }
 
     override func resignKey() {
@@ -174,20 +174,6 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         }
     }
 
-    // MARK: - QLPreviewPanelController (Responder Chain)
-
-    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
-        controller.isPresented && (controller.canToggleQuickLook || controller.isQuickLookVisible)
-    }
-
-    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        controller.beginQuickLookControl(panel)
-    }
-
-    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        controller.endQuickLookControl(panel)
-    }
-
     override func cancelOperation(_ sender: Any?) {
         controller.escapePressed()
     }
@@ -212,7 +198,7 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     }
 
     @objc func toggleLauncherQuickLook(_ sender: Any?) {
-        controller.toggleQuickLook()
+        controller.toggleQuickLook(relativeTo: frame)
     }
 
     // MARK: - Presentation

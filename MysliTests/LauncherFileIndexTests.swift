@@ -453,7 +453,7 @@ final class LauncherFileIndexTests: XCTestCase {
             size: 1024,
             modifiedAt: nil
         )
-        presenter.togglePreview(for: datalessFile)
+        presenter.togglePreview(for: datalessFile, relativeTo: nil)
         XCTAssertFalse(presenter.isVisible)
         XCTAssertEqual(diskCheckCount.withLock { $0 }, 0)
 
@@ -468,7 +468,7 @@ final class LauncherFileIndexTests: XCTestCase {
         )
         await withCheckedContinuation { continuation in
             checkCompleted = continuation
-            presenter.togglePreview(for: evictedFile)
+            presenter.togglePreview(for: evictedFile, relativeTo: nil)
         }
         await Task.yield()
         XCTAssertFalse(presenter.isVisible)

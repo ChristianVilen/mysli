@@ -242,20 +242,51 @@ protocol LauncherQuickLookPresenting: AnyObject {
     @MainActor var isKeyWindow: Bool { get }
     @MainActor var onDidResignKey: (() -> Void)? { get set }
     @MainActor var onWillClose: ((_ wasKey: Bool) -> Void)? { get set }
-    @MainActor func togglePreview(for file: LauncherFileMetadata)
+    @MainActor func togglePreview(for file: LauncherFileMetadata, relativeTo anchorFrame: NSRect?)
     @MainActor func updatePreviewIfVisible(for file: LauncherFileMetadata?)
-    @MainActor func attachPreviewPanelControl(_ panel: QLPreviewPanel)
-    @MainActor func detachPreviewPanelControl(_ panel: QLPreviewPanel)
     @MainActor func close()
 }
 
 @MainActor
-final class SystemQuickLookPresenter: NSObject, LauncherQuickLookPresenting, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+private final class LauncherQuickLookWindow: NSPanel {
+    var onEscape: (() -> Void)?
+
+    init(contentRect: NSRect) {
+        super.init(
+            contentRect: contentRect,
+            styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
+            backing: .buffered,
+            defer: true
+        )
+        isFloatingPanel = true
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        level = .floating
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        minSize = NSSize(width: 360, height: 280)
+    }
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    override func cancelOperation(_ sender: Any?) {
+        onEscape?()
+    }
+}
+
+/// Hosts `QLPreviewView` inside a `.nonactivatingPanel` floating window so Quick Look stays visible
+/// and interactive alongside `LauncherPanel` without activating Mysli or fighting `QLPreviewPanel.shared()`.
+@MainActor
+final class SystemQuickLookPresenter: NSObject, LauncherQuickLookPresenting, NSWindowDelegate {
+    private static let defaultSize = NSSize(width: 660, height: 500)
+
     private let isDatalessOnDisk: @Sendable (URL) -> Bool
     private var currentURL: URL?
-    private weak var controlledPanel: QLPreviewPanel?
+    private var window: LauncherQuickLookWindow?
+    private var previewView: QLPreviewView?
     private var checkTask: Task<Void, Never>?
     private var requestGeneration: UInt64 = 0
+    private var isClosingProgrammatically = false
 
     var onDidResignKey: (() -> Void)?
     var onWillClose: ((_ wasKey: Bool) -> Void)?
@@ -267,32 +298,22 @@ final class SystemQuickLookPresenter: NSObject, LauncherQuickLookPresenting, QLP
 
     isolated deinit {
         checkTask?.cancel()
-        if let panel = controlledPanel {
-            if panel.dataSource === self { panel.dataSource = nil }
-            if panel.delegate === self { panel.delegate = nil }
-        } else if QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared() {
-            if panel.dataSource === self { panel.dataSource = nil }
-            if panel.delegate === self { panel.delegate = nil }
-        }
+        previewView?.previewItem = nil
+        previewView?.close()
+        window?.delegate = nil
+        window?.orderOut(nil)
     }
 
     var isVisible: Bool {
-        guard QLPreviewPanel.sharedPreviewPanelExists(),
-              let panel = QLPreviewPanel.shared() else {
-            return false
-        }
-        return panel.isVisible
+        window?.isVisible ?? false
     }
 
     var isKeyWindow: Bool {
-        guard QLPreviewPanel.sharedPreviewPanelExists(),
-              let panel = QLPreviewPanel.shared() else {
-            return false
-        }
-        return panel.isVisible && panel.isKeyWindow
+        guard let window else { return false }
+        return window.isVisible && window.isKeyWindow
     }
 
-    func togglePreview(for file: LauncherFileMetadata) {
+    func togglePreview(for file: LauncherFileMetadata, relativeTo anchorFrame: NSRect?) {
         cancelPendingCheck()
         // Never open Quick Look on iCloud dataless placeholders, which would trigger a silent download.
         if file.isDataless {
@@ -307,6 +328,7 @@ final class SystemQuickLookPresenter: NSObject, LauncherQuickLookPresenting, QLP
 
         let generation = nextGeneration()
         let url = file.url
+        let title = file.name
         let check = isDatalessOnDisk
         checkTask = Task { @MainActor [weak self] in
             let dataless = await Self.checkDatalessOffMainThread(url: url, check: check)
@@ -316,7 +338,7 @@ final class SystemQuickLookPresenter: NSObject, LauncherQuickLookPresenting, QLP
                 self.close()
                 return
             }
-            self.presentOrReload(url: url)
+            self.presentOrReload(url: url, title: title, relativeTo: anchorFrame)
         }
     }
 
@@ -331,6 +353,7 @@ final class SystemQuickLookPresenter: NSObject, LauncherQuickLookPresenting, QLP
 
         let generation = nextGeneration()
         let url = file.url
+        let title = file.name
         let check = isDatalessOnDisk
         checkTask = Task { @MainActor [weak self] in
             let dataless = await Self.checkDatalessOffMainThread(url: url, check: check)
@@ -341,49 +364,93 @@ final class SystemQuickLookPresenter: NSObject, LauncherQuickLookPresenting, QLP
                 return
             }
             self.currentURL = url
-            guard let panel = QLPreviewPanel.shared() else { return }
-            panel.updateController()
-            panel.reloadData()
+            self.window?.title = title
+            self.previewView?.previewItem = url as NSURL
         }
-    }
-
-    func attachPreviewPanelControl(_ panel: QLPreviewPanel) {
-        controlledPanel = panel
-        panel.dataSource = self
-        panel.delegate = self
-    }
-
-    func detachPreviewPanelControl(_ panel: QLPreviewPanel) {
-        if panel.dataSource === self { panel.dataSource = nil }
-        if panel.delegate === self { panel.delegate = nil }
-        if controlledPanel === panel { controlledPanel = nil }
     }
 
     func close() {
         cancelPendingCheck()
         currentURL = nil
-        guard QLPreviewPanel.sharedPreviewPanelExists(),
-              let panel = QLPreviewPanel.shared() else {
-            return
-        }
-        if panel.isVisible {
-            panel.orderOut(nil)
-        }
-        if panel.dataSource === self { panel.dataSource = nil }
-        if panel.delegate === self { panel.delegate = nil }
-        if controlledPanel === panel { controlledPanel = nil }
+        previewView?.previewItem = nil
+        guard let window, window.isVisible else { return }
+        isClosingProgrammatically = true
+        window.orderOut(nil)
+        isClosingProgrammatically = false
     }
 
-    private func presentOrReload(url: URL) {
+    private func presentOrReload(url: URL, title: String, relativeTo anchorFrame: NSRect?) {
+        guard let (panel, view) = ensureWindow() else { return }
+        let wasVisible = panel.isVisible
         currentURL = url
-        guard let panel = QLPreviewPanel.shared() else { return }
-        // `LauncherPanel` owns the responder-chain QLPreviewPanelController contract; calling
-        // `updateController()` binds dataSource/delegate via `beginPreviewPanelControl(_:)`.
-        panel.updateController()
-        panel.reloadData()
-        if !panel.isVisible {
+        panel.title = title
+        view.previewItem = url as NSURL
+        if !wasVisible {
+            position(panel, relativeTo: anchorFrame)
+            // Order front without taking key so LauncherPanel keeps keyboard focus for arrowing
+            // and Escape; clicking inside the preview window still makes it key cleanly.
             panel.orderFront(nil)
         }
+    }
+
+    private func ensureWindow() -> (LauncherQuickLookWindow, QLPreviewView)? {
+        if let window, let previewView {
+            return (window, previewView)
+        }
+        let rect = NSRect(origin: .zero, size: Self.defaultSize)
+        guard let qlView = QLPreviewView(frame: rect, style: .normal) else { return nil }
+        let panel = LauncherQuickLookWindow(contentRect: rect)
+        panel.delegate = self
+        panel.onEscape = { [weak self] in
+            guard let self else { return }
+            let wasKey = panel.isKeyWindow
+            self.close()
+            self.onWillClose?(wasKey)
+        }
+
+        qlView.autostarts = true
+        qlView.translatesAutoresizingMaskIntoConstraints = false
+        if let content = panel.contentView {
+            content.addSubview(qlView)
+            NSLayoutConstraint.activate([
+                qlView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                qlView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+                qlView.topAnchor.constraint(equalTo: content.topAnchor),
+                qlView.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            ])
+        }
+        self.window = panel
+        self.previewView = qlView
+        return (panel, qlView)
+    }
+
+    private func position(_ panel: NSPanel, relativeTo anchorFrame: NSRect?) {
+        let targetScreen: NSScreen? = if let anchorFrame {
+            NSScreen.screens.first { $0.frame.intersects(anchorFrame) } ?? NSScreen.main
+        } else {
+            NSScreen.main
+        }
+        guard let visible = targetScreen?.visibleFrame else { return }
+        let size = panel.frame.size
+        let x: CGFloat
+        let y: CGFloat
+        if let anchorFrame {
+            let rightCandidate = anchorFrame.maxX + 16
+            let leftCandidate = anchorFrame.minX - size.width - 16
+            if rightCandidate + size.width <= visible.maxX {
+                x = rightCandidate
+            } else if leftCandidate >= visible.minX {
+                x = leftCandidate
+            } else {
+                x = visible.midX - size.width / 2
+            }
+            let preferredY = anchorFrame.maxY - size.height
+            y = min(max(preferredY, visible.minY + 16), visible.maxY - size.height - 16)
+        } else {
+            x = visible.midX - size.width / 2
+            y = visible.midY - size.height / 2
+        }
+        panel.setFrameOrigin(NSPoint(x: x.rounded(), y: y.rounded()))
     }
 
     private func cancelPendingCheck() {
@@ -402,36 +469,22 @@ final class SystemQuickLookPresenter: NSObject, LauncherQuickLookPresenting, QLP
         check(url)
     }
 
-    // MARK: - QLPreviewPanelDataSource
-
-    nonisolated func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
-        MainActor.assumeIsolated { currentURL == nil ? 0 : 1 }
-    }
-
-    nonisolated func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
-        MainActor.assumeIsolated {
-            guard index == 0, let url = currentURL else { return nil }
-            return url as NSURL
-        }
-    }
-
-    // MARK: - NSWindowDelegate (via QLPreviewPanelDelegate)
+    // MARK: - NSWindowDelegate
 
     nonisolated func windowDidResignKey(_ notification: Notification) {
         MainActor.assumeIsolated {
+            guard !isClosingProgrammatically else { return }
             onDidResignKey?()
         }
     }
 
     nonisolated func windowWillClose(_ notification: Notification) {
         MainActor.assumeIsolated {
-            let panel = notification.object as? QLPreviewPanel
-            let wasKey = panel?.isKeyWindow ?? false
+            guard !isClosingProgrammatically else { return }
+            let wasKey = (notification.object as? NSWindow)?.isKeyWindow ?? false
             cancelPendingCheck()
             currentURL = nil
-            if let panel {
-                detachPreviewPanelControl(panel)
-            }
+            previewView?.previewItem = nil
             onWillClose?(wasKey)
         }
     }

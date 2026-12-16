@@ -1,6 +1,5 @@
 import Cocoa
 import os
-import QuickLookUI
 
 /// Coordinates Launcher sources, fuzzy + frecency ranking, offline calculator evaluation,
 /// 10-second query memory, and primary / `⌘K` / `⌘↵` action execution.
@@ -109,6 +108,7 @@ final class LauncherController {
     var onSelectionChanged: (() -> Void)?
     var onPreviewChanged: (() -> Void)?
     var onPanelShouldClose: (() -> Void)?
+    var anchorFrameProvider: (() -> NSRect?)?
 
     var isCalculationSelected: Bool { selection == .calculation }
     var selectedRowIndex: Int? {
@@ -466,14 +466,14 @@ final class LauncherController {
         onStateChanged?()
     }
 
-    func toggleQuickLook() {
+    func toggleQuickLook(relativeTo anchorFrame: NSRect? = nil) {
         if fileSession.isQuickLookVisible {
             if actionMenu != nil {
                 actionMenu = nil
                 onStateChanged?()
             }
             if let file = selectedFileMetadata, !file.isDataless {
-                fileSession.toggleQuickLook(for: file)
+                fileSession.toggleQuickLook(for: file, relativeTo: anchorFrame)
             } else {
                 fileSession.closeQuickLook()
             }
@@ -484,15 +484,7 @@ final class LauncherController {
             actionMenu = nil
             onStateChanged?()
         }
-        fileSession.toggleQuickLook(for: file)
-    }
-
-    func beginQuickLookControl(_ panel: QLPreviewPanel) {
-        fileSession.beginQuickLookControl(panel)
-    }
-
-    func endQuickLookControl(_ panel: QLPreviewPanel) {
-        fileSession.endQuickLookControl(panel)
+        fileSession.toggleQuickLook(for: file, relativeTo: anchorFrame)
     }
 
     func refreshFilePreview(iconProvider: @escaping @MainActor (String) -> NSImage?, scale: CGFloat) {
@@ -698,7 +690,7 @@ final class LauncherController {
                 onStateChanged?()
             }
             if case .openFile(_, let metadata) = item.primaryAction {
-                fileSession.toggleQuickLook(for: metadata)
+                fileSession.toggleQuickLook(for: metadata, relativeTo: anchorFrameProvider?())
             }
             return
         }
