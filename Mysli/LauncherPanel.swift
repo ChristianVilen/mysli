@@ -160,6 +160,19 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         controller.escapePressed()
     }
 
+    override func keyDown(with event: NSEvent) {
+        // When an embedded QLPreviewView is focused inside the expanded preview,
+        // Return still opens the file directly without requiring Escape first.
+        if controller.isExpandedFilePreviewOpen,
+           !controller.isActionMenuOpen,
+           event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
+           event.keyCode == 36 || event.keyCode == 76 {
+            controller.enterPressed()
+            return
+        }
+        super.keyDown(with: event)
+    }
+
     // MARK: - LauncherCommandHandling (routed via StatusMenu.applicationMenu())
 
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
@@ -319,6 +332,9 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
 
         if isExpanded {
             syncFilePreviewPane(animated: false)
+            if controller.isActionMenuOpen && isVisible && searchField.currentEditor() == nil {
+                makeFirstResponder(searchField)
+            }
         } else if isEmoji {
             emojiGridView.update(
                 sections: controller.emojiSections,
@@ -513,13 +529,34 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         if controller.isExpandedFilePreviewOpen {
             expandedFilePreviewView.update(
                 controller.expandedFilePreviewModel,
-                position: controller.expandedFilePreviewPosition,
                 animated: animated
             )
+            syncExpandedPreviewFocus()
             return
         }
         guard controller.mode == .files else { return }
         filePreviewPane.update(controller.filePreviewModel, animated: animated)
+    }
+
+    private func syncExpandedPreviewFocus() {
+        guard isVisible, controller.isExpandedFilePreviewOpen else { return }
+        if controller.isActionMenuOpen {
+            if searchField.currentEditor() == nil {
+                makeFirstResponder(searchField)
+            }
+            return
+        }
+        if let qlView = expandedFilePreviewView.activeQuickLookView {
+            // Focus QLPreviewView immediately when a PDF/media preview loads so ↑/↓/PageUp/PageDown
+            // scroll it right away without requiring a mouse click first.
+            if firstResponder !== qlView {
+                makeFirstResponder(qlView)
+            }
+        } else if searchField.currentEditor() == nil {
+            // Keep searchField focused for native text/folder previews so ↑/↓ scroll smoothly
+            // through doCommandBy while typing immediately collapses back to search.
+            makeFirstResponder(searchField)
+        }
     }
 
     private func repositionSelectionHighlightIfNeeded() {
@@ -725,18 +762,6 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         expandedFilePreviewView.onClose = { [weak self] in
             self?.controller.closeExpandedFilePreview()
         }
-        expandedFilePreviewView.onStep = { [weak self] delta in
-            self?.controller.stepExpandedFilePreview(delta: delta)
-        }
-        expandedFilePreviewView.onOpen = { [weak self] in
-            self?.controller.enterPressed()
-        }
-        expandedFilePreviewView.onReveal = { [weak self] in
-            self?.controller.runPrimarySecondaryAction()
-        }
-        expandedFilePreviewView.onCopyPath = { [weak self] in
-            self?.controller.copySelectedFilePath()
-        }
         expandedFilePreviewView.isHidden = true
 
         drawerSurface.content.addSubview(scrollView)
@@ -826,18 +851,36 @@ extension LauncherPanel: NSTextFieldDelegate {
         case #selector(NSResponder.deleteBackward(_:)):
             return controller.handleBackspaceOnEmptyQuery()
         case #selector(NSResponder.moveUp(_:)):
+            if controller.isExpandedFilePreviewOpen && !controller.isActionMenuOpen {
+                expandedFilePreviewView.scrollBody(points: -44)
+                return true
+            }
             controller.moveSelectionUp()
             return true
         case #selector(NSResponder.moveDown(_:)):
+            if controller.isExpandedFilePreviewOpen && !controller.isActionMenuOpen {
+                expandedFilePreviewView.scrollBody(points: 44)
+                return true
+            }
             controller.moveSelectionDown()
             return true
         case #selector(NSResponder.pageUp(_:)):
-            guard controller.isExpandedFilePreviewOpen else { return false }
+            guard controller.isExpandedFilePreviewOpen && !controller.isActionMenuOpen else { return false }
             expandedFilePreviewView.scrollBody(pageDelta: -1)
             return true
         case #selector(NSResponder.pageDown(_:)):
-            guard controller.isExpandedFilePreviewOpen else { return false }
+            guard controller.isExpandedFilePreviewOpen && !controller.isActionMenuOpen else { return false }
             expandedFilePreviewView.scrollBody(pageDelta: 1)
+            return true
+        case #selector(NSResponder.scrollToBeginningOfDocument(_:)),
+             #selector(NSResponder.moveToBeginningOfDocument(_:)):
+            guard controller.isExpandedFilePreviewOpen && !controller.isActionMenuOpen else { return false }
+            expandedFilePreviewView.scrollBodyToTop()
+            return true
+        case #selector(NSResponder.scrollToEndOfDocument(_:)),
+             #selector(NSResponder.moveToEndOfDocument(_:)):
+            guard controller.isExpandedFilePreviewOpen && !controller.isActionMenuOpen else { return false }
+            expandedFilePreviewView.scrollBodyToBottom()
             return true
         case #selector(NSResponder.moveLeft(_:)):
             guard controller.mode == .emoji, !controller.isActionMenuOpen else { return false }

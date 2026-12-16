@@ -1,42 +1,27 @@
 import Cocoa
 import QuickLookUI
 
-struct LauncherFilePreviewPosition: Equatable, Sendable {
-    let index: Int
-    let count: Int
-}
-
 /// Full-width in-drawer expanded file preview (`⌘Y`) hosted inside `LauncherPanel`'s unified
-/// Liquid Glass drawer. Renders code, text, markdown, and folder contents natively in Mysli's
-/// visual style and embeds `QLPreviewView` for PDFs, images, media, and Office documents.
+/// Liquid Glass drawer. Keyboard-first with minimal chrome: renders code, text, markdown,
+/// and folder contents natively in Mysli's visual style and embeds `QLPreviewView` for PDFs,
+/// images, media, and Office documents.
 @MainActor
 final class LauncherExpandedFilePreviewView: NSView {
     private let reduceMotion: () -> Bool
     private let increaseContrast: () -> Bool
 
     var onClose: (() -> Void)?
-    var onStep: ((Int) -> Void)?
-    var onOpen: (() -> Void)?
-    var onReveal: (() -> Void)?
-    var onCopyPath: (() -> Void)?
 
     private(set) var model: LauncherFilePreviewModel?
     private var displayedPath: String?
     private var outgoingSnapshot: CALayer?
 
-    // Header
+    // Minimal keyboard-first header
     private let headerContainer = NSView()
-    private let backButton = PillActionButton(title: "Back", symbolName: "chevron.left", accented: false)
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
-    private let stepperContainer = NSStackView()
-    private let prevButton = IconStepButton(symbolName: "chevron.up", accessibilityLabel: "Previous file")
-    private let positionLabel = NSTextField(labelWithString: "")
-    private let nextButton = IconStepButton(symbolName: "chevron.down", accessibilityLabel: "Next file")
-    private let copyPathButton = PillActionButton(title: "Copy", symbolName: "doc.on.doc", accented: false)
-    private let revealButton = PillActionButton(title: "Reveal", symbolName: "folder", accented: false)
-    private let openButton = PillActionButton(title: "Open", symbolName: "arrow.up.forward", accented: true)
+    private let escapeHintButton = KeycapHintButton(title: "Esc")
     private let headerDivider = NSView()
 
     // Body stage
@@ -55,9 +40,9 @@ final class LauncherExpandedFilePreviewView: NSView {
     private let iCloudStack: NSStackView
     private var qlPreviewView: QLPreviewView?
 
-    // Footer
+    // Footer hints
     private let footerDivider = NSView()
-    private let footerLeftLabel = NSTextField(labelWithString: "")
+    private let footerLeftLabel = NSTextField(labelWithString: "↑↓ Scroll · Esc / ⌘Y Back")
     private let footerRightLabel = NSTextField(labelWithString: "↵ Open · ⌘↵ Reveal · ⌘K Actions")
 
     init(
@@ -69,7 +54,12 @@ final class LauncherExpandedFilePreviewView: NSView {
         self.textView = textScrollView.documentView as! NSTextView
 
         let iCloudTitle = Self.makeCenteredLabel("Stored in iCloud", size: 14, weight: .semibold, color: .labelColor)
-        let iCloudCaption = Self.makeCenteredLabel("Not downloaded — preview skipped to avoid triggering an iCloud download.", size: 11.5, color: .secondaryLabelColor, maxLines: 2)
+        let iCloudCaption = Self.makeCenteredLabel(
+            "Not downloaded — preview skipped to avoid triggering an iCloud download.",
+            size: 11.5,
+            color: .secondaryLabelColor,
+            maxLines: 2
+        )
         for view in [iCloudTitle, iCloudCaption] {
             view.setAccessibilityElement(false)
             view.cell?.setAccessibilityElement(false)
@@ -97,12 +87,15 @@ final class LauncherExpandedFilePreviewView: NSView {
     var displayedText: String? { textScrollView.isHidden ? nil : textView.string }
     var displayedFolderRowCount: Int { folderScrollView.isHidden ? 0 : folderStack.arrangedSubviews.count }
     var isShowingQuickLook: Bool { qlPreviewView.map { !$0.isHidden } ?? false }
+    var activeQuickLookView: QLPreviewView? {
+        guard let qlPreviewView, !qlPreviewView.isHidden else { return nil }
+        return qlPreviewView
+    }
+    var nativeScrollOffsetY: CGFloat {
+        activeNativeScrollView?.contentView.bounds.origin.y ?? 0
+    }
 
-    func update(
-        _ model: LauncherFilePreviewModel?,
-        position: LauncherFilePreviewPosition?,
-        animated: Bool = true
-    ) {
+    func update(_ model: LauncherFilePreviewModel?, animated: Bool = true) {
         let previousPath = displayedPath
         self.model = model
 
@@ -132,21 +125,12 @@ final class LauncherExpandedFilePreviewView: NSView {
         titleLabel.toolTip = model.name
         titleLabel.setAccessibilityValue(model.name)
 
-        let subtitle = [model.compactSummary, model.parentPath].joined(separator: " · ")
-        subtitleLabel.stringValue = subtitle
-        subtitleLabel.toolTip = [model.compactSummary, model.formattedModifiedDate, model.parentPath]
+        let subtitle = [model.compactSummary, model.formattedModifiedDate, model.parentPath]
             .compactMap { $0 }
             .joined(separator: " · ")
+        subtitleLabel.stringValue = subtitle
+        subtitleLabel.toolTip = subtitle
 
-        let hasMultiple = (position?.count ?? 0) > 1
-        stepperContainer.isHidden = !hasMultiple
-        if let position, hasMultiple {
-            positionLabel.stringValue = "\(position.index + 1) / \(position.count)"
-            prevButton.isEnabled = position.index > 0
-            nextButton.isEnabled = position.index + 1 < position.count
-        }
-
-        footerLeftLabel.stringValue = hasMultiple ? "↑↓ Switch file · Esc / ⌘Y Back" : "Esc / ⌘Y Back to list"
         applyVisual(model.visual, model: model)
 
         if let outgoing {
@@ -173,22 +157,33 @@ final class LauncherExpandedFilePreviewView: NSView {
         iCloudStack.isHidden = true
     }
 
+    /// Scrolls the active native text or folder preview by a vertical point delta (+ down, - up).
+    func scrollBody(points delta: CGFloat) {
+        guard let scroll = activeNativeScrollView, let document = scroll.documentView else { return }
+        let visible = scroll.contentView.bounds
+        let maxY = max(0, document.bounds.height - visible.height)
+        let targetY = min(max(0, visible.origin.y + delta), maxY)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: targetY))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
     /// Scrolls the active native text or folder preview by a page delta (+1 down, -1 up).
     func scrollBody(pageDelta: Int) {
-        let activeScroll: NSScrollView?
-        if !textScrollView.isHidden {
-            activeScroll = textScrollView
-        } else if !folderScrollView.isHidden {
-            activeScroll = folderScrollView
-        } else {
-            activeScroll = nil
-        }
-        guard let scroll = activeScroll, let document = scroll.documentView else { return }
-        let visible = scroll.contentView.bounds
-        let step = max(60, visible.height * 0.82) * CGFloat(pageDelta)
-        let maxY = max(0, document.bounds.height - visible.height)
-        let targetY = min(max(0, visible.origin.y + step), maxY)
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: targetY))
+        guard let scroll = activeNativeScrollView else { return }
+        let step = max(60, scroll.contentView.bounds.height * 0.82) * CGFloat(pageDelta)
+        scrollBody(points: step)
+    }
+
+    func scrollBodyToTop() {
+        guard let scroll = activeNativeScrollView else { return }
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    func scrollBodyToBottom() {
+        guard let scroll = activeNativeScrollView, let document = scroll.documentView else { return }
+        let maxY = max(0, document.bounds.height - scroll.contentView.bounds.height)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: maxY))
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
@@ -215,11 +210,7 @@ final class LauncherExpandedFilePreviewView: NSView {
             let muted: NSColor = highContrast ? .secondaryLabelColor : .tertiaryLabelColor
             loadingGlyph.contentTintColor = muted
             iCloudGlyph.contentTintColor = highContrast ? .labelColor : .secondaryLabelColor
-
-            backButton.applyDisplayOptions(increaseContrast: highContrast)
-            copyPathButton.applyDisplayOptions(increaseContrast: highContrast)
-            revealButton.applyDisplayOptions(increaseContrast: highContrast)
-            openButton.applyDisplayOptions(increaseContrast: highContrast)
+            escapeHintButton.applyDisplayOptions(increaseContrast: highContrast)
 
             if case .text(let snippet, let language, _) = model?.visual {
                 textView.textStorage?.setAttributedString(
@@ -240,6 +231,12 @@ final class LauncherExpandedFilePreviewView: NSView {
     }
 
     // MARK: - Private
+
+    private var activeNativeScrollView: NSScrollView? {
+        if !textScrollView.isHidden { return textScrollView }
+        if !folderScrollView.isHidden { return folderScrollView }
+        return nil
+    }
 
     private func applyVisual(_ visual: LauncherFilePreviewModel.Visual, model: LauncherFilePreviewModel) {
         textScrollView.isHidden = true
@@ -388,10 +385,10 @@ final class LauncherExpandedFilePreviewView: NSView {
         }
 
         NSLayoutConstraint.activate([
-            headerContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            headerContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            headerContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            headerContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
             headerContainer.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            headerContainer.heightAnchor.constraint(equalToConstant: 42),
+            headerContainer.heightAnchor.constraint(equalToConstant: 40),
 
             headerDivider.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             headerDivider.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
@@ -420,10 +417,6 @@ final class LauncherExpandedFilePreviewView: NSView {
     private func configureHeader() {
         headerDivider.wantsLayer = true
 
-        backButton.onPress = { [weak self] in self?.onClose?() }
-        backButton.toolTip = "Back to list (Esc or ⌘Y)"
-        backButton.setAccessibilityLabel("Back to file list")
-
         iconView.imageScaling = .scaleProportionallyUpOrDown
         iconView.setAccessibilityElement(false)
         iconView.translatesAutoresizingMaskIntoConstraints = false
@@ -445,59 +438,27 @@ final class LauncherExpandedFilePreviewView: NSView {
         textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         textStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        prevButton.onPress = { [weak self] in self?.onStep?(-1) }
-        nextButton.onPress = { [weak self] in self?.onStep?(1) }
-        positionLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
-        positionLabel.textColor = .secondaryLabelColor
-        positionLabel.setContentHuggingPriority(.required, for: .horizontal)
-        positionLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        escapeHintButton.onPress = { [weak self] in self?.onClose?() }
+        escapeHintButton.toolTip = "Back to list (Esc or ⌘Y)"
+        escapeHintButton.setAccessibilityLabel("Back to file list")
 
-        stepperContainer.orientation = .horizontal
-        stepperContainer.alignment = .centerY
-        stepperContainer.spacing = 2
-        stepperContainer.addArrangedSubview(prevButton)
-        stepperContainer.addArrangedSubview(positionLabel)
-        stepperContainer.addArrangedSubview(nextButton)
-        stepperContainer.setContentHuggingPriority(.required, for: .horizontal)
-        stepperContainer.setContentCompressionResistancePriority(.required, for: .horizontal)
-        stepperContainer.isHidden = true
-
-        copyPathButton.onPress = { [weak self] in self?.onCopyPath?() }
-        copyPathButton.toolTip = "Copy full path"
-        revealButton.onPress = { [weak self] in self?.onReveal?() }
-        revealButton.toolTip = "Reveal in Finder (⌘↵)"
-        openButton.onPress = { [weak self] in self?.onOpen?() }
-        openButton.toolTip = "Open file (↵)"
-
-        let actionStack = NSStackView(views: [stepperContainer, copyPathButton, revealButton, openButton])
-        actionStack.orientation = .horizontal
-        actionStack.alignment = .centerY
-        actionStack.spacing = 6
-        actionStack.detachesHiddenViews = true
-        actionStack.setContentHuggingPriority(.required, for: .horizontal)
-        actionStack.setContentCompressionResistancePriority(.required, for: .horizontal)
-        actionStack.translatesAutoresizingMaskIntoConstraints = false
-
-        for child in [backButton, iconView, textStack, actionStack] {
+        for child in [iconView, textStack, escapeHintButton] {
             child.translatesAutoresizingMaskIntoConstraints = false
             headerContainer.addSubview(child)
         }
 
         NSLayoutConstraint.activate([
-            backButton.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor),
-            backButton.centerYAnchor.constraint(equalTo: headerContainer.centerYAnchor),
-
-            iconView.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 10),
+            iconView.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor),
             iconView.centerYAnchor.constraint(equalTo: headerContainer.centerYAnchor),
             iconView.widthAnchor.constraint(equalToConstant: 24),
             iconView.heightAnchor.constraint(equalToConstant: 24),
 
-            textStack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
+            textStack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 9),
             textStack.centerYAnchor.constraint(equalTo: headerContainer.centerYAnchor),
-            textStack.trailingAnchor.constraint(lessThanOrEqualTo: actionStack.leadingAnchor, constant: -10),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: escapeHintButton.leadingAnchor, constant: -10),
 
-            actionStack.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor),
-            actionStack.centerYAnchor.constraint(equalTo: headerContainer.centerYAnchor),
+            escapeHintButton.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor),
+            escapeHintButton.centerYAnchor.constraint(equalTo: headerContainer.centerYAnchor),
         ])
     }
 
@@ -746,69 +707,50 @@ final class LauncherExpandedFilePreviewView: NSView {
     }
 }
 
-// MARK: - Non-focus-stealing Header Controls
-
+/// Quiet, clickable keyboard-keycap hint matching Direction B's minimal aesthetic.
 @MainActor
-private final class PillActionButton: NSButton {
+private final class KeycapHintButton: NSButton {
     var onPress: (() -> Void)?
-    private let accented: Bool
+    private var lastIncreaseContrast = false
 
-    init(title: String, symbolName: String, accented: Bool) {
-        self.accented = accented
+    init(title: String) {
         super.init(frame: .zero)
         isBordered = false
         wantsLayer = true
-        layer?.cornerRadius = 7
+        layer?.cornerRadius = 5
         layer?.masksToBounds = true
         refusesFirstResponder = true
-        font = .systemFont(ofSize: 11, weight: .medium)
+        font = .systemFont(ofSize: 10.5, weight: .medium)
         self.title = title
-        image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 10.5, weight: .semibold))
-        imagePosition = .imageLeading
-        imageHugsTitle = true
         target = self
         action = #selector(handlePress)
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: 24).isActive = true
+        heightAnchor.constraint(equalToConstant: 20).isActive = true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override var intrinsicContentSize: NSSize {
         let base = super.intrinsicContentSize
-        return NSSize(width: base.width + 14, height: 24)
+        return NSSize(width: base.width + 12, height: 20)
     }
-
-    private var lastIncreaseContrast = false
 
     func applyDisplayOptions(increaseContrast: Bool) {
         lastIncreaseContrast = increaseContrast
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            if accented {
-                layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(increaseContrast ? 0.95 : 0.85).cgColor
-                contentTintColor = .white
-                attributedTitle = NSAttributedString(
-                    string: title,
-                    attributes: [.font: font ?? .systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.white]
-                )
-                layer?.borderWidth = increaseContrast ? 1 : 0
-                layer?.borderColor = increaseContrast ? NSColor.white.withAlphaComponent(0.7).cgColor : nil
-            } else {
-                layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(isDark ? 0.10 : 0.08).cgColor
-                contentTintColor = .labelColor
-                attributedTitle = NSAttributedString(
-                    string: title,
-                    attributes: [.font: font ?? .systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.labelColor]
-                )
-                layer?.borderWidth = increaseContrast ? 1 : 0.5
-                layer?.borderColor = (increaseContrast
-                    ? NSColor.labelColor.withAlphaComponent(0.55)
-                    : NSColor.labelColor.withAlphaComponent(isDark ? 0.18 : 0.16)).cgColor
-            }
+            let color: NSColor = increaseContrast ? .labelColor : .secondaryLabelColor
+            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(isDark ? 0.08 : 0.06).cgColor
+            layer?.borderWidth = increaseContrast ? 1 : 0.5
+            layer?.borderColor = (increaseContrast
+                ? NSColor.labelColor.withAlphaComponent(0.55)
+                : NSColor.labelColor.withAlphaComponent(isDark ? 0.16 : 0.14)).cgColor
+            attributedTitle = NSAttributedString(
+                string: title,
+                attributes: [.font: font ?? .systemFont(ofSize: 10.5, weight: .medium), .foregroundColor: color]
+            )
         }
     }
 
@@ -816,34 +758,6 @@ private final class PillActionButton: NSButton {
         super.viewDidChangeEffectiveAppearance()
         applyDisplayOptions(increaseContrast: lastIncreaseContrast)
     }
-
-    @objc private func handlePress() {
-        onPress?()
-    }
-}
-
-@MainActor
-private final class IconStepButton: NSButton {
-    var onPress: (() -> Void)?
-
-    init(symbolName: String, accessibilityLabel: String) {
-        super.init(frame: .zero)
-        isBordered = false
-        refusesFirstResponder = true
-        image = NSImage(systemSymbolName: symbolName, accessibilityDescription: accessibilityLabel)?
-            .withSymbolConfiguration(.init(pointSize: 10.5, weight: .semibold))
-        contentTintColor = .secondaryLabelColor
-        target = self
-        action = #selector(handlePress)
-        setAccessibilityLabel(accessibilityLabel)
-        translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 20),
-            heightAnchor.constraint(equalToConstant: 22),
-        ])
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     @objc private func handlePress() {
         onPress?()

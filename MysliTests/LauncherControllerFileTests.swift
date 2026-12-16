@@ -274,9 +274,8 @@ final class LauncherControllerFileTests: XCTestCase {
         }
         XCTAssertEqual(copiedText, [LauncherFileFixtures.launcherDoc.path])
 
-        // ⌘Y expanded preview stays inside Launcher (does NOT dismiss) and tracks selection changes
+        // ⌘Y expanded preview stays inside Launcher (does NOT dismiss) and keeps file selection locked
         contentLoader.resultsByPath[LauncherFileFixtures.launcherDoc.path] = .text("# Launcher", language: .markdown, truncated: false)
-        contentLoader.resultsByPath[LauncherFileFixtures.panelSwift.path] = .text("final class LauncherPanel {}", language: .code(.swift), truncated: false)
         var dismissed = false
         controller.onPanelShouldClose = { dismissed = true }
         controller.prepareForPresentation(initialMode: .files)
@@ -287,13 +286,11 @@ final class LauncherControllerFileTests: XCTestCase {
         XCTAssertFalse(dismissed)
         XCTAssertTrue(controller.isExpandedFilePreviewOpen)
         XCTAssertEqual(controller.expandedFilePreviewModel?.visual, .text("# Launcher", language: .markdown, truncated: false))
-        XCTAssertEqual(controller.expandedFilePreviewPosition, LauncherFilePreviewPosition(index: 0, count: 3))
 
+        // Arrows while expanded scroll the preview and must NEVER jump to the next file
         controller.moveSelectionDown()
-        controller.refreshFilePreview(iconProvider: { _ in nil }, scale: 2.0)
-        XCTAssertEqual(controller.expandedFilePreviewModel?.name, LauncherFileFixtures.panelSwift.name)
-        XCTAssertEqual(controller.expandedFilePreviewModel?.visual, .text("final class LauncherPanel {}", language: .code(.swift), truncated: false))
-        XCTAssertEqual(controller.expandedFilePreviewPosition, LauncherFilePreviewPosition(index: 1, count: 3))
+        XCTAssertEqual(controller.selectedFileMetadata, LauncherFileFixtures.launcherDoc)
+        XCTAssertEqual(controller.expandedFilePreviewModel?.name, LauncherFileFixtures.launcherDoc.name)
 
         controller.noteDismissed()
         XCTAssertFalse(controller.isExpandedFilePreviewOpen)
@@ -456,9 +453,8 @@ final class LauncherControllerFileTests: XCTestCase {
         XCTAssertEqual(controller.mode, .all)
     }
 
-    func testExpandedPreviewInAllModeStepsOnlyAcrossFileRows() async {
+    func testExpandedPreviewArrowsNeverJumpFilesWhileActionMenuStillNavigates() async {
         contentLoader.resultsByPath[LauncherFileFixtures.launcherDoc.path] = .text("# Doc", language: .markdown, truncated: false)
-        contentLoader.resultsByPath[LauncherFileFixtures.panelSwift.path] = .text("let x = 1", language: .code(.swift), truncated: false)
         fileIndex.defaultSearchResults = [
             LauncherFileFixtures.sampleMatches()[0],
             LauncherFileFixtures.sampleMatches()[1],
@@ -472,19 +468,19 @@ final class LauncherControllerFileTests: XCTestCase {
         controller.selectRow(firstFileRow)
         controller.toggleQuickLook()
         XCTAssertTrue(controller.isExpandedFilePreviewOpen)
-        XCTAssertEqual(controller.expandedFilePreviewPosition, LauncherFilePreviewPosition(index: 0, count: 2))
 
-        // Arrow Up at first file stays clamped on file rows (does not jump into Safari app row)
+        // Up/Down never jump away from the previewed file (neither up into Apps nor down to next file)
         controller.moveSelectionUp()
         XCTAssertEqual(controller.selectedFileMetadata, LauncherFileFixtures.launcherDoc)
-        XCTAssertTrue(controller.isExpandedFilePreviewOpen)
+        controller.moveSelectionDown()
+        XCTAssertEqual(controller.selectedFileMetadata, LauncherFileFixtures.launcherDoc)
 
-        // Arrow Down moves to second file and clamps there
+        // Opening ⌘K over expanded preview still allows arrow navigation inside the action menu
+        controller.toggleActionMenu()
+        XCTAssertTrue(controller.isActionMenuOpen)
+        XCTAssertEqual(controller.actionMenuSelectionIndex, 0)
         controller.moveSelectionDown()
-        XCTAssertEqual(controller.selectedFileMetadata, LauncherFileFixtures.panelSwift)
-        XCTAssertEqual(controller.expandedFilePreviewPosition, LauncherFilePreviewPosition(index: 1, count: 2))
-        controller.moveSelectionDown()
-        XCTAssertEqual(controller.selectedFileMetadata, LauncherFileFixtures.panelSwift)
+        XCTAssertEqual(controller.actionMenuSelectionIndex, 1)
     }
 
     func testDiskDiscoveredDatalessDropsQuickLookFromRowsAndActionMenu() async {
@@ -686,11 +682,25 @@ final class LauncherControllerFileTests: XCTestCase {
         XCTAssertEqual(inlinePane.displayedFolderRowCount, 3, "2 entries + 1 overflow caption row")
 
         let expanded = LauncherExpandedFilePreviewView(reduceMotion: { true })
-        expanded.update(codeModel, position: LauncherFilePreviewPosition(index: 0, count: 2), animated: false)
-        XCTAssertEqual(expanded.displayedText, "let hello = 1")
+        expanded.frame = NSRect(x: 0, y: 0, width: 660, height: 420)
+        let longCode = (1...80).map { "let line\($0) = \($0)" }.joined(separator: "\n")
+        let longModel = LauncherFileSession.makePreviewModel(
+            for: LauncherFileFixtures.panelSwift,
+            visual: .text(longCode, language: .code(.swift), truncated: false)
+        )
+        expanded.update(longModel, animated: false)
+        expanded.layoutSubtreeIfNeeded()
+        XCTAssertEqual(expanded.displayedText, longCode)
         XCTAssertFalse(expanded.isShowingQuickLook)
 
-        expanded.update(folderModel, position: LauncherFilePreviewPosition(index: 1, count: 2), animated: false)
+        // Keyboard arrow/page/top/bottom scrolling moves the native scroll view cleanly.
+        XCTAssertEqual(expanded.nativeScrollOffsetY, 0)
+        expanded.scrollBody(points: 44)
+        XCTAssertGreaterThan(expanded.nativeScrollOffsetY, 0)
+        expanded.scrollBodyToTop()
+        XCTAssertEqual(expanded.nativeScrollOffsetY, 0)
+
+        expanded.update(folderModel, animated: false)
         XCTAssertNil(expanded.displayedText)
         XCTAssertEqual(expanded.displayedFolderRowCount, 3)
 

@@ -79,12 +79,6 @@ final class LauncherController {
     }
     var filePreviewModel: LauncherFilePreviewModel? { fileSession.previewModel }
     var expandedFilePreviewModel: LauncherFilePreviewModel? { fileSession.expandedPreviewModel }
-    var expandedFilePreviewPosition: LauncherFilePreviewPosition? {
-        guard fileSession.isExpandedPreviewOpen, let currentRow = selectedRowIndex else { return nil }
-        let fileRows = fileRowIndices()
-        guard let pos = fileRows.firstIndex(of: currentRow) else { return nil }
-        return LauncherFilePreviewPosition(index: pos, count: fileRows.count)
-    }
     var selectedFileMetadata: LauncherFileMetadata? {
         guard case .openFile(_, let metadata) = selectedItem?.primaryAction else { return nil }
         return metadata
@@ -501,16 +495,6 @@ final class LauncherController {
         onStateChanged?()
     }
 
-    func stepExpandedFilePreview(delta: Int) {
-        guard fileSession.isExpandedPreviewOpen else { return }
-        stepSelection(delta: delta)
-    }
-
-    func copySelectedFilePath() {
-        guard let item = selectedItem else { return }
-        executeSecondaryAction(.copyPath, on: item)
-    }
-
     func refreshFilePreview(iconProvider: @escaping @MainActor (String) -> NSImage?, scale: CGFloat) {
         fileSession.updatePreview(
             for: selectedFileMetadata,
@@ -625,20 +609,8 @@ final class LauncherController {
             return
         }
 
+        // Arrows scroll the expanded preview rather than jumping to another file.
         if fileSession.isExpandedPreviewOpen {
-            let fileRows = fileRowIndices()
-            guard !fileRows.isEmpty else { return }
-            let nextRow: Int
-            if let current = selectedRowIndex, let idx = fileRows.firstIndex(of: current) {
-                let target = min(max(0, idx + delta), fileRows.count - 1)
-                nextRow = fileRows[target]
-            } else {
-                nextRow = delta >= 0 ? fileRows[0] : fileRows[fileRows.count - 1]
-            }
-            let next = Selection.row(nextRow)
-            guard next != selection else { return }
-            selection = next
-            onSelectionChanged?()
             return
         }
 
@@ -660,14 +632,6 @@ final class LauncherController {
         guard next != selection else { return }
         selection = next
         onSelectionChanged?()
-    }
-
-    private func fileRowIndices() -> [Int] {
-        rows.enumerated().compactMap { index, row in
-            guard case .item(let matched) = row,
-                  case .openFile = matched.item.primaryAction else { return nil }
-            return index
-        }
     }
 
     private func buildActionMenuItems() -> [LauncherActionMenuItem] {
