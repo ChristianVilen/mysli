@@ -60,10 +60,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         let page = LauncherSettingsView(settings: settings, openKeyboardSettings: permissionActions.keyboardSettings)
         page.onEnabledChanged = { [weak self] in self?.onToolChanged?(.launcher, $0) }
         page.onClearHistory = { [weak self] in self?.onClearLauncherHistory?() }
-        page.onShortcutChanged = { [weak self] in self?.shortcutChanged() }
-        page.onShortcutRecordingChanged = { [weak self] row, recording in
-            self?.shortcutRecordingChanged(row, recording: recording)
-        }
         return page
     }
     var launcherPage: LauncherSettingsView { launcher.value }
@@ -279,7 +275,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
 
     func windowWillClose(_ notification: Notification) {
         pages.cancelShortcutRecording()
-        launcher.made?.cancelShortcutRecording()
         refreshPermissionsVisibility(windowOpen: false)
         if let window { activation.close(window) }
     }
@@ -489,13 +484,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         let launch = row(.general, "Launch at login", control: launchAtLogin, keywords: ["startup start automatically boot"])
         let setup = row(.general, "Setup guide", detail: "Go through the first-launch setup again. Your settings stay as they are until you change them.",
                         control: restartSetup, keywords: [restartSetup.title, "onboarding welcome"])
-        func registerToolPage(_ page: SettingsPage, views: @escaping () -> [NSView]) -> [SettingsSearchDestination] {
+        func registerToolPage(_ page: SettingsPage,
+                              shortcutsNote: String? = nil,
+                              views: @escaping () -> [NSView]) -> [SettingsSearchDestination] {
             pages.registerToolPage(page,
                                    settings: settings,
                                    onShortcutChanged: { [weak self] in self?.shortcutChanged() },
                                    onShortcutRecordingChanged: { [weak self] row, recording in
                                        self?.shortcutRecordingChanged(row, recording: recording)
                                    },
+                                   shortcutsNote: shortcutsNote,
                                    views: views)
         }
         destinations += registerToolPage(.general) { [unowned self] in
@@ -573,7 +571,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             SettingsNote(dictationKeyboardHelp),
             SettingsLayout.trailing(dictationKeyboard)
         ] }
-        pages.register(.launcher) { [unowned self] in launcherPage }
+        destinations += LauncherSettingsView.lazySearchDestinations(
+            page: { [unowned self] in launcherPage },
+            conflictAvailable: { [weak self] in self?.launcher.made?.conflictSection.isHidden == false }
+        )
+        destinations += registerToolPage(
+            .launcher,
+            shortcutsNote: "Control + Command + Space takes over macOS’s Edit ▸ Emoji & Symbols shortcut in every app. Apple’s built-in viewer stays available with Globe + E."
+        ) { [unowned self] in [launcherPage] }
         destinations += pages.registerToolPage(.ai) { [unowned self] in [aiPage, speechModelRow] }
         pages.register(.permissions) { [unowned self] in
             let content = SettingsLayout.stack(spacing: 14)
@@ -582,10 +587,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         }
         pages.register(.help) { [unowned self] in helpPage }
         destinations += pages.pageAndGuideDestinations(besides: destinations)
-            .filter { !($0.item.page == .launcher && $0.item.kind == .page) }
-        // The first search makes the views of the Launcher, AI, Permissions, and Help pages, for their own results.
+        // The first search makes the views of the AI, Permissions, and Help pages, for their own results;
+        // Launcher supplies lazy destinations so unrelated searches do not build its view hierarchy.
         sidebar.makeCatalog = { [unowned self, destinations] in
-            destinations + launcherPage.searchDestinations + aiPage.searchDestinations + speechModelRow.searchDestinations
+            destinations + aiPage.searchDestinations + speechModelRow.searchDestinations
                 + updatesSection.searchDestinations + permissionsPage.searchDestinations + helpPage.searchDestinations
         }
         sidebar.onSearchChanged = { [weak self] in self?.updateKeyViewLoop() }
@@ -619,7 +624,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         let changed = selectedPage != page
         if changed {
             pages.cancelShortcutRecording()
-            launcher.made?.cancelShortcutRecording()
         }
         selectedPage = page
         refreshConflictSections()
@@ -696,15 +700,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     private func shortcutChanged() {
         dictationKey.setCarbonTitle(settings.dictationCarbonTitle)
         pages.refreshShortcuts()
-        launcher.made?.openLauncherShortcut.refresh()
-        launcher.made?.openEmojiShortcut.refresh()
         onShortcutsChanged?()
     }
 
     private func shortcutRecordingChanged(_ row: ShortcutRecorderRow, recording: Bool) {
         if recording {
             pages.cancelShortcutRecording(except: row)
-            launcher.made?.cancelShortcutRecording(except: row)
             recordingShortcutRow = row
             onShortcutRecordingChanged?(true)
         } else if recordingShortcutRow === row {

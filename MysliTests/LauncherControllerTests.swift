@@ -577,6 +577,26 @@ final class LauncherControllerTests: XCTestCase {
         controller.toggleActionMenu()
         panel.reload()
         try snap("08-emoji-action-menu")
+
+        controller.seedPreviewState(
+            apps: [],
+            query: "export",
+            mode: .menu,
+            frontApp: LauncherMenuFixtures.xcodeApp,
+            menuSnapshot: LauncherMenuFixtures.sampleSnapshot()
+        )
+        panel.reload()
+        try snap("09-menu-search")
+
+        controller.seedPreviewState(
+            apps: [],
+            query: "",
+            mode: .menu,
+            frontApp: LauncherMenuFixtures.xcodeApp,
+            menuAccessibilityDenied: true
+        )
+        panel.reload()
+        try snap("10-menu-accessibility")
     }
     #endif
 }

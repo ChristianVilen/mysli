@@ -113,34 +113,15 @@ final class LauncherControllerEmojiTests: XCTestCase {
         return controller
     }
 
-    func testColonPrefixEntersEmojiModeAndPreservesNonPrefixColons() {
+    func testLeadingPunctuationStaysInAllMode() {
         let controller = makeController()
         controller.prepareForPresentation()
 
-        // Bare ":" enters Emoji mode with empty query.
-        controller.setQuery(":")
-        XCTAssertEqual(controller.mode, .emoji)
-        XCTAssertEqual(controller.query, "")
-        XCTAssertFalse(controller.emojiSections.isEmpty)
-
-        // ":fire" enters Emoji mode with "fire" query.
-        controller.setMode(.all)
-        controller.setQuery(":fire")
-        XCTAssertEqual(controller.mode, .emoji)
-        XCTAssertEqual(controller.query, "fire")
-        XCTAssertEqual(controller.selectedEmojiEntry?.baseGlyph, "🔥")
-
-        // ": fire" trims the single leading space after ":".
-        controller.setMode(.all)
-        controller.setQuery(": fire")
-        XCTAssertEqual(controller.mode, .emoji)
-        XCTAssertEqual(controller.query, "fire")
-        XCTAssertEqual(controller.selectedEmojiEntry?.baseGlyph, "🔥")
-
-        // Time expression like "10:30" stays in All mode.
-        controller.setMode(.all)
-        controller.setQuery("10:30")
-        XCTAssertEqual(controller.mode, .all)
+        for query in [":", ":fire", ">", ">export", "10:30"] {
+            controller.setQuery(query)
+            XCTAssertEqual(controller.mode, .all)
+            XCTAssertEqual(controller.query, query)
+        }
     }
 
     func testModeCyclingBackspaceAndEscapeHierarchy() {
@@ -149,8 +130,11 @@ final class LauncherControllerEmojiTests: XCTestCase {
         XCTAssertEqual(controller.mode, .all)
         XCTAssertFalse(controller.handleBackspaceOnEmptyQuery())
 
-        // Tab / Shift+Tab cycle between All and Emoji, clearing stale queries.
+        // Tab / Shift+Tab cycle All -> Menu -> Emoji -> All, clearing stale queries.
         controller.setQuery("safari")
+        controller.cycleMode(forward: true)
+        XCTAssertEqual(controller.mode, .menu)
+        XCTAssertEqual(controller.query, "")
         controller.cycleMode(forward: true)
         XCTAssertEqual(controller.mode, .emoji)
         XCTAssertEqual(controller.query, "")
@@ -202,7 +186,7 @@ final class LauncherControllerEmojiTests: XCTestCase {
         controller.prepareForPresentation(initialMode: .emoji)
         controller.cycleMode(forward: true)
         XCTAssertEqual(controller.mode, .all)
-        controller.cycleMode(forward: true)
+        controller.cycleMode(forward: false)
         XCTAssertEqual(controller.mode, .emoji)
 
         controller.escapePressed()

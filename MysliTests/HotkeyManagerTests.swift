@@ -432,6 +432,73 @@ final class HotkeyManagerTests: XCTestCase {
         XCTAssertEqual(manager.issues, [.init(shortcut: .openEmojiPicker, combination: customConflict, failure: .systemConflict)])
         XCTAssertNil(system.registeredCombinations[.openEmojiPicker])
     }
+
+    func testOpenMenuSearchShortcutIsUnboundByDefaultAndRegistersWhenBound() {
+        XCTAssertNil(HotkeyShortcut.openMenuSearch.defaultCombination)
+        XCTAssertNil(HotkeyShortcut.defaultCombinations[.openMenuSearch])
+        XCTAssertTrue(HotkeyShortcut.openMenuSearch.isCustomizable)
+        XCTAssertTrue(HotkeyShortcut.openMenuSearch.isLauncher)
+
+        let system = FakeHotkeySystem()
+        var current = HotkeyShortcut.defaultCombinations
+        let customMenu = KeyCombination(keyCode: UInt32(kVK_ANSI_M), modifiers: UInt32(controlKey | optionKey))
+        let manager = HotkeyManager(registrar: CarbonHotkeyRegistrar(api: system.api), combinations: { current })
+        manager.screenshotsEnabled = false
+        manager.tilingEnabled = false
+        manager.clipboardHistoryEnabled = false
+        defer { manager.stop() }
+        var actions: [HotkeyAction] = []
+        manager.onAction = { actions.append($0) }
+
+        manager.start()
+        manager.launcherEnabled = true
+        XCTAssertNil(system.registeredCombinations[.openMenuSearch])
+        XCTAssertEqual(system.reservedShortcuts, [.openLauncher, .openEmojiPicker])
+
+        current[.openMenuSearch] = customMenu
+        manager.refresh()
+        XCTAssertEqual(system.registeredCombinations[.openMenuSearch], customMenu)
+        system.press(.openMenuSearch)
+        XCTAssertEqual(actions, [.toggleMenuSearch])
+
+        manager.launcherEnabled = false
+        XCTAssertNil(system.registeredCombinations[.openMenuSearch])
+    }
+
+    func testSettingsOpenMenuSearchUnboundByDefaultLifecycle() {
+        let suite = "HotkeyManagerTests.OpenMenuSearch"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
+
+        let initial = settings.shortcutState(for: .openMenuSearch)
+        XCTAssertNil(initial.combination)
+        XCTAssertFalse(initial.isCustomized)
+        XCTAssertNil(settings.shortcutCombinations[.openMenuSearch])
+        XCTAssertNil(defaults.object(forKey: "customShortcuts"))
+
+        let customMenu = KeyCombination(keyCode: UInt32(kVK_ANSI_M), modifiers: UInt32(controlKey | optionKey))
+        XCTAssertNil(settings.setKeyCombination(customMenu, for: .openMenuSearch))
+        let bound = settings.shortcutState(for: .openMenuSearch)
+        XCTAssertEqual(bound.combination, customMenu)
+        XCTAssertTrue(bound.isCustomized)
+        XCTAssertEqual(settings.shortcutCombinations[.openMenuSearch], customMenu)
+
+        settings.unbindShortcut(.openMenuSearch)
+        let unbound = settings.shortcutState(for: .openMenuSearch)
+        XCTAssertNil(unbound.combination)
+        XCTAssertFalse(unbound.isCustomized)
+        XCTAssertNil(defaults.object(forKey: "customShortcuts"))
+
+        XCTAssertNil(settings.setKeyCombination(customMenu, for: .openMenuSearch))
+        XCTAssertNil(settings.resetShortcut(.openMenuSearch))
+        let reset = settings.shortcutState(for: .openMenuSearch)
+        XCTAssertNil(reset.combination)
+        XCTAssertFalse(reset.isCustomized)
+        XCTAssertNil(defaults.object(forKey: "customShortcuts"))
+    }
 }
 
 @MainActor
@@ -461,7 +528,7 @@ final class FakeHotkeySystem {
         CarbonHotkeyAPI(
             copySystemHotkeys: { array in
                 if let failure = self.lookupFailure { return failure }
-                let combinations = Set(self.conflicts.map(\.defaultCombination)).union(self.conflictCombinations)
+                let combinations = Set(self.conflicts.compactMap(\.defaultCombination)).union(self.conflictCombinations)
                 let bindings: [[String: Any]] = combinations.map {
                     [kHISymbolicHotKeyEnabled: true, kHISymbolicHotKeyCode: $0.keyCode,
                      kHISymbolicHotKeyModifiers: $0.modifiers]
@@ -527,4 +594,13 @@ final class FakeHotkeySystem {
     }
 
     func press(_ shortcut: HotkeyShortcut) { callbacks[shortcut]?() }
+}
+
+extension HotkeyRegistrationIssue {
+    init(shortcut: HotkeyShortcut, failure: HotkeyRegistrationFailure) {
+        guard let combination = shortcut.defaultCombination else {
+            preconditionFailure("\(shortcut) has no default combination; pass combination explicitly")
+        }
+        self.init(shortcut: shortcut, combination: combination, failure: failure)
+    }
 }

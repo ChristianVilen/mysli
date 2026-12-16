@@ -45,7 +45,7 @@ final class CustomShortcutsTests: XCTestCase {
         XCTAssertEqual(defaults.dictionary(forKey: "customShortcuts")?.count, 3)
     }
 
-    func testCustomizeUnbindAndResetPersistAndValidateDuplicatesAndModifiers() {
+    func testCustomizeUnbindAndResetPersistAndValidateDuplicatesAndModifiers() throws {
         let customCenter = KeyCombination(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(controlKey | optionKey))
 
         // Modifierless key is rejected without writing defaults.
@@ -58,7 +58,9 @@ final class CustomShortcutsTests: XCTestCase {
 
         // Duplicate against another shortcut (even when its tool is off) is rejected.
         settings.screenshotShortcutsEnabled = false
-        XCTAssertEqual(settings.setKeyCombination(HotkeyShortcut.captureArea.defaultCombination, for: .center),
+        let captureAreaDefault = try XCTUnwrap(HotkeyShortcut.captureArea.defaultCombination)
+        let centerDefault = try XCTUnwrap(HotkeyShortcut.center.defaultCombination)
+        XCTAssertEqual(settings.setKeyCombination(captureAreaDefault, for: .center),
                        .duplicate(.captureArea))
 
         // Valid custom binding persists across Settings reloads.
@@ -73,7 +75,7 @@ final class CustomShortcutsTests: XCTestCase {
         XCTAssertNil(settings.keyCombination(for: .center))
         XCTAssertNil(settings.shortcutCombinations[.center])
         XCTAssertTrue(settings.isCustomized(.center))
-        XCTAssertNil(settings.setKeyCombination(HotkeyShortcut.center.defaultCombination, for: .clipboardHistory))
+        XCTAssertNil(settings.setKeyCombination(centerDefault, for: .clipboardHistory))
 
         // Resetting .center fails while .clipboardHistory occupies Control+Option+C.
         XCTAssertEqual(settings.resetShortcut(.center), .duplicate(.clipboardHistory))

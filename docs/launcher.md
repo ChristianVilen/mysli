@@ -1,6 +1,6 @@
 # Launcher
 
-> Status: Phases 1–2 implemented; Phases 3–4 planned. Interactive UX prototypes live in [launcher-prototypes.html](launcher-prototypes.html).
+> Status: Phases 1–3 implemented; Phase 4 planned. Interactive UX prototypes live in [launcher-prototypes.html](launcher-prototypes.html).
 
 Launcher is an opt-in seventh tool in Mysli (`MysliTool.launcher`). It provides a fast, offline, keyboard-first floating bar for five workflows: app launching, offline math and conversions, an emoji and symbol picker, front-app menu bar search, and local file search—plus dynamic Mysli actions, running-app controls, and recent meeting titles.
 
@@ -20,7 +20,7 @@ Build in four verifiable phases, putting file search last so low-risk daily valu
 - **Apps & System Settings:** fuzzy search across installed apps (including Finder, `/Applications/Utilities`, nested Xcode tools like Simulator/Instruments, and Setapp) and a curated list of System Settings panes, with persisted frecency and running-app actions (Quit, Hide, Force Quit via `NSRunningApplication`).
 - **Offline calculator & conversions:** arithmetic, percentages (including Finnish decimal comma), bases (hex/bin/dec), physical/digital/CSS units, timezones, and date math. Strictly offline; no live currency rates.
 - **Emoji & Symbol picker:** visual grid with a pinned **Top 10 frequent/recent** row, CLDR keyword search, common symbols, default skin tone setting, and direct insertion into the frontmost app.
-- **Search Menu Items:** on-demand Accessibility walk of the frontmost app's menu bar (`AXMenuBar`), triggering the chosen item via `AXPress`. Record the decision in `AGENTS.md` in the Phase 3 PR (not before the code exists), tightly scoped so the Teams rule ("never perform actions") still applies:
+- **Search Menu Items:** on-demand Accessibility walk of the frontmost app's menu bar (`AXMenuBar`), triggering the chosen item via `AXPress`. The tightly scoped `AXPress` decision is recorded in `AGENTS.md` so the Teams rule ("never perform actions") still applies:
   > Search Menu Items may call `AXPress` only on an enabled menu item of the frontmost app's menu bar, captured when the launcher opens, and only after the user picks that item. It never caches menus to disk or logs menu titles.
 - **Local file search (Phase 4):** Spotlight-first filename search with fuzzy re-ranking, Quick Look preview pane, and custom tree index only if benchmarks warrant it.
 - **Mysli actions & recent meetings:** dynamic commands matching only enabled Mysli tools (recording start/pause/resume/stop, Keep Awake presets, Window Tiling commands, Screenshots, Clipboard History, Paste Last Dictation, Settings pages) plus jumping to recent meetings by title.
@@ -43,7 +43,7 @@ Extensions or plugin store, web search bangs, snippets, floating scratchpad note
 ### Panel geometry & chrome
 
 - **Detached search capsule + morphing drawer:** the search input sits in a standalone `NSGlassEffectView` capsule centered in the upper third of the screen under the pointer, with a subtle gap above a separate morphing `NSGlassEffectView` results drawer (`.nonactivatingPanel` `FloatingPanel`, keeping Mysli in the background and the previous app frontmost).
-- **Persistent quick-mode rail:** compact mode pills (`All` · `Files '` · `Menu >` · `Emoji :`) sit between the capsule and the drawer so modes are always visible and switchable via `Tab` / `Shift+Tab`, click, 1-char prefix, command name, or direct shortcut.
+- **Persistent quick-mode rail:** compact mode pills (`All` · `Files` · `Menu` · `Emoji & Symbols`) sit between the capsule and the drawer so modes are always visible and switchable via `Tab` / `Shift+Tab`, click, command name, or direct shortcut.
 - **Minimal footer-free chrome:** no permanent bottom bar; contextual action keycaps appear inline on the selected row, and `Command+K` opens the full action menu for the selected item.
 
 ### Root mode (`Command+Space`)
@@ -57,11 +57,11 @@ Extensions or plugin store, web search bangs, snippets, floating scratchpad note
 
 ### Sub-modes
 
-Entered via the quick-mode rail (`Tab` / `Shift+Tab` or click), typing the command name + `Return`, typing a 1-character prefix (`'` File Search, `>` Search Menu Items, `:` Emoji & Symbols), or pressing a direct shortcut. `Backspace` on an empty sub-mode query or `Escape` pops back to `All`; `Escape` dismisses the panel directly in `All` or when opened straight into a sub-mode via its direct shortcut.
+Entered via the quick-mode rail (`Tab` / `Shift+Tab` or click), typing the command name + `Return`, or pressing a direct shortcut. `Backspace` on an empty sub-mode query or `Escape` pops back to `All`; `Escape` dismisses the panel directly in `All` or when opened straight into a sub-mode via its direct shortcut.
 
-- **Emoji & Symbols (`:` or `Control+Command+Space`):** visual grid with a **Top 10 frecency** row above categorized emoji and common symbols (arrows, math, macOS keycaps `⌘ ⌥ ⌃ ⇧`, typography, currency signs). `Return` inserts directly into the frontmost app; `Command+Return` (or `Command+K`) copies without pasting. Default skin tone is set on the **Launcher** Settings page (yellow by default).
-- **Search Menu Items (`>`):** lists enabled items from the frontmost app's menu bar with breadcrumb paths (e.g. `File → Export As → PDF…`) and shortcut hints. `Return` invokes `AXPress`.
-- **File Search (`'`, Phase 4):** split drawer with matching files on the left and a live preview + metadata pane on the right (async `QLThumbnailGenerator` thumbnail for local files, full path, size, modified date). `Return` opens the file/folder; `Command+Return` reveals in Finder; `Command+K` exposes Reveal in Finder, Copy Path, Copy File, and Quick Look (`Command+Y`).
+- **Emoji & Symbols (`Control+Command+Space` or `Tab`):** visual grid with a **Top 10 frecency** row above categorized emoji and common symbols (arrows, math, macOS keycaps `⌘ ⌥ ⌃ ⇧`, typography, currency signs). `Return` inserts directly into the frontmost app; `Command+Return` (or `Command+K`) copies without pasting. Default skin tone is set on the **Launcher** Settings page (yellow by default).
+- **Search Menu Items (`Tab` or optional shortcut):** lists enabled items from the frontmost app's menu bar with breadcrumb paths (e.g. `File → Export As → PDF…`) and shortcut hints. `Return` invokes `AXPress`.
+- **File Search (Phase 4):** split drawer with matching files on the left and a live preview + metadata pane on the right (async `QLThumbnailGenerator` thumbnail for local files, full path, size, modified date). `Return` opens the file/folder; `Command+Return` reveals in Finder; `Command+K` exposes Reveal in Finder, Copy Path, Copy File, and Quick Look (`Command+Y`).
 
 ## Performance & architecture
 

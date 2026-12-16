@@ -637,7 +637,7 @@ final class SettingsWindowControllerTests: XCTestCase {
             case .permissions: sut.permissionsPage.controls + guides(.permissions)
             case .dictation: [sut.dictationEnabled, sut.changePolishTool, sut.dictationKey, sut.dictationLanguage,
                               sut.dictationMicrophone, sut.dictationNearbyText, sut.dictationKeyboard] + shortcuts(.dictation) + guides(.dictation)
-            case .launcher: sut.launcherPage.controls
+            case .launcher: sut.launcherPage.controls + shortcuts(.launcher) + guides(.launcher)
             case .ai: [sut.aiPage.summaryTool, sut.aiPage.dictationPolishTool] + sut.aiPage.apiKeyRows.controls
             case .help: sut.helpPage.controls
             }
@@ -666,7 +666,7 @@ final class SettingsWindowControllerTests: XCTestCase {
     }
 
     func testGuidesExpandAndCollapseWithTheirVoiceOverState() {
-        let all = SettingsPage.allCases.flatMap { sut.pages.guides(for: $0)?.guides ?? [] } + sut.launcherPage.guides.guides
+        let all = SettingsPage.allCases.flatMap { sut.pages.guides(for: $0)?.guides ?? [] }
         for (button, body) in all {
             XCTAssertTrue(body.isHidden)
             button.performClick(nil)
@@ -684,7 +684,6 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertEqual(Set(rows.flatMap(\.shortcuts)), Set(HotkeyShortcut.allCases))
         for page in shortcutPages { _ = sut.pages.scrollView(for: page) }
         let recorderButtons = shortcutPages.flatMap { sut.pages.shortcutRows(for: $0).map(\.recorder) }
-            + [sut.launcherPage.openLauncherShortcut.recorder, sut.launcherPage.openEmojiShortcut.recorder]
         let staticKeys = shortcutPages.flatMap { page in
             descendants(sut.pages.scrollView(for: page)).filter { $0.isAccessibilityElement() && $0.accessibilityRole() == .group }
         }
@@ -728,15 +727,30 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertEqual(settings.launcherEmojiSkinTone, .default)
         XCTAssertNil(defaults.object(forKey: "launcherEmojiSkinTone"))
 
-        sut.show(.launcher)
+        sut.show()
+        // An unrelated search builds the catalog without eagerly constructing the Launcher page.
+        sut.sidebar.searchField.stringValue = "teams speak"
+        fire(sut.sidebar.searchField)
+        XCTAssertNil(sut.pages.built[.launcher])
+
+        sut.sidebar.searchField.stringValue = "open emoji"
+        fire(sut.sidebar.searchField)
+        XCTAssertTrue(sut.sidebar.resultItems.contains { $0.title == "Open Emoji & Symbols" })
+
+        sut.sidebar.searchField.stringValue = "default skin tone"
+        fire(sut.sidebar.searchField)
+        XCTAssertEqual(sut.sidebar.resultItems.first?.title, "Default skin tone")
+        fire(sut.sidebar.tableView)
+        XCTAssertEqual(sut.selectedPage, .launcher)
+
         let page = sut.launcherPage
+        XCTAssertTrue(sut.window?.firstResponder === page.emojiSkinTone)
         XCTAssertTrue(page.controls.contains { $0 === page.emojiSkinTone })
-        XCTAssertTrue(page.controls.contains { $0 === page.openEmojiShortcut.recorder })
-        XCTAssertTrue(page.searchDestinations.contains { $0.item.title == "Default skin tone" })
-        XCTAssertTrue(page.searchDestinations.contains { $0.item.title == "Open Emoji & Symbols" })
+        let emojiRow = try XCTUnwrap(sut.pages.shortcutRows(for: .launcher).first { $0.shortcut == .openEmojiPicker })
+        XCTAssertTrue(sut.pages.shortcutControls(for: .launcher).contains { $0 === emojiRow.recorder })
         XCTAssertEqual(page.emojiSkinTone.selectedItem?.representedObject as? LauncherEmojiSkinTone, .default)
 
-        page.refresh()
+        sut.refresh()
         XCTAssertEqual(defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary, before)
 
         let mediumDark = try XCTUnwrap(page.emojiSkinTone.itemArray.first {
@@ -747,8 +761,37 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertEqual(defaults.string(forKey: "launcherEmojiSkinTone"), LauncherEmojiSkinTone.mediumDark.rawValue)
         XCTAssertEqual(settings.launcherEmojiSkinTone, .mediumDark)
 
-        page.refresh()
+        sut.refresh()
         XCTAssertEqual(page.emojiSkinTone.selectedItem?.representedObject as? LauncherEmojiSkinTone, .mediumDark)
+    }
+
+    func testLauncherMenuSearchShortcutStartsUnboundInControlsAndSearchWithoutWritingDefaults() throws {
+        let before = defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary
+        sut.show()
+
+        sut.sidebar.searchField.stringValue = "open search menu items"
+        fire(sut.sidebar.searchField)
+        XCTAssertEqual(sut.sidebar.resultItems.first?.title, "Open Search Menu Items")
+        fire(sut.sidebar.tableView)
+        XCTAssertEqual(sut.selectedPage, .launcher)
+
+        let menuRow = try XCTUnwrap(sut.pages.shortcutRows(for: .launcher).first { $0.shortcut == .openMenuSearch })
+        XCTAssertTrue(sut.window?.firstResponder === menuRow.recorder)
+        XCTAssertTrue(sut.pages.shortcutControls(for: .launcher).contains { $0 === menuRow.recorder })
+        XCTAssertEqual(menuRow.recorder.title, "Not set")
+        XCTAssertFalse(menuRow.clearButton.isEnabled)
+        XCTAssertFalse(menuRow.resetButton.isEnabled)
+
+        sut.sidebar.searchField.stringValue = "launcher shortcuts and calculator"
+        fire(sut.sidebar.searchField)
+        XCTAssertEqual(sut.sidebar.resultItems.first?.title, "Launcher shortcuts and calculator")
+        fire(sut.sidebar.tableView)
+        let guide = try XCTUnwrap(sut.pages.guides(for: .launcher)?.guides.first)
+        XCTAssertFalse(guide.body.isHidden)
+        XCTAssertTrue(sut.window?.firstResponder === guide.button)
+
+        sut.refresh()
+        XCTAssertEqual(defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary, before)
     }
 
     func testReduceTransparencyUsesSolidBackgroundsAndIncreaseContrastStrengthensBorders() throws {

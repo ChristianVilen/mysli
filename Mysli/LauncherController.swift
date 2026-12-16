@@ -90,6 +90,8 @@ final class LauncherController {
     private let emojiIndex: LauncherEmojiIndex
     private let emojiInserter: LauncherEmojiInserter
     private let emojiSkinTone: () -> LauncherEmojiSkinTone
+    private let frontmostApp: @MainActor () -> LauncherFrontApp?
+    private let menuSession: LauncherMenuSession
     private let signposter = OSSignposter(subsystem: Log.subsystem, category: Log.launcher.category)
 
     private var appEntries: [LauncherRanker.IndexedEntry] = []
@@ -115,10 +117,21 @@ final class LauncherController {
     private(set) var actionMenu: ActionMenuState?
     private(set) var isPresented = false
 
+    var capturedFrontApp: LauncherFrontApp? { menuSession.capturedFrontApp }
     var emojiCategory: LauncherEmojiCategory { emojiGrid.category }
     var emojiSections: [LauncherEmojiSection] { emojiGrid.sections }
     var selectedEmojiIndexPath: IndexPath? { emojiGrid.selectedIndexPath }
     var selectedEmojiEntry: LauncherEmojiEntry? { emojiGrid.selectedEntry }
+    var isMenuLoading: Bool { menuSession.isLoading }
+    var emptyStateMessage: String {
+        if mode == .menu, let message = menuSession.emptyStateMessage(hasRows: !rows.isEmpty) {
+            return message
+        }
+        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "No suggestions yet"
+        }
+        return "No matching apps, settings, or actions"
+    }
 
     var onStateChanged: (() -> Void)?
     var onSelectionChanged: (() -> Void)?
@@ -165,7 +178,9 @@ final class LauncherController {
         actions: LauncherActionExecutor = .inert,
         emojiIndex: LauncherEmojiIndex = LauncherEmojiIndex(),
         emojiInserter: LauncherEmojiInserter = .inert(),
-        emojiSkinTone: @escaping () -> LauncherEmojiSkinTone = { .default }
+        emojiSkinTone: @escaping () -> LauncherEmojiSkinTone = { .default },
+        frontmostApp: @escaping @MainActor () -> LauncherFrontApp? = { LauncherFrontApp.currentFrontmost() },
+        menuBarSource: LauncherMenuBarSource = LauncherMenuBarSource()
     ) {
         self.appIndex = appIndex
         self.runningApps = runningApps
@@ -183,6 +198,8 @@ final class LauncherController {
         self.emojiIndex = emojiIndex
         self.emojiInserter = emojiInserter
         self.emojiSkinTone = emojiSkinTone
+        self.frontmostApp = frontmostApp
+        self.menuSession = LauncherMenuSession(menuBarSource: menuBarSource)
 
         rebuildAppEntries(from: appIndex.items)
         appIndex.onChange = { [weak self] items in
@@ -192,6 +209,7 @@ final class LauncherController {
 
     isolated deinit {
         cancelMeetingRefresh()
+        menuSession.cancel(clearState: false)
     }
 
     // MARK: - Lifecycle
@@ -206,6 +224,7 @@ final class LauncherController {
         rootSourcesRefreshed = false
         mode = initialMode
         emojiGrid.category = .all
+        menuSession.captureFrontApp(frontmostApp())
 
         let currentTime = now()
         let withinWindow: Bool
@@ -217,12 +236,14 @@ final class LauncherController {
         }
         let shouldRestore = withinWindow && lastMode == initialMode && !lastQuery.isEmpty
         query = shouldRestore ? lastQuery : ""
-        shouldSelectAllOnPresent = (initialMode == .emoji) || shouldRestore
+        shouldSelectAllOnPresent = (initialMode != .all) || shouldRestore
         queryRestoredWithoutTyping = shouldRestore
 
         cancelMeetingRefresh()
         if initialMode == .all {
             refreshRootSourcesIfNeeded()
+        } else if initialMode == .menu {
+            beginMenuLoadIfNeeded()
         }
 
         recompute(notify: true, preservingSelection: false)
@@ -233,6 +254,7 @@ final class LauncherController {
         isPresented = false
         rootSourcesRefreshed = false
         cancelMeetingRefresh()
+        menuSession.reset()
         let showedMeeting = mode == .all && rows.contains { $0.matchedItem?.item.category == .meeting }
         if showedMeeting {
             lastQuery = ""
@@ -268,6 +290,11 @@ final class LauncherController {
             presentationMode = .all
             refreshRootSourcesIfNeeded()
         }
+        if newMode == .menu {
+            beginMenuLoadIfNeeded()
+        } else {
+            menuSession.cancelIfLoading()
+        }
         mode = newMode
         emojiGrid.category = .all
         actionMenu = nil
@@ -275,6 +302,12 @@ final class LauncherController {
         shouldSelectAllOnPresent = false
         queryRestoredWithoutTyping = false
         recompute(notify: true, preservingSelection: false)
+    }
+
+    func switchToDirectMode(_ targetMode: LauncherMode) {
+        presentationMode = targetMode
+        setMode(targetMode, query: "")
+        shouldSelectAllOnPresent = true
     }
 
     func cycleMode(forward: Bool = true) {
@@ -292,10 +325,6 @@ final class LauncherController {
     }
 
     func setQuery(_ newQuery: String) {
-        if mode == .all, let emojiQuery = LauncherEmojiGridState.prefixRemainder(from: newQuery) {
-            setMode(.emoji, query: emojiQuery)
-            return
-        }
         guard newQuery != query else { return }
         query = newQuery
         shouldSelectAllOnPresent = false
@@ -474,8 +503,17 @@ final class LauncherController {
         query: String = "",
         mode: LauncherMode = .all,
         emojiCategory: LauncherEmojiCategory = .all,
-        openActionMenu: Bool = false
+        openActionMenu: Bool = false,
+        frontApp: LauncherFrontApp? = nil,
+        menuSnapshot: LauncherMenuBarSnapshot? = nil,
+        menuAccessibilityDenied: Bool = false
     ) {
+        menuSession.seedPreviewState(
+            frontApp: frontApp,
+            menuSnapshot: menuSnapshot,
+            menuAccessibilityDenied: menuAccessibilityDenied,
+            mode: mode
+        )
         self.appEntries = apps.map(LauncherRanker.IndexedEntry.init)
         self.mysliEntries = mysli.map(LauncherRanker.IndexedEntry.init)
         self.meetingEntries = meetings.map(LauncherRanker.IndexedEntry.init)
@@ -572,31 +610,23 @@ final class LauncherController {
     }
 
     private func executePrimaryAction(for item: LauncherItem) {
-        let rawQuery = query
-        frecencyStore.recordPick(
-            itemID: item.id,
-            kind: Self.frecencyKind(for: item.category),
-            rawQuery: rawQuery
-        )
-
-        if case .switchMode(let targetMode) = item.primaryAction {
-            setMode(targetMode, query: "")
-            return
+        if item.recordsFrecency, let kind = Self.frecencyKind(for: item.category) {
+            frecencyStore.recordPick(itemID: item.id, kind: kind, rawQuery: query)
         }
 
-        dismissAndRun { [actions] in
-            switch item.primaryAction {
-            case .openApp(let url, let bundleID):
-                actions.openApp(url, bundleID)
-            case .openSystemSetting(let url):
-                actions.openURL(url)
-            case .runMysliAction(let actionID):
-                actions.runMysliAction(actionID)
-            case .openMeeting(let folderURL):
-                actions.openMeeting(folderURL)
-            case .switchMode:
-                break
-            }
+        switch item.primaryAction {
+        case .switchMode(let targetMode):
+            setMode(targetMode, query: "")
+        case .runMenuItem(let id, _):
+            menuSession.executePress(itemID: id, dismissAndRun: dismissAndRun)
+        case .openApp(let url, let bundleID):
+            dismissAndRun { [actions] in actions.openApp(url, bundleID) }
+        case .openSystemSetting(let url):
+            dismissAndRun { [actions] in actions.openURL(url) }
+        case .runMysliAction(let actionID):
+            dismissAndRun { [actions] in actions.runMysliAction(actionID) }
+        case .openMeeting(let folderURL):
+            dismissAndRun { [actions] in actions.openMeeting(folderURL) }
         }
     }
 
@@ -610,6 +640,10 @@ final class LauncherController {
             case .copyPath:
                 if let url = Self.fileURL(for: item) {
                     actions.copyToPasteboard(url.path)
+                }
+            case .copyMenuPath:
+                if case .runMenuItem(_, let fullPath) = item.primaryAction {
+                    actions.copyToPasteboard(fullPath)
                 }
             case .hideApp, .quitApp, .forceQuitApp:
                 _ = LauncherRunningApps.perform(secondary.kind, on: item, using: runningApps)
@@ -630,16 +664,17 @@ final class LauncherController {
         switch item.primaryAction {
         case .openApp(let url, _): url
         case .openMeeting(let folderURL): folderURL
-        case .openSystemSetting, .runMysliAction, .switchMode: nil
+        case .openSystemSetting, .runMysliAction, .switchMode, .runMenuItem: nil
         }
     }
 
-    private static func frecencyKind(for category: LauncherItemCategory) -> LauncherFrecencyKind {
+    private static func frecencyKind(for category: LauncherItemCategory) -> LauncherFrecencyKind? {
         switch category {
         case .app: .app
         case .systemSetting: .systemSetting
         case .mysliAction: .mysliAction
         case .meeting: .meeting
+        case .menuItem: nil
         }
     }
 
@@ -713,6 +748,13 @@ final class LauncherController {
         }
     }
 
+    private func beginMenuLoadIfNeeded() {
+        menuSession.beginLoadIfNeeded { [weak self] in
+            guard let self, self.isPresented, self.mode == .menu else { return }
+            self.recompute(notify: true, preservingSelection: true)
+        }
+    }
+
     private func recompute(notify: Bool, preservingSelection: Bool) {
         let interval = signposter.beginInterval("QueryRerank")
         defer { signposter.endInterval("QueryRerank", interval) }
@@ -732,7 +774,10 @@ final class LauncherController {
         }
 
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
+        if mode == .menu {
+            calculation = nil
+            rows = menuSession.rows(trimmedQuery: trimmed, appName: appName)
+        } else if trimmed.isEmpty {
             calculation = nil
             rows = LauncherRanker.emptyQueryRows(
                 apps: appEntries,

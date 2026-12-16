@@ -101,18 +101,6 @@ struct LauncherEmojiGridState: Equatable, Sendable {
         return false
     }
 
-    /// Returns the query text after a leading `:` mode prefix (stripping one optional space),
-    /// or `nil` when `rawQuery` does not start with `:`.
-    static func prefixRemainder(from rawQuery: String) -> String? {
-        let strippedLeading = rawQuery.drop { $0 == " " || $0 == "\t" }
-        guard strippedLeading.first == ":" else { return nil }
-        var remainder = strippedLeading.dropFirst()
-        if remainder.first == " " {
-            remainder = remainder.dropFirst()
-        }
-        return String(remainder)
-    }
-
     private func firstIndexPath() -> IndexPath? {
         for (sectionIndex, section) in sections.enumerated() where !section.entries.isEmpty {
             return IndexPath(item: 0, section: sectionIndex)

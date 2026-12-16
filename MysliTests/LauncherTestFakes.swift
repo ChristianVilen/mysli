@@ -180,3 +180,222 @@ enum LauncherEmojiFixtures {
         return entries
     }
 }
+
+final class FakeAXMenuNode: LauncherAXMenuNode {
+    private struct State {
+        var readCount = 0
+        var pressCount = 0
+        var lastPressTimeout: Float?
+    }
+
+    private let attributes: LauncherAXMenuAttributes?
+    private let pressResult: Bool
+    private let onRead: (@Sendable () -> Void)?
+    private let onPress: (@Sendable () -> Void)?
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    private init(
+        attributes: LauncherAXMenuAttributes?,
+        pressResult: Bool,
+        onRead: (@Sendable () -> Void)?,
+        onPress: (@Sendable () -> Void)?
+    ) {
+        self.attributes = attributes
+        self.pressResult = pressResult
+        self.onRead = onRead
+        self.onPress = onPress
+    }
+
+    convenience init(
+        role: String?,
+        title: String? = nil,
+        isEnabled: Bool = true,
+        children: [FakeAXMenuNode] = [],
+        commandChar: String? = nil,
+        commandModifiers: Int? = nil,
+        commandVirtualKey: Int? = nil,
+        commandGlyph: Int? = nil,
+        pressResult: Bool = true,
+        onRead: (@Sendable () -> Void)? = nil,
+        onPress: (@Sendable () -> Void)? = nil
+    ) {
+        self.init(
+            attributes: LauncherAXMenuAttributes(
+                role: role,
+                title: title,
+                isEnabled: isEnabled,
+                children: children,
+                commandChar: commandChar,
+                commandModifiers: commandModifiers,
+                commandVirtualKey: commandVirtualKey,
+                commandGlyph: commandGlyph
+            ),
+            pressResult: pressResult,
+            onRead: onRead,
+            onPress: onPress
+        )
+    }
+
+    static func failingRead(onRead: (@Sendable () -> Void)? = nil) -> FakeAXMenuNode {
+        FakeAXMenuNode(attributes: nil, pressResult: false, onRead: onRead, onPress: nil)
+    }
+
+    var readCount: Int { state.withLock(\.readCount) }
+    var pressCount: Int { state.withLock(\.pressCount) }
+    var lastPressTimeout: Float? { state.withLock(\.lastPressTimeout) }
+
+    func readAttributes(timeout: Float) -> LauncherAXMenuAttributes? {
+        state.withLock { $0.readCount += 1 }
+        onRead?()
+        return attributes
+    }
+
+    func press(timeout: Float) -> Bool {
+        state.withLock {
+            $0.pressCount += 1
+            $0.lastPressTimeout = timeout
+        }
+        onPress?()
+        return pressResult
+    }
+}
+
+final class FakeMenuBarAccessibility: LauncherMenuBarAccessibility {
+    private struct State {
+        var isTrusted: Bool
+        var trustCheckCount = 0
+        var rootRequestCount = 0
+        var requestedPIDs: [pid_t] = []
+    }
+
+    private let state: OSAllocatedUnfairLock<State>
+    private let rootProvider: @Sendable (pid_t, Float) -> (any LauncherAXMenuNode)?
+
+    init(
+        isTrusted: Bool = true,
+        root: FakeAXMenuNode? = nil
+    ) {
+        self.state = OSAllocatedUnfairLock(initialState: State(isTrusted: isTrusted))
+        self.rootProvider = { _, _ in root }
+    }
+
+    init(
+        isTrusted: Bool = true,
+        rootProvider: @escaping @Sendable (pid_t, Float) -> (any LauncherAXMenuNode)?
+    ) {
+        self.state = OSAllocatedUnfairLock(initialState: State(isTrusted: isTrusted))
+        self.rootProvider = rootProvider
+    }
+
+    var isTrusted: Bool {
+        state.withLock {
+            $0.trustCheckCount += 1
+            return $0.isTrusted
+        }
+    }
+
+    func setTrusted(_ trusted: Bool) {
+        state.withLock { $0.isTrusted = trusted }
+    }
+
+    var trustCheckCount: Int { state.withLock(\.trustCheckCount) }
+    var rootRequestCount: Int { state.withLock(\.rootRequestCount) }
+    var requestedPIDs: [pid_t] { state.withLock(\.requestedPIDs) }
+
+    func menuBarRoot(for pid: pid_t, timeout: Float) -> (any LauncherAXMenuNode)? {
+        state.withLock {
+            $0.rootRequestCount += 1
+            $0.requestedPIDs.append(pid)
+        }
+        return rootProvider(pid, timeout)
+    }
+}
+
+enum LauncherMenuFixtures {
+    static let xcodeApp = LauncherFrontApp(
+        pid: 5150,
+        localizedName: "Xcode"
+    )
+
+    struct SampleTree {
+        let root: FakeAXMenuNode
+        let exportLeaf: FakeAXMenuNode
+        let pdfLeaf: FakeAXMenuNode
+        let buildLeaf: FakeAXMenuNode
+        let reindentLeaf: FakeAXMenuNode
+    }
+
+    static func makeSampleTree(
+        onPressExport: (@Sendable () -> Void)? = nil,
+        onPressPDF: (@Sendable () -> Void)? = nil,
+        onPressBuild: (@Sendable () -> Void)? = nil
+    ) -> SampleTree {
+        let exportLeaf = FakeAXMenuNode(
+            role: "AXMenuItem",
+            title: "Export…",
+            commandChar: "e",
+            commandModifiers: 1,
+            onPress: onPressExport
+        )
+        let pdfLeaf = FakeAXMenuNode(
+            role: "AXMenuItem",
+            title: "PDF…",
+            commandChar: "p",
+            commandModifiers: 1,
+            onPress: onPressPDF
+        )
+        let exportSubmenu = FakeAXMenuNode(role: "AXMenu", children: [pdfLeaf])
+        let exportAs = FakeAXMenuNode(role: "AXMenuItem", title: "Export As", children: [exportSubmenu])
+        let fileMenu = FakeAXMenuNode(role: "AXMenu", children: [exportLeaf, exportAs])
+        let fileTop = FakeAXMenuNode(role: "AXMenuBarItem", title: "File", children: [fileMenu])
+
+        let buildLeaf = FakeAXMenuNode(
+            role: "AXMenuItem",
+            title: "Build",
+            commandChar: "b",
+            commandModifiers: 0,
+            onPress: onPressBuild
+        )
+        let productMenu = FakeAXMenuNode(role: "AXMenu", children: [buildLeaf])
+        let productTop = FakeAXMenuNode(role: "AXMenuBarItem", title: "Product", children: [productMenu])
+
+        let reindentLeaf = FakeAXMenuNode(
+            role: "AXMenuItem",
+            title: "Re-Indent",
+            commandChar: "i",
+            commandModifiers: 4 | 8
+        )
+        let structureMenu = FakeAXMenuNode(role: "AXMenu", children: [reindentLeaf])
+        let structureItem = FakeAXMenuNode(role: "AXMenuItem", title: "Structure", children: [structureMenu])
+        let editorMenu = FakeAXMenuNode(role: "AXMenu", children: [structureItem])
+        let editorTop = FakeAXMenuNode(role: "AXMenuBarItem", title: "Editor", children: [editorMenu])
+
+        let appleTop = FakeAXMenuNode(
+            role: "AXMenuBarItem",
+            title: "Apple",
+            children: [FakeAXMenuNode(role: "AXMenu", children: [FakeAXMenuNode(role: "AXMenuItem", title: "About This Mac")])]
+        )
+        let root = FakeAXMenuNode(role: "AXMenuBar", children: [appleTop, fileTop, productTop, editorTop])
+        return SampleTree(
+            root: root,
+            exportLeaf: exportLeaf,
+            pdfLeaf: pdfLeaf,
+            buildLeaf: buildLeaf,
+            reindentLeaf: reindentLeaf
+        )
+    }
+
+    static func sampleSnapshot(frontApp: LauncherFrontApp = xcodeApp) -> LauncherMenuBarSnapshot {
+        LauncherMenuBarSnapshot.preview(
+            frontApp: frontApp,
+            items: [
+                LauncherMenuBarItem(id: "menu.0", title: "Export…", path: ["File"], shortcutHint: "⇧⌘E"),
+                LauncherMenuBarItem(id: "menu.1", title: "PDF…", path: ["File", "Export As"], shortcutHint: "⇧⌘P"),
+                LauncherMenuBarItem(id: "menu.2", title: "Export Localizations…", path: ["Product"], shortcutHint: nil),
+                LauncherMenuBarItem(id: "menu.3", title: "Build", path: ["Product"], shortcutHint: "⌘B"),
+                LauncherMenuBarItem(id: "menu.4", title: "Test", path: ["Product"], shortcutHint: "⌘U"),
+                LauncherMenuBarItem(id: "menu.5", title: "Re-Indent", path: ["Editor", "Structure"], shortcutHint: "⌃I"),
+            ]
+        )
+    }
+}

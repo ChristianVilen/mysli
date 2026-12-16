@@ -421,6 +421,7 @@ final class LauncherItemCellView: NSTableCellView {
     private let runningDot = NSView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
+    private let shortcutHintLabel = NSTextField(labelWithString: "")
     private let hintsStack = NSStackView()
     private let secondaryKeycap = LauncherKeycapView(text: "⌘↵")
     private let actionsKeycap = LauncherKeycapView(text: "⌘K")
@@ -431,6 +432,7 @@ final class LauncherItemCellView: NSTableCellView {
     private var currentCategory: LauncherItemCategory = .app
     private var currentHasSecondaryAction = false
     private var currentIsSymbolBadge = false
+    private var currentShortcutHint: String?
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -471,10 +473,22 @@ final class LauncherItemCellView: NSTableCellView {
         textStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
         textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        shortcutHintLabel.font = .monospacedSystemFont(ofSize: 11.5, weight: .medium)
+        shortcutHintLabel.textColor = .secondaryLabelColor
+        shortcutHintLabel.alignment = .right
+        shortcutHintLabel.maximumNumberOfLines = 1
+        shortcutHintLabel.cell?.usesSingleLineMode = true
+        shortcutHintLabel.setContentHuggingPriority(.required, for: .horizontal)
+        shortcutHintLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        shortcutHintLabel.setAccessibilityElement(false)
+        shortcutHintLabel.cell?.setAccessibilityElement(false)
+        shortcutHintLabel.isHidden = true
+
         hintsStack.orientation = .horizontal
         hintsStack.alignment = .centerY
         hintsStack.spacing = 4
-        hintsStack.setViews([secondaryKeycap, actionsKeycap, returnKeycap], in: .trailing)
+        hintsStack.setViews([secondaryKeycap, actionsKeycap, returnKeycap], in: .leading)
+        hintsStack.setHuggingPriority(.required, for: .horizontal)
         hintsStack.setContentHuggingPriority(.required, for: .horizontal)
         hintsStack.setContentCompressionResistancePriority(.required, for: .horizontal)
         hintsStack.setAccessibilityElement(false)
@@ -483,10 +497,12 @@ final class LauncherItemCellView: NSTableCellView {
         textField = titleLabel
         imageView = iconView
 
-        let rowStack = NSStackView(views: [iconContainer, textStack, hintsStack])
+        let rowStack = NSStackView(views: [iconContainer, textStack, shortcutHintLabel, hintsStack])
         rowStack.orientation = .horizontal
         rowStack.alignment = .centerY
+        rowStack.distribution = .fill
         rowStack.spacing = 10
+        rowStack.detachesHiddenViews = true
         rowStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(rowStack)
 
@@ -521,6 +537,8 @@ final class LauncherItemCellView: NSTableCellView {
         currentRanges = matched.matchedUTF16Ranges
         currentCategory = item.category
         currentHasSecondaryAction = !item.secondaryActions.isEmpty
+        currentShortcutHint = item.shortcutHint
+        shortcutHintLabel.stringValue = item.shortcutHint ?? ""
 
         subtitleLabel.stringValue = item.isRunning ? "\(item.subtitle) · Running" : item.subtitle
         runningDot.isHidden = !item.isRunning
@@ -555,6 +573,10 @@ final class LauncherItemCellView: NSTableCellView {
     private func applyColors() {
         let highlighted = backgroundStyle == .emphasized
         hintsStack.isHidden = !highlighted
+        shortcutHintLabel.isHidden = (currentShortcutHint?.isEmpty ?? true)
+        shortcutHintLabel.textColor = highlighted
+            ? .alternateSelectedControlTextColor.withAlphaComponent(0.85)
+            : .secondaryLabelColor
         secondaryKeycap.setEmphasized(highlighted)
         actionsKeycap.setEmphasized(highlighted)
         returnKeycap.setEmphasized(highlighted)
@@ -592,6 +614,7 @@ final class LauncherItemCellView: NSTableCellView {
         case .systemSetting: .systemGray
         case .mysliAction: .controlAccentColor
         case .meeting: .systemPink
+        case .menuItem: .systemTeal
         }
     }
 

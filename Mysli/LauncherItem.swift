@@ -2,11 +2,13 @@ import Foundation
 
 enum LauncherMode: String, CaseIterable, Sendable, Equatable, Hashable {
     case all
+    case menu
     case emoji
 
     var title: String {
         switch self {
         case .all: "All"
+        case .menu: "Menu"
         case .emoji: "Emoji & Symbols"
         }
     }
@@ -14,14 +16,8 @@ enum LauncherMode: String, CaseIterable, Sendable, Equatable, Hashable {
     var badgeTitle: String {
         switch self {
         case .all: "All"
+        case .menu: "Menu"
         case .emoji: "Emoji"
-        }
-    }
-
-    var prefixHint: String? {
-        switch self {
-        case .all: nil
-        case .emoji: ":"
         }
     }
 }
@@ -31,6 +27,7 @@ enum LauncherItemCategory: String, Sendable, Equatable, Hashable {
     case systemSetting
     case mysliAction
     case meeting
+    case menuItem
 }
 
 enum LauncherPrimaryAction: Sendable, Equatable, Hashable {
@@ -39,6 +36,7 @@ enum LauncherPrimaryAction: Sendable, Equatable, Hashable {
     case runMysliAction(LauncherMysliActionID)
     case openMeeting(folderURL: URL)
     case switchMode(LauncherMode)
+    case runMenuItem(id: String, fullPath: String)
 }
 
 enum LauncherSecondaryActionKind: String, Sendable, Equatable, Hashable {
@@ -47,6 +45,7 @@ enum LauncherSecondaryActionKind: String, Sendable, Equatable, Hashable {
     case hideApp
     case forceQuitApp
     case copyPath
+    case copyMenuPath
 }
 
 struct LauncherSecondaryAction: Sendable, Equatable, Hashable, Identifiable {
@@ -98,6 +97,13 @@ struct LauncherSecondaryAction: Sendable, Equatable, Hashable, Identifiable {
         symbolName: "xmark.octagon",
         kind: .forceQuitApp
     )
+
+    static let copyMenuPath = LauncherSecondaryAction(
+        title: "Copy Menu Path",
+        symbolName: "doc.on.doc",
+        kind: .copyMenuPath,
+        shortcutHint: "⌘↵"
+    )
 }
 
 struct LauncherItem: Sendable, Equatable, Identifiable {
@@ -108,12 +114,15 @@ struct LauncherItem: Sendable, Equatable, Identifiable {
     let searchAliases: [String]
     let iconPath: String?
     let symbolName: String?
+    let shortcutHint: String?
     let isRunning: Bool
     let primaryAction: LauncherPrimaryAction
     let secondaryActions: [LauncherSecondaryAction]
     /// Meeting titles never appear in empty-query suggestions so screen sharing cannot
     /// expose recent meeting names before the user types.
     let allowInEmptySuggestions: Bool
+    /// Ephemeral or permission CTA items never write to Launcher frecency history.
+    let recordsFrecency: Bool
 
     init(
         id: String,
@@ -123,10 +132,12 @@ struct LauncherItem: Sendable, Equatable, Identifiable {
         searchAliases: [String] = [],
         iconPath: String? = nil,
         symbolName: String? = nil,
+        shortcutHint: String? = nil,
         isRunning: Bool = false,
         primaryAction: LauncherPrimaryAction,
         secondaryActions: [LauncherSecondaryAction] = [],
-        allowInEmptySuggestions: Bool = true
+        allowInEmptySuggestions: Bool = true,
+        recordsFrecency: Bool = true
     ) {
         self.id = id
         self.category = category
@@ -135,24 +146,38 @@ struct LauncherItem: Sendable, Equatable, Identifiable {
         self.searchAliases = searchAliases
         self.iconPath = iconPath
         self.symbolName = symbolName
+        self.shortcutHint = shortcutHint
         self.isRunning = isRunning
         self.primaryAction = primaryAction
         self.secondaryActions = secondaryActions
         self.allowInEmptySuggestions = category == .meeting ? false : allowInEmptySuggestions
+        self.recordsFrecency = category == .menuItem ? false : recordsFrecency
     }
+
+    static let menuModeEntry = LauncherItem(
+        id: "mysli.mode.menu",
+        category: .mysliAction,
+        title: "Search Menu Items",
+        subtitle: "Search the frontmost app's menu bar",
+        searchAliases: ["menu", "menubar", "menu bar", "commands", "actions"],
+        symbolName: "menubar.rectangle",
+        primaryAction: .switchMode(.menu),
+        allowInEmptySuggestions: true
+    )
 
     static let emojiModeEntry = LauncherItem(
         id: "mysli.mode.emoji",
         category: .mysliAction,
         title: "Emoji & Symbols",
-        subtitle: "Search emoji and symbols (shortcut : or ⌃⌘Space)",
-        searchAliases: ["emoji", "symbols", "emoticons", "unicode", "glyphs", "icons", ":"],
+        subtitle: "Search emoji and symbols (⌃⌘Space)",
+        searchAliases: ["emoji", "symbols", "emoticons", "unicode", "glyphs", "icons"],
         symbolName: "face.smiling",
         primaryAction: .switchMode(.emoji),
         allowInEmptySuggestions: true
     )
 
     static let modeEntries: [LauncherItem] = [
+        .menuModeEntry,
         .emojiModeEntry,
     ]
 }
@@ -218,15 +243,20 @@ struct LauncherActionMenuItem: Equatable, Sendable, Identifiable {
 
     static func items(for item: LauncherItem) -> [LauncherActionMenuItem] {
         let (primaryTitle, primarySymbol): (String, String) = switch item.primaryAction {
+        case .openApp:
+            ("Open \(item.title)", "arrow.up.forward.app")
+        case .openSystemSetting:
+            ("Open Settings Pane", "gearshape")
+        case .runMysliAction(.openPermissions):
+            ("Open Permissions", "lock.shield")
+        case .runMysliAction:
+            ("Run Action", "play")
+        case .openMeeting:
+            ("Open Meeting", "doc.text")
         case .switchMode:
             ("Open \(item.title)", item.symbolName ?? "arrow.right.circle")
-        default:
-            switch item.category {
-            case .app: ("Open \(item.title)", "arrow.up.forward.app")
-            case .systemSetting: ("Open Settings Pane", "gearshape")
-            case .mysliAction: ("Run Action", "play")
-            case .meeting: ("Open Meeting", "doc.text")
-            }
+        case .runMenuItem:
+            ("Run \(item.title)", "menubar.rectangle")
         }
 
         var result = [

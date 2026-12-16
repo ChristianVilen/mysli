@@ -203,6 +203,7 @@ enum LauncherRanker {
         case .mysliAction: 1
         case .systemSetting: 2
         case .meeting: 3
+        case .menuItem: 4
         }
     }
 }
