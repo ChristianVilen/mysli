@@ -208,7 +208,7 @@ enum LauncherRanker {
     }
 }
 
-/// Pure menu-search session state, prefix parsing, status messaging, and row construction.
+/// Pure menu-search session state, status messaging, and row construction.
 enum LauncherMenuSessionState: Sendable {
     case idle
     case loading
@@ -286,18 +286,6 @@ enum LauncherMenuSessionState: Sendable {
             })
             return result
         }
-    }
-
-    /// Returns the query text after a leading `>` mode prefix (stripping one optional space),
-    /// or `nil` when `rawQuery` does not start with `>`.
-    static func prefixRemainder(from rawQuery: String) -> String? {
-        let strippedLeading = rawQuery.drop { $0 == " " || $0 == "\t" }
-        guard strippedLeading.first == ">" else { return nil }
-        var remainder = strippedLeading.dropFirst()
-        if remainder.first == " " {
-            remainder = remainder.dropFirst()
-        }
-        return String(remainder)
     }
 
     private static func makeLauncherItem(_ item: LauncherMenuBarItem) -> LauncherItem {

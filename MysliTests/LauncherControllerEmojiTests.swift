@@ -113,34 +113,15 @@ final class LauncherControllerEmojiTests: XCTestCase {
         return controller
     }
 
-    func testColonPrefixEntersEmojiModeAndPreservesNonPrefixColons() {
+    func testLeadingPunctuationStaysInAllMode() {
         let controller = makeController()
         controller.prepareForPresentation()
 
-        // Bare ":" enters Emoji mode with empty query.
-        controller.setQuery(":")
-        XCTAssertEqual(controller.mode, .emoji)
-        XCTAssertEqual(controller.query, "")
-        XCTAssertFalse(controller.emojiSections.isEmpty)
-
-        // ":fire" enters Emoji mode with "fire" query.
-        controller.setMode(.all)
-        controller.setQuery(":fire")
-        XCTAssertEqual(controller.mode, .emoji)
-        XCTAssertEqual(controller.query, "fire")
-        XCTAssertEqual(controller.selectedEmojiEntry?.baseGlyph, "🔥")
-
-        // ": fire" trims the single leading space after ":".
-        controller.setMode(.all)
-        controller.setQuery(": fire")
-        XCTAssertEqual(controller.mode, .emoji)
-        XCTAssertEqual(controller.query, "fire")
-        XCTAssertEqual(controller.selectedEmojiEntry?.baseGlyph, "🔥")
-
-        // Time expression like "10:30" stays in All mode.
-        controller.setMode(.all)
-        controller.setQuery("10:30")
-        XCTAssertEqual(controller.mode, .all)
+        for query in [":", ":fire", ">", ">export", "10:30"] {
+            controller.setQuery(query)
+            XCTAssertEqual(controller.mode, .all)
+            XCTAssertEqual(controller.query, query)
+        }
     }
 
     func testModeCyclingBackspaceAndEscapeHierarchy() {

@@ -2,7 +2,7 @@ import Cocoa
 
 /// Direction B quick-mode rail sitting between the floating search capsule and morphing drawer.
 ///
-/// Renders selectable mode pills (`All`, `Emoji & Symbols :`) on the left and a subtle `Tab` hint
+/// Renders selectable mode pills (`All`, `Menu`, `Emoji & Symbols`) on the left and a subtle `Tab` hint
 /// on the right inside a compact Liquid Glass pill surface so the rail stays legible over any backdrop.
 @MainActor
 final class LauncherModeRailView: NSView {
@@ -188,12 +188,10 @@ final class LauncherModeBadgeView: LauncherInteractiveView {
 private final class ModePillView: LauncherInteractiveView {
     private let increaseContrast: () -> Bool
     private let titleLabel = NSTextField(labelWithString: "")
-    private let prefixBadge: LauncherKeycapView?
     private var isSelected = false
 
     init(mode: LauncherMode, increaseContrast: @escaping () -> Bool) {
         self.increaseContrast = increaseContrast
-        self.prefixBadge = mode.prefixHint.map(LauncherKeycapView.init(text:))
         super.init(frame: .zero, tracksHover: true)
         layer?.cornerRadius = 11
 
@@ -203,22 +201,13 @@ private final class ModePillView: LauncherInteractiveView {
         titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         titleLabel.setAccessibilityElement(false)
         titleLabel.cell?.setAccessibilityElement(false)
-
-        var arranged: [NSView] = [titleLabel]
-        if let prefixBadge {
-            arranged.append(prefixBadge)
-        }
-        let stack = NSStackView(views: arranged)
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 5
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(titleLabel)
 
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: prefixBadge == nil ? -10 : -7),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             heightAnchor.constraint(equalToConstant: 24),
         ])
 
@@ -226,8 +215,7 @@ private final class ModePillView: LauncherInteractiveView {
         setContentCompressionResistancePriority(.required, for: .horizontal)
         setAccessibilityElement(true)
         setAccessibilityRole(.radioButton)
-        let spoken = mode.prefixHint.map { "\(mode.title), shortcut \($0)" } ?? mode.title
-        setAccessibilityLabel(spoken)
+        setAccessibilityLabel(mode.title)
         applyColors()
     }
 
@@ -250,7 +238,6 @@ private final class ModePillView: LauncherInteractiveView {
                 selectedLightBorderAlpha: 0.40
             )
             titleLabel.textColor = highContrastSelected ? .white : (isSelected || isHovered ? .labelColor : .secondaryLabelColor)
-            prefixBadge?.setEmphasized(highContrastSelected)
         }
     }
 }

@@ -43,7 +43,7 @@ Extensions or plugin store, web search bangs, snippets, floating scratchpad note
 ### Panel geometry & chrome
 
 - **Detached search capsule + morphing drawer:** the search input sits in a standalone `NSGlassEffectView` capsule centered in the upper third of the screen under the pointer, with a subtle gap above a separate morphing `NSGlassEffectView` results drawer (`.nonactivatingPanel` `FloatingPanel`, keeping Mysli in the background and the previous app frontmost).
-- **Persistent quick-mode rail:** compact mode pills (`All` · `Files '` · `Menu >` · `Emoji :`) sit between the capsule and the drawer so modes are always visible and switchable via `Tab` / `Shift+Tab`, click, 1-char prefix, command name, or direct shortcut.
+- **Persistent quick-mode rail:** compact mode pills (`All` · `Files` · `Menu` · `Emoji & Symbols`) sit between the capsule and the drawer so modes are always visible and switchable via `Tab` / `Shift+Tab`, click, command name, or direct shortcut.
 - **Minimal footer-free chrome:** no permanent bottom bar; contextual action keycaps appear inline on the selected row, and `Command+K` opens the full action menu for the selected item.
 
 ### Root mode (`Command+Space`)
@@ -57,11 +57,11 @@ Extensions or plugin store, web search bangs, snippets, floating scratchpad note
 
 ### Sub-modes
 
-Entered via the quick-mode rail (`Tab` / `Shift+Tab` or click), typing the command name + `Return`, typing a 1-character prefix (`'` File Search, `>` Search Menu Items, `:` Emoji & Symbols), or pressing a direct shortcut. `Backspace` on an empty sub-mode query or `Escape` pops back to `All`; `Escape` dismisses the panel directly in `All` or when opened straight into a sub-mode via its direct shortcut.
+Entered via the quick-mode rail (`Tab` / `Shift+Tab` or click), typing the command name + `Return`, or pressing a direct shortcut. `Backspace` on an empty sub-mode query or `Escape` pops back to `All`; `Escape` dismisses the panel directly in `All` or when opened straight into a sub-mode via its direct shortcut.
 
-- **Emoji & Symbols (`:` or `Control+Command+Space`):** visual grid with a **Top 10 frecency** row above categorized emoji and common symbols (arrows, math, macOS keycaps `⌘ ⌥ ⌃ ⇧`, typography, currency signs). `Return` inserts directly into the frontmost app; `Command+Return` (or `Command+K`) copies without pasting. Default skin tone is set on the **Launcher** Settings page (yellow by default).
-- **Search Menu Items (`>`):** lists enabled items from the frontmost app's menu bar with breadcrumb paths (e.g. `File → Export As → PDF…`) and shortcut hints. `Return` invokes `AXPress`.
-- **File Search (`'`, Phase 4):** split drawer with matching files on the left and a live preview + metadata pane on the right (async `QLThumbnailGenerator` thumbnail for local files, full path, size, modified date). `Return` opens the file/folder; `Command+Return` reveals in Finder; `Command+K` exposes Reveal in Finder, Copy Path, Copy File, and Quick Look (`Command+Y`).
+- **Emoji & Symbols (`Control+Command+Space` or `Tab`):** visual grid with a **Top 10 frecency** row above categorized emoji and common symbols (arrows, math, macOS keycaps `⌘ ⌥ ⌃ ⇧`, typography, currency signs). `Return` inserts directly into the frontmost app; `Command+Return` (or `Command+K`) copies without pasting. Default skin tone is set on the **Launcher** Settings page (yellow by default).
+- **Search Menu Items (`Tab` or optional shortcut):** lists enabled items from the frontmost app's menu bar with breadcrumb paths (e.g. `File → Export As → PDF…`) and shortcut hints. `Return` invokes `AXPress`.
+- **File Search (Phase 4):** split drawer with matching files on the left and a live preview + metadata pane on the right (async `QLThumbnailGenerator` thumbnail for local files, full path, size, modified date). `Return` opens the file/folder; `Command+Return` reveals in Finder; `Command+K` exposes Reveal in Finder, Copy Path, Copy File, and Quick Look (`Command+Y`).
 
 ## Performance & architecture
 

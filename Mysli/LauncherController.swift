@@ -318,16 +318,6 @@ final class LauncherController {
     }
 
     func setQuery(_ newQuery: String) {
-        if mode == .all {
-            if let emojiQuery = LauncherEmojiGridState.prefixRemainder(from: newQuery) {
-                setMode(.emoji, query: emojiQuery)
-                return
-            }
-            if let menuQuery = LauncherMenuSessionState.prefixRemainder(from: newQuery) {
-                setMode(.menu, query: menuQuery)
-                return
-            }
-        }
         guard newQuery != query else { return }
         query = newQuery
         shouldSelectAllOnPresent = false

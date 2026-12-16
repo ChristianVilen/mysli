@@ -131,7 +131,7 @@ final class LauncherControllerMenuTests: XCTestCase {
         XCTAssertEqual(tree.root.readCount, 0)
 
         controller.setQuery("saf")
-        controller.setQuery(":fire")
+        controller.setMode(.emoji, query: "fire")
         XCTAssertEqual(controller.mode, .emoji)
         XCTAssertEqual(ax.trustCheckCount, 0, "Emoji mode must never touch menu bar Accessibility")
         XCTAssertEqual(ax.rootRequestCount, 0)
@@ -139,15 +139,15 @@ final class LauncherControllerMenuTests: XCTestCase {
 
     // MARK: - Entry Triggers & Mode Cycling
 
-    func testEnteringMenuViaPrefixTabCycleAndRootModeEntry() async {
+    func testEnteringMenuViaTabCycleAndRootModeEntry() async {
         let tree = LauncherMenuFixtures.makeSampleTree()
         let ax = FakeMenuBarAccessibility(isTrusted: true, root: tree.root)
         let controller = makeController(accessibility: ax)
 
         controller.prepareForPresentation(initialMode: .all)
 
-        // ">" enters Menu with empty query.
-        controller.setQuery(">")
+        // Tab cycles All -> Menu -> Emoji -> All, Shift+Tab reverses.
+        controller.cycleMode(forward: true)
         XCTAssertEqual(controller.mode, .menu)
         XCTAssertEqual(controller.query, "")
         await waitForMenuLoad(on: controller)
@@ -159,27 +159,12 @@ final class LauncherControllerMenuTests: XCTestCase {
 
         // Switching away to All and back to Menu in the same session reuses the snapshot without re-walking.
         controller.setMode(.all)
-        controller.setQuery(">export")
+        controller.setMode(.menu, query: "export")
         XCTAssertEqual(controller.mode, .menu)
         XCTAssertEqual(controller.query, "export")
         XCTAssertEqual(ax.rootRequestCount, 1, "Same-session return to Menu must reuse loaded snapshot")
         XCTAssertEqual(controller.selectedItem?.title, "Export…")
 
-        // "> export" strips one optional space after ">".
-        controller.setMode(.all)
-        controller.setQuery("> export")
-        XCTAssertEqual(controller.mode, .menu)
-        XCTAssertEqual(controller.query, "export")
-        XCTAssertEqual(controller.selectedItem?.title, "Export…")
-
-        // Non-leading ">" stays in All mode.
-        controller.setMode(.all)
-        controller.setQuery("10 > 5")
-        XCTAssertEqual(controller.mode, .all)
-
-        // Tab cycles All -> Menu -> Emoji -> All, Shift+Tab reverses.
-        controller.cycleMode(forward: true)
-        XCTAssertEqual(controller.mode, .menu)
         controller.cycleMode(forward: true)
         XCTAssertEqual(controller.mode, .emoji)
         controller.cycleMode(forward: true)
@@ -362,7 +347,7 @@ final class LauncherControllerMenuTests: XCTestCase {
 
         // Entered from All: Backspace on empty pops to All; Escape closes action menu -> All -> dismiss.
         controller.prepareForPresentation(initialMode: .all)
-        controller.setQuery(">build")
+        controller.setMode(.menu, query: "build")
         await waitForMenuLoad(on: controller)
         XCTAssertEqual(controller.mode, .menu)
         XCTAssertFalse(controller.handleBackspaceOnEmptyQuery())

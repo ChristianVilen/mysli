@@ -20,14 +20,6 @@ enum LauncherMode: String, CaseIterable, Sendable, Equatable, Hashable {
         case .emoji: "Emoji"
         }
     }
-
-    var prefixHint: String? {
-        switch self {
-        case .all: nil
-        case .menu: ">"
-        case .emoji: ":"
-        }
-    }
 }
 
 enum LauncherItemCategory: String, Sendable, Equatable, Hashable {
@@ -162,8 +154,8 @@ struct LauncherItem: Sendable, Equatable, Identifiable {
         id: "mysli.mode.menu",
         category: .mysliAction,
         title: "Search Menu Items",
-        subtitle: "Search the frontmost app's menu bar (shortcut >)",
-        searchAliases: ["menu", "menubar", "menu bar", "commands", "actions", ">"],
+        subtitle: "Search the frontmost app's menu bar",
+        searchAliases: ["menu", "menubar", "menu bar", "commands", "actions"],
         symbolName: "menubar.rectangle",
         primaryAction: .switchMode(.menu),
         allowInEmptySuggestions: true
@@ -173,8 +165,8 @@ struct LauncherItem: Sendable, Equatable, Identifiable {
         id: "mysli.mode.emoji",
         category: .mysliAction,
         title: "Emoji & Symbols",
-        subtitle: "Search emoji and symbols (shortcut : or ⌃⌘Space)",
-        searchAliases: ["emoji", "symbols", "emoticons", "unicode", "glyphs", "icons", ":"],
+        subtitle: "Search emoji and symbols (⌃⌘Space)",
+        searchAliases: ["emoji", "symbols", "emoticons", "unicode", "glyphs", "icons"],
         symbolName: "face.smiling",
         primaryAction: .switchMode(.emoji),
         allowInEmptySuggestions: true
