@@ -4,95 +4,22 @@ import XCTest
 @testable import Mysli
 
 final class LauncherMenuBarSourceTests: XCTestCase {
-    private let sampleApp = LauncherFrontApp(
-        pid: 4242,
-        localizedName: "Preview",
-        bundleIdentifier: "com.apple.Preview",
-        iconPath: "/System/Applications/Preview.app"
-    )
+    private let sampleApp = LauncherFrontApp(pid: 4242, localizedName: "Preview")
 
-    // MARK: - Fake AX Seam
-
-    private final class FakeAXNode: LauncherAXMenuNode {
-        private struct State {
-            var readCount = 0
-            var pressCount = 0
-            var lastPressTimeout: Float?
-        }
-
-        private let attributes: LauncherAXMenuAttributes?
-        private let pressResult: Bool
-        private let onRead: (@Sendable () -> Void)?
-        private let state = OSAllocatedUnfairLock(initialState: State())
-
-        init(
-            role: String?,
-            title: String? = nil,
-            isEnabled: Bool = true,
-            children: [FakeAXNode] = [],
-            commandChar: String? = nil,
-            commandModifiers: Int? = nil,
-            commandVirtualKey: Int? = nil,
-            commandGlyph: Int? = nil,
-            pressResult: Bool = true,
-            onRead: (@Sendable () -> Void)? = nil
-        ) {
-            self.attributes = LauncherAXMenuAttributes(
-                role: role,
-                title: title,
-                isEnabled: isEnabled,
-                children: children,
-                commandChar: commandChar,
-                commandModifiers: commandModifiers,
-                commandVirtualKey: commandVirtualKey,
-                commandGlyph: commandGlyph
-            )
-            self.pressResult = pressResult
-            self.onRead = onRead
-        }
-
-        var readCount: Int { state.withLock(\.readCount) }
-        var pressCount: Int { state.withLock(\.pressCount) }
-        var lastPressTimeout: Float? { state.withLock(\.lastPressTimeout) }
-
-        func readAttributes(timeout: Float) -> LauncherAXMenuAttributes? {
-            state.withLock { $0.readCount += 1 }
-            onRead?()
-            return attributes
-        }
-
-        func press(timeout: Float) -> Bool {
-            state.withLock {
-                $0.pressCount += 1
-                $0.lastPressTimeout = timeout
-            }
-            return pressResult
-        }
-    }
-
-    private final class FakeAccessibility: LauncherMenuBarAccessibility {
-        let isTrusted: Bool
-        private let root: FakeAXNode?
-        private let rootRequestCountLock = OSAllocatedUnfairLock(initialState: 0)
-
-        init(isTrusted: Bool, root: FakeAXNode?) {
-            self.isTrusted = isTrusted
-            self.root = root
-        }
-
-        var rootRequestCount: Int { rootRequestCountLock.withLock { $0 } }
-
-        func menuBarRoot(for pid: pid_t, timeout: Float) -> (any LauncherAXMenuNode)? {
-            rootRequestCountLock.withLock { $0 += 1 }
-            return root
-        }
+    private func makeAppleMenu(title: String = "Apple", child: FakeAXMenuNode? = nil) -> FakeAXMenuNode {
+        let appleItem = child ?? FakeAXMenuNode(role: "AXMenuItem", title: "About This Mac")
+        return FakeAXMenuNode(
+            role: "AXMenuBarItem",
+            title: title,
+            children: [FakeAXMenuNode(role: "AXMenu", children: [appleItem])]
+        )
     }
 
     // MARK: - Trust & Unavailability
 
     func testUntrustedReturnsAccessibilityDeniedWithoutTouchingMenuBar() async {
-        let root = FakeAXNode(role: "AXMenuBar")
-        let ax = FakeAccessibility(isTrusted: false, root: root)
+        let root = FakeAXMenuNode(role: "AXMenuBar")
+        let ax = FakeMenuBarAccessibility(isTrusted: false, root: root)
         let source = LauncherMenuBarSource(accessibility: ax)
 
         let result = await source.loadMenuBar(for: sampleApp)
@@ -106,7 +33,7 @@ final class LauncherMenuBarSourceTests: XCTestCase {
     }
 
     func testMissingMenuBarRootReturnsUnavailable() async {
-        let ax = FakeAccessibility(isTrusted: true, root: nil)
+        let ax = FakeMenuBarAccessibility(isTrusted: true, root: nil)
         let source = LauncherMenuBarSource(accessibility: ax)
 
         let result = await source.loadMenuBar(for: sampleApp)
@@ -120,27 +47,27 @@ final class LauncherMenuBarSourceTests: XCTestCase {
     // MARK: - Tree Flattening & Filtering
 
     func testFlattensNestedMenusSkipsAppleSeparatorsAndDisabledSubtrees() async {
-        let hiddenDisabledChild = FakeAXNode(role: "AXMenuItem", title: "Never Reach Me", isEnabled: true)
-        let disabledSubmenuMenu = FakeAXNode(role: "AXMenu", isEnabled: true, children: [hiddenDisabledChild])
-        let disabledSubmenuItem = FakeAXNode(
+        let hiddenDisabledChild = FakeAXMenuNode(role: "AXMenuItem", title: "Never Reach Me", isEnabled: true)
+        let disabledSubmenuMenu = FakeAXMenuNode(role: "AXMenu", isEnabled: true, children: [hiddenDisabledChild])
+        let disabledSubmenuItem = FakeAXMenuNode(
             role: "AXMenuItem",
             title: "Disabled Submenu",
             isEnabled: false,
             children: [disabledSubmenuMenu]
         )
 
-        let pdfLeaf = FakeAXNode(
+        let pdfLeaf = FakeAXMenuNode(
             role: "AXMenuItem",
             title: "PDF…",
             isEnabled: true,
             commandChar: "p",
             commandModifiers: 1
         )
-        let exportSubmenu = FakeAXNode(role: "AXMenu", isEnabled: true, children: [pdfLeaf])
-        let exportParent = FakeAXNode(role: "AXMenuItem", title: "Export As", isEnabled: true, children: [exportSubmenu])
-        let separator = FakeAXNode(role: "AXMenuItem", title: "", isEnabled: true)
-        let disabledLeaf = FakeAXNode(role: "AXMenuItem", title: "Revert", isEnabled: false)
-        let saveLeaf = FakeAXNode(
+        let exportSubmenu = FakeAXMenuNode(role: "AXMenu", isEnabled: true, children: [pdfLeaf])
+        let exportParent = FakeAXMenuNode(role: "AXMenuItem", title: "Export As", isEnabled: true, children: [exportSubmenu])
+        let separator = FakeAXMenuNode(role: "AXMenuItem", title: "", isEnabled: true)
+        let disabledLeaf = FakeAXMenuNode(role: "AXMenuItem", title: "Revert", isEnabled: false)
+        let saveLeaf = FakeAXMenuNode(
             role: "AXMenuItem",
             title: "Save",
             isEnabled: true,
@@ -148,23 +75,22 @@ final class LauncherMenuBarSourceTests: XCTestCase {
             commandModifiers: 0
         )
 
-        let fileMenu = FakeAXNode(
+        let fileMenu = FakeAXMenuNode(
             role: "AXMenu",
             isEnabled: true,
             children: [saveLeaf, separator, disabledLeaf, disabledSubmenuItem, exportParent]
         )
-        let fileTop = FakeAXNode(role: "AXMenuBarItem", title: "File", isEnabled: true, children: [fileMenu])
+        let fileTop = FakeAXMenuNode(role: "AXMenuBarItem", title: "File", isEnabled: true, children: [fileMenu])
 
-        let appleItem = FakeAXNode(role: "AXMenuItem", title: "About This Mac", isEnabled: true)
-        let appleMenu = FakeAXNode(role: "AXMenu", isEnabled: true, children: [appleItem])
-        let appleTop = FakeAXNode(role: "AXMenuBarItem", title: "Apple", isEnabled: true, children: [appleMenu])
+        let appleItem = FakeAXMenuNode(role: "AXMenuItem", title: "About This Mac", isEnabled: true)
+        let appleTop = makeAppleMenu(title: "Apple", child: appleItem)
 
-        let copyLeaf = FakeAXNode(role: "AXMenuItem", title: "Copy", isEnabled: true, commandChar: "c", commandModifiers: 0)
-        let editMenu = FakeAXNode(role: "AXMenu", isEnabled: true, children: [copyLeaf])
-        let editTop = FakeAXNode(role: "AXMenuBarItem", title: "Edit", isEnabled: true, children: [editMenu])
+        let copyLeaf = FakeAXMenuNode(role: "AXMenuItem", title: "Copy", isEnabled: true, commandChar: "c", commandModifiers: 0)
+        let editMenu = FakeAXMenuNode(role: "AXMenu", isEnabled: true, children: [copyLeaf])
+        let editTop = FakeAXMenuNode(role: "AXMenuBarItem", title: "Edit", isEnabled: true, children: [editMenu])
 
-        let root = FakeAXNode(role: "AXMenuBar", isEnabled: true, children: [appleTop, fileTop, editTop])
-        let source = LauncherMenuBarSource(accessibility: FakeAccessibility(isTrusted: true, root: root))
+        let root = FakeAXMenuNode(role: "AXMenuBar", isEnabled: true, children: [appleTop, fileTop, editTop])
+        let source = LauncherMenuBarSource(accessibility: FakeMenuBarAccessibility(isTrusted: true, root: root))
 
         let result = await source.loadMenuBar(for: sampleApp)
 
@@ -181,28 +107,24 @@ final class LauncherMenuBarSourceTests: XCTestCase {
         XCTAssertEqual(snapshot.items[1].topLevelMenu, "File")
         XCTAssertEqual(snapshot.items[1].breadcrumb, "File → Export As")
         XCTAssertEqual(snapshot.items[1].fullPath, "File → Export As → PDF…")
+        XCTAssertEqual(appleTop.readCount, 0, "Apple menu at index 0 must not be read")
         XCTAssertEqual(appleItem.readCount, 0, "Apple menu must not be walked")
         XCTAssertEqual(disabledSubmenuMenu.readCount, 0, "Must not descend into disabled submenus")
         XCTAssertEqual(hiddenDisabledChild.readCount, 0, "Must not visit children of disabled submenus")
     }
 
-    func testSkipsEmptyTitleAppleMenuAtIndexZero() async {
-        let appleChild = FakeAXNode(role: "AXMenuItem", title: "Sleep", isEnabled: true)
-        let appleTop = FakeAXNode(
-            role: "AXMenuBarItem",
-            title: "",
-            isEnabled: true,
-            children: [FakeAXNode(role: "AXMenu", children: [appleChild])]
-        )
-        let openLeaf = FakeAXNode(role: "AXMenuItem", title: "Open…", isEnabled: true)
-        let fileTop = FakeAXNode(
+    func testSkipsLocalizedAppleMenuAtIndexZeroWithoutReadingIt() async {
+        let appleChild = FakeAXMenuNode(role: "AXMenuItem", title: "Käynnistä uudelleen…", isEnabled: true)
+        let localizedAppleTop = makeAppleMenu(title: "Omena", child: appleChild)
+        let openLeaf = FakeAXMenuNode(role: "AXMenuItem", title: "Open…", isEnabled: true)
+        let fileTop = FakeAXMenuNode(
             role: "AXMenuBarItem",
             title: "File",
             isEnabled: true,
-            children: [FakeAXNode(role: "AXMenu", children: [openLeaf])]
+            children: [FakeAXMenuNode(role: "AXMenu", children: [openLeaf])]
         )
-        let root = FakeAXNode(role: "AXMenuBar", children: [appleTop, fileTop])
-        let source = LauncherMenuBarSource(accessibility: FakeAccessibility(isTrusted: true, root: root))
+        let root = FakeAXMenuNode(role: "AXMenuBar", children: [localizedAppleTop, fileTop])
+        let source = LauncherMenuBarSource(accessibility: FakeMenuBarAccessibility(isTrusted: true, root: root))
 
         let result = await source.loadMenuBar(for: sampleApp)
 
@@ -210,31 +132,74 @@ final class LauncherMenuBarSourceTests: XCTestCase {
             return XCTFail("Expected .loaded snapshot")
         }
         XCTAssertEqual(snapshot.items.map(\.title), ["Open…"])
+        XCTAssertEqual(localizedAppleTop.readCount, 0)
         XCTAssertEqual(appleChild.readCount, 0)
+    }
+
+    func testSkipsNonMenuItemCustomViewsInsideMenu() async {
+        let searchField = FakeAXMenuNode(role: "AXTextField", title: "Search")
+        let customGroup = FakeAXMenuNode(role: "AXGroup", title: "Spotlight Widget")
+        let customButton = FakeAXMenuNode(role: "AXButton", title: "Help Button")
+        let helpLeaf = FakeAXMenuNode(role: "AXMenuItem", title: "Preview Help")
+        let helpTop = FakeAXMenuNode(
+            role: "AXMenuBarItem",
+            title: "Help",
+            children: [FakeAXMenuNode(role: "AXMenu", children: [searchField, customGroup, customButton, helpLeaf])]
+        )
+        let root = FakeAXMenuNode(role: "AXMenuBar", children: [makeAppleMenu(), helpTop])
+        let source = LauncherMenuBarSource(accessibility: FakeMenuBarAccessibility(isTrusted: true, root: root))
+
+        let result = await source.loadMenuBar(for: sampleApp)
+
+        guard case .loaded(let snapshot) = result else {
+            return XCTFail("Expected .loaded snapshot")
+        }
+        XCTAssertEqual(snapshot.items.map(\.title), ["Preview Help"])
+    }
+
+    func testFailedSubmenuChildReadDoesNotTurnParentIntoLeaf() async {
+        let failingSubmenu = FakeAXMenuNode.failingRead()
+        let servicesItem = FakeAXMenuNode(role: "AXMenuItem", title: "Services", children: [failingSubmenu])
+        let saveLeaf = FakeAXMenuNode(role: "AXMenuItem", title: "Save")
+        let fileTop = FakeAXMenuNode(
+            role: "AXMenuBarItem",
+            title: "File",
+            children: [FakeAXMenuNode(role: "AXMenu", children: [servicesItem, saveLeaf])]
+        )
+        let root = FakeAXMenuNode(role: "AXMenuBar", children: [makeAppleMenu(), fileTop])
+        let source = LauncherMenuBarSource(accessibility: FakeMenuBarAccessibility(isTrusted: true, root: root))
+
+        let result = await source.loadMenuBar(for: sampleApp)
+
+        guard case .loaded(let snapshot) = result else {
+            return XCTFail("Expected .loaded snapshot")
+        }
+        XCTAssertEqual(snapshot.items.map(\.title), ["Save"])
+        XCTAssertEqual(failingSubmenu.readCount, 1)
     }
 
     // MARK: - Limits & Budget
 
     func testEnforcesMaxDepthAndContinuesSiblingMenus() async {
-        let depth3Leaf = FakeAXNode(role: "AXMenuItem", title: "Too Deep")
-        let depth2Submenu = FakeAXNode(role: "AXMenu", children: [depth3Leaf])
-        let depth2Item = FakeAXNode(role: "AXMenuItem", title: "Level 2", children: [depth2Submenu])
-        let depth1Submenu = FakeAXNode(role: "AXMenu", children: [depth2Item])
-        let depth1Item = FakeAXNode(role: "AXMenuItem", title: "Level 1", children: [depth1Submenu])
-        let fileTop = FakeAXNode(
+        let depth3Leaf = FakeAXMenuNode(role: "AXMenuItem", title: "Too Deep")
+        let depth2Submenu = FakeAXMenuNode(role: "AXMenu", children: [depth3Leaf])
+        let depth2Item = FakeAXMenuNode(role: "AXMenuItem", title: "Level 2", children: [depth2Submenu])
+        let depth1Submenu = FakeAXMenuNode(role: "AXMenu", children: [depth2Item])
+        let depth1Item = FakeAXMenuNode(role: "AXMenuItem", title: "Level 1", children: [depth1Submenu])
+        let fileTop = FakeAXMenuNode(
             role: "AXMenuBarItem",
             title: "File",
-            children: [FakeAXNode(role: "AXMenu", children: [depth1Item])]
+            children: [FakeAXMenuNode(role: "AXMenu", children: [depth1Item])]
         )
-        let editLeaf = FakeAXNode(role: "AXMenuItem", title: "Paste")
-        let editTop = FakeAXNode(
+        let editLeaf = FakeAXMenuNode(role: "AXMenuItem", title: "Paste")
+        let editTop = FakeAXMenuNode(
             role: "AXMenuBarItem",
             title: "Edit",
-            children: [FakeAXNode(role: "AXMenu", children: [editLeaf])]
+            children: [FakeAXMenuNode(role: "AXMenu", children: [editLeaf])]
         )
-        let root = FakeAXNode(role: "AXMenuBar", children: [fileTop, editTop])
+        let root = FakeAXMenuNode(role: "AXMenuBar", children: [makeAppleMenu(), fileTop, editTop])
         let source = LauncherMenuBarSource(
-            accessibility: FakeAccessibility(isTrusted: true, root: root),
+            accessibility: FakeMenuBarAccessibility(isTrusted: true, root: root),
             maxDepth: 2
         )
 
@@ -245,20 +210,21 @@ final class LauncherMenuBarSourceTests: XCTestCase {
         }
         XCTAssertTrue(snapshot.truncated)
         XCTAssertEqual(snapshot.items.map(\.title), ["Paste"])
+        XCTAssertEqual(depth1Submenu.readCount, 0, "Must not read children once depth reaches maxDepth")
         XCTAssertEqual(depth3Leaf.readCount, 0)
     }
 
     func testEnforcesMaxVisitedNodes() async {
-        let leaves = (0..<10).map { FakeAXNode(role: "AXMenuItem", title: "Item \($0)") }
-        let fileTop = FakeAXNode(
+        let leaves = (0..<10).map { FakeAXMenuNode(role: "AXMenuItem", title: "Item \($0)") }
+        let fileTop = FakeAXMenuNode(
             role: "AXMenuBarItem",
             title: "File",
-            children: [FakeAXNode(role: "AXMenu", children: leaves)]
+            children: [FakeAXMenuNode(role: "AXMenu", children: leaves)]
         )
-        let root = FakeAXNode(role: "AXMenuBar", children: [fileTop])
+        let root = FakeAXMenuNode(role: "AXMenuBar", children: [makeAppleMenu(), fileTop])
         // Visits: root (1), fileTop (2), AXMenu (3), leaves[0] (4), leaves[1] (5) -> stops before leaves[2].
         let source = LauncherMenuBarSource(
-            accessibility: FakeAccessibility(isTrusted: true, root: root),
+            accessibility: FakeMenuBarAccessibility(isTrusted: true, root: root),
             maxVisitedNodes: 5
         )
 
@@ -273,15 +239,15 @@ final class LauncherMenuBarSourceTests: XCTestCase {
     }
 
     func testEnforcesMaxCollectedItems() async {
-        let leaves = (0..<6).map { FakeAXNode(role: "AXMenuItem", title: "Action \($0)") }
-        let fileTop = FakeAXNode(
+        let leaves = (0..<6).map { FakeAXMenuNode(role: "AXMenuItem", title: "Action \($0)") }
+        let fileTop = FakeAXMenuNode(
             role: "AXMenuBarItem",
             title: "File",
-            children: [FakeAXNode(role: "AXMenu", children: leaves)]
+            children: [FakeAXMenuNode(role: "AXMenu", children: leaves)]
         )
-        let root = FakeAXNode(role: "AXMenuBar", children: [fileTop])
+        let root = FakeAXMenuNode(role: "AXMenuBar", children: [makeAppleMenu(), fileTop])
         let source = LauncherMenuBarSource(
-            accessibility: FakeAccessibility(isTrusted: true, root: root),
+            accessibility: FakeMenuBarAccessibility(isTrusted: true, root: root),
             maxCollectedItems: 3
         )
 
@@ -300,16 +266,16 @@ final class LauncherMenuBarSourceTests: XCTestCase {
             clock.withLock { $0 += .milliseconds(400) }
         }
         let leaves = (0..<6).map {
-            FakeAXNode(role: "AXMenuItem", title: "Slow \($0)", onRead: advance)
+            FakeAXMenuNode(role: "AXMenuItem", title: "Slow \($0)", onRead: advance)
         }
-        let fileTop = FakeAXNode(
+        let fileTop = FakeAXMenuNode(
             role: "AXMenuBarItem",
             title: "File",
-            children: [FakeAXNode(role: "AXMenu", children: leaves)]
+            children: [FakeAXMenuNode(role: "AXMenu", children: leaves)]
         )
-        let root = FakeAXNode(role: "AXMenuBar", children: [fileTop])
+        let root = FakeAXMenuNode(role: "AXMenuBar", children: [makeAppleMenu(), fileTop])
         let source = LauncherMenuBarSource(
-            accessibility: FakeAccessibility(isTrusted: true, root: root),
+            accessibility: FakeMenuBarAccessibility(isTrusted: true, root: root),
             walkBudget: .milliseconds(900),
             now: { clock.withLock { $0 } }
         )
@@ -322,6 +288,25 @@ final class LauncherMenuBarSourceTests: XCTestCase {
         XCTAssertTrue(snapshot.truncated)
         XCTAssertLessThan(snapshot.items.count, leaves.count)
         XCTAssertGreaterThanOrEqual(snapshot.items.count, 1)
+    }
+
+    func testCancelledWalkReturnsUnavailable() async {
+        let leaf = FakeAXMenuNode(role: "AXMenuItem", title: "Save")
+        let fileTop = FakeAXMenuNode(
+            role: "AXMenuBarItem",
+            title: "File",
+            children: [FakeAXMenuNode(role: "AXMenu", children: [leaf])]
+        )
+        let root = FakeAXMenuNode(role: "AXMenuBar", children: [makeAppleMenu(), fileTop])
+        let source = LauncherMenuBarSource(accessibility: FakeMenuBarAccessibility(isTrusted: true, root: root))
+
+        let task = Task { await source.loadMenuBar(for: sampleApp) }
+        task.cancel()
+        let result = await task.value
+
+        guard case .unavailable = result else {
+            return XCTFail("Expected .unavailable when cancelled, got \(result)")
+        }
     }
 
     // MARK: - Shortcut Formatter
@@ -358,6 +343,67 @@ final class LauncherMenuBarSourceTests: XCTestCase {
         XCTAssertEqual(
             LauncherMenuShortcutFormatter.format(commandChar: " ", modifiers: 0, virtualKey: nil, glyph: nil),
             "⌘Space"
+        )
+    }
+
+    func testShortcutFormatterRejectsPUACommandCharsAndPrefersGlyph() {
+        // AppKit sets PUA scalar U+F700 (NSUpArrowFunctionKey) in AXMenuItemCmdChar alongside glyph 104.
+        XCTAssertEqual(
+            LauncherMenuShortcutFormatter.format(commandChar: "\u{F700}", modifiers: 0, virtualKey: nil, glyph: 104),
+            "⌘↑"
+        )
+        // Glyph wins over printable commandChar when both are present.
+        XCTAssertEqual(
+            LauncherMenuShortcutFormatter.format(commandChar: "x", modifiers: 8, virtualKey: nil, glyph: 100),
+            "←"
+        )
+        // PUA commandChar with no glyph falls back to virtualKey rather than rendering a missing-glyph box.
+        XCTAssertEqual(
+            LauncherMenuShortcutFormatter.format(commandChar: "\u{F70F}", modifiers: 1, virtualKey: Int(kVK_F12), glyph: nil),
+            "⇧⌘F12"
+        )
+        // PUA commandChar alone produces nil.
+        XCTAssertNil(
+            LauncherMenuShortcutFormatter.format(commandChar: "\u{F700}", modifiers: 0, virtualKey: nil, glyph: nil)
+        )
+    }
+
+    func testShortcutFormatterSpaceAndExtendedCarbonGlyphs() {
+        XCTAssertEqual(
+            LauncherMenuShortcutFormatter.format(commandChar: nil, modifiers: 0, virtualKey: nil, glyph: 9),
+            "⌘Space"
+        )
+        XCTAssertEqual(
+            LauncherMenuShortcutFormatter.format(commandChar: nil, modifiers: 8, virtualKey: nil, glyph: 3),
+            "⌤"
+        )
+        XCTAssertEqual(
+            LauncherMenuShortcutFormatter.format(commandChar: nil, modifiers: 8, virtualKey: nil, glyph: 12),
+            "⌤"
+        )
+        XCTAssertEqual(
+            LauncherMenuShortcutFormatter.format(commandChar: nil, modifiers: 8, virtualKey: nil, glyph: 13),
+            "␣"
+        )
+        XCTAssertEqual(
+            LauncherMenuShortcutFormatter.format(commandChar: nil, modifiers: 8, virtualKey: nil, glyph: 28),
+            "⌧"
+        )
+        XCTAssertEqual(
+            LauncherMenuShortcutFormatter.format(commandChar: nil, modifiers: 8, virtualKey: nil, glyph: 135),
+            "F13"
+        )
+        XCTAssertEqual(
+            LauncherMenuShortcutFormatter.format(commandChar: nil, modifiers: 8, virtualKey: nil, glyph: 137),
+            "F15"
+        )
+        XCTAssertEqual(
+            LauncherMenuShortcutFormatter.format(commandChar: nil, modifiers: 8, virtualKey: nil, glyph: 143),
+            "F16"
+        )
+        XCTAssertEqual(
+            LauncherMenuShortcutFormatter.format(commandChar: nil, modifiers: 8, virtualKey: nil, glyph: 146),
+            "F19"
         )
     }
 
@@ -412,16 +458,16 @@ final class LauncherMenuBarSourceTests: XCTestCase {
     // MARK: - AXPress Execution
 
     func testPressInvokesOnlySelectedLeafAndRejectsUnknownID() async {
-        let saveLeaf = FakeAXNode(role: "AXMenuItem", title: "Save")
-        let printLeaf = FakeAXNode(role: "AXMenuItem", title: "Print…")
-        let fileTop = FakeAXNode(
+        let saveLeaf = FakeAXMenuNode(role: "AXMenuItem", title: "Save")
+        let printLeaf = FakeAXMenuNode(role: "AXMenuItem", title: "Print…")
+        let fileTop = FakeAXMenuNode(
             role: "AXMenuBarItem",
             title: "File",
-            children: [FakeAXNode(role: "AXMenu", children: [saveLeaf, printLeaf])]
+            children: [FakeAXMenuNode(role: "AXMenu", children: [saveLeaf, printLeaf])]
         )
-        let root = FakeAXNode(role: "AXMenuBar", children: [fileTop])
+        let root = FakeAXMenuNode(role: "AXMenuBar", children: [makeAppleMenu(), fileTop])
         let source = LauncherMenuBarSource(
-            accessibility: FakeAccessibility(isTrusted: true, root: root),
+            accessibility: FakeMenuBarAccessibility(isTrusted: true, root: root),
             pressTimeout: 0.35
         )
 
@@ -492,6 +538,23 @@ final class LauncherMenuBarSourceTests: XCTestCase {
         let index = LauncherMenuBarSearchIndex(snapshot: snapshot)
 
         let matches = index.search(query: "export pdf")
+
+        XCTAssertEqual(matches.map(\.item.id), ["menu.1"])
+        XCTAssertEqual(matches[0].titleMatchedUTF16Ranges, [NSRange(location: 0, length: 3)])
+    }
+
+    func testOutOfOrderMultiWordQueryMatchesNestedItemAndHighlightsTitle() {
+        let snapshot = LauncherMenuBarSnapshot.preview(
+            frontApp: sampleApp,
+            items: [
+                LauncherMenuBarItem(id: "menu.0", title: "Open…", path: ["File"], shortcutHint: "⌘O"),
+                LauncherMenuBarItem(id: "menu.1", title: "PDF…", path: ["File", "Export As"], shortcutHint: "⇧⌘P"),
+                LauncherMenuBarItem(id: "menu.2", title: "PNG…", path: ["File", "Export As"], shortcutHint: nil),
+            ]
+        )
+        let index = LauncherMenuBarSearchIndex(snapshot: snapshot)
+
+        let matches = index.search(query: "pdf export")
 
         XCTAssertEqual(matches.map(\.item.id), ["menu.1"])
         XCTAssertEqual(matches[0].titleMatchedUTF16Ranges, [NSRange(location: 0, length: 3)])

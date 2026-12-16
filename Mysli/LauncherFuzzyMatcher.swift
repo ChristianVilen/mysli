@@ -2,6 +2,12 @@ import Foundation
 
 /// Pre-folded fuzzy query with a 64-bit ASCII presence bitmask for fast prefiltering.
 struct LauncherFuzzyQuery: Equatable, Sendable {
+    struct Tokenized: Equatable, Sendable {
+        let fullQuery: LauncherFuzzyQuery
+        let tokenQueries: [LauncherFuzzyQuery]
+        let requiredMask: UInt64
+    }
+
     let bytes: [UInt8]
     let bitmask: UInt64
 
@@ -15,6 +21,25 @@ struct LauncherFuzzyQuery: Equatable, Sendable {
     init(folded: FoldedText) {
         self.bytes = folded.bytes
         self.bitmask = folded.bitmask
+    }
+
+    /// Splits a trimmed query into a whitespace-normalized full query, per-word token queries (when `2...maxTokens`),
+    /// and the combined ASCII bitmask required for a candidate to match.
+    static func tokenized(_ trimmedText: String, maxTokens: Int = 6) -> Tokenized {
+        let rawTokens = trimmedText.split(whereSeparator: \.isWhitespace)
+        let normalized = rawTokens.count <= 1 ? trimmedText : rawTokens.joined(separator: " ")
+        let fullQuery = LauncherFuzzyQuery(normalized)
+        let tokenQueries: [LauncherFuzzyQuery] = if rawTokens.count >= 2 && rawTokens.count <= maxTokens {
+            rawTokens.map { LauncherFuzzyQuery(String($0)) }.filter { !$0.isEmpty }
+        } else {
+            []
+        }
+        let requiredMask: UInt64 = if tokenQueries.count >= 2 {
+            tokenQueries.reduce(UInt64(0)) { $0 | $1.bitmask }
+        } else {
+            fullQuery.bitmask
+        }
+        return Tokenized(fullQuery: fullQuery, tokenQueries: tokenQueries, requiredMask: requiredMask)
     }
 }
 

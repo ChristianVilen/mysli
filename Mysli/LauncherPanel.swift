@@ -57,15 +57,7 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         )
     }
 
-    private let allSearchPlaceholder = LauncherPanel.makeSearchPlaceholder(
-        "Search apps, settings, actions, or calculate…"
-    )
-    private let emojiSearchPlaceholder = LauncherPanel.makeSearchPlaceholder(
-        "Search emoji & symbols…"
-    )
-    private let genericMenuSearchPlaceholder = LauncherPanel.makeSearchPlaceholder(
-        "Search menu items…"
-    )
+    private var cachedPlaceholder: (text: String, attributed: NSAttributedString)?
 
     init(
         controller: LauncherController,
@@ -209,7 +201,12 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     func toggle(mode: LauncherMode = .all) {
         if isVisible {
             if mode != .all && controller.mode != mode {
-                show(mode: mode)
+                controller.switchToDirectMode(mode)
+                makeKeyAndOrderFront(nil)
+                makeFirstResponder(searchField)
+                if controller.consumeSelectAllFlag() {
+                    searchField.selectText(nil)
+                }
             } else {
                 dismiss()
             }
@@ -271,17 +268,24 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     }
 
     private func searchPlaceholder(for mode: LauncherMode) -> NSAttributedString {
-        switch mode {
+        let text: String = switch mode {
         case .all:
-            return allSearchPlaceholder
+            "Search apps, settings, actions, or calculate…"
         case .menu:
             if let name = controller.capturedFrontApp?.localizedName {
-                return Self.makeSearchPlaceholder("Search \(name) menus…")
+                "Search \(name) menus…"
+            } else {
+                "Search menu items…"
             }
-            return genericMenuSearchPlaceholder
         case .emoji:
-            return emojiSearchPlaceholder
+            "Search emoji & symbols…"
         }
+        if let cached = cachedPlaceholder, cached.text == text {
+            return cached.attributed
+        }
+        let attributed = Self.makeSearchPlaceholder(text)
+        cachedPlaceholder = (text, attributed)
+        return attributed
     }
 
     private func searchAccessibilityLabel(for mode: LauncherMode) -> String {
@@ -506,7 +510,7 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         searchField.cell?.usesSingleLineMode = true
         searchField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         searchField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        searchField.placeholderAttributedString = allSearchPlaceholder
+        searchField.placeholderAttributedString = searchPlaceholder(for: .all)
         searchField.delegate = self
         searchField.setAccessibilityLabel("Search Launcher")
         searchField.translatesAutoresizingMaskIntoConstraints = false
@@ -718,15 +722,7 @@ extension LauncherPanel: NSTableViewDelegate {
         guard controller.rows.indices.contains(row) else {
             let cell = (tableView.makeView(withIdentifier: Self.emptyCellID, owner: self) as? LauncherEmptyCellView)
                 ?? LauncherEmptyCellView(identifier: Self.emptyCellID)
-            let message: String
-            if controller.mode == .menu, let menuMessage = controller.menuStatusMessage {
-                message = menuMessage
-            } else if controller.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                message = "No suggestions yet"
-            } else {
-                message = "No matching apps, settings, or actions"
-            }
-            cell.configure(message: message)
+            cell.configure(message: controller.emptyStateMessage)
             return cell
         }
 

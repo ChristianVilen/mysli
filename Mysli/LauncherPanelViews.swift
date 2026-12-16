@@ -487,7 +487,8 @@ final class LauncherItemCellView: NSTableCellView {
         hintsStack.orientation = .horizontal
         hintsStack.alignment = .centerY
         hintsStack.spacing = 4
-        hintsStack.setViews([secondaryKeycap, actionsKeycap, returnKeycap], in: .trailing)
+        hintsStack.setViews([secondaryKeycap, actionsKeycap, returnKeycap], in: .leading)
+        hintsStack.setHuggingPriority(.required, for: .horizontal)
         hintsStack.setContentHuggingPriority(.required, for: .horizontal)
         hintsStack.setContentCompressionResistancePriority(.required, for: .horizontal)
         hintsStack.setAccessibilityElement(false)
@@ -572,8 +573,10 @@ final class LauncherItemCellView: NSTableCellView {
     private func applyColors() {
         let highlighted = backgroundStyle == .emphasized
         hintsStack.isHidden = !highlighted
-        shortcutHintLabel.isHidden = highlighted || (currentShortcutHint?.isEmpty ?? true)
-        shortcutHintLabel.textColor = .secondaryLabelColor
+        shortcutHintLabel.isHidden = (currentShortcutHint?.isEmpty ?? true)
+        shortcutHintLabel.textColor = highlighted
+            ? .alternateSelectedControlTextColor.withAlphaComponent(0.85)
+            : .secondaryLabelColor
         secondaryKeycap.setEmphasized(highlighted)
         actionsKeycap.setEmphasized(highlighted)
         returnKeycap.setEmphasized(highlighted)

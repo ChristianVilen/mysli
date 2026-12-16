@@ -194,7 +194,19 @@ final class FakeAXMenuNode: LauncherAXMenuNode {
     private let onPress: (@Sendable () -> Void)?
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    init(
+    private init(
+        attributes: LauncherAXMenuAttributes?,
+        pressResult: Bool,
+        onRead: (@Sendable () -> Void)?,
+        onPress: (@Sendable () -> Void)?
+    ) {
+        self.attributes = attributes
+        self.pressResult = pressResult
+        self.onRead = onRead
+        self.onPress = onPress
+    }
+
+    convenience init(
         role: String?,
         title: String? = nil,
         isEnabled: Bool = true,
@@ -207,19 +219,25 @@ final class FakeAXMenuNode: LauncherAXMenuNode {
         onRead: (@Sendable () -> Void)? = nil,
         onPress: (@Sendable () -> Void)? = nil
     ) {
-        self.attributes = LauncherAXMenuAttributes(
-            role: role,
-            title: title,
-            isEnabled: isEnabled,
-            children: children,
-            commandChar: commandChar,
-            commandModifiers: commandModifiers,
-            commandVirtualKey: commandVirtualKey,
-            commandGlyph: commandGlyph
+        self.init(
+            attributes: LauncherAXMenuAttributes(
+                role: role,
+                title: title,
+                isEnabled: isEnabled,
+                children: children,
+                commandChar: commandChar,
+                commandModifiers: commandModifiers,
+                commandVirtualKey: commandVirtualKey,
+                commandGlyph: commandGlyph
+            ),
+            pressResult: pressResult,
+            onRead: onRead,
+            onPress: onPress
         )
-        self.pressResult = pressResult
-        self.onRead = onRead
-        self.onPress = onPress
+    }
+
+    static func failingRead(onRead: (@Sendable () -> Void)? = nil) -> FakeAXMenuNode {
+        FakeAXMenuNode(attributes: nil, pressResult: false, onRead: onRead, onPress: nil)
     }
 
     var readCount: Int { state.withLock(\.readCount) }
@@ -296,9 +314,7 @@ final class FakeMenuBarAccessibility: LauncherMenuBarAccessibility {
 enum LauncherMenuFixtures {
     static let xcodeApp = LauncherFrontApp(
         pid: 5150,
-        localizedName: "Xcode",
-        bundleIdentifier: "com.apple.dt.Xcode",
-        iconPath: "/Applications/Xcode.app"
+        localizedName: "Xcode"
     )
 
     struct SampleTree {
@@ -354,7 +370,12 @@ enum LauncherMenuFixtures {
         let editorMenu = FakeAXMenuNode(role: "AXMenu", children: [structureItem])
         let editorTop = FakeAXMenuNode(role: "AXMenuBarItem", title: "Editor", children: [editorMenu])
 
-        let root = FakeAXMenuNode(role: "AXMenuBar", children: [fileTop, productTop, editorTop])
+        let appleTop = FakeAXMenuNode(
+            role: "AXMenuBarItem",
+            title: "Apple",
+            children: [FakeAXMenuNode(role: "AXMenu", children: [FakeAXMenuNode(role: "AXMenuItem", title: "About This Mac")])]
+        )
+        let root = FakeAXMenuNode(role: "AXMenuBar", children: [appleTop, fileTop, productTop, editorTop])
         return SampleTree(
             root: root,
             exportLeaf: exportLeaf,

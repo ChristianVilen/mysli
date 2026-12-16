@@ -121,6 +121,8 @@ struct LauncherItem: Sendable, Equatable, Identifiable {
     /// Meeting titles never appear in empty-query suggestions so screen sharing cannot
     /// expose recent meeting names before the user types.
     let allowInEmptySuggestions: Bool
+    /// Ephemeral or permission CTA items never write to Launcher frecency history.
+    let recordsFrecency: Bool
 
     init(
         id: String,
@@ -134,7 +136,8 @@ struct LauncherItem: Sendable, Equatable, Identifiable {
         isRunning: Bool = false,
         primaryAction: LauncherPrimaryAction,
         secondaryActions: [LauncherSecondaryAction] = [],
-        allowInEmptySuggestions: Bool = true
+        allowInEmptySuggestions: Bool = true,
+        recordsFrecency: Bool = true
     ) {
         self.id = id
         self.category = category
@@ -148,6 +151,7 @@ struct LauncherItem: Sendable, Equatable, Identifiable {
         self.primaryAction = primaryAction
         self.secondaryActions = secondaryActions
         self.allowInEmptySuggestions = category == .meeting ? false : allowInEmptySuggestions
+        self.recordsFrecency = category == .menuItem ? false : recordsFrecency
     }
 
     static let menuModeEntry = LauncherItem(
@@ -239,16 +243,20 @@ struct LauncherActionMenuItem: Equatable, Sendable, Identifiable {
 
     static func items(for item: LauncherItem) -> [LauncherActionMenuItem] {
         let (primaryTitle, primarySymbol): (String, String) = switch item.primaryAction {
+        case .openApp:
+            ("Open \(item.title)", "arrow.up.forward.app")
+        case .openSystemSetting:
+            ("Open Settings Pane", "gearshape")
+        case .runMysliAction(.openPermissions):
+            ("Open Permissions", "lock.shield")
+        case .runMysliAction:
+            ("Run Action", "play")
+        case .openMeeting:
+            ("Open Meeting", "doc.text")
         case .switchMode:
             ("Open \(item.title)", item.symbolName ?? "arrow.right.circle")
-        default:
-            switch item.category {
-            case .app: ("Open \(item.title)", "arrow.up.forward.app")
-            case .systemSetting: ("Open Settings Pane", "gearshape")
-            case .mysliAction: ("Run Action", "play")
-            case .meeting: ("Open Meeting", "doc.text")
-            case .menuItem: ("Run \(item.title)", "menubar.rectangle")
-            }
+        case .runMenuItem:
+            ("Run \(item.title)", "menubar.rectangle")
         }
 
         var result = [

@@ -214,7 +214,7 @@ final class LauncherControllerMenuTests: XCTestCase {
 
         controller.prepareForPresentation(initialMode: .menu)
         XCTAssertTrue(controller.isMenuLoading)
-        XCTAssertEqual(controller.menuStatusMessage, "Reading Xcode menus…")
+        XCTAssertEqual(controller.emptyStateMessage, "Reading Xcode menus…")
         XCTAssertTrue(controller.rows.isEmpty)
 
         // Yield until the @concurrent walk has entered rootProvider, then type while it is in flight.
@@ -272,6 +272,7 @@ final class LauncherControllerMenuTests: XCTestCase {
 
         XCTAssertEqual(panelCloseCount, 1)
         XCTAssertFalse(controller.isPresented)
+        XCTAssertNil(controller.capturedFrontApp, "noteDismissed must clear capturedFrontApp")
         XCTAssertEqual(tree.pdfLeaf.pressCount, 1)
         XCTAssertEqual(tree.exportLeaf.pressCount, 0)
         XCTAssertEqual(tree.buildLeaf.pressCount, 0)
@@ -312,7 +313,7 @@ final class LauncherControllerMenuTests: XCTestCase {
 
     // MARK: - Accessibility Denied Inline Row
 
-    func testMissingAccessibilityShowsInlineRowAndOpensPermissionsWithoutPrompting() {
+    func testMissingAccessibilityShowsInlineRowAndOpensPermissionsWithoutPrompting() throws {
         let tree = LauncherMenuFixtures.makeSampleTree()
         let ax = FakeMenuBarAccessibility(isTrusted: false, root: tree.root)
         let controller = makeController(accessibility: ax)
@@ -323,19 +324,75 @@ final class LauncherControllerMenuTests: XCTestCase {
         XCTAssertEqual(ax.rootRequestCount, 0)
         XCTAssertEqual(tree.root.readCount, 0)
         XCTAssertEqual(controller.rows.first, .sectionHeader("Accessibility Required"))
-        XCTAssertEqual(controller.selectedItem?.title, "Grant Accessibility for Menu Search")
-        XCTAssertEqual(controller.selectedItem?.subtitle, "Open Mysli Permissions to search Xcode menus")
-        XCTAssertEqual(controller.selectedItem?.primaryAction, .runMysliAction(.openPermissions))
+        let grantItem = try XCTUnwrap(controller.selectedItem)
+        XCTAssertEqual(grantItem.title, "Grant Accessibility for Menu Search")
+        XCTAssertEqual(grantItem.subtitle, "Open Mysli Permissions to search Xcode menus")
+        XCTAssertEqual(grantItem.primaryAction, .runMysliAction(.openPermissions))
+        XCTAssertFalse(grantItem.recordsFrecency)
+
+        controller.toggleActionMenu()
+        XCTAssertEqual(controller.actionMenuItems.first?.title, "Open Permissions")
+        controller.escapePressed()
 
         controller.enterPressed()
 
         XCTAssertEqual(runActions, [.openPermissions])
         XCTAssertEqual(panelCloseCount, 1)
         XCTAssertEqual(ax.rootRequestCount, 0)
-        XCTAssertEqual(
-            frecencyStore.frecencyBoost(for: LauncherMenuSessionState.grantAccessibilityItemID, query: ""),
-            0
-        )
+        XCTAssertEqual(frecencyStore.frecencyBoost(for: grantItem.id, query: ""), 0)
+    }
+
+    func testMissingAccessibilityWithNoFrontAppStillShowsPermissionsCTA() {
+        frontApp = nil
+        let tree = LauncherMenuFixtures.makeSampleTree()
+        let ax = FakeMenuBarAccessibility(isTrusted: false, root: tree.root)
+        let controller = makeController(accessibility: ax)
+
+        controller.prepareForPresentation(initialMode: .menu)
+
+        XCTAssertFalse(controller.isMenuLoading)
+        XCTAssertEqual(ax.rootRequestCount, 0)
+        XCTAssertEqual(controller.rows.first, .sectionHeader("Accessibility Required"))
+        XCTAssertEqual(controller.selectedItem?.title, "Grant Accessibility for Menu Search")
+        XCTAssertEqual(controller.selectedItem?.subtitle, "Open Mysli Permissions to search the frontmost app menus")
+
+        controller.enterPressed()
+
+        XCTAssertEqual(runActions, [.openPermissions])
+        XCTAssertEqual(panelCloseCount, 1)
+    }
+
+    func testSwitchingToDirectMenuModeWhileVisibleSkipsStaleQueryAndReusesSnapshot() async {
+        let tree = LauncherMenuFixtures.makeSampleTree()
+        let ax = FakeMenuBarAccessibility(isTrusted: true, root: tree.root)
+        let controller = makeController(accessibility: ax)
+
+        // Dismiss a menu session with a typed query so 10-second query memory is primed for .menu.
+        controller.prepareForPresentation(initialMode: .menu)
+        await waitForMenuLoad(on: controller)
+        controller.setQuery("stale")
+        controller.noteDismissed()
+
+        // Reopen in All within the 10-second window, load Menu once, return to All, then invoke
+        // the direct Menu shortcut (switchToDirectMode) while already visible.
+        currentTime = currentTime.addingTimeInterval(3)
+        controller.prepareForPresentation(initialMode: .all)
+        controller.setMode(.menu)
+        await waitForMenuLoad(on: controller)
+        XCTAssertEqual(ax.rootRequestCount, 2)
+        controller.setMode(.all, query: "saf")
+
+        controller.switchToDirectMode(.menu)
+
+        XCTAssertEqual(controller.mode, .menu)
+        XCTAssertEqual(controller.query, "", "Direct switch while visible must not resurrect stale dismissed query")
+        XCTAssertEqual(controller.capturedFrontApp, LauncherMenuFixtures.xcodeApp)
+        XCTAssertTrue(controller.shouldSelectAllOnPresent)
+        XCTAssertEqual(ax.rootRequestCount, 2, "Must reuse already-loaded menu snapshot without re-walking")
+
+        // Escape dismisses directly because presentationMode was updated to .menu.
+        controller.escapePressed()
+        XCTAssertEqual(panelCloseCount, 1)
     }
 
     // MARK: - Backspace & Escape Hierarchy
@@ -395,7 +452,7 @@ final class LauncherControllerMenuTests: XCTestCase {
 
         frontApp = nil
         controller.prepareForPresentation(initialMode: .menu)
-        XCTAssertEqual(controller.menuStatusMessage, "No menu items found")
+        XCTAssertEqual(controller.emptyStateMessage, "No menu items found")
         XCTAssertTrue(controller.rows.isEmpty)
 
         frontApp = LauncherMenuFixtures.xcodeApp
@@ -403,14 +460,14 @@ final class LauncherControllerMenuTests: XCTestCase {
         let unavailableController = makeController(accessibility: unavailableAX)
         unavailableController.prepareForPresentation(initialMode: .menu)
         await waitForMenuLoad(on: unavailableController)
-        XCTAssertEqual(unavailableController.menuStatusMessage, "No menu items found for Xcode")
+        XCTAssertEqual(unavailableController.emptyStateMessage, "No menu items found for Xcode")
 
         // Loaded snapshot: 0 hits shows "No matching menu items", and 10 s memory restores menu query.
         controller.prepareForPresentation(initialMode: .menu)
         await waitForMenuLoad(on: controller)
         controller.setQuery("zzzzz")
         XCTAssertTrue(controller.rows.isEmpty)
-        XCTAssertEqual(controller.menuStatusMessage, "No matching menu items")
+        XCTAssertEqual(controller.emptyStateMessage, "No matching menu items")
         controller.noteDismissed()
 
         currentTime = currentTime.addingTimeInterval(4)

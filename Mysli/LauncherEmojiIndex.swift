@@ -257,20 +257,10 @@ final class LauncherEmojiIndex {
         let indexed = ensureFolded()
         guard !indexed.isEmpty else { return [] }
 
-        let fullQuery = LauncherFuzzyQuery(trimmedQuery)
-        let rawTokens = trimmedQuery.split(whereSeparator: \.isWhitespace)
-        let tokenQueries: [LauncherFuzzyQuery]
-        if rawTokens.count >= 2 && rawTokens.count <= Self.maxQueryTokens {
-            tokenQueries = rawTokens.map { LauncherFuzzyQuery(String($0)) }.filter { !$0.isEmpty }
-        } else {
-            tokenQueries = []
-        }
-
-        let requiredMask: UInt64 = if tokenQueries.count >= 2 {
-            tokenQueries.reduce(UInt64(0)) { $0 | $1.bitmask }
-        } else {
-            fullQuery.bitmask
-        }
+        let tokenized = LauncherFuzzyQuery.tokenized(trimmedQuery, maxTokens: Self.maxQueryTokens)
+        let fullQuery = tokenized.fullQuery
+        let tokenQueries = tokenized.tokenQueries
+        let requiredMask = tokenized.requiredMask
 
         let boostLookup = frecencyStore?.boostLookup(for: trimmedQuery)
 

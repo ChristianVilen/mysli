@@ -211,9 +211,7 @@ private enum LauncherPreview {
     static func sampleMenuFrontApp() -> LauncherFrontApp {
         LauncherFrontApp(
             pid: 5150,
-            localizedName: "Xcode",
-            bundleIdentifier: "com.apple.dt.Xcode",
-            iconPath: "/Applications/Xcode.app"
+            localizedName: "Xcode"
         )
     }
 

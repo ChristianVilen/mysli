@@ -90,11 +90,11 @@ final class LauncherModeRailView: NSView {
     }
 }
 
-/// Compact inline badge (`← Emoji`) displayed inside the search capsule while a sub-mode is active.
+/// Compact inline mode badge (for example `← Menu` or `← Emoji`) displayed inside the search capsule while a sub-mode is active.
 @MainActor
 final class LauncherModeBadgeView: LauncherInteractiveView {
     private let chevron = NSImageView()
-    private let titleLabel = NSTextField(labelWithString: "Emoji")
+    private let titleLabel = NSTextField(labelWithString: "")
     private let increaseContrast: () -> Bool
 
     var onExitMode: (() -> Void)? {
@@ -140,7 +140,6 @@ final class LauncherModeBadgeView: LauncherInteractiveView {
         setContentCompressionResistancePriority(.required, for: .horizontal)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel("Emoji & Symbols mode. Press to return to All.")
         toolTip = "Return to All (Escape or Backspace)"
         applyColors()
     }
@@ -149,7 +148,10 @@ final class LauncherModeBadgeView: LauncherInteractiveView {
 
     func configure(mode: LauncherMode) {
         isHidden = (mode == .all)
-        guard mode != .all else { return }
+        guard mode != .all else {
+            resetInteractionState()
+            return
+        }
         titleLabel.stringValue = mode.badgeTitle
         setAccessibilityLabel("\(mode.title) mode. Press to return to All.")
         applyColors()

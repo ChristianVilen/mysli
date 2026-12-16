@@ -91,7 +91,7 @@ final class LauncherController {
     private let emojiInserter: LauncherEmojiInserter
     private let emojiSkinTone: () -> LauncherEmojiSkinTone
     private let frontmostApp: @MainActor () -> LauncherFrontApp?
-    private let menuBarSource: LauncherMenuBarSource
+    private let menuSession: LauncherMenuSession
     private let signposter = OSSignposter(subsystem: Log.subsystem, category: Log.launcher.category)
 
     private var appEntries: [LauncherRanker.IndexedEntry] = []
@@ -99,9 +99,6 @@ final class LauncherController {
     private var meetingEntries: [LauncherRanker.IndexedEntry] = []
     private var meetingRefreshTask: Task<Void, Never>?
     private var meetingRefreshGeneration = 0
-    private var menuLoadState: LauncherMenuSessionState = .idle
-    private var menuLoadTask: Task<Void, Never>?
-    private var menuLoadGeneration = 0
 
     private var lastDismissedAt: Date?
     private var lastQuery = ""
@@ -112,7 +109,6 @@ final class LauncherController {
     private var emojiGrid = LauncherEmojiGridState()
 
     private(set) var mode: LauncherMode = .all
-    private(set) var capturedFrontApp: LauncherFrontApp?
     private(set) var query = ""
     private(set) var shouldSelectAllOnPresent = false
     private(set) var calculation: LauncherCalculationResult?
@@ -121,14 +117,20 @@ final class LauncherController {
     private(set) var actionMenu: ActionMenuState?
     private(set) var isPresented = false
 
+    var capturedFrontApp: LauncherFrontApp? { menuSession.capturedFrontApp }
     var emojiCategory: LauncherEmojiCategory { emojiGrid.category }
     var emojiSections: [LauncherEmojiSection] { emojiGrid.sections }
     var selectedEmojiIndexPath: IndexPath? { emojiGrid.selectedIndexPath }
     var selectedEmojiEntry: LauncherEmojiEntry? { emojiGrid.selectedEntry }
-    var isMenuLoading: Bool { menuLoadState.isLoading }
-    var menuStatusMessage: String? {
-        guard mode == .menu else { return nil }
-        return menuLoadState.statusMessage(frontApp: capturedFrontApp, hasRows: !rows.isEmpty)
+    var isMenuLoading: Bool { menuSession.isLoading }
+    var emptyStateMessage: String {
+        if mode == .menu, let message = menuSession.emptyStateMessage(hasRows: !rows.isEmpty) {
+            return message
+        }
+        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "No suggestions yet"
+        }
+        return "No matching apps, settings, or actions"
     }
 
     var onStateChanged: (() -> Void)?
@@ -197,7 +199,7 @@ final class LauncherController {
         self.emojiInserter = emojiInserter
         self.emojiSkinTone = emojiSkinTone
         self.frontmostApp = frontmostApp
-        self.menuBarSource = menuBarSource
+        self.menuSession = LauncherMenuSession(menuBarSource: menuBarSource)
 
         rebuildAppEntries(from: appIndex.items)
         appIndex.onChange = { [weak self] items in
@@ -207,7 +209,7 @@ final class LauncherController {
 
     isolated deinit {
         cancelMeetingRefresh()
-        cancelMenuLoad(clearState: false)
+        menuSession.cancel(clearState: false)
     }
 
     // MARK: - Lifecycle
@@ -222,8 +224,7 @@ final class LauncherController {
         rootSourcesRefreshed = false
         mode = initialMode
         emojiGrid.category = .all
-        capturedFrontApp = frontmostApp()
-        cancelMenuLoad(clearState: true)
+        menuSession.captureFrontApp(frontmostApp())
 
         let currentTime = now()
         let withinWindow: Bool
@@ -253,7 +254,7 @@ final class LauncherController {
         isPresented = false
         rootSourcesRefreshed = false
         cancelMeetingRefresh()
-        cancelMenuLoad(clearState: true)
+        menuSession.reset()
         let showedMeeting = mode == .all && rows.contains { $0.matchedItem?.item.category == .meeting }
         if showedMeeting {
             lastQuery = ""
@@ -291,8 +292,8 @@ final class LauncherController {
         }
         if newMode == .menu {
             beginMenuLoadIfNeeded()
-        } else if case .loading = menuLoadState {
-            cancelMenuLoad(clearState: true)
+        } else {
+            menuSession.cancelIfLoading()
         }
         mode = newMode
         emojiGrid.category = .all
@@ -301,6 +302,12 @@ final class LauncherController {
         shouldSelectAllOnPresent = false
         queryRestoredWithoutTyping = false
         recompute(notify: true, preservingSelection: false)
+    }
+
+    func switchToDirectMode(_ targetMode: LauncherMode) {
+        presentationMode = targetMode
+        setMode(targetMode, query: "")
+        shouldSelectAllOnPresent = true
     }
 
     func cycleMode(forward: Bool = true) {
@@ -501,20 +508,15 @@ final class LauncherController {
         menuSnapshot: LauncherMenuBarSnapshot? = nil,
         menuAccessibilityDenied: Bool = false
     ) {
-        cancelMenuLoad(clearState: true)
+        menuSession.seedPreviewState(
+            frontApp: frontApp,
+            menuSnapshot: menuSnapshot,
+            menuAccessibilityDenied: menuAccessibilityDenied,
+            mode: mode
+        )
         self.appEntries = apps.map(LauncherRanker.IndexedEntry.init)
         self.mysliEntries = mysli.map(LauncherRanker.IndexedEntry.init)
         self.meetingEntries = meetings.map(LauncherRanker.IndexedEntry.init)
-        self.capturedFrontApp = frontApp ?? menuSnapshot?.frontApp
-        if menuAccessibilityDenied {
-            self.menuLoadState = .accessibilityDenied
-        } else if let menuSnapshot {
-            self.menuLoadState = .loaded(menuSnapshot, LauncherMenuBarSearchIndex(snapshot: menuSnapshot))
-        } else if mode == .menu {
-            self.menuLoadState = .unavailable
-        } else {
-            self.menuLoadState = .idle
-        }
         self.isPresented = true
         self.presentationMode = mode
         self.rootSourcesRefreshed = true
@@ -608,44 +610,23 @@ final class LauncherController {
     }
 
     private func executePrimaryAction(for item: LauncherItem) {
-        if case .runMenuItem(let id, _) = item.primaryAction {
-            guard let snapshot = menuLoadState.loadedSnapshot else {
-                dismissAndRun {}
-                return
-            }
-            let source = menuBarSource
-            dismissAndRun {
-                Task {
-                    _ = await source.press(itemID: id, in: snapshot)
-                }
-            }
-            return
+        if item.recordsFrecency, let kind = Self.frecencyKind(for: item.category) {
+            frecencyStore.recordPick(itemID: item.id, kind: kind, rawQuery: query)
         }
 
-        let rawQuery = query
-        if let kind = Self.frecencyKind(for: item.category),
-           item.id != LauncherMenuSessionState.grantAccessibilityItemID {
-            frecencyStore.recordPick(itemID: item.id, kind: kind, rawQuery: rawQuery)
-        }
-
-        if case .switchMode(let targetMode) = item.primaryAction {
+        switch item.primaryAction {
+        case .switchMode(let targetMode):
             setMode(targetMode, query: "")
-            return
-        }
-
-        dismissAndRun { [actions] in
-            switch item.primaryAction {
-            case .openApp(let url, let bundleID):
-                actions.openApp(url, bundleID)
-            case .openSystemSetting(let url):
-                actions.openURL(url)
-            case .runMysliAction(let actionID):
-                actions.runMysliAction(actionID)
-            case .openMeeting(let folderURL):
-                actions.openMeeting(folderURL)
-            case .switchMode, .runMenuItem:
-                break
-            }
+        case .runMenuItem(let id, _):
+            menuSession.executePress(itemID: id, dismissAndRun: dismissAndRun)
+        case .openApp(let url, let bundleID):
+            dismissAndRun { [actions] in actions.openApp(url, bundleID) }
+        case .openSystemSetting(let url):
+            dismissAndRun { [actions] in actions.openURL(url) }
+        case .runMysliAction(let actionID):
+            dismissAndRun { [actions] in actions.runMysliAction(actionID) }
+        case .openMeeting(let folderURL):
+            dismissAndRun { [actions] in actions.openMeeting(folderURL) }
         }
     }
 
@@ -768,56 +749,9 @@ final class LauncherController {
     }
 
     private func beginMenuLoadIfNeeded() {
-        guard let app = capturedFrontApp else {
-            cancelMenuLoad(clearState: false)
-            menuLoadState = .unavailable
-            return
-        }
-        guard menuBarSource.isAccessibilityTrusted else {
-            cancelMenuLoad(clearState: false)
-            menuLoadState = .accessibilityDenied
-            return
-        }
-        if case .loaded(let snapshot, _) = menuLoadState, snapshot.frontApp.pid == app.pid {
-            return
-        }
-        if case .loading = menuLoadState {
-            return
-        }
-
-        cancelMenuLoad(clearState: false)
-        let generation = menuLoadGeneration
-        let source = menuBarSource
-        menuLoadState = .loading
-        menuLoadTask = Task { @MainActor [weak self] in
-            let result = await source.loadMenuBar(for: app)
-            guard !Task.isCancelled else { return }
-            self?.menuBarDidLoad(result, generation: generation)
-        }
-    }
-
-    private func cancelMenuLoad(clearState: Bool) {
-        menuLoadTask?.cancel()
-        menuLoadTask = nil
-        menuLoadGeneration += 1
-        if clearState {
-            menuLoadState = .idle
-        }
-    }
-
-    private func menuBarDidLoad(_ result: LauncherMenuBarLoadResult, generation: Int) {
-        guard generation == menuLoadGeneration else { return }
-        menuLoadTask = nil
-        switch result {
-        case .loaded(let snapshot):
-            menuLoadState = .loaded(snapshot, LauncherMenuBarSearchIndex(snapshot: snapshot))
-        case .accessibilityDenied:
-            menuLoadState = .accessibilityDenied
-        case .unavailable:
-            menuLoadState = .unavailable
-        }
-        if isPresented, mode == .menu {
-            recompute(notify: true, preservingSelection: true)
+        menuSession.beginLoadIfNeeded { [weak self] in
+            guard let self, self.isPresented, self.mode == .menu else { return }
+            self.recompute(notify: true, preservingSelection: true)
         }
     }
 
@@ -842,7 +776,7 @@ final class LauncherController {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if mode == .menu {
             calculation = nil
-            rows = menuLoadState.rows(trimmedQuery: trimmed, frontApp: capturedFrontApp, appName: appName)
+            rows = menuSession.rows(trimmedQuery: trimmed, appName: appName)
         } else if trimmed.isEmpty {
             calculation = nil
             rows = LauncherRanker.emptyQueryRows(

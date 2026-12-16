@@ -6,8 +6,6 @@ import Foundation
 struct LauncherFrontApp: Sendable, Equatable {
     let pid: pid_t
     let localizedName: String
-    let bundleIdentifier: String?
-    let iconPath: String?
 
     @MainActor
     static func currentFrontmost(excludingPID: pid_t = ProcessInfo.processInfo.processIdentifier) -> LauncherFrontApp? {
@@ -20,9 +18,7 @@ struct LauncherFrontApp: Sendable, Equatable {
             ?? "Current App"
         return LauncherFrontApp(
             pid: app.processIdentifier,
-            localizedName: name,
-            bundleIdentifier: app.bundleIdentifier,
-            iconPath: app.bundleURL?.path
+            localizedName: name
         )
     }
 }
@@ -79,8 +75,14 @@ struct SystemMenuBarAccessibility: LauncherMenuBarAccessibility {
 /// Thin Sendable wrapper around an `AXUIElement` captured for one ephemeral menu bar snapshot.
 private struct SystemAXMenuNode: LauncherAXMenuNode, @unchecked Sendable {
     private static let attributeNames: [String] = [
-        kAXRoleAttribute, kAXTitleAttribute, kAXEnabledAttribute, kAXChildrenAttribute,
-        "AXMenuItemCmdChar", "AXMenuItemCmdModifiers", "AXMenuItemCmdVirtualKey", "AXMenuItemCmdGlyph",
+        kAXRoleAttribute,
+        kAXTitleAttribute,
+        kAXEnabledAttribute,
+        kAXChildrenAttribute,
+        kAXMenuItemCmdCharAttribute,
+        kAXMenuItemCmdModifiersAttribute,
+        kAXMenuItemCmdVirtualKeyAttribute,
+        kAXMenuItemCmdGlyphAttribute,
     ]
 
     let element: AXUIElement
@@ -99,8 +101,12 @@ private struct SystemAXMenuNode: LauncherAXMenuNode, @unchecked Sendable {
 
         let role = Self.presentValue(values[0]) as? String
         let title = Self.presentValue(values[1]) as? String
-        let isEnabled = (Self.presentValue(values[2]) as? NSNumber)?.boolValue
-            ?? (role == kAXMenuBarRole || role == kAXMenuRole)
+        let enabledValue = Self.presentValue(values[2]).flatMap { obj -> Bool? in
+            guard CFGetTypeID(obj) == CFBooleanGetTypeID() else { return nil }
+            return obj as? Bool
+        }
+        let isEnabled = enabledValue
+            ?? (role == kAXMenuBarRole || role == kAXMenuRole || role == kAXMenuBarItemRole)
         let children: [any LauncherAXMenuNode] = (Self.presentValue(values[3]) as? [AnyObject])?.compactMap { obj in
             guard CFGetTypeID(obj) == AXUIElementGetTypeID() else { return nil }
             return SystemAXMenuNode(element: unsafeBitCast(obj, to: AXUIElement.self))
@@ -141,8 +147,8 @@ enum LauncherMenuShortcutFormatter {
     private static let noCommandMask = 1 << 3   // kMenuNoCommandModifier
 
     static func format(commandChar: String?, modifiers: Int?, virtualKey: Int?, glyph: Int?) -> String? {
-        guard let key = keySymbol(fromCommandChar: commandChar)
-            ?? keySymbol(fromGlyph: glyph)
+        guard let key = keySymbol(fromGlyph: glyph)
+            ?? keySymbol(fromCommandChar: commandChar)
             ?? keySymbol(fromVirtualKey: virtualKey) else { return nil }
 
         let mods = modifiers ?? 0
@@ -157,6 +163,11 @@ enum LauncherMenuShortcutFormatter {
     private static func keySymbol(fromCommandChar raw: String?) -> String? {
         guard let raw, !raw.isEmpty else { return nil }
         if raw == " " { return "Space" }
+        // AppKit stores function/navigation keys as Unicode Private Use Area scalars in AXMenuItemCmdChar;
+        // reject them so callers fall back cleanly to glyph/virtualKey.
+        if raw.unicodeScalars.contains(where: { (0xE000...0xF8FF).contains($0.value) }) {
+            return nil
+        }
         let trimmed = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.controlCharacters))
         guard !trimmed.isEmpty else { return nil }
         return String(trimmed.map { ($0.isASCII && $0.isLetter) ? Character($0.uppercased()) : $0 })
@@ -166,10 +177,14 @@ enum LauncherMenuShortcutFormatter {
         guard let raw else { return nil }
         switch raw {
         case 2: return "⇥"
+        case 3, 12: return "⌤"
         case 4, 11: return "↵"
+        case 9: return "Space"
         case 10: return "⌦"
+        case 13: return "␣"
         case 23: return "⌫"
         case 27: return "⎋"
+        case 28: return "⌧"
         case 98: return "⇞"
         case 100: return "←"
         case 101: return "→"
@@ -179,6 +194,8 @@ enum LauncherMenuShortcutFormatter {
         case 106: return "↓"
         case 107: return "⇟"
         case 111...122: return "F\(raw - 110)"
+        case 135...137: return "F\(raw - 122)"
+        case 143...146: return "F\(raw - 127)"
         default: return nil
         }
     }
@@ -213,6 +230,7 @@ struct LauncherMenuBarSnapshot: Sendable {
         nodesByID[itemID]?.press(timeout: timeout) ?? false
     }
 
+    #if DEBUG
     static func preview(
         frontApp: LauncherFrontApp,
         items: [LauncherMenuBarItem],
@@ -224,8 +242,10 @@ struct LauncherMenuBarSnapshot: Sendable {
         )
         return LauncherMenuBarSnapshot(frontApp: frontApp, items: items, truncated: truncated, nodesByID: nodes)
     }
+    #endif
 }
 
+#if DEBUG
 private struct PreviewAXMenuNode: LauncherAXMenuNode {
     let itemID: String
     let onPress: (@Sendable (String) -> Bool)?
@@ -233,6 +253,7 @@ private struct PreviewAXMenuNode: LauncherAXMenuNode {
     func readAttributes(timeout: Float) -> LauncherAXMenuAttributes? { nil }
     func press(timeout: Float) -> Bool { onPress?(itemID) ?? true }
 }
+#endif
 
 enum LauncherMenuBarLoadResult: Sendable {
     case loaded(LauncherMenuBarSnapshot)
@@ -241,7 +262,7 @@ enum LauncherMenuBarLoadResult: Sendable {
 }
 
 /// Walks the frontmost app's `AXMenuBar` on demand with bounded depth, node count, item count, and time budget.
-final class LauncherMenuBarSource: Sendable {
+struct LauncherMenuBarSource: Sendable {
     static let defaultMaxDepth = 6
     static let defaultMaxVisitedNodes = 2_000
     static let defaultMaxCollectedItems = 500
@@ -283,19 +304,21 @@ final class LauncherMenuBarSource: Sendable {
     @concurrent
     func loadMenuBar(for frontApp: LauncherFrontApp) async -> LauncherMenuBarLoadResult {
         guard accessibility.isTrusted else { return .accessibilityDenied }
+        guard !Task.isCancelled else { return .unavailable }
         let start = now()
         let deadline = start + walkBudget
         let initialRemaining = start.duration(to: deadline)
-        guard initialRemaining > .zero else {
+        let rootTimeout = min(perMessageTimeout, Float(initialRemaining / .seconds(1)))
+        guard rootTimeout > 0 else {
             return .loaded(LauncherMenuBarSnapshot(frontApp: frontApp, items: [], truncated: true))
         }
-        let rootTimeout = min(perMessageTimeout, Float(initialRemaining / .seconds(1)))
         guard let root = accessibility.menuBarRoot(for: frontApp.pid, timeout: rootTimeout) else {
             return .unavailable
         }
 
         var state = WalkState()
         walkMenuBar(root: root, deadline: deadline, state: &state)
+        guard !Task.isCancelled else { return .unavailable }
         return .loaded(LauncherMenuBarSnapshot(
             frontApp: frontApp, items: state.items, truncated: state.truncated, nodesByID: state.nodesByID
         ))
@@ -329,31 +352,26 @@ final class LauncherMenuBarSource: Sendable {
             return nil
         }
         let remaining = now().duration(to: deadline)
-        guard remaining > .zero else {
+        let timeout = min(perMessageTimeout, Float(remaining / .seconds(1)))
+        guard timeout > 0 else {
             state.truncated = true
             state.stopWalk = true
             return nil
         }
         state.visitedNodes += 1
-        return node.readAttributes(timeout: min(perMessageTimeout, Float(remaining / .seconds(1))))
+        return node.readAttributes(timeout: timeout)
     }
 
     private func walkMenuBar(root: any LauncherAXMenuNode, deadline: ContinuousClock.Instant, state: inout WalkState) {
         guard let barAttrs = readNode(root, deadline: deadline, state: &state) else { return }
         for (index, topNode) in barAttrs.children.enumerated() {
             if state.stopWalk { return }
+            // WindowServer always places the Apple menu at child index 0 regardless of locale.
+            if index == 0 { continue }
             guard let topAttrs = readNode(topNode, deadline: deadline, state: &state) else { continue }
             let topTitle = (topAttrs.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if index == 0 && (topTitle.isEmpty || topTitle == "Apple" || topTitle == "\u{F8FF}") { continue }
             guard topAttrs.isEnabled, !topTitle.isEmpty else { continue }
-
-            for menuChild in topAttrs.children {
-                if state.stopWalk { return }
-                guard let menuAttrs = readNode(menuChild, deadline: deadline, state: &state),
-                      menuAttrs.isEnabled,
-                      menuAttrs.role == kAXMenuRole || !menuAttrs.children.isEmpty else { continue }
-                walkMenuChildren(menuAttrs.children, path: [topTitle], depth: 1, deadline: deadline, state: &state)
-            }
+            walkMenuChildren(topAttrs.children, path: [topTitle], depth: 1, deadline: deadline, state: &state)
         }
     }
 
@@ -378,9 +396,10 @@ final class LauncherMenuBarSource: Sendable {
     ) {
         guard attrs.isEnabled else { return }
         if attrs.role == kAXMenuRole {
-            walkMenuChildren(attrs.children, path: path, depth: depth, deadline: deadline, state: &state)
+            walkMenuChildren(attrs.children, path: path, depth: depth + 1, deadline: deadline, state: &state)
             return
         }
+        guard attrs.role == kAXMenuItemRole else { return }
 
         let title = (attrs.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
@@ -389,12 +408,21 @@ final class LauncherMenuBarSource: Sendable {
             return
         }
 
+        guard depth < maxDepth else {
+            state.truncated = true
+            return
+        }
+
         var nestedMenus: [[any LauncherAXMenuNode]] = []
         var directItems: [(any LauncherAXMenuNode, LauncherAXMenuAttributes)] = []
         var foundSubmenu = false
+        var childReadFailed = false
         for subNode in attrs.children {
             if state.stopWalk { return }
-            guard let subAttrs = readNode(subNode, deadline: deadline, state: &state) else { continue }
+            guard let subAttrs = readNode(subNode, deadline: deadline, state: &state) else {
+                childReadFailed = true
+                continue
+            }
             if subAttrs.role == kAXMenuRole {
                 foundSubmenu = true
                 if subAttrs.isEnabled { nestedMenus.append(subAttrs.children) }
@@ -403,12 +431,9 @@ final class LauncherMenuBarSource: Sendable {
                 directItems.append((subNode, subAttrs))
             }
         }
+        if state.stopWalk { return }
 
         if foundSubmenu {
-            guard depth < maxDepth else {
-                state.truncated = true
-                return
-            }
             let nextPath = path + [title]
             for submenuItems in nestedMenus {
                 if state.stopWalk { return }
@@ -420,7 +445,7 @@ final class LauncherMenuBarSource: Sendable {
                     directNode, attrs: directAttrs, path: nextPath, depth: depth + 1, deadline: deadline, state: &state
                 )
             }
-        } else {
+        } else if !childReadFailed {
             appendLeaf(node: node, title: title, path: path, attrs: attrs, state: &state)
         }
     }
@@ -443,157 +468,5 @@ final class LauncherMenuBarSource: Sendable {
         )
         state.items.append(LauncherMenuBarItem(id: id, title: title, path: path, shortcutHint: shortcut))
         state.nodesByID[id] = node
-    }
-}
-
-/// Pre-folded fuzzy search index for one captured menu bar snapshot.
-struct LauncherMenuBarSearchIndex: Sendable {
-    struct MatchedMenuItem: Sendable, Equatable {
-        let item: LauncherMenuBarItem
-        let titleMatchedUTF16Ranges: [NSRange]
-        let score: Int
-    }
-
-    private struct Entry: Sendable {
-        let index: Int
-        let item: LauncherMenuBarItem
-        let foldedTitle: FoldedText
-        let foldedFullPath: FoldedText
-    }
-
-    private static let breadcrumbPenalty = 64
-    private static let outOfOrderPenalty = 16
-    private static let titleTokenBonus = 12
-    private static let maxQueryTokens = 6
-
-    private let entries: [Entry]
-
-    init(snapshot: LauncherMenuBarSnapshot) {
-        self.init(items: snapshot.items)
-    }
-
-    init(items: [LauncherMenuBarItem]) {
-        self.entries = items.enumerated().map { idx, item in
-            Entry(
-                index: idx,
-                item: item,
-                foldedTitle: LauncherTextFolding.fold(item.title),
-                foldedFullPath: LauncherTextFolding.fold(item.fullPath)
-            )
-        }
-    }
-
-    /// Groups all items by top-level menu in menu-bar order.
-    func emptyQueryGroups() -> [(sectionTitle: String, items: [LauncherMenuBarItem])] {
-        var groups: [(sectionTitle: String, items: [LauncherMenuBarItem])] = []
-        var indexBySection: [String: Int] = [:]
-        for entry in entries {
-            let section = entry.item.topLevelMenu
-            if let existing = indexBySection[section] {
-                groups[existing].items.append(entry.item)
-            } else {
-                indexBySection[section] = groups.count
-                groups.append((sectionTitle: section, items: [entry.item]))
-            }
-        }
-        return groups
-    }
-
-    /// Fuzzy-searches leaf titles (preferred) and full breadcrumb paths, supporting multi-word queries.
-    func search(query: String, limit: Int = 50) -> [MatchedMenuItem] {
-        guard limit > 0, !entries.isEmpty else { return [] }
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-
-        let rawTokens = trimmed.split(whereSeparator: \.isWhitespace)
-        let fullQuery = LauncherFuzzyQuery(rawTokens.joined(separator: " "))
-        guard !fullQuery.isEmpty else { return [] }
-
-        let tokenQueries: [LauncherFuzzyQuery] = if rawTokens.count >= 2 && rawTokens.count <= Self.maxQueryTokens {
-            rawTokens.map { LauncherFuzzyQuery(String($0)) }.filter { !$0.isEmpty }
-        } else {
-            []
-        }
-        let requiredMask = tokenQueries.count >= 2
-            ? tokenQueries.reduce(UInt64(0)) { $0 | $1.bitmask }
-            : fullQuery.bitmask
-
-        var results: [(matched: MatchedMenuItem, order: Int)] = []
-        results.reserveCapacity(min(entries.count, limit))
-
-        for entry in entries {
-            guard (entry.foldedFullPath.bitmask & requiredMask) == requiredMask else { continue }
-            if let matched = matchEntry(entry, fullQuery: fullQuery, tokenQueries: tokenQueries) {
-                results.append((matched, entry.index))
-            }
-        }
-
-        results.sort { lhs, rhs in
-            if lhs.matched.score != rhs.matched.score { return lhs.matched.score > rhs.matched.score }
-            return lhs.order < rhs.order
-        }
-        return results.prefix(limit).map(\.matched)
-    }
-
-    private func matchEntry(
-        _ entry: Entry, fullQuery: LauncherFuzzyQuery, tokenQueries: [LauncherFuzzyQuery]
-    ) -> MatchedMenuItem? {
-        if let titleMatch = LauncherFuzzyMatcher.match(query: fullQuery, candidate: entry.foldedTitle) {
-            return MatchedMenuItem(
-                item: entry.item,
-                titleMatchedUTF16Ranges: titleMatch.matchedUTF16Ranges,
-                score: titleMatch.score
-            )
-        }
-
-        let orderedPathScore = LauncherFuzzyMatcher.scoreOnly(query: fullQuery, candidate: entry.foldedFullPath)
-        if tokenQueries.count >= 2 {
-            var tokenTotal = 0
-            var titleRanges: [NSRange] = []
-            var matchedTitleToken = false
-            for token in tokenQueries {
-                guard let pathScore = LauncherFuzzyMatcher.scoreOnly(query: token, candidate: entry.foldedFullPath) else {
-                    return nil
-                }
-                tokenTotal += pathScore
-                if let titleTokenMatch = LauncherFuzzyMatcher.match(query: token, candidate: entry.foldedTitle) {
-                    matchedTitleToken = true
-                    titleRanges.append(contentsOf: titleTokenMatch.matchedUTF16Ranges)
-                }
-            }
-            let baseScore = orderedPathScore.map { $0 - Self.breadcrumbPenalty }
-                ?? ((tokenTotal / tokenQueries.count) - Self.breadcrumbPenalty - Self.outOfOrderPenalty)
-            return MatchedMenuItem(
-                item: entry.item,
-                titleMatchedUTF16Ranges: Self.mergeRanges(titleRanges),
-                score: baseScore + (matchedTitleToken ? Self.titleTokenBonus : 0)
-            )
-        }
-
-        guard let orderedPathScore else { return nil }
-        return MatchedMenuItem(
-            item: entry.item,
-            titleMatchedUTF16Ranges: [],
-            score: orderedPathScore - Self.breadcrumbPenalty
-        )
-    }
-
-    private static func mergeRanges(_ rawRanges: [NSRange]) -> [NSRange] {
-        guard rawRanges.count > 1 else { return rawRanges }
-        let sorted = rawRanges.sorted {
-            $0.location != $1.location ? $0.location < $1.location : $0.length < $1.length
-        }
-        var merged: [NSRange] = []
-        merged.reserveCapacity(sorted.count)
-        for range in sorted where range.length > 0 {
-            if let last = merged.indices.last,
-               range.location <= merged[last].location + merged[last].length {
-                let end = max(merged[last].location + merged[last].length, range.location + range.length)
-                merged[last].length = end - merged[last].location
-            } else {
-                merged.append(range)
-            }
-        }
-        return merged
     }
 }
