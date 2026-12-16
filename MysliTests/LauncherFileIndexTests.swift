@@ -432,15 +432,10 @@ final class LauncherFileIndexTests: XCTestCase {
     }
 
     @MainActor
-    func testQuickLookPresenterRefusesDatalessFilesWithoutOpeningPanel() async {
+    func testContentLoaderRefusesDatalessFilesWithoutReturningQuickLookURL() async {
         let diskCheckCount = OSAllocatedUnfairLock(initialState: 0)
-        var checkCompleted: CheckedContinuation<Void, Never>?
-        let presenter = SystemQuickLookPresenter(isDatalessOnDisk: { _ in
+        let loader = SystemFileContentLoader(isDatalessOnDisk: { _ in
             diskCheckCount.withLock { $0 += 1 }
-            Task { @MainActor in
-                checkCompleted?.resume()
-                checkCompleted = nil
-            }
             return true
         })
 
@@ -453,8 +448,12 @@ final class LauncherFileIndexTests: XCTestCase {
             size: 1024,
             modifiedAt: nil
         )
-        presenter.togglePreview(for: datalessFile, relativeTo: nil)
-        XCTAssertFalse(presenter.isVisible)
+        var immediateResult: LauncherFileContentResult?
+        let token = loader.loadContent(for: datalessFile, scope: .expanded) { result in
+            immediateResult = result
+        }
+        XCTAssertNil(token)
+        XCTAssertEqual(immediateResult, .dataless)
         XCTAssertEqual(diskCheckCount.withLock { $0 }, 0)
 
         let evictedFile = LauncherFileMetadata(
@@ -466,12 +465,12 @@ final class LauncherFileIndexTests: XCTestCase {
             size: 1024,
             modifiedAt: nil
         )
-        await withCheckedContinuation { continuation in
-            checkCompleted = continuation
-            presenter.togglePreview(for: evictedFile, relativeTo: nil)
+        let evictedResult = await withCheckedContinuation { continuation in
+            _ = loader.loadContent(for: evictedFile, scope: .expanded) { result in
+                continuation.resume(returning: result)
+            }
         }
-        await Task.yield()
-        XCTAssertFalse(presenter.isVisible)
+        XCTAssertEqual(evictedResult, .dataless)
         XCTAssertEqual(diskCheckCount.withLock { $0 }, 1)
     }
 

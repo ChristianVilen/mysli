@@ -116,7 +116,10 @@ Measure key-down to first rendered frame on screen:
   - **No CoW stalls:** all live-tree mutations and queries serialize on one `LauncherFileIndexActor`, while full crawls run `@concurrent` off-actor and swap in atomically.
   - **Two-stage search:** single-word queries match filenames only directly over the folded byte arena before running `LauncherFuzzyMatcher` on the top coarse shortlist; queries with `/` or multiple words match reconstructed relative paths.
   - **`FSEvents` resilience:** `SystemFSEventsWatcher` handles `kFSEventStreamEventFlagMustScanSubDirs`, `RootChanged`, dropped events, mount/unmount, directory mutations, and buffering events during active crawls, offloading recursive rescans to background crawls and compacting tombstones automatically.
-  - **iCloud placeholders:** checks `SF_DATALESS` (from `ATTR_CMN_FLAGS` during crawl and off-main-actor `lstat`/`stat` including symlink targets) before calling `QLThumbnailGenerator` or `QLPreviewView` so Mysli never triggers silent iCloud downloads.
+  - **Integrated file previews (`LauncherFilePreviewContent`, `LauncherFilePreviewPane`, `LauncherExpandedFilePreviewView`):**
+    - Inline split pane renders bounded off-main-thread UTF-8 text/code/markdown with lightweight syntax tinting (`LauncherSyntaxHighlighter`), bounded folder contents peeks, and `QLThumbnailGenerator` thumbnails (with header-only `ImageIO` pixel dimensions for images), using `ClipboardPreviewView`-style crossfades when stepping between files.
+    - `⌘Y` expands a unified full-width preview right inside `LauncherPanel`'s single `LauncherGlassSurface` (no separate macOS window), with a compact Mysli header bar (Back, Prev/Next file stepper, Copy Path, Reveal, Open), native scrollable code/text/markdown/folder viewers, and an embedded `QLPreviewView` (`shouldCloseWithWindow = false`) for PDFs, images, media, and Office documents.
+  - **iCloud placeholders:** checks `SF_DATALESS` (from `ATTR_CMN_FLAGS` during crawl and off-main-actor `lstat`/`stat` including symlink targets) before reading bytes, listing folders, or invoking `QLThumbnailGenerator`/`QLPreviewView` so Mysli never triggers silent iCloud downloads.
 
 ## Privacy, permissions, and persistence
 

@@ -537,42 +537,53 @@ final class FakeFileThumbnailLoader: LauncherFileThumbnailLoading {
 }
 
 @MainActor
-final class FakeQuickLookPresenter: LauncherQuickLookPresenting {
-    var isVisible = false
-    var isKeyWindow = false
-    var onDidResignKey: (() -> Void)?
-    var onWillClose: ((_ wasKey: Bool) -> Void)?
-    var toggledFiles: [LauncherFileMetadata] = []
-    var updatedFiles: [LauncherFileMetadata?] = []
-    var closeCount = 0
+final class FakeFileContentLoader: LauncherFileContentLoading {
+    struct Request: Equatable {
+        let path: String
+        let scope: LauncherPreviewScope
+    }
 
-    func togglePreview(for file: LauncherFileMetadata, relativeTo anchorFrame: NSRect?) {
-        toggledFiles.append(file)
-        isVisible.toggle()
-        if !isVisible {
-            isKeyWindow = false
+    final class Token {}
+
+    var requests: [Request] = []
+    var cancelledCount = 0
+    var clearCacheCount = 0
+    var automaticResult: LauncherFileContentResult? = .unavailable
+    var resultsByPath: [String: LauncherFileContentResult] = [:]
+    private var pendingCompletions: [(request: Request, completion: @MainActor (LauncherFileContentResult) -> Void)] = []
+
+    func loadContent(
+        for file: LauncherFileMetadata,
+        scope: LauncherPreviewScope,
+        completion: @escaping @MainActor (LauncherFileContentResult) -> Void
+    ) -> AnyObject? {
+        let req = Request(path: file.path, scope: scope)
+        requests.append(req)
+        if let mapped = resultsByPath[file.path] {
+            completion(mapped)
+            return nil
         }
+        if let result = automaticResult {
+            completion(result)
+            return nil
+        }
+        let token = Token()
+        pendingCompletions.append((req, completion))
+        return token
     }
 
-    func updatePreviewIfVisible(for file: LauncherFileMetadata?) {
-        updatedFiles.append(file)
+    func finishNext(with result: LauncherFileContentResult) {
+        guard !pendingCompletions.isEmpty else { return }
+        let next = pendingCompletions.removeFirst()
+        next.completion(result)
     }
 
-    func close() {
-        closeCount += 1
-        isVisible = false
-        isKeyWindow = false
+    func cancel(_ token: AnyObject) {
+        cancelledCount += 1
     }
 
-    func simulateResignKey() {
-        isKeyWindow = false
-        onDidResignKey?()
-    }
-
-    func simulateClose(wasKey: Bool) {
-        isVisible = false
-        isKeyWindow = false
-        onWillClose?(wasKey)
+    func clearCache() {
+        clearCacheCount += 1
     }
 }
 
@@ -597,6 +608,16 @@ enum LauncherFileFixtures {
         isDataless: false,
         size: 29_104,
         modifiedAt: modifiedDate.addingTimeInterval(-3600)
+    )
+
+    static let designPDF = LauncherFileMetadata(
+        url: URL(fileURLWithPath: "/Users/test/Documents/Architecture.pdf"),
+        name: "Architecture.pdf",
+        parentPath: "~/Documents",
+        isDirectory: false,
+        isDataless: false,
+        size: 245_000,
+        modifiedAt: modifiedDate.addingTimeInterval(-5400)
     )
 
     static let docsFolder = LauncherFileMetadata(

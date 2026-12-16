@@ -44,11 +44,29 @@ import SwiftUI
     )
 }
 
-#Preview("Launcher · File Search") {
+#Preview("Launcher · File Search (Code Peek)") {
     LauncherPreview.panel(
         query: "launcher",
         mode: .files,
-        fileMatches: LauncherPreview.sampleFileMatches()
+        fileMatches: LauncherPreview.sampleFileMatches(),
+        filePreviewVisual: .text(
+            LauncherPreview.sampleMarkdownPreview,
+            language: .markdown,
+            truncated: true
+        )
+    )
+}
+
+#Preview("Launcher · Expanded File Preview (⌘Y)") {
+    LauncherPreview.panel(
+        query: "launcher",
+        mode: .files,
+        fileMatches: LauncherPreview.sampleFileMatches(),
+        expandedFilePreviewVisual: .text(
+            LauncherPreview.sampleSwiftPreview,
+            language: .code(.swift),
+            truncated: false
+        )
     )
 }
 
@@ -74,7 +92,9 @@ private enum LauncherPreview {
         frontApp: LauncherFrontApp? = nil,
         menuSnapshot: LauncherMenuBarSnapshot? = nil,
         menuAccessibilityDenied: Bool = false,
-        fileMatches: [LauncherFileMatch] = []
+        fileMatches: [LauncherFileMatch] = [],
+        filePreviewVisual: LauncherFilePreviewModel.Visual? = nil,
+        expandedFilePreviewVisual: LauncherFilePreviewModel.Visual? = nil
     ) -> NSViewController {
         let discoverer = InertDiscoverer()
         let appIndex = LauncherAppIndex(discoverer: discoverer)
@@ -115,7 +135,9 @@ private enum LauncherPreview {
             frontApp: frontApp,
             menuSnapshot: menuSnapshot,
             menuAccessibilityDenied: menuAccessibilityDenied,
-            fileMatches: fileMatches
+            fileMatches: fileMatches,
+            filePreviewVisual: filePreviewVisual,
+            expandedFilePreviewVisual: expandedFilePreviewVisual
         )
 
         let icons = LauncherIconCache(loader: { _ in nil })
@@ -291,6 +313,32 @@ private enum LauncherPreview {
             ),
         ]
     }
+
+    static let sampleMarkdownPreview = """
+    # Launcher
+
+    Direction B floating search capsule + morphing Liquid Glass drawer.
+
+    ## Modes
+    - `All` — apps, settings, actions, calculator, and top files
+    - `Files` — local file index with live content previews
+    - `Menu` — frontmost app menu bar search
+    - `Emoji & Symbols` — grid picker on `⌃⌘Space`
+    """
+
+    static let sampleSwiftPreview = """
+    import Cocoa
+
+    @MainActor
+    final class LauncherPanel: FloatingPanel {
+        // Unified Liquid Glass drawer expands in place on ⌘Y.
+        func reload() {
+            let isExpanded = controller.isExpandedFilePreviewOpen
+            expandedFilePreviewView.isHidden = !isExpanded
+            updatePanelFrameForCurrentHeight()
+        }
+    }
+    """
 
     static func sampleDatalessFileMatches() -> [LauncherFileMatch] {
         [

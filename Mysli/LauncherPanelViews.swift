@@ -10,8 +10,10 @@ enum LauncherMetrics {
     static let modeRailCornerRadius: CGFloat = 15
     static let drawerCornerRadius: CGFloat = 18
     static let emojiDrawerHeight: CGFloat = 368
-    static let filesDrawerHeight: CGFloat = 368
-    static let filePreviewPaneWidth: CGFloat = 264
+    static let filesDrawerHeight: CGFloat = 384
+    static let filePreviewPaneWidth: CGFloat = 284
+    static let expandedPreviewDrawerHeight: CGFloat = 520
+    static let expandedPreviewMinDrawerHeight: CGFloat = 384
     static let surfaceGap: CGFloat = 8
     static let capsuleHorizontalInset: CGFloat = 18
     static let searchGlyphSize: CGFloat = 18

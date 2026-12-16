@@ -603,7 +603,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             emojiSkinTone: { [settings] in settings.launcherEmojiSkinTone },
             fileIndex: launcherFileIndex,
             thumbnailLoader: SystemFileThumbnailLoader(),
-            quickLook: SystemQuickLookPresenter()
+            contentLoader: SystemFileContentLoader()
         )
     }
 

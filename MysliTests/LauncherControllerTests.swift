@@ -598,26 +598,84 @@ final class LauncherControllerTests: XCTestCase {
         panel.reload()
         try snap("10-menu-accessibility")
 
-        let fakeThumb = NSImage(size: NSSize(width: 220, height: 124), flipped: false) { rect in
-            NSColor.controlAccentColor.withAlphaComponent(0.18).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
-            NSColor.labelColor.withAlphaComponent(0.75).setFill()
-            NSBezierPath(roundedRect: NSRect(x: 18, y: 88, width: 120, height: 10), xRadius: 3, yRadius: 3).fill()
-            NSColor.secondaryLabelColor.withAlphaComponent(0.45).setFill()
-            NSBezierPath(roundedRect: NSRect(x: 18, y: 68, width: 180, height: 6), xRadius: 2, yRadius: 2).fill()
-            NSBezierPath(roundedRect: NSRect(x: 18, y: 54, width: 164, height: 6), xRadius: 2, yRadius: 2).fill()
-            NSBezierPath(roundedRect: NSRect(x: 18, y: 40, width: 140, height: 6), xRadius: 2, yRadius: 2).fill()
-            return true
-        }
+        let sampleMarkdown = """
+        # Launcher
+
+        Direction B floating capsule + morphing Liquid Glass drawer.
+
+        ## Modes
+        - `All` — apps, files, settings, calculator
+        - `Files` — local file index with live content preview
+        - `Menu` — frontmost app menu bar search
+        """
         controller.seedPreviewState(
             apps: [],
             query: "launcher",
             mode: .files,
             fileMatches: LauncherFileFixtures.sampleMatches(),
-            filePreviewVisual: .thumbnail(fakeThumb)
+            filePreviewVisual: .text(sampleMarkdown, language: .markdown, truncated: true)
         )
         panel.reload()
         try snap("11-files-split")
+
+        controller.seedPreviewState(
+            apps: [],
+            query: "docs",
+            mode: .files,
+            fileMatches: [LauncherFileMatch(file: LauncherFileFixtures.docsFolder, score: 160, matchedUTF16Ranges: [])],
+            filePreviewVisual: .folder(
+                entries: [
+                    LauncherFolderPreviewEntry(name: "architecture", isDirectory: true, size: nil, modifiedAt: LauncherFileFixtures.modifiedDate),
+                    LauncherFolderPreviewEntry(name: "launcher.md", isDirectory: false, size: 18_420, modifiedAt: LauncherFileFixtures.modifiedDate),
+                    LauncherFolderPreviewEntry(name: "dictation.md", isDirectory: false, size: 12_800, modifiedAt: LauncherFileFixtures.modifiedDate),
+                    LauncherFolderPreviewEntry(name: "teams-speaker-names.md", isDirectory: false, size: 9_450, modifiedAt: LauncherFileFixtures.modifiedDate),
+                ],
+                totalCount: 11
+            )
+        )
+        panel.reload()
+        try snap("14-files-folder-split")
+
+        let sampleSwift = """
+        import Cocoa
+
+        @MainActor
+        final class LauncherPanel: FloatingPanel {
+            // Unified Liquid Glass drawer expands in place on ⌘Y.
+            func reload() {
+                let isExpanded = controller.isExpandedFilePreviewOpen
+                expandedFilePreviewView.isHidden = !isExpanded
+                updatePanelFrameForCurrentHeight()
+            }
+        }
+        """
+        controller.seedPreviewState(
+            apps: [],
+            query: "launcher",
+            mode: .files,
+            fileMatches: [LauncherFileFixtures.sampleMatches()[1], LauncherFileFixtures.sampleMatches()[0]],
+            expandedFilePreviewVisual: .text(sampleSwift, language: .code(.swift), truncated: false)
+        )
+        panel.reload()
+        try snap("15-files-expanded-code")
+
+        controller.seedPreviewState(
+            apps: [],
+            query: "docs",
+            mode: .files,
+            fileMatches: [LauncherFileMatch(file: LauncherFileFixtures.docsFolder, score: 160, matchedUTF16Ranges: [])],
+            expandedFilePreviewVisual: .folder(
+                entries: [
+                    LauncherFolderPreviewEntry(name: "architecture", isDirectory: true, size: nil, modifiedAt: LauncherFileFixtures.modifiedDate),
+                    LauncherFolderPreviewEntry(name: "launcher.md", isDirectory: false, size: 18_420, modifiedAt: LauncherFileFixtures.modifiedDate),
+                    LauncherFolderPreviewEntry(name: "dictation.md", isDirectory: false, size: 12_800, modifiedAt: LauncherFileFixtures.modifiedDate),
+                    LauncherFolderPreviewEntry(name: "teams-speaker-names.md", isDirectory: false, size: 9_450, modifiedAt: LauncherFileFixtures.modifiedDate),
+                ],
+                totalCount: 11
+            )
+        )
+        panel.reload()
+        try snap("16-files-expanded-folder")
 
         controller.seedPreviewState(
             apps: [],
