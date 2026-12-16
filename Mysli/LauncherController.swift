@@ -269,7 +269,7 @@ final class LauncherController {
 
     // MARK: - Mode, Query & Navigation
 
-    func setMode(_ newMode: LauncherMode, query newQuery: String = "") {
+    func setMode(_ newMode: LauncherMode, query newQuery: String = "", selectQuery: Bool = false) {
         if newMode == .all {
             presentationMode = .all
             refreshRootSourcesIfNeeded()
@@ -294,7 +294,7 @@ final class LauncherController {
         emojiGrid.category = .all
         actionMenu = nil
         query = newQuery
-        shouldSelectAllOnPresent = false
+        shouldSelectAllOnPresent = selectQuery && !newQuery.isEmpty
         queryRestoredWithoutTyping = false
         recompute(notify: true, preservingSelection: false)
         scheduleFileSearchIfNeeded()
@@ -306,12 +306,17 @@ final class LauncherController {
         shouldSelectAllOnPresent = true
     }
 
+    func selectModeFromRail(_ targetMode: LauncherMode) {
+        guard targetMode != mode else { return }
+        setMode(targetMode, query: query, selectQuery: !query.isEmpty)
+    }
+
     func cycleMode(forward: Bool = true) {
         let modes = LauncherMode.allCases
         guard let currentIndex = modes.firstIndex(of: mode), modes.count > 1 else { return }
         let delta = forward ? 1 : -1
         let nextIndex = (currentIndex + delta + modes.count) % modes.count
-        setMode(modes[nextIndex], query: "")
+        setMode(modes[nextIndex], query: query, selectQuery: !query.isEmpty)
     }
 
     func handleBackspaceOnEmptyQuery() -> Bool {

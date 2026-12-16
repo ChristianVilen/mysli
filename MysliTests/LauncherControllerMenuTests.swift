@@ -179,8 +179,10 @@ final class LauncherControllerMenuTests: XCTestCase {
         XCTAssertEqual(controller.mode, .files)
         controller.cycleMode(forward: false)
         XCTAssertEqual(controller.mode, .all)
+        XCTAssertEqual(controller.query, "export")
 
-        // Picking "Search Menu Items" from root enters Menu without dismissing.
+        // Picking "Search Menu Items" from root enters Menu without dismissing and clears the mode query.
+        controller.setQuery("")
         XCTAssertTrue(controller.visibleItems.contains { $0.id == LauncherItem.menuModeEntry.id })
         controller.setQuery("search menu")
         XCTAssertEqual(controller.selectedItem?.id, LauncherItem.menuModeEntry.id)

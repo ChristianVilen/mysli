@@ -272,6 +272,16 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
                 editor.selectedRange = NSRange(location: (controller.query as NSString).length, length: 0)
             }
         }
+        if isVisible, controller.consumeSelectAllFlag() {
+            if searchField.currentEditor() == nil {
+                makeFirstResponder(searchField)
+            }
+            if let editor = searchField.currentEditor() as? NSTextView {
+                editor.selectedRange = NSRange(location: 0, length: (controller.query as NSString).length)
+            } else {
+                searchField.selectText(nil)
+            }
+        }
         let isEmoji = controller.mode == .emoji
         let isFiles = controller.mode == .files
         searchField.placeholderAttributedString = searchPlaceholder(for: controller.mode)
@@ -543,7 +553,7 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
 
         configureCapsule()
         modeRail.onSelectMode = { [weak self] mode in
-            self?.controller.setMode(mode, query: "")
+            self?.controller.selectModeFromRail(mode)
         }
         configureDrawer()
 

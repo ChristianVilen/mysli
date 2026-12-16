@@ -497,4 +497,35 @@ final class LauncherControllerFileTests: XCTestCase {
         controller.refreshFilePreview(iconProvider: { _ in realIcon }, scale: 2.0)
         XCTAssertEqual(controller.filePreviewModel?.visual, .icon(realIcon))
     }
+
+    func testTabAndRailModeSwitchPreserveAndHighlightQueryWhileModeEntryClearsIt() async {
+        fileIndex.setResults([LauncherFileFixtures.sampleMatches()[0]], forQuery: "rekku")
+        let controller = makeController()
+        controller.prepareForPresentation(initialMode: .all)
+        controller.setQuery("rekku")
+
+        // Tab from All -> Files preserves "rekku", marks select-all, and runs file search for "rekku".
+        controller.cycleMode(forward: true)
+        XCTAssertEqual(controller.mode, .files)
+        XCTAssertEqual(controller.query, "rekku")
+        XCTAssertTrue(controller.consumeSelectAllFlag())
+        await settleAsyncTasks { controller.selectedFileMetadata == LauncherFileFixtures.launcherDoc }
+        XCTAssertEqual(fileIndex.searchQueries.last, "rekku")
+
+        // Clicking rail pill back to All preserves "rekku" and highlights it; clicking active pill is a no-op.
+        controller.selectModeFromRail(.all)
+        XCTAssertEqual(controller.mode, .all)
+        XCTAssertEqual(controller.query, "rekku")
+        XCTAssertTrue(controller.consumeSelectAllFlag())
+        controller.selectModeFromRail(.all)
+        XCTAssertFalse(controller.consumeSelectAllFlag())
+
+        // Picking "File Search" command row clears the mode-name query.
+        controller.setQuery("file search")
+        XCTAssertEqual(controller.selectedItem?.id, LauncherItem.filesModeEntry.id)
+        controller.enterPressed()
+        XCTAssertEqual(controller.mode, .files)
+        XCTAssertEqual(controller.query, "")
+        XCTAssertFalse(controller.consumeSelectAllFlag())
+    }
 }
