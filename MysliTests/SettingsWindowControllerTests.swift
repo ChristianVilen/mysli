@@ -767,7 +767,7 @@ final class SettingsWindowControllerTests: XCTestCase {
 
     func testLauncherMenuSearchShortcutStartsUnboundInControlsAndSearchWithoutWritingDefaults() throws {
         let before = defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary
-        sut.show()
+        sut.show(.launcher)
 
         sut.sidebar.searchField.stringValue = "open search menu items"
         fire(sut.sidebar.searchField)
@@ -796,7 +796,7 @@ final class SettingsWindowControllerTests: XCTestCase {
 
     func testLauncherFileSearchShortcutStartsUnboundInControlsAndSearchWithoutWritingDefaults() throws {
         let before = defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary
-        sut.show()
+        sut.show(.launcher)
 
         sut.sidebar.searchField.stringValue = "quick look"
         fire(sut.sidebar.searchField)

@@ -308,6 +308,10 @@ final class SystemQuickLookPresenter: NSObject, LauncherQuickLookPresenting, NSW
         window?.isVisible ?? false
     }
 
+    var previewWindow: NSPanel? {
+        window
+    }
+
     var isKeyWindow: Bool {
         guard let window else { return false }
         return window.isVisible && window.isKeyWindow
@@ -408,6 +412,11 @@ final class SystemQuickLookPresenter: NSObject, LauncherQuickLookPresenting, NSW
             self.onWillClose?(wasKey)
         }
 
+        // Keep QLPreviewView active when the user closes the window (red close button / Cmd+W).
+        // With the default `true`, QuickLookUI permanently deactivates the view on window close
+        // and aborts (`QLPreviewDeactivatedInternalState`) on the next `previewItem` assignment.
+        // `isolated deinit` calls `previewView?.close()` when this presenter is torn down.
+        qlView.shouldCloseWithWindow = false
         qlView.autostarts = true
         qlView.translatesAutoresizingMaskIntoConstraints = false
         if let content = panel.contentView {

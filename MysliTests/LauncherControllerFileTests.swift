@@ -528,4 +528,46 @@ final class LauncherControllerFileTests: XCTestCase {
         XCTAssertEqual(controller.query, "")
         XCTAssertFalse(controller.consumeSelectAllFlag())
     }
+
+    func testSystemQuickLookPresenterReopensAfterUserClosesWindow() async throws {
+        let fileA = tempDir.appendingPathComponent("Alpha.swift")
+        let fileB = tempDir.appendingPathComponent("Beta.swift")
+        try "let a = 1\n".write(to: fileA, atomically: true, encoding: .utf8)
+        try "let b = 2\n".write(to: fileB, atomically: true, encoding: .utf8)
+
+        let metaA = LauncherFileMetadata(
+            url: fileA,
+            name: fileA.lastPathComponent,
+            parentPath: tempDir.path,
+            isDirectory: false,
+            isDataless: false,
+            size: 10,
+            modifiedAt: Date()
+        )
+        let metaB = LauncherFileMetadata(
+            url: fileB,
+            name: fileB.lastPathComponent,
+            parentPath: tempDir.path,
+            isDirectory: false,
+            isDataless: false,
+            size: 10,
+            modifiedAt: Date()
+        )
+
+        let presenter = SystemQuickLookPresenter(isDatalessOnDisk: { _ in false })
+        defer { presenter.close() }
+
+        presenter.togglePreview(for: metaA, relativeTo: nil)
+        await settleAsyncTasks { presenter.isVisible }
+        XCTAssertTrue(presenter.isVisible)
+
+        // Simulate clicking the red close button / Cmd+W (NSWindow.close(), not orderOut).
+        presenter.previewWindow?.close()
+        XCTAssertFalse(presenter.isVisible)
+
+        // Reopening on another file must not abort with QLPreviewDeactivatedInternalState.
+        presenter.togglePreview(for: metaB, relativeTo: nil)
+        await settleAsyncTasks { presenter.isVisible }
+        XCTAssertTrue(presenter.isVisible)
+    }
 }
