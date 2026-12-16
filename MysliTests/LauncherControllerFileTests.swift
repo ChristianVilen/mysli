@@ -380,14 +380,15 @@ final class LauncherControllerFileTests: XCTestCase {
         XCTAssertTrue(closed)
     }
 
-    func testPanelResignKeyDoesNotDismissWhileQuickLookIsVisible() async {
+    func testPanelResignKeyDismissesWhenQuickLookIsNotKeyAndStaysWhenQuickLookIsKey() async {
         fileIndex.defaultSearchResults = LauncherFileFixtures.sampleMatches()
         let controller = makeController()
         let panel = LauncherPanel(
             controller: controller,
             screens: FakeScreens(),
             iconCache: LauncherIconCache(loader: { _ in nil }),
-            reduceMotion: { true }
+            reduceMotion: { true },
+            scheduleFocusCheck: { block in block() }
         )
         defer { panel.close() }
         panel.bindController()
@@ -396,15 +397,104 @@ final class LauncherControllerFileTests: XCTestCase {
         controller.setQuery("launcher")
         await settleAsyncTasks { controller.selectedFileMetadata == LauncherFileFixtures.launcherDoc }
 
+        // Open Quick Look and simulate QL taking key focus
         panel.toggleLauncherQuickLook(nil)
-        XCTAssertTrue(controller.isQuickLookVisible)
-        XCTAssertTrue(controller.isPresented)
-
+        quickLook.isKeyWindow = true
         panel.resignKey()
         XCTAssertTrue(controller.isPresented, "Panel must stay presented when resigning key to Quick Look")
 
-        quickLook.close()
-        panel.resignKey()
-        XCTAssertFalse(controller.isPresented, "Panel dismisses on resignKey once Quick Look closes")
+        // Clicking another app causes Quick Look to resign key -> both panels dismiss cleanly
+        quickLook.simulateResignKey()
+        XCTAssertFalse(controller.isPresented, "Panel must dismiss when neither Launcher nor Quick Look is key")
+        XCTAssertFalse(controller.isQuickLookVisible)
+    }
+
+    func testEscapeClosesQuickLookBeforeLeavingFilesMode() async {
+        fileIndex.defaultSearchResults = LauncherFileFixtures.sampleMatches()
+        let controller = makeController()
+        controller.prepareForPresentation(initialMode: .all)
+        controller.cycleMode(forward: true)
+        controller.setQuery("launcher")
+        await settleAsyncTasks { controller.selectedFileMetadata == LauncherFileFixtures.launcherDoc }
+
+        controller.toggleQuickLook()
+        XCTAssertTrue(controller.isQuickLookVisible)
+
+        controller.escapePressed()
+        XCTAssertFalse(controller.isQuickLookVisible)
+        XCTAssertEqual(controller.mode, .files, "First Escape closes Quick Look without leaving Files mode")
+
+        controller.escapePressed()
+        XCTAssertEqual(controller.mode, .all)
+    }
+
+    func testDiskDiscoveredDatalessDropsQuickLookFromRowsAndActionMenu() async {
+        thumbnailLoader.automaticResult = .placeholder
+        fileIndex.defaultSearchResults = [LauncherFileFixtures.sampleMatches()[0]]
+        let controller = makeController()
+        controller.prepareForPresentation(initialMode: .files)
+        controller.setQuery("launcher")
+        await settleAsyncTasks { controller.selectedFileMetadata == LauncherFileFixtures.launcherDoc }
+
+        controller.toggleActionMenu()
+        XCTAssertTrue(controller.actionMenuItems.contains { $0.id == "secondary.quickLook" })
+
+        // Preview load discovers SF_DATALESS on disk -> drops Quick Look from rows, action menu, and ⌘Y
+        controller.refreshFilePreview(iconProvider: { _ in nil }, scale: 2.0)
+        XCTAssertEqual(controller.filePreviewModel?.visual, .iCloudPlaceholder)
+        XCTAssertEqual(controller.selectedFileMetadata?.isDataless, true)
+        XCTAssertFalse(controller.actionMenuItems.contains { $0.id == "secondary.quickLook" })
+
+        controller.toggleQuickLook()
+        XCTAssertTrue(quickLook.toggledFiles.isEmpty)
+    }
+
+    func testFilesModeSetQueryClearsStaleMatchesBeforeAsyncSearchResolves() async {
+        var opened: [URL] = []
+        let controller = makeController(actions: LauncherActionExecutor(
+            openApp: { _, _ in },
+            openURL: { opened.append($0) },
+            revealInFinder: { _ in },
+            copyToPasteboard: { _ in },
+            copyFileToPasteboard: { _ in },
+            runMysliAction: { _ in },
+            openMeeting: { _ in }
+        ))
+        fileIndex.defaultSearchResults = LauncherFileFixtures.sampleMatches()
+        controller.prepareForPresentation(initialMode: .files)
+        controller.setQuery("launcher")
+        await settleAsyncTasks { controller.selectedFileMetadata == LauncherFileFixtures.launcherDoc }
+
+        // Start a suspended query for a completely different filename; pressing Return immediately
+        // must NOT open the stale file from "launcher".
+        fileIndex.suspendNextSearch = true
+        controller.setQuery("zzz-nomatch")
+        XCTAssertNil(controller.selectedFileMetadata)
+        controller.enterPressed()
+        XCTAssertTrue(opened.isEmpty)
+
+        await settleAsyncTasks { self.fileIndex.hasSuspendedSearch }
+        fileIndex.resumeSuspendedSearch(with: [])
+        await settleAsyncTasks { !self.fileIndex.hasSuspendedSearch }
+        XCTAssertTrue(controller.rows.isEmpty)
+    }
+
+    func testPreviewUpgradesDirectoryFallbackIconWhenIconCacheFinishes() async {
+        fileIndex.defaultSearchResults = [
+            LauncherFileMatch(file: LauncherFileFixtures.docsFolder, score: 160, matchedUTF16Ranges: [])
+        ]
+        let controller = makeController()
+        controller.prepareForPresentation(initialMode: .files)
+        controller.setQuery("docs")
+        await settleAsyncTasks { controller.selectedFileMetadata == LauncherFileFixtures.docsFolder }
+
+        // Initial pass: icon cache miss -> generic fallback symbol
+        controller.refreshFilePreview(iconProvider: { _ in nil }, scale: 2.0)
+        let realIcon = NSImage(size: NSSize(width: 64, height: 64))
+        XCTAssertNotEqual(controller.filePreviewModel?.visual, .icon(realIcon))
+
+        // Icon cache finishes -> preview upgrades from fallback symbol to real folder icon
+        controller.refreshFilePreview(iconProvider: { _ in realIcon }, scale: 2.0)
+        XCTAssertEqual(controller.filePreviewModel?.visual, .icon(realIcon))
     }
 }

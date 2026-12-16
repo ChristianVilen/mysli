@@ -1,4 +1,5 @@
 import Cocoa
+import QuickLookUI
 
 /// Direction B floating Launcher panel: detached Liquid Glass search capsule + morphing results drawer.
 ///
@@ -18,6 +19,7 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     private let screens: Screens
     private let reduceMotion: () -> Bool
     private let iconCache: LauncherIconCache
+    private let scheduleFocusCheck: (@escaping @MainActor () -> Void) -> Void
 
     private let rootStack = NSStackView()
     private let capsuleSurface: LauncherGlassSurface
@@ -69,12 +71,16 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         iconCache: LauncherIconCache = LauncherIconCache(),
         reduceMotion: @escaping () -> Bool = { Motion.isReduced },
         reduceTransparency: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency },
-        increaseContrast: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
+        increaseContrast: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast },
+        scheduleFocusCheck: @escaping (@escaping @MainActor () -> Void) -> Void = { block in
+            DispatchQueue.main.async { block() }
+        }
     ) {
         self.controller = controller
         self.screens = screens
         self.iconCache = iconCache
         self.reduceMotion = reduceMotion
+        self.scheduleFocusCheck = scheduleFocusCheck
         self.capsuleSurface = LauncherGlassSurface(
             cornerRadius: LauncherMetrics.capsuleCornerRadius,
             reduceTransparency: reduceTransparency,
@@ -137,15 +143,49 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         controller.onStateChanged = { [weak self] in self?.reload() }
         controller.onSelectionChanged = { [weak self] in self?.syncSelection(animated: true) }
         controller.onPreviewChanged = { [weak self] in self?.syncFilePreviewPane() }
+        controller.onQuickLookDidResignKey = { [weak self] in self?.scheduleDismissIfUnfocused() }
+        controller.onQuickLookWillClose = { [weak self] wasKey in self?.handleQuickLookWillClose(wasKey: wasKey) }
         controller.onPanelShouldClose = { [weak self] in self?.dismiss() }
     }
 
     override func resignKey() {
         super.resignKey()
-        if controller.isQuickLookVisible {
+        if !controller.isQuickLookVisible {
+            dismiss()
             return
         }
-        dismiss()
+        scheduleDismissIfUnfocused()
+    }
+
+    private func scheduleDismissIfUnfocused() {
+        scheduleFocusCheck { [weak self] in
+            guard let self, self.controller.isPresented, !self.isDismissing else { return }
+            if !self.isKeyWindow && !self.controller.isQuickLookKeyWindow {
+                self.dismiss()
+            }
+        }
+    }
+
+    private func handleQuickLookWillClose(wasKey: Bool) {
+        guard controller.isPresented, !isDismissing else { return }
+        if wasKey {
+            makeKeyAndOrderFront(nil)
+            makeFirstResponder(searchField)
+        }
+    }
+
+    // MARK: - QLPreviewPanelController (Responder Chain)
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        controller.isPresented && (controller.canToggleQuickLook || controller.isQuickLookVisible)
+    }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        controller.beginQuickLookControl(panel)
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        controller.endQuickLookControl(panel)
     }
 
     override func cancelOperation(_ sender: Any?) {
@@ -153,6 +193,15 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     }
 
     // MARK: - LauncherCommandHandling (routed via StatusMenu.applicationMenu())
+
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(toggleLauncherQuickLook(_:)):
+            return controller.canToggleQuickLook || controller.isQuickLookVisible
+        default:
+            return super.validateMenuItem(menuItem)
+        }
+    }
 
     @objc func toggleLauncherActions(_ sender: Any?) {
         controller.toggleActionMenu()

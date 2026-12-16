@@ -1,6 +1,7 @@
 import Cocoa
 import Foundation
 import os
+import QuickLookUI
 @testable import Mysli
 
 @MainActor
@@ -539,22 +540,50 @@ final class FakeFileThumbnailLoader: LauncherFileThumbnailLoading {
 @MainActor
 final class FakeQuickLookPresenter: LauncherQuickLookPresenting {
     var isVisible = false
+    var isKeyWindow = false
+    var onDidResignKey: (() -> Void)?
+    var onWillClose: ((_ wasKey: Bool) -> Void)?
     var toggledFiles: [LauncherFileMetadata] = []
     var updatedFiles: [LauncherFileMetadata?] = []
+    var beginControlCount = 0
+    var endControlCount = 0
     var closeCount = 0
 
     func togglePreview(for file: LauncherFileMetadata) {
         toggledFiles.append(file)
         isVisible.toggle()
+        if !isVisible {
+            isKeyWindow = false
+        }
     }
 
     func updatePreviewIfVisible(for file: LauncherFileMetadata?) {
         updatedFiles.append(file)
     }
 
+    func attachPreviewPanelControl(_ panel: QLPreviewPanel) {
+        beginControlCount += 1
+    }
+
+    func detachPreviewPanelControl(_ panel: QLPreviewPanel) {
+        endControlCount += 1
+    }
+
     func close() {
         closeCount += 1
         isVisible = false
+        isKeyWindow = false
+    }
+
+    func simulateResignKey() {
+        isKeyWindow = false
+        onDidResignKey?()
+    }
+
+    func simulateClose(wasKey: Bool) {
+        isVisible = false
+        isKeyWindow = false
+        onWillClose?(wasKey)
     }
 }
 

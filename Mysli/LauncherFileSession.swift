@@ -1,4 +1,5 @@
 import Cocoa
+import QuickLookUI
 import UniformTypeIdentifiers
 
 /// Owns asynchronous local file search state, preview-pane thumbnail loading, and Quick Look
@@ -32,10 +33,13 @@ final class LauncherFileSession {
 
     private var searchTask: Task<Void, Never>?
     private var searchGeneration = 0
+    private var isSearching = false
     private var thumbnailToken: AnyObject?
     private var previewGeneration = 0
     private var previewedFilePath: String?
+    private var previewUsesFallbackVisual = false
     private var isPreviewSeeded = false
+    private var discoveredDatalessPaths: Set<String> = []
 
     private(set) var indexState: LauncherFileIndexState = .idle
     private(set) var currentMatches: [LauncherFileMatch] = []
@@ -43,6 +47,15 @@ final class LauncherFileSession {
     private(set) var previewModel: LauncherFilePreviewModel?
 
     var isQuickLookVisible: Bool { quickLook.isVisible }
+    var isQuickLookKeyWindow: Bool { quickLook.isKeyWindow }
+    var onQuickLookDidResignKey: (() -> Void)? {
+        get { quickLook.onDidResignKey }
+        set { quickLook.onDidResignKey = newValue }
+    }
+    var onQuickLookWillClose: ((_ wasKey: Bool) -> Void)? {
+        get { quickLook.onWillClose }
+        set { quickLook.onWillClose = newValue }
+    }
 
     init(
         fileIndex: any LauncherFileIndexing = InertLauncherFileIndex(),
@@ -61,8 +74,12 @@ final class LauncherFileSession {
 
     // MARK: - Search Lifecycle
 
-    func clearRootMatchesForNewQuery() {
+    func clearMatchesForNewQuery() {
         currentMatches = []
+    }
+
+    func clearRecentFiles() {
+        recentFiles = []
     }
 
     func scheduleSearch(
@@ -85,6 +102,7 @@ final class LauncherFileSession {
             return
         }
 
+        isSearching = true
         let generation = searchGeneration
         let index = fileIndex
         let limit = mode == .files ? Self.maxFilesModeResults : Self.maxRootFileResults
@@ -97,9 +115,10 @@ final class LauncherFileSession {
                 let (loadedRecents, loadedState) = await (recents, currentState)
                 guard let self, !Task.isCancelled, self.searchGeneration == generation else { return }
                 self.searchTask = nil
+                self.isSearching = false
                 self.indexState = loadedState
                 self.currentMatches = []
-                self.recentFiles = loadedRecents
+                self.recentFiles = loadedRecents.map { self.applyingDiscoveredDataless($0) }
                 onUpdate()
             }
             return
@@ -111,8 +130,15 @@ final class LauncherFileSession {
             let (loadedMatches, loadedState) = await (matches, currentState)
             guard let self, !Task.isCancelled, self.searchGeneration == generation else { return }
             self.searchTask = nil
+            self.isSearching = false
             self.indexState = loadedState
-            self.currentMatches = loadedMatches
+            self.currentMatches = loadedMatches.map { match in
+                LauncherFileMatch(
+                    file: self.applyingDiscoveredDataless(match.file),
+                    score: match.score,
+                    matchedUTF16Ranges: match.matchedUTF16Ranges
+                )
+            }
             onUpdate()
         }
     }
@@ -120,6 +146,7 @@ final class LauncherFileSession {
     func cancelSearch() {
         searchTask?.cancel()
         searchTask = nil
+        isSearching = false
         searchGeneration += 1
     }
 
@@ -129,7 +156,9 @@ final class LauncherFileSession {
         quickLook.close()
         currentMatches = []
         recentFiles = []
+        discoveredDatalessPaths.removeAll()
         previewedFilePath = nil
+        previewUsesFallbackVisual = false
         previewModel = nil
         isPreviewSeeded = false
     }
@@ -186,6 +215,9 @@ final class LauncherFileSession {
         if indexState == .indexing {
             return "Indexing files…"
         }
+        if isSearching {
+            return "Searching…"
+        }
         if trimmedQuery.isEmpty {
             return "Type to search local files and folders"
         }
@@ -197,22 +229,28 @@ final class LauncherFileSession {
     func updatePreview(
         for selectedFile: LauncherFileMetadata?,
         mode: LauncherMode,
-        iconProvider: (String) -> NSImage?,
+        iconProvider: @escaping @MainActor (String) -> NSImage?,
         scale: CGFloat,
-        onPreviewChanged: @escaping @MainActor () -> Void
+        onPreviewChanged: @escaping @MainActor () -> Void,
+        onDatalessDiscovered: @escaping @MainActor () -> Void = {}
     ) {
-        quickLook.updatePreviewIfVisible(for: selectedFile)
+        let effectiveFile = selectedFile.map { applyingDiscoveredDataless($0) }
+        quickLook.updatePreviewIfVisible(for: effectiveFile)
 
         guard mode == .files else {
             cancelThumbnail()
             previewedFilePath = nil
+            previewUsesFallbackVisual = false
+            isPreviewSeeded = false
             previewModel = nil
             return
         }
 
-        guard let file = selectedFile else {
+        guard let file = effectiveFile else {
             cancelThumbnail()
             previewedFilePath = nil
+            previewUsesFallbackVisual = false
+            isPreviewSeeded = false
             if previewModel != nil {
                 previewModel = nil
                 onPreviewChanged()
@@ -224,10 +262,10 @@ final class LauncherFileSession {
             return
         }
 
-        if previewedFilePath == file.path, let existing = previewModel {
-            // If we only had a loading or fallback icon and a real file icon just became cached,
-            // refresh the icon without restarting thumbnail generation.
-            if case .loading = existing.visual, let icon = iconProvider(file.path) {
+        if previewedFilePath == file.path, previewModel != nil {
+            // Upgrade loading or generic fallback symbol once LauncherIconCache delivers the real icon.
+            if previewUsesFallbackVisual, let icon = iconProvider(file.path) {
+                previewUsesFallbackVisual = false
                 previewModel = Self.makePreviewModel(for: file, visual: .icon(icon))
                 onPreviewChanged()
             }
@@ -235,33 +273,42 @@ final class LauncherFileSession {
         }
 
         cancelThumbnail()
+        isPreviewSeeded = false
         previewedFilePath = file.path
         previewGeneration += 1
         let generation = previewGeneration
 
         if file.isDataless {
+            previewUsesFallbackVisual = false
             previewModel = Self.makePreviewModel(for: file, visual: .iCloudPlaceholder)
             onPreviewChanged()
             return
         }
 
         if file.isDirectory {
-            let icon = iconProvider(file.path) ?? Self.fallbackSymbolImage(for: file)
-            previewModel = Self.makePreviewModel(for: file, visual: .icon(icon))
+            if let icon = iconProvider(file.path) {
+                previewUsesFallbackVisual = false
+                previewModel = Self.makePreviewModel(for: file, visual: .icon(icon))
+            } else {
+                previewUsesFallbackVisual = true
+                previewModel = Self.makePreviewModel(for: file, visual: .icon(Self.fallbackSymbolImage(for: file)))
+            }
             onPreviewChanged()
             return
         }
 
-        let initialVisual: LauncherFilePreviewModel.Visual = if let icon = iconProvider(file.path) {
-            .icon(icon)
+        let initialVisual: LauncherFilePreviewModel.Visual
+        if let icon = iconProvider(file.path) {
+            previewUsesFallbackVisual = false
+            initialVisual = .icon(icon)
         } else {
-            .loading
+            previewUsesFallbackVisual = true
+            initialVisual = .loading
         }
         previewModel = Self.makePreviewModel(for: file, visual: initialVisual)
         onPreviewChanged()
 
         let resolvedScale = max(scale, 1)
-        let fallbackIcon = iconProvider(file.path) ?? Self.fallbackSymbolImage(for: file)
         thumbnailToken = thumbnailLoader.loadThumbnail(
             for: file,
             size: Self.previewThumbnailSize,
@@ -275,32 +322,78 @@ final class LauncherFileSession {
             self.thumbnailToken = nil
             switch result {
             case .thumbnail(let image):
+                self.previewUsesFallbackVisual = false
                 self.previewModel = Self.makePreviewModel(for: file, visual: .thumbnail(image))
+                onPreviewChanged()
             case .placeholder:
-                let datalessFile = LauncherFileMetadata(
-                    url: file.url,
-                    name: file.name,
-                    parentPath: file.parentPath,
-                    isDirectory: file.isDirectory,
-                    isDataless: true,
-                    size: file.size,
-                    modifiedAt: file.modifiedAt
-                )
+                self.previewUsesFallbackVisual = false
+                let newlyDiscovered = self.markPathDataless(file.path)
+                let datalessFile = self.applyingDiscoveredDataless(file)
                 self.previewModel = Self.makePreviewModel(for: datalessFile, visual: .iCloudPlaceholder)
+                onPreviewChanged()
+                if newlyDiscovered {
+                    onDatalessDiscovered()
+                }
             case .unavailable:
-                self.previewModel = Self.makePreviewModel(for: file, visual: .icon(fallbackIcon))
+                // Never overwrite a real icon that arrived while thumbnail generation was in flight.
+                if let liveIcon = iconProvider(file.path) {
+                    self.previewUsesFallbackVisual = false
+                    self.previewModel = Self.makePreviewModel(for: file, visual: .icon(liveIcon))
+                } else if self.previewUsesFallbackVisual {
+                    self.previewModel = Self.makePreviewModel(for: file, visual: .icon(Self.fallbackSymbolImage(for: file)))
+                }
+                onPreviewChanged()
             }
-            onPreviewChanged()
         }
     }
 
     func toggleQuickLook(for file: LauncherFileMetadata?) {
-        guard let file, !file.isDataless else { return }
-        quickLook.togglePreview(for: file)
+        guard let rawFile = file else { return }
+        let effective = applyingDiscoveredDataless(rawFile)
+        guard !effective.isDataless else { return }
+        quickLook.togglePreview(for: effective)
+    }
+
+    func beginQuickLookControl(_ panel: QLPreviewPanel) {
+        quickLook.attachPreviewPanelControl(panel)
+    }
+
+    func endQuickLookControl(_ panel: QLPreviewPanel) {
+        quickLook.detachPreviewPanelControl(panel)
     }
 
     func closeQuickLook() {
         quickLook.close()
+    }
+
+    private func applyingDiscoveredDataless(_ file: LauncherFileMetadata) -> LauncherFileMetadata {
+        guard !file.isDataless, discoveredDatalessPaths.contains(file.path) else { return file }
+        return LauncherFileMetadata(
+            url: file.url,
+            name: file.name,
+            parentPath: file.parentPath,
+            isDirectory: file.isDirectory,
+            isDataless: true,
+            size: file.size,
+            modifiedAt: file.modifiedAt
+        )
+    }
+
+    private func markPathDataless(_ path: String) -> Bool {
+        let inserted = discoveredDatalessPaths.insert(path).inserted
+        guard inserted else { return false }
+        currentMatches = currentMatches.map { match in
+            guard match.file.path == path else { return match }
+            return LauncherFileMatch(
+                file: applyingDiscoveredDataless(match.file),
+                score: match.score,
+                matchedUTF16Ranges: match.matchedUTF16Ranges
+            )
+        }
+        recentFiles = recentFiles.map { file in
+            file.path == path ? applyingDiscoveredDataless(file) : file
+        }
+        return true
     }
 
     #if DEBUG
@@ -428,7 +521,12 @@ final class InertFileThumbnailLoader: LauncherFileThumbnailLoading {
 
 final class InertQuickLookPresenter: LauncherQuickLookPresenting {
     @MainActor var isVisible: Bool { false }
+    @MainActor var isKeyWindow: Bool { false }
+    @MainActor var onDidResignKey: (() -> Void)?
+    @MainActor var onWillClose: ((_ wasKey: Bool) -> Void)?
     @MainActor func togglePreview(for file: LauncherFileMetadata) {}
     @MainActor func updatePreviewIfVisible(for file: LauncherFileMetadata?) {}
+    @MainActor func attachPreviewPanelControl(_ panel: QLPreviewPanel) {}
+    @MainActor func detachPreviewPanelControl(_ panel: QLPreviewPanel) {}
     @MainActor func close() {}
 }

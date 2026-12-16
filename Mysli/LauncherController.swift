@@ -1,5 +1,6 @@
 import Cocoa
 import os
+import QuickLookUI
 
 /// Coordinates Launcher sources, fuzzy + frecency ranking, offline calculator evaluation,
 /// 10-second query memory, and primary / `⌘K` / `⌘↵` action execution.
@@ -72,6 +73,19 @@ final class LauncherController {
     var selectedEmojiEntry: LauncherEmojiEntry? { emojiGrid.selectedEntry }
     var isMenuLoading: Bool { menuSession.isLoading }
     var isQuickLookVisible: Bool { fileSession.isQuickLookVisible }
+    var isQuickLookKeyWindow: Bool { fileSession.isQuickLookKeyWindow }
+    var canToggleQuickLook: Bool {
+        guard let file = selectedFileMetadata else { return false }
+        return !file.isDataless
+    }
+    var onQuickLookDidResignKey: (() -> Void)? {
+        get { fileSession.onQuickLookDidResignKey }
+        set { fileSession.onQuickLookDidResignKey = newValue }
+    }
+    var onQuickLookWillClose: ((_ wasKey: Bool) -> Void)? {
+        get { fileSession.onQuickLookWillClose }
+        set { fileSession.onQuickLookWillClose = newValue }
+    }
     var filePreviewModel: LauncherFilePreviewModel? { fileSession.previewModel }
     var selectedFileMetadata: LauncherFileMetadata? {
         guard case .openFile(_, let metadata) = selectedItem?.primaryAction else { return nil }
@@ -260,13 +274,19 @@ final class LauncherController {
             presentationMode = .all
             refreshRootSourcesIfNeeded()
         }
+        if newMode != mode {
+            fileSession.closeQuickLook()
+        }
         if newMode == .menu {
             beginMenuLoadIfNeeded()
         } else {
             menuSession.cancelIfLoading()
         }
-        if newMode == .files || newMode == .all {
-            fileSession.clearRootMatchesForNewQuery()
+        if newMode == .files {
+            fileSession.clearMatchesForNewQuery()
+        } else if newMode == .all {
+            fileSession.clearMatchesForNewQuery()
+            fileSession.clearRecentFiles()
         } else {
             fileSession.reset()
         }
@@ -306,8 +326,8 @@ final class LauncherController {
         shouldSelectAllOnPresent = false
         queryRestoredWithoutTyping = false
         actionMenu = nil
-        if mode == .all {
-            fileSession.clearRootMatchesForNewQuery()
+        if mode == .all || mode == .files {
+            fileSession.clearMatchesForNewQuery()
         }
         recompute(notify: true, preservingSelection: false)
         scheduleFileSearchIfNeeded()
@@ -422,6 +442,10 @@ final class LauncherController {
             onStateChanged?()
             return
         }
+        if fileSession.isQuickLookVisible {
+            fileSession.closeQuickLook()
+            return
+        }
         if mode != .all && mode != presentationMode {
             setMode(.all, query: "")
             return
@@ -443,22 +467,48 @@ final class LauncherController {
     }
 
     func toggleQuickLook() {
+        if fileSession.isQuickLookVisible {
+            if actionMenu != nil {
+                actionMenu = nil
+                onStateChanged?()
+            }
+            if let file = selectedFileMetadata, !file.isDataless {
+                fileSession.toggleQuickLook(for: file)
+            } else {
+                fileSession.closeQuickLook()
+            }
+            return
+        }
+        guard let file = selectedFileMetadata, !file.isDataless else { return }
         if actionMenu != nil {
             actionMenu = nil
             onStateChanged?()
         }
-        fileSession.toggleQuickLook(for: selectedFileMetadata)
+        fileSession.toggleQuickLook(for: file)
     }
 
-    func refreshFilePreview(iconProvider: (String) -> NSImage?, scale: CGFloat) {
+    func beginQuickLookControl(_ panel: QLPreviewPanel) {
+        fileSession.beginQuickLookControl(panel)
+    }
+
+    func endQuickLookControl(_ panel: QLPreviewPanel) {
+        fileSession.endQuickLookControl(panel)
+    }
+
+    func refreshFilePreview(iconProvider: @escaping @MainActor (String) -> NSImage?, scale: CGFloat) {
         fileSession.updatePreview(
             for: selectedFileMetadata,
             mode: mode,
             iconProvider: iconProvider,
-            scale: scale
-        ) { [weak self] in
-            self?.onPreviewChanged?()
-        }
+            scale: scale,
+            onPreviewChanged: { [weak self] in
+                self?.onPreviewChanged?()
+            },
+            onDatalessDiscovered: { [weak self] in
+                guard let self, self.isPresented else { return }
+                self.recompute(notify: true, preservingSelection: true)
+            }
+        )
     }
 
     func runPrimarySecondaryAction() {
@@ -796,8 +846,10 @@ final class LauncherController {
         ) { [weak self] in
             guard let self, self.isPresented, self.mode == activeMode else { return }
             // In All mode, preserve synchronous app/calc selection so late-arriving files
-            // never steal Return. In Files mode, select the top match for the new query.
-            self.recompute(notify: true, preservingSelection: activeMode == .all)
+            // never steal Return. In Files mode, preserve user selection if rows already existed
+            // (e.g. recent files refresh) and otherwise select the top match for the new query.
+            let preserve = activeMode == .all || (trimmed.isEmpty && self.selectedItem != nil)
+            self.recompute(notify: true, preservingSelection: preserve)
         }
     }
 

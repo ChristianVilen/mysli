@@ -24,7 +24,7 @@ struct LauncherFilePreviewModel: Equatable, Sendable {
 /// Standalone AppKit view with no dependency on `LauncherController` or `LauncherFileIndex`.
 @MainActor
 final class LauncherFilePreviewPane: NSView {
-    static let standardHintText = "↵ Open · ⌘↵ Reveal · ⌘Y Quick Look · ⌘K"
+    static let standardHintText = "↵ Open · ⌘↵ Reveal · ⌘Y Preview · ⌘K"
     static let datalessHintText = "↵ Open · ⌘↵ Reveal · ⌘K"
 
     private let increaseContrast: () -> Bool
@@ -46,7 +46,7 @@ final class LauncherFilePreviewPane: NSView {
     private let kindRow = MetadataRow(title: "Kind", maxLines: 1, lineBreakMode: .byTruncatingTail)
     private let sizeRow = MetadataRow(title: "Size", maxLines: 1, lineBreakMode: .byTruncatingTail, monospacedDigits: true)
     private let modifiedRow = MetadataRow(title: "Modified", maxLines: 1, lineBreakMode: .byTruncatingTail)
-    private let whereRow = MetadataRow(title: "Where", maxLines: 2, lineBreakMode: .byTruncatingMiddle)
+    private let whereRow = MetadataRow(title: "Where", maxLines: 2, lineBreakMode: .byCharWrapping)
     private let hintDivider = NSView()
     private let hintLabel = NSTextField(labelWithString: "")
 
@@ -60,7 +60,10 @@ final class LauncherFilePreviewPane: NSView {
 
         let iCloudTitle = Self.makeCenteredLabel("Stored in iCloud", size: 12, weight: .semibold, color: .labelColor)
         let iCloudCaption = Self.makeCenteredLabel("Not downloaded — preview skipped", size: 10.5, color: .secondaryLabelColor, maxLines: 2)
-        for view in [iCloudTitle, iCloudCaption] { view.setAccessibilityElement(false) }
+        for view in [iCloudTitle, iCloudCaption] {
+            view.setAccessibilityElement(false)
+            view.cell?.setAccessibilityElement(false)
+        }
         self.iCloudStack = Self.makeVerticalStack([iCloudGlyph, iCloudTitle, iCloudCaption], alignment: .centerX, spacing: 4)
 
         super.init(frame: .zero)
@@ -81,7 +84,6 @@ final class LauncherFilePreviewPane: NSView {
         guard let model else {
             emptyContainer.isHidden = false
             contentContainer.isHidden = true
-            setAccessibilityValue("Select a file to preview")
             return
         }
 
@@ -105,7 +107,6 @@ final class LauncherFilePreviewPane: NSView {
                 ? "Return to open, Command Return to reveal in Finder, Command K for actions"
                 : "Return to open, Command Return to reveal in Finder, Command Y for Quick Look, Command K for actions"
         )
-        setAccessibilityValue("\(model.name), \(model.kindDescription)")
     }
 
     func applyDisplayOptions() {
@@ -268,7 +269,7 @@ final class LauncherFilePreviewPane: NSView {
         nameLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         nameLabel.textColor = .labelColor
         nameLabel.maximumNumberOfLines = 2
-        nameLabel.lineBreakMode = .byTruncatingMiddle
+        nameLabel.lineBreakMode = .byCharWrapping
         nameLabel.cell?.truncatesLastVisibleLine = true
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
@@ -278,7 +279,7 @@ final class LauncherFilePreviewPane: NSView {
         for row in rows { row.widthAnchor.constraint(equalTo: metadataStack.widthAnchor).isActive = true }
 
         hintDivider.wantsLayer = true
-        hintLabel.font = .systemFont(ofSize: 10.5)
+        hintLabel.font = .systemFont(ofSize: 10)
         hintLabel.textColor = .secondaryLabelColor
         hintLabel.alignment = .center
         hintLabel.lineBreakMode = .byTruncatingTail
@@ -360,6 +361,7 @@ private final class MetadataRow: NSView {
         keyLabel.setContentHuggingPriority(.required, for: .horizontal)
         keyLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         keyLabel.setAccessibilityElement(false)
+        keyLabel.cell?.setAccessibilityElement(false)
         keyLabel.translatesAutoresizingMaskIntoConstraints = false
 
         valueLabel.font = monospacedDigits ? .monospacedDigitSystemFont(ofSize: 11, weight: .regular) : .systemFont(ofSize: 11)

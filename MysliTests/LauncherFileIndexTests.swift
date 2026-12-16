@@ -275,7 +275,7 @@ final class LauncherFileIndexTests: XCTestCase {
         let deleted = await index.search(query: "alpha.txt", limit: 10)
         XCTAssertTrue(deleted.isEmpty)
 
-        // Folder rename
+        // Folder rename (offloads recursive crawl off actor)
         let oldFolder = tempDir.appendingPathComponent("alpha-dir", isDirectory: true)
         let newFolder = tempDir.appendingPathComponent("omega-dir", isDirectory: true)
         try FileManager.default.moveItem(at: oldFolder, to: newFolder)
@@ -283,14 +283,16 @@ final class LauncherFileIndexTests: XCTestCase {
             LauncherFileEvent(path: oldFolder.path, flags: FSEventStreamEventFlags(kFSEventStreamEventFlagItemRenamed)),
             LauncherFileEvent(path: newFolder.path, flags: FSEventStreamEventFlags(kFSEventStreamEventFlagItemRenamed)),
         ])
+        await index.waitForCurrentCrawl()
         let renamedHits = await index.search(query: "omega-dir/beta", limit: 10)
         XCTAssertEqual(renamedHits.map(\.file.name), ["beta.txt"])
         let oldPathHits = await index.search(query: "alpha-dir/beta", limit: 10)
         XCTAssertTrue(oldPathHits.isEmpty)
 
-        // MustScanSubDirs on subdirectory
+        // MustScanSubDirs on subdirectory (offloads recursive crawl off actor)
         try createFile("omega-dir/deep/gamma.txt", content: "deep")
         watcher.emit([LauncherFileEvent(path: newFolder.path, flags: FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs))])
+        await index.waitForCurrentCrawl()
         let mustScanHits = await index.search(query: "gamma.txt", limit: 10)
         XCTAssertEqual(mustScanHits.map(\.file.name), ["gamma.txt"])
 
@@ -430,10 +432,15 @@ final class LauncherFileIndexTests: XCTestCase {
     }
 
     @MainActor
-    func testQuickLookPresenterRefusesDatalessFilesWithoutOpeningPanel() {
+    func testQuickLookPresenterRefusesDatalessFilesWithoutOpeningPanel() async {
         let diskCheckCount = OSAllocatedUnfairLock(initialState: 0)
+        var checkCompleted: CheckedContinuation<Void, Never>?
         let presenter = SystemQuickLookPresenter(isDatalessOnDisk: { _ in
             diskCheckCount.withLock { $0 += 1 }
+            Task { @MainActor in
+                checkCompleted?.resume()
+                checkCompleted = nil
+            }
             return true
         })
 
@@ -459,7 +466,11 @@ final class LauncherFileIndexTests: XCTestCase {
             size: 1024,
             modifiedAt: nil
         )
-        presenter.togglePreview(for: evictedFile)
+        await withCheckedContinuation { continuation in
+            checkCompleted = continuation
+            presenter.togglePreview(for: evictedFile)
+        }
+        await Task.yield()
         XCTAssertFalse(presenter.isVisible)
         XCTAssertEqual(diskCheckCount.withLock { $0 }, 1)
     }
@@ -468,6 +479,7 @@ final class LauncherFileIndexTests: XCTestCase {
     func testThumbnailLoaderCachesResultAndSupportsCancellationAndClearCache() async throws {
         let generateCount = OSAllocatedUnfairLock(initialState: 0)
         let cancelCount = OSAllocatedUnfairLock(initialState: 0)
+        var secondStarted: CheckedContinuation<Void, Never>?
         let ctx = try XCTUnwrap(CGContext(
             data: nil,
             width: 8,
@@ -488,6 +500,11 @@ final class LauncherFileIndexTests: XCTestCase {
                 }
                 if call == 1 {
                     completion(sampleCGImage)
+                } else {
+                    Task { @MainActor in
+                        secondStarted?.resume()
+                        secondStarted = nil
+                    }
                 }
                 return NSObject()
             },
@@ -501,7 +518,7 @@ final class LauncherFileIndexTests: XCTestCase {
             isDirectory: false,
             isDataless: false,
             size: 512,
-            modifiedAt: nil
+            modifiedAt: Date(timeIntervalSince1970: 1_700_000_000)
         )
 
         let first = await withCheckedContinuation { continuation in
@@ -521,15 +538,66 @@ final class LauncherFileIndexTests: XCTestCase {
         if case .thumbnail = cachedResult {} else { XCTFail("Expected cached thumbnail") }
         XCTAssertEqual(generateCount.withLock { $0 }, 1)
 
-        // Clearing cache forces a fresh request that can be cancelled
+        // Clearing cache forces a fresh underlying request; cancelling it cancels the underlying request.
         loader.clearCache()
         var cancelledCallbackFired = false
-        if let token = loader.loadThumbnail(for: file, size: CGSize(width: 32, height: 32), scale: 2, completion: { _ in
-            cancelledCallbackFired = true
-        }) {
-            loader.cancel(token)
+        var inflightToken: AnyObject?
+        await withCheckedContinuation { continuation in
+            secondStarted = continuation
+            inflightToken = loader.loadThumbnail(for: file, size: CGSize(width: 32, height: 32), scale: 2, completion: { _ in
+                cancelledCallbackFired = true
+            })
         }
+        let token = try XCTUnwrap(inflightToken)
+        loader.cancel(token)
         await Task.yield()
         XCTAssertFalse(cancelledCallbackFired)
+        XCTAssertEqual(cancelCount.withLock { $0 }, 1)
+    }
+
+    // MARK: - 9. Review Regression Tests (Exclusion Case/Unicode, Stop/Start Race, Re-Indexing)
+
+    func testMeetingsExclusionHandlesCaseInsensitiveAndUnicodePathsAndReindexesPreviousFolder() async throws {
+        try createFile("Päätökset/2026-12-16/summary.md", content: "private")
+        try createFile("other-notes/public.md", content: "public")
+
+        // Pass differently-cased + NFD-decomposed excluded URL
+        let nfdName = "PÄÄTÖKSET".decomposedStringWithCanonicalMapping
+        let excludedURL = tempDir.appendingPathComponent(nfdName, isDirectory: true)
+        let (index, _) = makeIndex(excludedFolder: excludedURL)
+        index.start()
+        await index.waitForCurrentCrawl()
+        defer { index.stop() }
+
+        let privateHits = await index.search(query: "summary.md", limit: 10)
+        XCTAssertTrue(privateHits.isEmpty, "Case/NFD variant of excluded folder must never be indexed")
+
+        // Moving excluded folder to other-notes prunes other-notes AND re-indexes Päätökset
+        index.updateExcludedFolder(tempDir.appendingPathComponent("other-notes", isDirectory: true))
+        await index.waitForCurrentCrawl()
+
+        let nowExcluded = await index.search(query: "public.md", limit: 10)
+        XCTAssertTrue(nowExcluded.isEmpty)
+        let nowReindexed = await index.search(query: "summary.md", limit: 10)
+        XCTAssertEqual(nowReindexed.map(\.file.name), ["summary.md"])
+    }
+
+    func testRapidStopAndStartNeverDeadlocksInIndexingState() async throws {
+        try createFile("fast.txt", content: "ok")
+        let (index, _) = makeIndex()
+        index.start()
+        index.stop()
+        index.start()
+        await index.waitForCurrentCrawl()
+        defer { index.stop() }
+
+        let state = await index.state()
+        if case .ready(let count) = state {
+            XCTAssertGreaterThanOrEqual(count, 1)
+        } else {
+            XCTFail("Expected .ready after rapid stop()+start(), got \(state)")
+        }
+        let hits = await index.search(query: "fast.txt", limit: 10)
+        XCTAssertEqual(hits.map(\.file.name), ["fast.txt"])
     }
 }

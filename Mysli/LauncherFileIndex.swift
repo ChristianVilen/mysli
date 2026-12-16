@@ -100,25 +100,73 @@ struct LauncherFileExclusionRules: Equatable, Sendable {
     ]
 
     let excludedPaths: Set<String>
+    private let foldedExcludedPaths: Set<String>
 
     init(excludedFolder: URL) {
-        excludedPaths = [Self.normalize(excludedFolder.standardizedFileURL.path), Self.normalize(excludedFolder.resolvingSymlinksInPath().standardizedFileURL.path)]
+        let raw = Self.normalize(excludedFolder.standardizedFileURL.path)
+        let resolved = Self.normalize(Self.resolveRealPath(raw))
+        let paths: Set<String> = [raw, resolved]
+        self.excludedPaths = paths
+        self.foldedExcludedPaths = Set(paths.map { Self.foldForComparison($0) })
     }
 
     static func normalize(_ path: String) -> String {
-        var s = path
+        var s = path.precomposedStringWithCanonicalMapping
         while s.count > 1 && s.hasSuffix("/") { s.removeLast() }
         return s
     }
 
-    static func hasPrefix(_ path: String, prefix: String) -> Bool {
-        if path == prefix { return true }
-        if prefix == "/" { return path.hasPrefix("/") }
-        guard path.utf8.count > prefix.utf8.count, path.hasPrefix(prefix) else { return false }
-        return path.utf8[path.utf8.index(path.utf8.startIndex, offsetBy: prefix.utf8.count)] == 0x2F
+    static func foldForComparison(_ path: String) -> String {
+        normalize(path).lowercased()
     }
 
-    func isExcluded(_ path: String) -> Bool { let norm = Self.normalize(path); return excludedPaths.contains { Self.hasPrefix(norm, prefix: $0) } }
+    /// Resolves symlinks via POSIX `realpath(3)` (including `/var` -> `/private/var`),
+    /// walking up to the deepest existing ancestor when the leaf does not exist yet.
+    static func resolveRealPath(_ rawPath: String) -> String {
+        let normalized = normalize(rawPath)
+        if let resolved = realpathString(normalized) {
+            return resolved
+        }
+        var probe = normalized
+        var tail: [String] = []
+        while probe != "/" && !probe.isEmpty {
+            let parent = (probe as NSString).deletingLastPathComponent
+            let leaf = (probe as NSString).lastPathComponent
+            if !leaf.isEmpty && leaf != "/" { tail.append(leaf) }
+            if parent == probe { break }
+            probe = parent
+            if let resolvedParent = realpathString(probe) {
+                var result = resolvedParent
+                for component in tail.reversed() {
+                    if !result.hasSuffix("/") { result.append("/") }
+                    result.append(component)
+                }
+                return normalize(result)
+            }
+        }
+        return normalized
+    }
+
+    private static func realpathString(_ path: String) -> String? {
+        guard let cStr = realpath(path, nil) else { return nil }
+        defer { free(cStr) }
+        return normalize(String(cString: cStr))
+    }
+
+    static func hasPrefix(_ path: String, prefix: String) -> Bool {
+        let normPath = normalize(path)
+        let normPrefix = normalize(prefix)
+        if normPath == normPrefix { return true }
+        if normPrefix == "/" { return normPath.hasPrefix("/") }
+        return normPath.hasPrefix(normPrefix + "/")
+    }
+
+    func isExcluded(_ path: String) -> Bool {
+        let folded = Self.foldForComparison(path)
+        return foldedExcludedPaths.contains { prefix in
+            folded == prefix || (prefix == "/" ? folded.hasPrefix("/") : folded.hasPrefix(prefix + "/"))
+        }
+    }
     static func isExcludedDir(_ name: String) -> Bool { name.utf8.first == 0x2E || excludedDirectoryNames.contains(name) }
 
     static func isPackage(_ name: String) -> Bool {
@@ -133,13 +181,14 @@ struct LauncherFileRoot: Equatable, Sendable {
 
     init(_ url: URL) {
         canonicalPath = LauncherFileExclusionRules.normalize(url.standardizedFileURL.path)
-        resolvedPath = LauncherFileExclusionRules.normalize(url.resolvingSymlinksInPath().standardizedFileURL.path)
+        resolvedPath = LauncherFileExclusionRules.resolveRealPath(canonicalPath)
     }
 
     func remap(_ rawPath: String) -> String? {
         let norm = LauncherFileExclusionRules.normalize(rawPath)
         if LauncherFileExclusionRules.hasPrefix(norm, prefix: canonicalPath) { return norm }
         guard resolvedPath != canonicalPath, LauncherFileExclusionRules.hasPrefix(norm, prefix: resolvedPath) else { return nil }
+        if norm == resolvedPath { return canonicalPath }
         let suffix = norm.dropFirst(resolvedPath.count)
         return canonicalPath == "/" ? String(suffix) : canonicalPath + suffix
     }
@@ -252,18 +301,29 @@ struct LauncherFileTree: Sendable {
     }
 
     func lookupNode(atCanonicalPath path: String) -> Int32? {
-        if let dirIdx = dirPathToIndex[path], !nodes[Int(dirIdx)].isRoot, !nodes[Int(dirIdx)].isDeleted { return dirIdx }
-        guard let slash = path.lastIndex(of: "/") else { return nil }
-        let parentPath = slash == path.startIndex ? "/" : String(path[..<slash]), leaf = Array(path[path.index(after: slash)...].utf8)
+        let normalized = LauncherFileExclusionRules.normalize(path)
+        if let dirIdx = dirPathToIndex[normalized], !nodes[Int(dirIdx)].isRoot, !nodes[Int(dirIdx)].isDeleted { return dirIdx }
+        guard let slash = normalized.lastIndex(of: "/") else { return nil }
+        let parentPath = slash == normalized.startIndex ? "/" : String(normalized[..<slash])
+        let leafString = String(normalized[normalized.index(after: slash)...])
+        let leaf = Array(leafString.utf8)
         guard !leaf.isEmpty, let pIdx = dirPathToIndex[parentPath], let children = dirChildren[pIdx] else { return nil }
+        let leafIsASCII = leaf.allSatisfy { $0 < 0x80 }
         return children.first { idx in
             let n = nodes[Int(idx)]
-            return !n.isDeleted && Int(n.rawLen) == leaf.count && leaf.indices.allSatisfy { rawArena[Int(n.rawOffset) + $0] == leaf[$0] }
+            guard !n.isDeleted else { return false }
+            if Int(n.rawLen) == leaf.count && leaf.indices.allSatisfy({ rawArena[Int(n.rawOffset) + $0] == leaf[$0] }) {
+                return true
+            }
+            if !leafIsASCII || rawArena[Int(n.rawOffset)..<Int(n.rawOffset) + Int(n.rawLen)].contains(where: { $0 >= 0x80 }) {
+                return rawName(of: idx).precomposedStringWithCanonicalMapping == leafString
+            }
+            return false
         }
     }
 
     func metadata(for index: Int32, homePaths: [String]) -> LauncherFileMetadata {
-        let n = nodes[Int(index)], parentFull = n.parentIndex >= 0 ? path(of: n.parentIndex, includeRoot: true) : ""
+        let n = nodes[Int(index)], parentFull = n.parentIndex >= 0 ? LauncherFileExclusionRules.normalize(path(of: n.parentIndex, includeRoot: true)) : ""
         let parentDisplay = homePaths.first { !$0.isEmpty && LauncherFileExclusionRules.hasPrefix(parentFull, prefix: $0) }
             .map { parentFull == $0 ? "~" : "~" + parentFull.dropFirst($0.count) } ?? parentFull
         return LauncherFileMetadata(
@@ -293,7 +353,14 @@ struct LauncherFileTree: Sendable {
                           let lc = Self.coarseScore(query: leafQuery.bytes.span, arena: arena, start: Int(n.foldedOffset), len: Int(n.foldedLen)) else { return nil }
                     coarse = lc
                 }
-                return (parentMask == 0 || (ancestorBitmask(of: idx) & parentMask) == parentMask) ? coarse : nil
+                if parentMask != 0 {
+                    guard (ancestorBitmask(of: idx) & parentMask) == parentMask else { return nil }
+                    if leafQuery == nil, let lastParent = parentQueries.last {
+                        guard let parentCoarse = ancestorCoarseScore(of: idx, query: lastParent, arena: arena) else { return nil }
+                        coarse = parentCoarse
+                    }
+                }
+                return coarse
             }
             return refine(shortlist, limit: limit, homePaths: homePaths, nowSeconds: nowSeconds) { idx in
                 var parentScore = 0
@@ -378,6 +445,22 @@ struct LauncherFileTree: Sendable {
         return mask
     }
 
+    private func ancestorCoarseScore(of index: Int32, query: LauncherFuzzyQuery, arena: Span<UInt8>) -> Int? {
+        var cur = nodes[Int(index)].parentIndex
+        var best: Int?
+        var distance = 0
+        while cur >= 0, Int(cur) < nodes.count, !nodes[Int(cur)].isRoot {
+            let n = nodes[Int(cur)]
+            if Int(n.foldedLen) >= query.count, (n.bitmask & query.bitmask) == query.bitmask,
+               let score = Self.coarseScore(query: query.bytes.span, arena: arena, start: Int(n.foldedOffset), len: Int(n.foldedLen)) {
+                best = max(best ?? Int.min, score - distance * 25)
+            }
+            cur = n.parentIndex
+            distance += 1
+        }
+        return best
+    }
+
     @inline(__always)
     private static func coarseScore(query: Span<UInt8>, arena: Span<UInt8>, start: Int, len: Int) -> Int? {
         let m = query.count
@@ -414,6 +497,16 @@ enum LauncherFileCrawler {
     static let sfDatalessFlag: UInt32 = 0x4000_0000
     private static let bulkBufferSize = 65_536
 
+    enum ScanResult {
+        case ok
+        case notAccessible
+        case ioError
+    }
+
+    struct SyncDirectoryOutcome {
+        var needsBackgroundRecrawl = false
+    }
+
     @concurrent
     static func crawl(roots: [LauncherFileRoot], excluded: LauncherFileExclusionRules) async -> LauncherFileTree? {
         var tree = LauncherFileTree()
@@ -422,20 +515,15 @@ enum LauncherFileCrawler {
         return crawlQueue(initial, into: &tree, excluded: excluded, checkCancel: true) ? tree : nil
     }
 
-    static func syncDirectory(at dirPath: String, dirIdx: Int32, depth: Int, into tree: inout LauncherFileTree, excluded: LauncherFileExclusionRules, fullSubtree: Bool) {
-        if fullSubtree {
-            for child in tree.dirChildren[dirIdx] ?? [] { tree.tombstoneSubtree(at: child) }
-            tree.dirChildren[dirIdx] = []
-            if depth < LauncherFileExclusionRules.maxDepth { _ = crawlQueue([(dirIdx, dirPath, depth)], into: &tree, excluded: excluded, checkCancel: false) }
-            return
-        }
+    static func syncDirectoryShallow(at dirPath: String, dirIdx: Int32, depth: Int, into tree: inout LauncherFileTree, excluded: LauncherFileExclusionRules) -> SyncDirectoryOutcome {
+        guard depth < LauncherFileExclusionRules.maxDepth else { return SyncDirectoryOutcome() }
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: bulkBufferSize, alignment: 8)
         defer { buffer.deallocate() }
         var attrList = makeAttrList(), existingByName: [String: Int32] = [:], retained: [Int32] = [], newSubdirs: [(Int32, String, Int)] = []
         let kindMask = LauncherFileTree.NodeFlags.isDirectory | LauncherFileTree.NodeFlags.isPackage
         for childIdx in tree.dirChildren[dirIdx] ?? [] where !tree.nodes[Int(childIdx)].isDeleted { existingByName[tree.rawName(of: childIdx)] = childIdx }
 
-        let opened = scanDirectory(dirPath, excluded: excluded, attrList: &attrList, buffer: buffer) { nameBuf, name, flags, modTime, size in
+        let scanResult = scanDirectory(dirPath, followSymlink: depth == 0, excluded: excluded, attrList: &attrList, buffer: buffer) { nameBuf, name, flags, modTime, size in
             if let existingIdx = existingByName.removeValue(forKey: name) {
                 if (tree.nodes[Int(existingIdx)].flags & kindMask) == (flags & kindMask) {
                     tree.nodes[Int(existingIdx)].flags = flags; tree.nodes[Int(existingIdx)].modTime = modTime; tree.nodes[Int(existingIdx)].size = size
@@ -445,20 +533,32 @@ enum LauncherFileCrawler {
             }
             if let inserted = insertEntry(dirIdx, dirPath, depth, nameBuf, name, flags, modTime, size, into: &tree, queue: &newSubdirs) { retained.append(inserted) }
         }
-        guard opened else {
-            if tree.nodes[Int(dirIdx)].isRoot { for child in tree.dirChildren[dirIdx] ?? [] { tree.tombstoneSubtree(at: child) }; tree.dirChildren[dirIdx] = [] } else { tree.tombstoneSubtree(at: dirIdx) }
-            return
+        switch scanResult {
+        case .ioError:
+            return SyncDirectoryOutcome(needsBackgroundRecrawl: true)
+        case .notAccessible:
+            if tree.nodes[Int(dirIdx)].isRoot {
+                for child in tree.dirChildren[dirIdx] ?? [] { tree.tombstoneSubtree(at: child) }
+                tree.dirChildren[dirIdx] = []
+            } else {
+                tree.tombstoneSubtree(at: dirIdx)
+            }
+            return SyncDirectoryOutcome()
+        case .ok:
+            for missingIdx in existingByName.values { tree.tombstoneSubtree(at: missingIdx) }
+            tree.dirChildren[dirIdx] = retained
+            // Offload recursive indexing of newly appeared subdirectories to a background crawl
+            // so the actor never blocks queries on unbounded directory walks.
+            return SyncDirectoryOutcome(needsBackgroundRecrawl: !newSubdirs.isEmpty)
         }
-        for missingIdx in existingByName.values { tree.tombstoneSubtree(at: missingIdx) }
-        tree.dirChildren[dirIdx] = retained
-        if !newSubdirs.isEmpty { _ = crawlQueue(newSubdirs, into: &tree, excluded: excluded, checkCancel: false) }
     }
 
     private static func insertEntry(_ parentIdx: Int32, _ dirPath: String, _ depth: Int, _ nameBuf: UnsafeBufferPointer<UInt8>, _ name: String, _ flags: UInt8, _ modTime: Int64, _ size: UInt64, into tree: inout LauncherFileTree, queue: inout [(Int32, String, Int)]) -> Int32? {
         let isDir = (flags & LauncherFileTree.NodeFlags.isDirectory) != 0, isPkg = (flags & LauncherFileTree.NodeFlags.isPackage) != 0
-        let childPath = dirPath == "/" ? "/\(name)" : "\(dirPath)/\(name)"
-        guard let idx = tree.appendNode(parentIndex: parentIdx, rawName: nameBuf, flags: flags, modTime: modTime, size: size, directoryPath: (isDir && !isPkg) ? childPath : nil) else { return nil }
-        if isDir && !isPkg && depth + 1 < LauncherFileExclusionRules.maxDepth { queue.append((idx, childPath, depth + 1)) }
+        let childPath = LauncherFileExclusionRules.normalize(dirPath == "/" ? "/\(name)" : "\(dirPath)/\(name)")
+        let canRecurse = isDir && !isPkg && depth + 1 < LauncherFileExclusionRules.maxDepth
+        guard let idx = tree.appendNode(parentIndex: parentIdx, rawName: nameBuf, flags: flags, modTime: modTime, size: size, directoryPath: canRecurse ? childPath : nil) else { return nil }
+        if canRecurse { queue.append((idx, childPath, depth + 1)) }
         return idx
     }
 
@@ -469,7 +569,7 @@ enum LauncherFileCrawler {
         while cursor < queue.count {
             if checkCancel, cursor & 0x7F == 0, Task.isCancelled { return false }
             let (parentIdx, dirPath, depth) = queue[cursor]; cursor += 1
-            _ = scanDirectory(dirPath, excluded: excluded, attrList: &attrList, buffer: buffer) { nameBuf, name, flags, modTime, size in
+            _ = scanDirectory(dirPath, followSymlink: depth == 0, excluded: excluded, attrList: &attrList, buffer: buffer) { nameBuf, name, flags, modTime, size in
                 _ = insertEntry(parentIdx, dirPath, depth, nameBuf, name, flags, modTime, size, into: &tree, queue: &queue)
             }
         }
@@ -485,13 +585,18 @@ enum LauncherFileCrawler {
         )
     }
 
-    private static func scanDirectory(_ dirPath: String, excluded: LauncherFileExclusionRules, attrList: inout attrlist, buffer: UnsafeMutableRawPointer, onEntry: (UnsafeBufferPointer<UInt8>, String, UInt8, Int64, UInt64) -> Void) -> Bool {
-        let fd = open(dirPath, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        guard fd >= 0 else { return false }
+    private static func scanDirectory(_ dirPath: String, followSymlink: Bool, excluded: LauncherFileExclusionRules, attrList: inout attrlist, buffer: UnsafeMutableRawPointer, onEntry: (UnsafeBufferPointer<UInt8>, String, UInt8, Int64, UInt64) -> Void) -> ScanResult {
+        let openFlags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | (followSymlink ? 0 : O_NOFOLLOW)
+        let fd = open(dirPath, openFlags)
+        guard fd >= 0 else { return .notAccessible }
         defer { close(fd) }
         while true {
             let count = getattrlistbulk(fd, &attrList, buffer, bulkBufferSize, 0)
-            if count <= 0 { break }
+            if count == 0 { break }
+            if count < 0 {
+                if errno == EINTR { continue }
+                return .ioError
+            }
             var offset = 0
             for _ in 0..<count {
                 guard offset + MemoryLayout<UInt32>.size <= bulkBufferSize else { break }
@@ -499,25 +604,43 @@ enum LauncherFileCrawler {
                 guard entryLen >= MemoryLayout<UInt32>.size + MemoryLayout<attribute_set_t>.size, offset + entryLen <= bulkBufferSize else { break }
                 let entryEnd = entryStart.advanced(by: entryLen)
                 var ptr = entryStart.advanced(by: MemoryLayout<UInt32>.size)
-                func read<T>(_ type: T.Type) -> T { defer { ptr = ptr.advanced(by: MemoryLayout<T>.size) }; return ptr.loadUnaligned(as: type) }
+                func read<T>(_ type: T.Type) -> T? {
+                    guard ptr.distance(to: entryEnd) >= MemoryLayout<T>.size else { return nil }
+                    defer { ptr = ptr.advanced(by: MemoryLayout<T>.size) }
+                    return ptr.loadUnaligned(as: type)
+                }
 
                 // getattrlist(2) strictly returns commonattr in ascending bit order after ATTR_CMN_RETURNED_ATTRS.
-                let returned = read(attribute_set_t.self)
+                guard let returned = read(attribute_set_t.self) else { offset += entryLen; continue }
                 var nameBuf: UnsafeBufferPointer<UInt8>?
                 if (returned.commonattr & attrgroup_t(ATTR_CMN_NAME)) != 0 {
-                    let refPtr = ptr, ref = read(attrreference_t.self), dataStart = refPtr.advanced(by: Int(ref.attr_dataoffset))
+                    let refPtr = ptr
+                    guard let ref = read(attrreference_t.self) else { offset += entryLen; continue }
+                    let rel = entryStart.distance(to: refPtr) + Int(ref.attr_dataoffset)
                     var len = Int(ref.attr_length)
-                    if dataStart >= entryStart && dataStart.advanced(by: len) <= entryEnd {
-                        let typed = dataStart.assumingMemoryBound(to: UInt8.self)
+                    if rel >= 0 && len >= 0 && rel <= entryLen && len <= entryLen - rel {
+                        let typed = entryStart.advanced(by: rel).assumingMemoryBound(to: UInt8.self)
                         while len > 0 && typed[len - 1] == 0 { len -= 1 }
                         if len > 0 { nameBuf = UnsafeBufferPointer(start: typed, count: len) }
                     }
                 }
                 var flags: UInt8 = 0, modTime: Int64 = 0, size: UInt64 = 0
-                if (returned.commonattr & attrgroup_t(ATTR_CMN_OBJTYPE)) != 0, read(fsobj_type_t.self) == fsobj_type_t(VDIR.rawValue) { flags |= LauncherFileTree.NodeFlags.isDirectory }
-                if (returned.commonattr & attrgroup_t(ATTR_CMN_MODTIME)) != 0 { modTime = Int64(read(timespec.self).tv_sec); flags |= LauncherFileTree.NodeFlags.hasModTime }
-                if (returned.commonattr & attrgroup_t(ATTR_CMN_FLAGS)) != 0, (read(UInt32.self) & sfDatalessFlag) != 0 { flags |= LauncherFileTree.NodeFlags.isDataless }
-                if (returned.fileattr & attrgroup_t(ATTR_FILE_DATALENGTH)) != 0 { let len = read(off_t.self); size = len > 0 ? UInt64(len) : 0 }
+                if (returned.commonattr & attrgroup_t(ATTR_CMN_OBJTYPE)) != 0 {
+                    guard let objType = read(fsobj_type_t.self) else { offset += entryLen; continue }
+                    if objType == fsobj_type_t(VDIR.rawValue) { flags |= LauncherFileTree.NodeFlags.isDirectory }
+                }
+                if (returned.commonattr & attrgroup_t(ATTR_CMN_MODTIME)) != 0 {
+                    guard let ts = read(timespec.self) else { offset += entryLen; continue }
+                    modTime = Int64(ts.tv_sec); flags |= LauncherFileTree.NodeFlags.hasModTime
+                }
+                if (returned.commonattr & attrgroup_t(ATTR_CMN_FLAGS)) != 0 {
+                    guard let rawFlags = read(UInt32.self) else { offset += entryLen; continue }
+                    if (rawFlags & sfDatalessFlag) != 0 { flags |= LauncherFileTree.NodeFlags.isDataless }
+                }
+                if (returned.fileattr & attrgroup_t(ATTR_FILE_DATALENGTH)) != 0 {
+                    guard let len = read(off_t.self) else { offset += entryLen; continue }
+                    size = len > 0 ? UInt64(len) : 0
+                }
                 offset += entryLen
 
                 guard let nameBuf, nameBuf.first != 0x2E else { continue }
@@ -529,7 +652,7 @@ enum LauncherFileCrawler {
                 onEntry(nameBuf, name, flags, modTime, size)
             }
         }
-        return true
+        return .ok
     }
 }
 
@@ -540,13 +663,20 @@ private struct LauncherFileControlState: Sendable {
 }
 
 actor LauncherFileIndexActor {
+    private static let maxBufferedCrawlEvents = 4_096
+
     private let roots: [LauncherFileRoot], homePaths: [String], control: OSAllocatedUnfairLock<LauncherFileControlState>
     private var tree = LauncherFileTree(), indexState: LauncherFileIndexState = .idle
-    private var appliedGeneration: UInt64 = 0, appliedExclusionVersion: UInt64 = 0, activeCrawlTask: Task<Void, Never>?, pendingRecrawlRequested = false
+    private var appliedGeneration: UInt64 = 0, appliedExclusionVersion: UInt64 = 0
+    private var activeCrawlTask: Task<Void, Never>?, activeCrawlGeneration: UInt64?
+    private var pendingRecrawlRequested = false
+    private var bufferedCrawlEvents: [LauncherFileEvent] = []
 
     fileprivate init(roots: [LauncherFileRoot], homeDirectory: URL, control: OSAllocatedUnfairLock<LauncherFileControlState>) {
         self.roots = roots; self.control = control
-        self.homePaths = [LauncherFileExclusionRules.normalize(homeDirectory.standardizedFileURL.path), LauncherFileExclusionRules.normalize(homeDirectory.resolvingSymlinksInPath().standardizedFileURL.path)]
+        let rawHome = LauncherFileExclusionRules.normalize(homeDirectory.standardizedFileURL.path)
+        let resolvedHome = LauncherFileExclusionRules.resolveRealPath(rawHome)
+        self.homePaths = resolvedHome == rawHome ? [rawHome] : [rawHome, resolvedHome]
     }
 
     func syncStateAndEvents() {
@@ -555,20 +685,39 @@ actor LauncherFileIndexActor {
             return (s.isRunning, s.generation, s.excluded, s.exclusionVersion, drained)
         }
         guard isRunning else {
-            activeCrawlTask?.cancel(); activeCrawlTask = nil; pendingRecrawlRequested = false
+            activeCrawlTask?.cancel(); activeCrawlTask = nil; activeCrawlGeneration = nil
+            pendingRecrawlRequested = false; bufferedCrawlEvents.removeAll()
             tree = LauncherFileTree(); indexState = .idle; appliedGeneration = generation; appliedExclusionVersion = exclusionVersion
             return
         }
         if appliedGeneration != generation {
+            // Cancel any crawl from a prior start/stop generation immediately so a rapid
+            // stop()+start() can never leave indexState deadlocked in .indexing.
+            activeCrawlTask?.cancel(); activeCrawlTask = nil; activeCrawlGeneration = nil
+            pendingRecrawlRequested = false; bufferedCrawlEvents.removeAll()
+            tree = LauncherFileTree(); indexState = .indexing
             appliedGeneration = generation; appliedExclusionVersion = exclusionVersion
-            if case .idle = indexState { indexState = .indexing }
             scheduleFullCrawl(generation: generation)
         }
         if appliedExclusionVersion != exclusionVersion {
-            appliedExclusionVersion = exclusionVersion; tree.pruneExcluded(excluded)
+            appliedExclusionVersion = exclusionVersion
+            tree.pruneExcluded(excluded)
             if case .ready = indexState { indexState = .ready(entryCount: tree.liveCount) }
+            // Re-crawl in background so previously excluded folders are re-indexed and tombstones compacted.
+            scheduleFullCrawl(generation: generation)
         }
-        if !events.isEmpty { applyEvents(events, generation: generation, excluded: excluded) }
+        if !events.isEmpty {
+            if activeCrawlTask != nil {
+                if bufferedCrawlEvents.count + events.count <= Self.maxBufferedCrawlEvents {
+                    bufferedCrawlEvents.append(contentsOf: events)
+                } else {
+                    bufferedCrawlEvents.removeAll(keepingCapacity: true)
+                    pendingRecrawlRequested = true
+                }
+            } else {
+                applyEvents(events, generation: generation, excluded: excluded)
+            }
+        }
     }
 
     func search(query: String, limit: Int) -> [LauncherFileMatch] { syncStateAndEvents(); return tree.search(query: query, limit: limit, homePaths: homePaths, nowSeconds: Int64(Date().timeIntervalSince1970)) }
@@ -578,8 +727,17 @@ actor LauncherFileIndexActor {
 
     private func scheduleFullCrawl(generation: UInt64) {
         guard control.withLock({ $0.isRunning && $0.generation == generation }) else { return }
-        if activeCrawlTask != nil { pendingRecrawlRequested = true; return }
+        if activeCrawlTask != nil {
+            if activeCrawlGeneration == generation {
+                pendingRecrawlRequested = true
+                return
+            }
+            activeCrawlTask?.cancel()
+            activeCrawlTask = nil
+            activeCrawlGeneration = nil
+        }
         let rootsSnapshot = roots, (excludedSnapshot, versionSnapshot) = control.withLock { ($0.excluded, $0.exclusionVersion) }
+        activeCrawlGeneration = generation
         activeCrawlTask = Task { [weak self] in
             let built = await LauncherFileCrawler.crawl(roots: rootsSnapshot, excluded: excludedSnapshot)
             await self?.finishFullCrawl(built, generation: generation, crawledExclusionVersion: versionSnapshot)
@@ -587,48 +745,108 @@ actor LauncherFileIndexActor {
     }
 
     private func finishFullCrawl(_ built: LauncherFileTree?, generation: UInt64, crawledExclusionVersion: UInt64) {
-        activeCrawlTask = nil
-        guard control.withLock({ $0.isRunning && $0.generation == generation }) else { pendingRecrawlRequested = false; return }
+        if activeCrawlGeneration == generation {
+            activeCrawlTask = nil
+            activeCrawlGeneration = nil
+        }
+        let (isRunning, currentGen, latestExcluded, latestVersion) = control.withLock {
+            ($0.isRunning, $0.generation, $0.excluded, $0.exclusionVersion)
+        }
+        guard isRunning else {
+            pendingRecrawlRequested = false
+            bufferedCrawlEvents.removeAll()
+            return
+        }
+        guard currentGen == generation else {
+            syncStateAndEvents()
+            return
+        }
         if var built {
-            let (latestExcluded, latestVersion) = control.withLock { ($0.excluded, $0.exclusionVersion) }
-            if latestVersion != crawledExclusionVersion { built.pruneExcluded(latestExcluded) }
-            appliedGeneration = generation; appliedExclusionVersion = latestVersion; tree = built; indexState = .ready(entryCount: tree.liveCount)
+            if latestVersion != crawledExclusionVersion {
+                built.pruneExcluded(latestExcluded)
+                pendingRecrawlRequested = true
+            }
+            appliedGeneration = generation
+            appliedExclusionVersion = latestVersion
+            tree = built
+            indexState = .ready(entryCount: tree.liveCount)
             Log.launcher.info("File index ready with \(tree.liveCount) entries")
         }
-        let shouldRecrawl = pendingRecrawlRequested; pendingRecrawlRequested = false
-        if shouldRecrawl { scheduleFullCrawl(generation: generation) } else { syncStateAndEvents() }
+        let replay = bufferedCrawlEvents
+        bufferedCrawlEvents.removeAll(keepingCapacity: true)
+        let shouldRecrawl = pendingRecrawlRequested
+        pendingRecrawlRequested = false
+        if shouldRecrawl {
+            scheduleFullCrawl(generation: generation)
+        } else {
+            if !replay.isEmpty {
+                applyEvents(replay, generation: generation, excluded: latestExcluded)
+            }
+            syncStateAndEvents()
+        }
     }
 
     private func applyEvents(_ events: [LauncherFileEvent], generation: UInt64, excluded: LauncherFileExclusionRules) {
         let fullMask = FSEventStreamEventFlags(kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagMount | kFSEventStreamEventFlagUnmount | kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagUserDropped)
         let mustScanMask = FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs)
-        var dirsToResync: Set<String> = [], subtreesToRescan: Set<String> = []
+        let dirMutationMask = FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed)
+        let isDirFlag = FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir)
+
+        var dirsToResync: Set<String> = []
+        var needsBackgroundRecrawl = false
+
         for event in events {
-            if (event.flags & fullMask) != 0 { scheduleFullCrawl(generation: generation); return }
+            if (event.flags & fullMask) != 0 {
+                scheduleFullCrawl(generation: generation)
+                return
+            }
             guard let (root, canonical) = roots.lazy.compactMap({ r in r.remap(event.path).map { (r, $0) } }).first,
                   !excluded.isExcluded(canonical), !hasSkippedAncestor(canonical, rootPath: root.canonicalPath) else { continue }
+
             if (event.flags & mustScanMask) != 0 {
-                if canonical == root.canonicalPath { scheduleFullCrawl(generation: generation); return }
-                subtreesToRescan.insert(canonical)
-            } else if canonical == root.canonicalPath {
+                needsBackgroundRecrawl = true
+                if canonical != root.canonicalPath {
+                    dirsToResync.insert(parentDir(of: canonical))
+                }
+                continue
+            }
+            if (event.flags & isDirFlag) != 0 && (event.flags & dirMutationMask) != 0 {
+                needsBackgroundRecrawl = true
+            }
+            if canonical == root.canonicalPath {
                 dirsToResync.insert(canonical)
             } else {
                 let parent = parentDir(of: canonical)
-                if !excluded.isExcluded(parent) && !hasSkippedAncestor(parent, rootPath: root.canonicalPath) { dirsToResync.insert(parent) }
+                if !excluded.isExcluded(parent) && !hasSkippedAncestor(parent, rootPath: root.canonicalPath) {
+                    dirsToResync.insert(parent)
+                }
             }
         }
-        guard !tree.rootIndices.isEmpty else { return }
-        for path in subtreesToRescan.sorted() { resync(path, excluded: excluded, fullSubtree: true) }
-        for path in dirsToResync.sorted() { resync(path, excluded: excluded, fullSubtree: false) }
+        guard !tree.rootIndices.isEmpty else {
+            if needsBackgroundRecrawl { scheduleFullCrawl(generation: generation) }
+            return
+        }
+        for path in dirsToResync.sorted() {
+            if resyncShallow(path, excluded: excluded).needsBackgroundRecrawl {
+                needsBackgroundRecrawl = true
+            }
+        }
         if case .ready = indexState { indexState = .ready(entryCount: tree.liveCount) }
-        if tree.needsCompaction { scheduleFullCrawl(generation: generation) }
+        if needsBackgroundRecrawl || tree.needsCompaction {
+            scheduleFullCrawl(generation: generation)
+        }
     }
 
-    private func resync(_ dirPath: String, excluded: LauncherFileExclusionRules, fullSubtree: Bool) {
+    private func resyncShallow(_ dirPath: String, excluded: LauncherFileExclusionRules) -> LauncherFileCrawler.SyncDirectoryOutcome {
         var target = dirPath, targetIdx = tree.dirPathToIndex[target]
-        while targetIdx == nil { let parent = parentDir(of: target); if parent == target { return }; target = parent; targetIdx = tree.dirPathToIndex[target] }
-        guard let dirIdx = targetIdx, !tree.nodes[Int(dirIdx)].isDeleted else { return }
-        LauncherFileCrawler.syncDirectory(at: target, dirIdx: dirIdx, depth: tree.depth(of: dirIdx), into: &tree, excluded: excluded, fullSubtree: fullSubtree && target == dirPath)
+        while targetIdx == nil {
+            let parent = parentDir(of: target)
+            if parent == target { return LauncherFileCrawler.SyncDirectoryOutcome() }
+            target = parent
+            targetIdx = tree.dirPathToIndex[target]
+        }
+        guard let dirIdx = targetIdx, !tree.nodes[Int(dirIdx)].isDeleted else { return LauncherFileCrawler.SyncDirectoryOutcome() }
+        return LauncherFileCrawler.syncDirectoryShallow(at: target, dirIdx: dirIdx, depth: tree.depth(of: dirIdx), into: &tree, excluded: excluded)
     }
 
     private func parentDir(of path: String) -> String {
@@ -636,9 +854,13 @@ actor LauncherFileIndexActor {
     }
 
     private func hasSkippedAncestor(_ path: String, rootPath: String) -> Bool {
-        let start = rootPath == "/" ? 1 : rootPath.count + 1
-        guard path != rootPath, start < path.count else { return false }
-        let parts = path[path.index(path.startIndex, offsetBy: start)...].split(separator: "/")
+        let normPath = LauncherFileExclusionRules.normalize(path)
+        let normRoot = LauncherFileExclusionRules.normalize(rootPath)
+        guard normPath != normRoot, LauncherFileExclusionRules.hasPrefix(normPath, prefix: normRoot) else { return false }
+        let startOffset = normRoot == "/" ? 1 : normRoot.count + 1
+        guard startOffset < normPath.count else { return false }
+        let suffix = normPath[normPath.index(normPath.startIndex, offsetBy: startOffset)...]
+        let parts = suffix.split(separator: "/")
         return parts.enumerated().contains { i, part in
             let name = String(part)
             return name.utf8.first == 0x2E || (i < parts.count - 1 && (LauncherFileExclusionRules.isExcludedDir(name) || LauncherFileExclusionRules.isPackage(name)))
@@ -648,6 +870,7 @@ actor LauncherFileIndexActor {
 
 final class LauncherFileIndex: LauncherFileIndexing, Sendable {
     private let roots: [URL], watcher: any LauncherFileWatching, control: OSAllocatedUnfairLock<LauncherFileControlState>, indexActor: LauncherFileIndexActor
+    private let watcherLock = OSAllocatedUnfairLock(initialState: ())
 
     init(roots: [URL] = [FileManager.default.homeDirectoryForCurrentUser], excludedFolder: URL, watcher: any LauncherFileWatching = SystemFSEventsWatcher(), homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) {
         self.roots = roots; self.watcher = watcher
@@ -657,24 +880,45 @@ final class LauncherFileIndex: LauncherFileIndexing, Sendable {
     }
 
     func start() {
-        guard let generation: UInt64 = control.withLock({ s in guard !s.isRunning else { return nil }; s.isRunning = true; s.generation &+= 1; s.pendingEvents.removeAll(); return s.generation }) else { return }
-        _ = watcher.start(roots: roots) { [control, indexActor] events in
-            guard !events.isEmpty else { return }
-            let shouldDrain = control.withLock { s -> Bool in guard s.isRunning && s.generation == generation else { return false }; let wasEmpty = s.pendingEvents.isEmpty; s.pendingEvents.append(contentsOf: events); return wasEmpty }
-            if shouldDrain { Task { await indexActor.syncStateAndEvents() } }
+        let generation: UInt64? = watcherLock.withLock { _ in
+            guard let gen: UInt64 = control.withLock({ s in
+                guard !s.isRunning else { return nil }
+                s.isRunning = true; s.generation &+= 1; s.pendingEvents.removeAll()
+                return s.generation
+            }) else { return nil }
+            _ = watcher.start(roots: roots) { [control, indexActor] events in
+                guard !events.isEmpty else { return }
+                let shouldDrain = control.withLock { s -> Bool in
+                    guard s.isRunning && s.generation == gen else { return false }
+                    let wasEmpty = s.pendingEvents.isEmpty
+                    s.pendingEvents.append(contentsOf: events)
+                    return wasEmpty
+                }
+                if shouldDrain { Task { await indexActor.syncStateAndEvents() } }
+            }
+            return gen
         }
+        guard generation != nil else { return }
         Task { [indexActor] in await indexActor.syncStateAndEvents() }
     }
 
     func stop() {
-        control.withLock { s in s.isRunning = false; s.generation &+= 1; s.pendingEvents.removeAll() }
-        watcher.stop()
+        watcherLock.withLock { _ in
+            control.withLock { s in s.isRunning = false; s.generation &+= 1; s.pendingEvents.removeAll() }
+            watcher.stop()
+        }
         Task { [indexActor] in await indexActor.syncStateAndEvents() }
     }
 
     func updateExcludedFolder(_ url: URL) {
         let newRules = LauncherFileExclusionRules(excludedFolder: url)
-        if control.withLock({ s -> Bool in s.excluded = newRules; s.exclusionVersion &+= 1; return s.isRunning }) {
+        let shouldSync = control.withLock { s -> Bool in
+            guard s.excluded != newRules else { return false }
+            s.excluded = newRules
+            s.exclusionVersion &+= 1
+            return s.isRunning
+        }
+        if shouldSync {
             Task { [indexActor] in await indexActor.syncStateAndEvents() }
         }
     }

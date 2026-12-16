@@ -247,6 +247,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             clipboardHistory.disable()
             if settings.launcherEnabled {
                 launcherAppIndex.stop()
+                launcherFileIndex.stop()
             }
             launcherPanel?.close()
             calendarReminderStartup?.cancel()

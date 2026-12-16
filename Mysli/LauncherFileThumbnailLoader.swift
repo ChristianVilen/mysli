@@ -123,7 +123,7 @@ final class SystemFileThumbnailLoader: LauncherFileThumbnailLoading {
         }
 
         let effectiveScale = max(scale, 1)
-        let key = Self.cacheKey(path: file.path, size: size, scale: effectiveScale)
+        let key = Self.cacheKey(for: file, size: size, scale: effectiveScale)
         if let cached = cache.object(forKey: key as NSString) {
             completion(.thumbnail(cached))
             return nil
@@ -187,16 +187,28 @@ final class SystemFileThumbnailLoader: LauncherFileThumbnailLoading {
         check(url)
     }
 
-    private static func cacheKey(path: String, size: CGSize, scale: CGFloat) -> String {
+    private static func cacheKey(for file: LauncherFileMetadata, size: CGSize, scale: CGFloat) -> String {
         let pxW = Int((size.width * scale).rounded())
         let pxH = Int((size.height * scale).rounded())
-        return "\(path)|\(pxW)x\(pxH)"
+        let mtime = file.modifiedAt.map { Int64($0.timeIntervalSince1970) } ?? -1
+        return "\(file.path)|\(pxW)x\(pxH)|\(file.size)|\(mtime)"
     }
 
     static func systemIsDatalessOnDisk(_ url: URL) -> Bool {
         var st = stat()
         guard lstat(url.path, &st) == 0 else { return false }
-        return (st.st_flags & LauncherFileCrawler.sfDatalessFlag) != 0
+        if (st.st_flags & LauncherFileCrawler.sfDatalessFlag) != 0 {
+            return true
+        }
+        // Follow symlinks with stat(2) (metadata-only, does not materialize data) so a symlink
+        // pointing to an SF_DATALESS iCloud placeholder cannot trigger a silent download.
+        if (st.st_mode & S_IFMT) == S_IFLNK {
+            var target = stat()
+            if stat(url.path, &target) == 0 {
+                return (target.st_flags & LauncherFileCrawler.sfDatalessFlag) != 0
+            }
+        }
+        return false
     }
 
     private static func systemGenerateThumbnail(
@@ -227,21 +239,43 @@ final class SystemFileThumbnailLoader: LauncherFileThumbnailLoading {
 
 protocol LauncherQuickLookPresenting: AnyObject {
     @MainActor var isVisible: Bool { get }
+    @MainActor var isKeyWindow: Bool { get }
+    @MainActor var onDidResignKey: (() -> Void)? { get set }
+    @MainActor var onWillClose: ((_ wasKey: Bool) -> Void)? { get set }
     @MainActor func togglePreview(for file: LauncherFileMetadata)
     @MainActor func updatePreviewIfVisible(for file: LauncherFileMetadata?)
+    @MainActor func attachPreviewPanelControl(_ panel: QLPreviewPanel)
+    @MainActor func detachPreviewPanelControl(_ panel: QLPreviewPanel)
     @MainActor func close()
 }
 
+@MainActor
 final class SystemQuickLookPresenter: NSObject, LauncherQuickLookPresenting, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
-    private let isDatalessOnDisk: (URL) -> Bool
+    private let isDatalessOnDisk: @Sendable (URL) -> Bool
     private var currentURL: URL?
+    private weak var controlledPanel: QLPreviewPanel?
+    private var checkTask: Task<Void, Never>?
+    private var requestGeneration: UInt64 = 0
 
-    init(isDatalessOnDisk: @escaping (URL) -> Bool = { SystemFileThumbnailLoader.systemIsDatalessOnDisk($0) }) {
+    var onDidResignKey: (() -> Void)?
+    var onWillClose: ((_ wasKey: Bool) -> Void)?
+
+    init(isDatalessOnDisk: @escaping @Sendable (URL) -> Bool = { SystemFileThumbnailLoader.systemIsDatalessOnDisk($0) }) {
         self.isDatalessOnDisk = isDatalessOnDisk
         super.init()
     }
 
-    @MainActor
+    isolated deinit {
+        checkTask?.cancel()
+        if let panel = controlledPanel {
+            if panel.dataSource === self { panel.dataSource = nil }
+            if panel.delegate === self { panel.delegate = nil }
+        } else if QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared() {
+            if panel.dataSource === self { panel.dataSource = nil }
+            if panel.delegate === self { panel.delegate = nil }
+        }
+    }
+
     var isVisible: Bool {
         guard QLPreviewPanel.sharedPreviewPanelExists(),
               let panel = QLPreviewPanel.shared() else {
@@ -250,80 +284,155 @@ final class SystemQuickLookPresenter: NSObject, LauncherQuickLookPresenting, QLP
         return panel.isVisible
     }
 
-    @MainActor
+    var isKeyWindow: Bool {
+        guard QLPreviewPanel.sharedPreviewPanelExists(),
+              let panel = QLPreviewPanel.shared() else {
+            return false
+        }
+        return panel.isVisible && panel.isKeyWindow
+    }
+
     func togglePreview(for file: LauncherFileMetadata) {
+        cancelPendingCheck()
         // Never open Quick Look on iCloud dataless placeholders, which would trigger a silent download.
-        if isDataless(file) {
+        if file.isDataless {
             close()
             return
         }
 
-        if isVisible {
-            if currentURL == file.url {
-                close()
-                return
-            }
-            currentURL = file.url
-            guard let panel = QLPreviewPanel.shared() else { return }
-            panel.dataSource = self
-            panel.delegate = self
-            panel.reloadData()
+        if isVisible && currentURL == file.url {
+            close()
             return
         }
 
-        currentURL = file.url
-        guard let panel = QLPreviewPanel.shared() else { return }
-        panel.dataSource = self
-        panel.delegate = self
-        panel.reloadData()
-        panel.orderFront(nil)
+        let generation = nextGeneration()
+        let url = file.url
+        let check = isDatalessOnDisk
+        checkTask = Task { @MainActor [weak self] in
+            let dataless = await Self.checkDatalessOffMainThread(url: url, check: check)
+            guard let self, !Task.isCancelled, self.requestGeneration == generation else { return }
+            self.checkTask = nil
+            guard !dataless else {
+                self.close()
+                return
+            }
+            self.presentOrReload(url: url)
+        }
     }
 
-    @MainActor
     func updatePreviewIfVisible(for file: LauncherFileMetadata?) {
+        cancelPendingCheck()
         guard isVisible else { return }
-        guard let file, !isDataless(file) else {
+        guard let file, !file.isDataless else {
             close()
             return
         }
         guard currentURL != file.url else { return }
-        currentURL = file.url
-        guard let panel = QLPreviewPanel.shared() else { return }
-        panel.dataSource = self
-        panel.delegate = self
-        panel.reloadData()
+
+        let generation = nextGeneration()
+        let url = file.url
+        let check = isDatalessOnDisk
+        checkTask = Task { @MainActor [weak self] in
+            let dataless = await Self.checkDatalessOffMainThread(url: url, check: check)
+            guard let self, !Task.isCancelled, self.requestGeneration == generation, self.isVisible else { return }
+            self.checkTask = nil
+            guard !dataless else {
+                self.close()
+                return
+            }
+            self.currentURL = url
+            guard let panel = QLPreviewPanel.shared() else { return }
+            panel.updateController()
+            panel.reloadData()
+        }
     }
 
-    @MainActor
+    func attachPreviewPanelControl(_ panel: QLPreviewPanel) {
+        controlledPanel = panel
+        panel.dataSource = self
+        panel.delegate = self
+    }
+
+    func detachPreviewPanelControl(_ panel: QLPreviewPanel) {
+        if panel.dataSource === self { panel.dataSource = nil }
+        if panel.delegate === self { panel.delegate = nil }
+        if controlledPanel === panel { controlledPanel = nil }
+    }
+
     func close() {
+        cancelPendingCheck()
         currentURL = nil
         guard QLPreviewPanel.sharedPreviewPanelExists(),
               let panel = QLPreviewPanel.shared() else {
             return
         }
-        if panel.dataSource === self {
-            panel.dataSource = nil
-        }
-        if panel.delegate === self {
-            panel.delegate = nil
-        }
         if panel.isVisible {
             panel.orderOut(nil)
         }
+        if panel.dataSource === self { panel.dataSource = nil }
+        if panel.delegate === self { panel.delegate = nil }
+        if controlledPanel === panel { controlledPanel = nil }
     }
 
-    private func isDataless(_ file: LauncherFileMetadata) -> Bool {
-        file.isDataless || isDatalessOnDisk(file.url)
+    private func presentOrReload(url: URL) {
+        currentURL = url
+        guard let panel = QLPreviewPanel.shared() else { return }
+        // `LauncherPanel` owns the responder-chain QLPreviewPanelController contract; calling
+        // `updateController()` binds dataSource/delegate via `beginPreviewPanelControl(_:)`.
+        panel.updateController()
+        panel.reloadData()
+        if !panel.isVisible {
+            panel.orderFront(nil)
+        }
+    }
+
+    private func cancelPendingCheck() {
+        checkTask?.cancel()
+        checkTask = nil
+        requestGeneration &+= 1
+    }
+
+    private func nextGeneration() -> UInt64 {
+        requestGeneration &+= 1
+        return requestGeneration
+    }
+
+    @concurrent
+    private nonisolated static func checkDatalessOffMainThread(url: URL, check: @Sendable (URL) -> Bool) async -> Bool {
+        check(url)
     }
 
     // MARK: - QLPreviewPanelDataSource
 
-    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
-        currentURL == nil ? 0 : 1
+    nonisolated func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
+        MainActor.assumeIsolated { currentURL == nil ? 0 : 1 }
     }
 
-    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
-        guard index == 0, let url = currentURL else { return nil }
-        return url as NSURL
+    nonisolated func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+        MainActor.assumeIsolated {
+            guard index == 0, let url = currentURL else { return nil }
+            return url as NSURL
+        }
+    }
+
+    // MARK: - NSWindowDelegate (via QLPreviewPanelDelegate)
+
+    nonisolated func windowDidResignKey(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            onDidResignKey?()
+        }
+    }
+
+    nonisolated func windowWillClose(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            let panel = notification.object as? QLPreviewPanel
+            let wasKey = panel?.isKeyWindow ?? false
+            cancelPendingCheck()
+            currentURL = nil
+            if let panel {
+                detachPreviewPanelControl(panel)
+            }
+            onWillClose?(wasKey)
+        }
     }
 }
