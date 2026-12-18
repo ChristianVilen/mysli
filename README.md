@@ -257,7 +257,7 @@ When you press Return or click **Ask** in the [meeting window](#read-a-meeting),
 - your question
 - up to 30 finished `summary.md` files from your meetings folder (capped at 128 KiB total), picked locally by keyword match or newest first when nothing matches, with each meeting's date and title
 
-Ask never reads or sends transcripts, typed notes, live or early transcripts, the known-words list, the meeting context file, or audio. Questions and answers stay in memory and are never written to disk or logged.
+Ask never reads or sends transcripts, typed notes, live or early transcripts, the known-words list, the meeting context file, or audio. Mysli keeps questions and answers in memory and never writes them to disk or to its log. The tool that answers can keep them, as the next paragraph describes.
 
 `agy` sends this input to Google and keeps the prompt in its conversation history. `claude` sends it to Anthropic and saves no session. **Claude API** sends it to Anthropic, and **Gemini API** sends it to Google. The API terms of the provider decide how long the provider keeps the input. With **Automatic**, the input can reach both providers through `agy` and `claude`. To use one provider for each summary, choose a tool other than Automatic under **Summary tool**. Mysli uses only the selected tool for that job, even if it fails.
 
