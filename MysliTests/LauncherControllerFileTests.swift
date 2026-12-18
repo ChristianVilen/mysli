@@ -1011,4 +1011,54 @@ final class LauncherControllerFileTests: XCTestCase {
         }
         XCTAssertEqual(localResult, .quickLookReady(localPkg, dimensions: nil))
     }
+
+    func testNaturalLanguageFileQueryWiresParsedQueryToFileIndex() async throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.firstWeekday = 2
+        let fixedNow = cal.date(from: DateComponents(
+            calendar: cal, timeZone: cal.timeZone, year: 2026, month: 12, day: 16, hour: 14
+        ))!
+        let expectedRange = LauncherFileDateRange(
+            start: cal.date(from: DateComponents(calendar: cal, timeZone: cal.timeZone, year: 2026, month: 12, day: 7))!,
+            end: cal.date(from: DateComponents(calendar: cal, timeZone: cal.timeZone, year: 2026, month: 12, day: 14))!
+        )
+
+        let controller = LauncherController(
+            appIndex: appIndex,
+            runningApps: runningApps,
+            meetingsFolder: { [unowned self] in self.tempDir },
+            refreshMeetings: { _, done in done([]) },
+            frecencyStore: frecencyStore,
+            now: { fixedNow },
+            calendar: cal,
+            actions: .inert,
+            emojiIndex: LauncherEmojiIndex(entries: LauncherEmojiFixtures.sampleEntries()),
+            emojiInserter: .inert(),
+            fileIndex: fileIndex,
+            thumbnailLoader: thumbnailLoader,
+            contentLoader: contentLoader
+        )
+
+        controller.prepareForPresentation(initialMode: .files)
+        controller.setQuery("pdf invoice last week")
+        await settleAsyncTasks { self.fileIndex.searchRequests.count == 1 }
+
+        let structured = try XCTUnwrap(fileIndex.searchRequests.last)
+        XCTAssertEqual(structured.raw, "pdf invoice last week")
+        XCTAssertEqual(
+            structured.parsed,
+            LauncherParsedFileQuery(
+                kind: LauncherFileKindFilter(extensions: ["pdf"]),
+                modifiedRange: expectedRange,
+                keywords: ["invoice"]
+            )
+        )
+
+        controller.setQuery("launcher")
+        await settleAsyncTasks { self.fileIndex.searchRequests.count == 2 }
+
+        let plain = try XCTUnwrap(fileIndex.searchRequests.last)
+        XCTAssertEqual(plain, .literal("launcher"))
+    }
 }

@@ -407,7 +407,7 @@ final class FakeLauncherFileIndex: LauncherFileIndexing {
         var searchResultsByQuery: [String: [LauncherFileMatch]] = [:]
         var defaultSearchResults: [LauncherFileMatch] = []
         var recentResults: [LauncherFileMetadata] = []
-        var searchQueries: [String] = []
+        var searchRequests: [LauncherFileSearchQuery] = []
         var recentFrecencyInputs: [[String]] = []
         var excludedFolders: [URL] = []
         var startCount = 0
@@ -438,7 +438,8 @@ final class FakeLauncherFileIndex: LauncherFileIndexing {
         set { lock.withLock { $0.suspendNextSearch = newValue } }
     }
 
-    var searchQueries: [String] { lock.withLock(\.searchQueries) }
+    var searchRequests: [LauncherFileSearchQuery] { lock.withLock(\.searchRequests) }
+    var searchQueries: [String] { lock.withLock { $0.searchRequests.map(\.raw) } }
     var recentFrecencyInputs: [[String]] { lock.withLock(\.recentFrecencyInputs) }
     var excludedFolders: [URL] { lock.withLock(\.excludedFolders) }
     var startCount: Int { lock.withLock(\.startCount) }
@@ -461,9 +462,9 @@ final class FakeLauncherFileIndex: LauncherFileIndexing {
     func stop() { lock.withLock { $0.stopCount += 1 } }
     func updateExcludedFolder(_ url: URL) { lock.withLock { $0.excludedFolders.append(url) } }
 
-    func search(query: String, limit: Int) async -> [LauncherFileMatch] {
+    func search(query: LauncherFileSearchQuery, limit: Int) async -> [LauncherFileMatch] {
         let shouldSuspend: Bool = lock.withLock { state in
-            state.searchQueries.append(query)
+            state.searchRequests.append(query)
             if state.suspendNextSearch {
                 state.suspendNextSearch = false
                 return true
@@ -477,7 +478,7 @@ final class FakeLauncherFileIndex: LauncherFileIndexing {
             return Array(resumed.prefix(limit))
         }
         let matches = lock.withLock { state in
-            state.searchResultsByQuery[query] ?? state.defaultSearchResults
+            state.searchResultsByQuery[query.raw] ?? state.defaultSearchResults
         }
         return Array(matches.prefix(limit))
     }

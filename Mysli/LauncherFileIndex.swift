@@ -33,7 +33,7 @@ protocol LauncherFileIndexing: AnyObject, Sendable {
     func stop()
     func updateExcludedFolder(_ url: URL)
     func resyncProtectedFolders()
-    func search(query: String, limit: Int) async -> [LauncherFileMatch]
+    func search(query: LauncherFileSearchQuery, limit: Int) async -> [LauncherFileMatch]
     func recentFiles(frecencyPaths: [String], limit: Int) async -> [LauncherFileMetadata]
     func state() async -> LauncherFileIndexState
 }
@@ -442,7 +442,71 @@ struct LauncherFileTree: Sendable {
 
     // MARK: - Two-Stage Search & Recents
 
-    func search(query rawQuery: String, limit: Int, homePaths: [String], nowSeconds: Int64) -> [LauncherFileMatch] {
+    private struct RankedNode {
+        let index: Int32
+        let score: Int
+        let ranges: [NSRange]
+        let modTime: Int64
+        let rawLen: UInt16
+    }
+
+    private struct ExtensionMatcher {
+        let patterns: [[UInt8]]
+        let maxLen: Int
+
+        init(_ extensions: Set<String>) {
+            self.patterns = extensions.map { Array($0.utf8) }
+            self.maxLen = patterns.map(\.count).max() ?? 0
+        }
+
+        @inline(__always)
+        func matches(rawArena: Span<UInt8>, start: Int, len: Int) -> Bool {
+            guard maxLen > 0, len >= 2 else { return false }
+            let end = start + len
+            let minDot = max(start + 1, end - maxLen - 1)
+            var dot = end - 1
+            while dot >= minDot {
+                if rawArena[dot] == 0x2E { break }
+                dot -= 1
+            }
+            guard dot >= minDot, rawArena[dot] == 0x2E else { return false }
+            let extStart = dot + 1
+            let extLen = end - extStart
+            guard extLen > 0, extLen <= maxLen else { return false }
+            for pattern in patterns where pattern.count == extLen {
+                var matched = true
+                for j in 0..<extLen {
+                    let raw = rawArena[extStart + j]
+                    let lowered = (raw >= 0x41 && raw <= 0x5A) ? (raw &+ 32) : raw
+                    if lowered != pattern[j] {
+                        matched = false
+                        break
+                    }
+                }
+                if matched { return true }
+            }
+            return false
+        }
+    }
+
+    private static let structuredOverlapBonus = 30
+
+    func search(query: LauncherFileSearchQuery, limit: Int, homePaths: [String], nowSeconds: Int64) -> [LauncherFileMatch] {
+        guard limit > 0, liveCount > 0 else { return [] }
+        let literal = searchLiteralRanked(query: query.raw, limit: limit, homePaths: homePaths, nowSeconds: nowSeconds)
+        let ranked: [RankedNode]
+        if let parsed = query.parsed {
+            let structured = searchStructuredRanked(parsed: parsed, limit: limit, nowSeconds: nowSeconds)
+            ranked = mergeRanked(literal: literal, structured: structured, hasKeywords: !parsed.keywords.isEmpty, limit: limit)
+        } else {
+            ranked = literal
+        }
+        return ranked.map {
+            LauncherFileMatch(file: metadata(for: $0.index, homePaths: homePaths), score: $0.score, matchedUTF16Ranges: $0.ranges)
+        }
+    }
+
+    private func searchLiteralRanked(query rawQuery: String, limit: Int, homePaths: [String], nowSeconds: Int64) -> [RankedNode] {
         let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, limit > 0, liveCount > 0 else { return [] }
         let cap = max(limit * 6, 300), arena = foldedArena.span
@@ -471,7 +535,7 @@ struct LauncherFileTree: Sendable {
                 }
                 return coarse
             }
-            return refine(shortlist, limit: limit, homePaths: homePaths, nowSeconds: nowSeconds) { idx in
+            return refineRanked(shortlist, limit: limit, nowSeconds: nowSeconds) { idx in
                 var parentScore = 0
                 if !parentQueries.isEmpty {
                     let pIdx = nodes[Int(idx)].parentIndex
@@ -497,7 +561,7 @@ struct LauncherFileTree: Sendable {
             }
             return (best != nil && ((n.bitmask | ancestorBitmask(of: idx)) & tokenized.requiredMask) == tokenized.requiredMask) ? best : nil
         }
-        return refine(shortlist, limit: limit, homePaths: homePaths, nowSeconds: nowSeconds) { idx in
+        return refineRanked(shortlist, limit: limit, nowSeconds: nowSeconds) { idx in
             let foldedRel = LauncherTextFolding.fold(path(of: idx, includeRoot: false)), foldedName = LauncherTextFolding.fold(rawName(of: idx))
             var total = 0, ranges: [NSRange] = []
             for t in tokens {
@@ -508,6 +572,151 @@ struct LauncherFileTree: Sendable {
             if let full = LauncherFuzzyMatcher.match(query: tokenized.fullQuery, candidate: foldedName) { total = max(total, full.score + 20); ranges = full.matchedUTF16Ranges }
             return (total, Self.mergeRanges(ranges))
         }
+    }
+
+    private func searchStructuredRanked(
+        parsed: LauncherParsedFileQuery,
+        limit: Int,
+        nowSeconds: Int64
+    ) -> [RankedNode] {
+        let cap = max(limit * 6, 300)
+        let rawSpan = rawArena.span
+        let foldedSpan = foldedArena.span
+
+        let matchFolders = parsed.kind?.matchFolders ?? false
+        let extensionMatcher: ExtensionMatcher? = if let exts = parsed.kind?.extensions, !exts.isEmpty {
+            ExtensionMatcher(exts)
+        } else {
+            nil
+        }
+        let hasKindFilter = parsed.kind != nil
+        let dateStartSec = parsed.modifiedRange.map { Int64(floor($0.start.timeIntervalSince1970)) }
+        let dateEndSec = parsed.modifiedRange.map { Int64(ceil($0.end.timeIntervalSince1970)) }
+
+        @inline(__always)
+        func passesFilters(_ n: TreeNode) -> Bool {
+            if let dateStartSec, let dateEndSec {
+                guard n.hasModTime, n.modTime >= dateStartSec, n.modTime < dateEndSec else { return false }
+            }
+            if hasKindFilter {
+                let folderOK = matchFolders && n.isDirectory && !n.isPackage
+                // Packages (.pages, .numbers, .key, .rtfd) are directories on disk but match document extensions.
+                let extOK = (!n.isDirectory || n.isPackage)
+                    && (extensionMatcher?.matches(rawArena: rawSpan, start: Int(n.rawOffset), len: Int(n.rawLen)) ?? false)
+                guard folderOK || extOK else { return false }
+            }
+            return true
+        }
+
+        if parsed.keywords.isEmpty {
+            let shortlist = collectTop(cap: limit) { _, n in
+                passesFilters(n) ? 0 : nil
+            }
+            return shortlist.map { item in
+                RankedNode(index: item.0, score: 0, ranges: [], modTime: item.2, rawLen: nodes[Int(item.0)].rawLen)
+            }
+        }
+
+        let tokenized = LauncherFuzzyQuery.tokenized(parsed.keywords.joined(separator: " "))
+        let tokens = tokenized.tokenQueries.isEmpty ? [tokenized.fullQuery] : tokenized.tokenQueries
+        guard !tokens.isEmpty, !tokenized.fullQuery.isEmpty else { return [] }
+
+        let shortlist = collectTop(cap: cap) { idx, n in
+            guard passesFilters(n) else { return nil }
+            guard ((n.bitmask | ancestorBitmask(of: idx)) & tokenized.requiredMask) == tokenized.requiredMask else { return nil }
+            var bestName: Int?
+            for t in tokens where Int(n.foldedLen) >= t.count && (n.bitmask & t.bitmask) == t.bitmask {
+                if let s = Self.coarseScore(query: t.bytes.span, arena: foldedSpan, start: Int(n.foldedOffset), len: Int(n.foldedLen)) {
+                    bestName = max(bestName ?? Int.min, s)
+                }
+            }
+            if let bestName { return bestName + 500 }
+            var bestAncestor: Int?
+            for t in tokens {
+                if let s = ancestorCoarseScore(of: idx, query: t, arena: foldedSpan) {
+                    bestAncestor = max(bestAncestor ?? Int.min, s)
+                }
+            }
+            return bestAncestor.map { $0 / 2 }
+        }
+
+        return refineRanked(shortlist, limit: limit, nowSeconds: nowSeconds) { idx in
+            let foldedName = LauncherTextFolding.fold(rawName(of: idx))
+            var foldedRel: FoldedText?
+            var total = 0, ranges: [NSRange] = []
+            for t in tokens {
+                if let nm = LauncherFuzzyMatcher.match(query: t, candidate: foldedName) {
+                    total += nm.score
+                    ranges.append(contentsOf: nm.matchedUTF16Ranges)
+                } else {
+                    let rel = foldedRel ?? LauncherTextFolding.fold(path(of: idx, includeRoot: false))
+                    foldedRel = rel
+                    guard let ps = LauncherFuzzyMatcher.scoreOnly(query: t, candidate: rel) else { return nil }
+                    total += ps / 2
+                }
+            }
+            if tokens.count >= 2, let full = LauncherFuzzyMatcher.match(query: tokenized.fullQuery, candidate: foldedName) {
+                total = max(total, full.score + 20)
+                ranges = full.matchedUTF16Ranges
+            }
+            return (total, Self.mergeRanges(ranges))
+        }
+    }
+
+    private func mergeRanked(
+        literal: [RankedNode],
+        structured: [RankedNode],
+        hasKeywords: Bool,
+        limit: Int
+    ) -> [RankedNode] {
+        guard !structured.isEmpty else { return literal }
+        guard !literal.isEmpty else { return structured }
+
+        var byIndex: [Int32: (node: RankedNode, isLiteral: Bool)] = [:]
+        byIndex.reserveCapacity(literal.count + structured.count)
+        for item in literal {
+            byIndex[item.index] = (item, true)
+        }
+
+        // Keep filter-only matches strictly below every literal match so files that matched
+        // the query by name before structured parsing never get crowded out at small limits.
+        let filterOnlyScore = min(0, (literal.map(\.score).min() ?? 1) - 10)
+        for item in structured {
+            if let existing = byIndex[item.index] {
+                let mergedScore = max(existing.node.score, item.score) + Self.structuredOverlapBonus
+                let mergedRanges = existing.node.ranges.isEmpty ? item.ranges : existing.node.ranges
+                byIndex[item.index] = (
+                    RankedNode(
+                        index: item.index,
+                        score: mergedScore,
+                        ranges: mergedRanges,
+                        modTime: item.modTime,
+                        rawLen: item.rawLen
+                    ),
+                    true
+                )
+            } else {
+                byIndex[item.index] = (
+                    RankedNode(
+                        index: item.index,
+                        score: hasKeywords ? item.score : filterOnlyScore,
+                        ranges: item.ranges,
+                        modTime: item.modTime,
+                        rawLen: item.rawLen
+                    ),
+                    false
+                )
+            }
+        }
+
+        let sorted = byIndex.values.sorted { lhs, rhs in
+            if !hasKeywords && lhs.isLiteral != rhs.isLiteral { return lhs.isLiteral }
+            if lhs.node.score != rhs.node.score { return lhs.node.score > rhs.node.score }
+            if lhs.node.modTime != rhs.node.modTime { return lhs.node.modTime > rhs.node.modTime }
+            if lhs.node.rawLen != rhs.node.rawLen { return lhs.node.rawLen < rhs.node.rawLen }
+            return lhs.node.index < rhs.node.index
+        }
+        return Array(sorted.prefix(limit).map(\.node))
     }
 
     func recentFiles(frecencyPaths: [String], limit: Int, roots: [LauncherFileRoot], excluded: LauncherFileExclusionRules, homePaths: [String]) -> [LauncherFileMetadata] {
@@ -538,14 +747,18 @@ struct LauncherFileTree: Sendable {
         return list
     }
 
-    private func refine(_ shortlist: [(Int32, Int, Int64)], limit: Int, homePaths: [String], nowSeconds: Int64, evaluate: (Int32) -> (Int, [NSRange])?) -> [LauncherFileMatch] {
-        shortlist.compactMap { item -> (Int32, Int, [NSRange], Int64, UInt16)? in
+    private func refineRanked(_ shortlist: [(Int32, Int, Int64)], limit: Int, nowSeconds: Int64, evaluate: (Int32) -> (Int, [NSRange])?) -> [RankedNode] {
+        shortlist.compactMap { item -> RankedNode? in
             guard let (score, ranges) = evaluate(item.0) else { return nil }
             let n = nodes[Int(item.0)], age = n.hasModTime ? nowSeconds - n.modTime : Int64.max
             let nudge = !n.hasModTime ? 0 : (age < 0 ? 1 : (age <= 86_400 ? 3 : (age <= 604_800 ? 2 : (age <= 2_592_000 ? 1 : 0))))
-            return (item.0, score + nudge, ranges, item.2, n.rawLen)
-        }.sorted { $0.1 != $1.1 ? $0.1 > $1.1 : ($0.3 != $1.3 ? $0.3 > $1.3 : ($0.4 != $1.4 ? $0.4 < $1.4 : $0.0 < $1.0)) }
-            .prefix(limit).map { LauncherFileMatch(file: metadata(for: $0.0, homePaths: homePaths), score: $0.1, matchedUTF16Ranges: $0.2) }
+            return RankedNode(index: item.0, score: score + nudge, ranges: ranges, modTime: item.2, rawLen: n.rawLen)
+        }.sorted {
+            if $0.score != $1.score { return $0.score > $1.score }
+            if $0.modTime != $1.modTime { return $0.modTime > $1.modTime }
+            if $0.rawLen != $1.rawLen { return $0.rawLen < $1.rawLen }
+            return $0.index < $1.index
+        }.prefix(limit).map { $0 }
     }
 
     private func ancestorBitmask(of index: Int32) -> UInt64 {
@@ -825,6 +1038,7 @@ actor LauncherFileIndexActor {
 
     private let roots: [LauncherFileRoot], homePaths: [String], protectedPaths: [String]
     private let allowsProtectedFolders: @Sendable () -> Bool
+    private let now: @Sendable () -> Date
     private let control: OSAllocatedUnfairLock<LauncherFileControlState>
     private var tree = LauncherFileTree(), indexState: LauncherFileIndexState = .idle
     private var appliedGeneration: UInt64 = 0, appliedExclusionVersion: UInt64 = 0
@@ -839,12 +1053,14 @@ actor LauncherFileIndexActor {
         homePaths: [String],
         protectedPaths: [String],
         allowsProtectedFolders: @escaping @Sendable () -> Bool,
+        now: @escaping @Sendable () -> Date,
         control: OSAllocatedUnfairLock<LauncherFileControlState>
     ) {
         self.roots = roots
         self.homePaths = homePaths
         self.protectedPaths = protectedPaths
         self.allowsProtectedFolders = allowsProtectedFolders
+        self.now = now
         self.control = control
     }
 
@@ -905,7 +1121,7 @@ actor LauncherFileIndexActor {
         }
     }
 
-    func search(query: String, limit: Int) -> [LauncherFileMatch] { syncStateAndEvents(); return tree.search(query: query, limit: limit, homePaths: homePaths, nowSeconds: Int64(Date().timeIntervalSince1970)) }
+    func search(query: LauncherFileSearchQuery, limit: Int) -> [LauncherFileMatch] { syncStateAndEvents(); return tree.search(query: query, limit: limit, homePaths: homePaths, nowSeconds: Int64(now().timeIntervalSince1970)) }
     func recentFiles(frecencyPaths: [String], limit: Int) -> [LauncherFileMetadata] { syncStateAndEvents(); return tree.recentFiles(frecencyPaths: frecencyPaths, limit: limit, roots: roots, excluded: control.withLock { $0.excluded }, homePaths: homePaths) }
     func state() -> LauncherFileIndexState { syncStateAndEvents(); return indexState }
     func waitForCurrentCrawl() async {
@@ -1165,7 +1381,8 @@ final class LauncherFileIndex: LauncherFileIndexing, Sendable {
         excludedFolder: URL,
         watcher: any LauncherFileWatching = SystemFSEventsWatcher(),
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
-        allowsProtectedFolders: @escaping @Sendable () -> Bool = { true }
+        allowsProtectedFolders: @escaping @Sendable () -> Bool = { true },
+        now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.roots = roots
         self.watcher = watcher
@@ -1193,6 +1410,7 @@ final class LauncherFileIndex: LauncherFileIndexing, Sendable {
             homePaths: homePaths,
             protectedPaths: protectedPaths,
             allowsProtectedFolders: allowsProtectedFolders,
+            now: now,
             control: control
         )
     }
@@ -1276,7 +1494,7 @@ final class LauncherFileIndex: LauncherFileIndexing, Sendable {
         }
     }
 
-    func search(query: String, limit: Int) async -> [LauncherFileMatch] { await indexActor.search(query: query, limit: limit) }
+    func search(query: LauncherFileSearchQuery, limit: Int) async -> [LauncherFileMatch] { await indexActor.search(query: query, limit: limit) }
     func recentFiles(frecencyPaths: [String], limit: Int) async -> [LauncherFileMetadata] { await indexActor.recentFiles(frecencyPaths: frecencyPaths, limit: limit) }
     func state() async -> LauncherFileIndexState { await indexActor.state() }
     func waitForCurrentCrawl() async { await indexActor.waitForCurrentCrawl() }

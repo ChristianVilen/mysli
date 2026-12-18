@@ -165,6 +165,7 @@ final class LauncherController {
         calculator: LauncherCalculator = LauncherCalculator(),
         frecencyStore: LauncherFrecencyStore,
         now: @escaping () -> Date = Date.init,
+        calendar: Calendar? = nil,
         actions: LauncherActionExecutor = .inert,
         emojiIndex: LauncherEmojiIndex = LauncherEmojiIndex(),
         emojiInserter: LauncherEmojiInserter = .inert(),
@@ -200,7 +201,9 @@ final class LauncherController {
         self.fileSession = LauncherFileSession(
             fileIndex: fileIndex,
             thumbnailLoader: thumbnailLoader,
-            contentLoader: contentLoader
+            contentLoader: contentLoader,
+            now: now,
+            calendar: calendar ?? calculator.calendar
         )
 
         rebuildAppEntries(from: appIndex.items)
