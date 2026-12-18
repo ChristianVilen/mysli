@@ -86,14 +86,20 @@ jobs:
       - name: Write release notes
         env:
           PREVIOUS: ${{ steps.version.outputs.previous }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          if [ -n "$PREVIOUS" ]; then
-            git log --no-merges --format='- %s' "$PREVIOUS..HEAD" > "$RUNNER_TEMP/release-notes.md"
+          if python3 scripts/changelog.py render "$VERSION" > "$RUNNER_TEMP/release-notes.md" 2>/dev/null; then
+            echo "Using plain-English release notes for V$VERSION from site/src/data/changelog.json."
           else
-            git log --no-merges --format='- %s' > "$RUNNER_TEMP/release-notes.md"
-          fi
-          if [ ! -s "$RUNNER_TEMP/release-notes.md" ]; then
-            echo "- No changes since $PREVIOUS" > "$RUNNER_TEMP/release-notes.md"
+            echo "No changelog.json entry for V$VERSION; falling back to git log."
+            if [ -n "$PREVIOUS" ]; then
+              git log --no-merges --format='- %s' "$PREVIOUS..HEAD" > "$RUNNER_TEMP/release-notes.md"
+            else
+              git log --no-merges --format='- %s' > "$RUNNER_TEMP/release-notes.md"
+            fi
+            if [ ! -s "$RUNNER_TEMP/release-notes.md" ]; then
+              echo "- No changes since $PREVIOUS" > "$RUNNER_TEMP/release-notes.md"
+            fi
           fi
 
       - name: Import the Developer ID certificate

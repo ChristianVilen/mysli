@@ -47,8 +47,10 @@ test-real:
 verify-ui out="/tmp/mysli-verify":
     scripts/verify-ui.sh {{out}} --open
 
-# Lint, format-check, and build the marketing site
+# Lint, format-check, validate changelog, and build the marketing site
 site-check:
+    python3 scripts/changelog.py validate
+    python3 scripts/test-changelog.py
     cd site && pnpm run check && pnpm run build
 
 # Clean build artifacts
@@ -64,8 +66,48 @@ rebuild: clean build
 package-local notary_profile="mysli-notary": build-release
     scripts/notarize.sh --keychain-profile "{{notary_profile}}"
 
-# Make a public release: GitHub signs, notarizes, and publishes the app, and updates the Homebrew cask.
+# Draft a plain-English changelog entry for the next release using local claude/agy CLI
+changelog bump="patch":
+    python3 scripts/changelog.py draft --bump {{bump}}
+
+# Make a public release: drafts plain-English changelog locally (if missing), pushes it to update
+# getmysli.app/changelog, then starts release.yml on GitHub (signs, notarizes, publishes DMG/zip/appcast,
+# and updates the Homebrew cask).
 release bump="patch":
+    #!/bin/bash
+    set -euo pipefail
+    branch=$(git branch --show-current)
+    if [ "$branch" != "main" ]; then
+        echo "Switch to main before releasing (currently on '$branch')." >&2
+        exit 1
+    fi
+    dirty=$(git status --porcelain -- ':!site/src/data/changelog.json')
+    if [ -n "$dirty" ]; then
+        echo "Commit or stash other changes before releasing:" >&2
+        echo "$dirty" >&2
+        exit 1
+    fi
+    git fetch origin main --tags --quiet
+    behind=$(git rev-list --count HEAD..origin/main)
+    if [ "$behind" -gt 0 ]; then
+        echo "Local main is $behind commit(s) behind origin/main. Pull first." >&2
+        exit 1
+    fi
+    version=$(python3 scripts/changelog.py next-version "{{bump}}")
+    if ! python3 scripts/changelog.py has "$version"; then
+        python3 scripts/changelog.py draft "$version"
+    else
+        echo "Using existing plain-English changelog entry for V$version."
+    fi
+    if ! git diff --quiet -- site/src/data/changelog.json; then
+        python3 scripts/changelog.py validate
+        git add site/src/data/changelog.json
+        git commit -m "Update changelog for V$version"
+    fi
+    ahead=$(git rev-list --count origin/main..HEAD)
+    if [ "$ahead" -gt 0 ]; then
+        git push origin main
+    fi
     gh workflow run release.yml -f bump={{bump}}
 
 # Mysli RC has its own bundle identifier and preferences and no update feed. It never touches /Applications/Mysli.app.

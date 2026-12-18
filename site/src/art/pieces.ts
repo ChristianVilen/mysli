@@ -9,12 +9,13 @@ let serial = 0;
  * at the back and the last three sit in front.
  */
 export const restingPlaces: Record<ToolId, { left: number; top: number; turn: number }> = {
-	screenshots: { left: 77, top: 41, turn: 13 },
-	clipboard: { left: 57, top: 38, turn: -21 },
-	windows: { left: 35, top: 40, turn: -10 },
-	awake: { left: 24, top: 51, turn: -27 },
-	meetings: { left: 46, top: 51, turn: 9 },
-	dictation: { left: 67, top: 50, turn: 10 },
+	screenshots: { left: 77, top: 40, turn: 14 },
+	clipboard: { left: 57, top: 36, turn: -19 },
+	windows: { left: 34, top: 39, turn: -11 },
+	awake: { left: 22, top: 51, turn: -25 },
+	meetings: { left: 41, top: 52, turn: 8 },
+	dictation: { left: 60, top: 52, turn: 10 },
+	launcher: { left: 78, top: 49, turn: -16 },
 };
 
 function specks(seed: number, count: number, bounds: number[], color: string, opacity = 0.3) {
@@ -79,6 +80,16 @@ function drawing(id: ToolId, key: string) {
       <path d="M80 58a8 8 0 0 1 16 0v19a8 8 0 0 1-16 0Z" fill="#EFE9F8" stroke="${ink}" stroke-width="4.5" stroke-linejoin="round"/>
       <path d="M72 74c0 13 7 21 16 21s16-8 16-21M88 96v9m-9 1h18" fill="none" stroke="${ink}" stroke-width="4.5" stroke-linecap="round"/>
       <path d="M113 61c5 7 5 18 0 26m9-34c10 12 10 31-1 43M63 61c-5 7-5 18 0 26m-9-34c-10 12-10 31 1 43" fill="none" stroke="${ink}" stroke-width="3.2" stroke-linecap="round"/>`;
+		case "launcher":
+			return `<defs><clipPath id="${key}-clip"><path d="M35 51c12-19 37-28 65-24 27 4 49 23 53 49 5 28-11 55-38 66-28 11-62 5-80-17-16-19-14-53 0-74Z"/></clipPath></defs>
+      <path d="M32 54c13-21 40-31 70-26 29 5 52 25 56 52 5 30-12 58-41 69-30 12-65 5-84-18-17-20-15-55-1-77Z" fill="#FAF2EC"/>
+      <path d="M35 51c12-19 37-28 65-24 27 4 49 23 53 49 5 28-11 55-38 66-28 11-62 5-80-17-16-19-14-53 0-74Z" fill="#DF9066" stroke="${ink}" stroke-width="2" stroke-linejoin="round"/>
+      <g clip-path="url(#${key}-clip)">${Array.from({ length: 12 }, (_, i) => `<path d="M${16 + i * 14} 22l-18 136" stroke="#854524" opacity=".16" stroke-width="1"/>`).join("")}${specks(79, 85, [28, 30, 124, 114], "#763D20", 0.28)}</g>
+      <path d="M44 50c12-14 33-20 55-17m44 52c-3 20-16 37-36 45" fill="none" stroke="#FDE2CF" stroke-width="2" opacity=".8"/>
+      <circle cx="80" cy="70" r="22" fill="#FBF3EC" stroke="${ink}" stroke-width="5"/>
+      <path d="M71 60c4-4 10-6 16-4" fill="none" stroke="#C9764A" stroke-width="3" stroke-linecap="round" opacity=".7"/>
+      <path d="m97 86 21 20" fill="none" stroke="${ink}" stroke-width="6.5" stroke-linecap="round"/>
+      <path d="M126 48l2 7 7 2-7 2-2 7-2-7-7-2 7-2Z" fill="#FBF3EC" stroke="${ink}" stroke-width="1.6" stroke-linejoin="round"/>`;
 	}
 }
 

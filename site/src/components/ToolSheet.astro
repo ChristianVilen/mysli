@@ -4,6 +4,7 @@ import AwakeDemo from "./demos/AwakeDemo.astro";
 import CaptureDemo from "./demos/CaptureDemo.astro";
 import ClipboardDemo from "./demos/ClipboardDemo.astro";
 import DictationDemo from "./demos/DictationDemo.astro";
+import LauncherDemo from "./demos/LauncherDemo.astro";
 import MeetingDemo from "./demos/MeetingDemo.astro";
 import TilingDemo from "./demos/TilingDemo.astro";
 import Keys from "./Keys.astro";
@@ -19,6 +20,7 @@ const demos = {
 	awake: AwakeDemo,
 	meetings: MeetingDemo,
 	dictation: DictationDemo,
+	launcher: LauncherDemo,
 } satisfies Record<ToolId, unknown>;
 const Demo = demos[tool.id];
 ---

@@ -1,4 +1,5 @@
 ---
+import { changelog } from "../data/site";
 import Brand from "./Brand.astro";
 ---
 <footer class="site-footer">
@@ -8,6 +9,7 @@ import Brand from "./Brand.astro";
 			<p class="hand footer-note">Mysli is Finnish for muesli: a mix of good things.</p>
 		</div>
 		<div class="footer-links">
+			<a href={changelog}>What's new</a>
 			<a href="https://github.com/ChristianVilen/mysli">GitHub</a>
 			<a href="https://github.com/ChristianVilen/mysli/releases/latest">Releases</a>
 			<span>Made by Christian Vilen</span>

@@ -1,0 +1,231 @@
+{
+	"releases": [
+		{
+			"version": "1.3.0",
+			"tag": "V1.3.0",
+			"date": "2026-12-18",
+			"title": "Meet Launcher, smarter windows, and cleaner calls",
+			"summary": "Mysli grows to seven tools with a fast offline Launcher, plus side-by-side window resizing, automatic hiding during screen shares, and a background helper for better meeting summaries.",
+			"sections": [
+				{
+					"heading": "New",
+					"items": [
+						{
+							"lead": "Launcher",
+							"text": "Press Command + Space to open apps, find local files with live previews, search the front app's menu bar, insert emoji and symbols (Control + Command + Space), or do quick math and time-zone conversions—all offline on your Mac."
+						},
+						{
+							"lead": "Auto-hide controls while sharing your screen",
+							"text": "During a meeting recording, the floating controls tuck away automatically when you start sharing in Teams, Zoom, Slack, or your browser, and come back when you stop. You can also hide or show them anytime with one click."
+						},
+						{
+							"lead": "Generate a meeting background file",
+							"text": "In Settings → Meetings, Mysli can draft and update a background note of your projects, people, and terms from your recent meeting summaries, with a built-in editor to review before saving."
+						},
+						{
+							"lead": "Side-by-side window resizing",
+							"text": "When two windows are tiled next to each other, dragging their shared middle edge resizes both windows together so they stay neatly aligned."
+						}
+					]
+				},
+				{
+					"heading": "Improved",
+					"items": [
+						{
+							"lead": "Smarter tiling with Stage Manager and multiple monitors",
+							"text": "Tiled windows leave room for the Stage Manager strip and step smoothly across side-by-side or stacked displays."
+						},
+						{
+							"lead": "Easier-to-scan meeting summaries",
+							"text": "Long summaries include a collapsible Executive Summary card, and Command + F searches across the whole summary at once."
+						},
+						{
+							"lead": "Dedicated folder for new meetings",
+							"text": "Fresh installs save meetings in ~/mysli-meetings, while existing ~/Meetings folders stay untouched."
+						}
+					]
+				},
+				{
+					"heading": "Fixed",
+					"items": [
+						{
+							"lead": "More reliable Fn dictation and echo removal",
+							"text": "Improved reliability when holding the Fn key to dictate and when filtering echo during speakerphone calls."
+						}
+					]
+				}
+			]
+		},
+		{
+			"version": "1.2.4",
+			"tag": "V1.2.4",
+			"date": "2026-12-12",
+			"title": "Cleaner meeting recordings on speakers",
+			"summary": "Mysli now filters out speaker echo when you record a call without headphones.",
+			"sections": [
+				{
+					"heading": "Improved",
+					"items": [
+						{
+							"lead": "Echo cancellation on speakers",
+							"text": "When you take a call on your Mac's speakers, Mysli removes the other person's voice from your microphone recording so your transcript stays clean and accurate."
+						}
+					]
+				}
+			]
+		},
+		{
+			"version": "1.2.3",
+			"tag": "V1.2.3",
+			"date": "2026-12-12",
+			"title": "Multilingual meetings and dictation, Live Text screenshots, and custom shortcuts",
+			"summary": "A big upgrade across every tool: speak and record in any language, translate calls live on your Mac, annotate and copy text from screenshots, search all your meetings, and customize your shortcuts.",
+			"sections": [
+				{
+					"heading": "New",
+					"items": [
+						{
+							"lead": "Screenshots editor upgrades",
+							"text": "Draw arrows and rectangles, pixelate private details, select and copy text from any screenshot with Live Text, and attach a capture straight to an active meeting."
+						},
+						{
+							"lead": "Clipboard preview pane",
+							"text": "See the full text or a larger image preview—along with size and when it was copied—right beside your clipboard list before you paste."
+						},
+						{
+							"lead": "Multilingual meetings and live translation",
+							"text": "Transcribe meetings in any supported language or let Mysli detect the language automatically, and show on-device translations inline inside the live transcript drawer."
+						},
+						{
+							"lead": "Summary styles",
+							"text": "Let Mysli pick the right layout for each call automatically, or choose a built-in template (Standard, Brief / Slack, 1:1, or Talk / Notes)."
+						},
+						{
+							"lead": "Search across meetings and jump by timestamp",
+							"text": "Search every meeting by title, date, or full text, press Command + F inside a meeting, click a timestamp in your notes to jump to that moment in the transcript, and try the optional Action Items view."
+						},
+						{
+							"lead": "Multilingual dictation and Local only mode",
+							"text": "Dictate in any supported language or Automatic mode, pick Local only to keep dictation completely offline, and switch microphones right from the \"Didn't hear anything\" notice."
+						},
+						{
+							"lead": "Custom shortcuts and top/bottom window halves",
+							"text": "Change or clear any tool's shortcut in Settings, snap windows to the top or bottom half of the screen, and move windows vertically across stacked displays."
+						}
+					]
+				},
+				{
+					"heading": "Improved",
+					"items": [
+						{
+							"lead": "Refreshed polish throughout",
+							"text": "Streamlined first-time setup, brief target outlines when tiling windows, smoother screenshot thumbnails (automatically hidden from back-to-back captures), and keeping your Mac awake while a meeting records."
+						},
+						{
+							"lead": "Meeting audio stays in your control",
+							"text": "Mysli keeps your meeting recordings until you decide to delete them, and automatically uses a saved Claude API key for dictation polish unless you pick another tool."
+						}
+					]
+				}
+			]
+		},
+		{
+			"version": "1.2.2",
+			"tag": "V1.2.2",
+			"date": "2026-12-10",
+			"title": "Built-in meeting viewer and drag-and-drop permissions",
+			"summary": "Read your meeting summaries, transcripts, and notes right inside Mysli, and grant macOS permissions by dragging the app icon.",
+			"sections": [
+				{
+					"heading": "New",
+					"items": [
+						{
+							"lead": "Meeting viewer window",
+							"text": "Browse all your recorded meetings inside Mysli with the summary, transcript, and editable typed notes side by side."
+						},
+						{
+							"lead": "Permission guide panel",
+							"text": "When a tool needs macOS access, a small floating guide opens beside System Settings so you can drag the Mysli icon straight into the list."
+						}
+					]
+				}
+			]
+		},
+		{
+			"version": "1.2.1",
+			"tag": "V1.2.1",
+			"date": "2026-12-04",
+			"title": "Guided setup for Meetings, AI, and screenshot shortcuts",
+			"summary": "First-time setup now walks you through your meetings folder, AI provider, and macOS screenshot shortcuts, with Settings reorganized by tool.",
+			"sections": [
+				{
+					"heading": "Improved",
+					"items": [
+						{
+							"lead": "All-in-one onboarding",
+							"text": "Setup configures Meetings, AI tools, and macOS screenshot shortcuts in one flow, showing only the steps for the tools you chose."
+						},
+						{
+							"lead": "Clearer Settings sidebar",
+							"text": "Settings are organized into General, Tools, and App (AI, Permissions, and Help) so every option is easier to find."
+						}
+					]
+				}
+			]
+		},
+		{
+			"version": "1.2.0",
+			"tag": "V1.2.0",
+			"date": "2026-12-03",
+			"title": "Simpler install and automatic updates",
+			"summary": "Mysli now comes in a standard Mac disk image and updates itself quietly when you quit.",
+			"sections": [
+				{
+					"heading": "New",
+					"items": [
+						{
+							"lead": "Drag-to-Applications installer",
+							"text": "Download Mysli as a signed, Apple-notarized DMG and drag it straight into your Applications folder."
+						},
+						{
+							"lead": "Quiet automatic updates",
+							"text": "Mysli checks for updates once a day and installs them the next time you quit, so it never interrupts your work or clears your clipboard history."
+						}
+					]
+				}
+			]
+		}
+	],
+	"earlierHighlights": {
+		"range": "V1.1.0 – V1.1.65",
+		"dateRange": "Feb – Dec 2026",
+		"title": "Earlier milestones",
+		"summary": "Where Mysli grew from a simple screenshot helper into a daily mix of Mac tools.",
+		"items": [
+			{
+				"lead": "Claude API & Gemini API",
+				"text": "Added support for using your own API keys for meeting summaries and dictation polish, stored safely in the macOS Keychain."
+			},
+			{
+				"lead": "Hold-to-dictate",
+				"text": "Hold Fn or Control + Option + D to speak, transcribe on your Mac, and paste polished text right where you were typing."
+			},
+			{
+				"lead": "Meeting Notes",
+				"text": "Record calls, transcribe locally, separate voices in the room, type timestamped notes with pasted screenshots, get calendar reminders, and teach Mysli names and terms."
+			},
+			{
+				"lead": "Renamed to Mysli",
+				"text": "Ku-Ka became Mysli, with unified Settings and quick Settings search (Command + F)."
+			},
+			{
+				"lead": "Clipboard history, Window tiling, and Keep Awake",
+				"text": "Added private in-memory clipboard history, keyboard window halves and screen hopping, and menu-bar sleep prevention."
+			},
+			{
+				"lead": "Multi-screenshot stacking and cropping",
+				"text": "Stack up to five thumbnails, combine adjacent shots into one image, capture individual windows, and crop or sketch before sharing."
+			}
+		]
+	}
+}

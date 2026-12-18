@@ -1,4 +1,6 @@
 ---
+import { latestRelease } from "../data/changelog";
+import { changelog } from "../data/site";
 import CommandBlock from "./CommandBlock.astro";
 
 const brewCommands =
@@ -12,7 +14,7 @@ const brewCommands =
 			<p>Download Mysli and drag it to your Applications folder.</p>
 			<div class="download">
 				<a class="button-primary download-button" href="https://github.com/ChristianVilen/mysli/releases/latest/download/Mysli.dmg">Download for Mac</a>
-				<p class="fine-print">Needs macOS 26 Tahoe</p>
+				<p class="fine-print">Version {latestRelease.version} · Needs macOS 26 Tahoe · <a class="text-link" href={changelog}>What's new</a></p>
 			</div>
 		</div>
 		<div>
@@ -24,9 +26,9 @@ const brewCommands =
 				<h3>A short setup. Your choice of tools.</h3>
 				<p>Open the downloaded file. Drag Mysli to the Applications folder. Open Mysli. The first time, macOS asks if you want to open an app from the internet. Choose Open. If you run Mysli from another folder, it offers to move itself to Applications.</p>
 				<ol class="setup-steps">
-					<li><strong>Welcome.</strong> Open Mysli and choose Get Started.</li>
-					<li><strong>Choose your tools.</strong> Pick the ones you want. Calendar reminders are a separate option under Meetings. For Dictation, choose the key that you hold: Fn or Control + Option + D.</li>
-					<li><strong>Allow access.</strong> Setup shows the permissions your choices need. You can finish now and allow missing access later.</li>
+					<li><strong>Choose your tools.</strong> Open Mysli and pick the tools you want. For Dictation, choose the key you hold: Fn or Control + Option + D.</li>
+					<li><strong>Set up Meetings and AI (optional).</strong> If you pick Meetings or Dictation, choose your meetings folder, language, and AI provider—or keep Dictation local only.</li>
+					<li><strong>Allow access.</strong> Setup lists only the permissions your chosen tools need, with a drag-and-drop guide beside System Settings. You can finish now and allow anything else later.</li>
 				</ol>
 			</div>
 		</div>

@@ -1,0 +1,236 @@
+---
+import { earlierHighlights, formatReleaseDate, releaseAnchor, releases } from "../data/changelog";
+import { changelog, home } from "../data/site";
+import Layout from "../layouts/Layout.astro";
+
+const sectionClass = (heading: string) => {
+	switch (heading) {
+		case "New":
+			return "badge-new";
+		case "Improved":
+			return "badge-improved";
+		default:
+			return "badge-fixed";
+	}
+};
+---
+<Layout
+	title="What's new - Mysli"
+	description="Plain-English release notes for Mysli on macOS: new tools, improvements, and fixes in every update."
+	path={changelog}
+>
+	<section class="changelog-hero page-width" aria-labelledby="changelog-heading">
+		<p class="hand kicker">fresh from the bowl</p>
+		<h1 id="changelog-heading">What's new in Mysli<span class="full-stop">.</span></h1>
+		<p class="changelog-intro">Plain-English notes for every release—what changed and how it helps, without the technical jargon. Mysli checks for updates automatically and installs them the next time you quit.</p>
+		<div class="changelog-actions">
+			<a class="button-primary button-small" href="https://github.com/ChristianVilen/mysli/releases/latest/download/Mysli.dmg">Download latest ({releases[0]?.version})</a>
+			<a class="text-button" href={`${home}#tools`}>Explore the seven tools</a>
+		</div>
+	</section>
+
+	<section class="changelog-list page-width" aria-label="Release history">
+		{releases.map((release, index) => (
+			<article class:list={["release", "split", { "is-latest": index === 0 }]} id={releaseAnchor(release.version)}>
+				<header class="release-meta sticky-heading">
+					<div class="release-version-row">
+						<a class="release-version" href={`#${releaseAnchor(release.version)}`}>v{release.version}</a>
+						{index === 0 && <span class="hand latest-note">latest</span>}
+					</div>
+					<time class="release-date" datetime={release.date}>{formatReleaseDate(release.date)}</time>
+					<a class="release-gh text-link" href={`https://github.com/ChristianVilen/mysli/releases/tag/${release.tag}`}>Release files on GitHub</a>
+				</header>
+
+				<div class="release-body">
+					<h2>{release.title}</h2>
+					<p class="release-summary">{release.summary}</p>
+					{release.sections.map((section) => (
+						<div class="change-group">
+							<h3 class:list={["change-badge", sectionClass(section.heading)]}>{section.heading}</h3>
+							<ul class="change-items">
+								{section.items.map((item) => (
+									<li>
+										<strong>{item.lead}:</strong> {item.text}
+									</li>
+								))}
+							</ul>
+						</div>
+					))}
+				</div>
+			</article>
+		))}
+
+		<article class="release split earlier-block" id="earlier">
+			<header class="release-meta sticky-heading">
+				<span class="release-version">{earlierHighlights.range}</span>
+				<span class="release-date">{earlierHighlights.dateRange}</span>
+				<a class="release-gh text-link" href="https://github.com/ChristianVilen/mysli/releases">All releases on GitHub</a>
+			</header>
+			<div class="release-body">
+				<h2>{earlierHighlights.title}</h2>
+				<p class="release-summary">{earlierHighlights.summary}</p>
+				<ul class="change-items earlier-items">
+					{earlierHighlights.items.map((item) => (
+						<li>
+							<strong>{item.lead}:</strong> {item.text}
+						</li>
+					))}
+				</ul>
+			</div>
+		</article>
+	</section>
+</Layout>
+
+<style>
+	.changelog-hero {
+		padding-top: clamp(1.5rem, 4vw, 3rem);
+		padding-bottom: clamp(2.5rem, 5vw, 4rem);
+	}
+	h1 {
+		font-size: clamp(2.6rem, 5vw, 4rem);
+		font-weight: 650;
+		line-height: 1.02;
+		letter-spacing: -0.055em;
+	}
+	.full-stop {
+		color: var(--accent);
+	}
+	.changelog-intro {
+		max-width: 38em;
+		margin-top: 1.1rem;
+		font-size: clamp(1.02rem, 1.3vw, 1.15rem);
+		line-height: 1.65;
+		color: var(--ink-soft);
+	}
+	.changelog-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.75rem 1.75rem;
+		margin-top: 1.6rem;
+	}
+	.changelog-list {
+		padding-bottom: var(--section-space);
+	}
+	.release {
+		padding-block: clamp(2.25rem, 4.5vw, 3.5rem);
+		border-top: 1px solid var(--rule);
+		scroll-margin-top: 1.5rem;
+	}
+	.release-meta {
+		display: grid;
+		gap: 0.35rem;
+		justify-items: start;
+	}
+	.release-version-row {
+		display: inline-flex;
+		align-items: baseline;
+		gap: 0.75rem;
+	}
+	.release-version {
+		font-size: clamp(1.45rem, 2.2vw, 1.8rem);
+		font-weight: 650;
+		letter-spacing: -0.04em;
+		font-variant-numeric: tabular-nums;
+		color: var(--ink);
+	}
+	a.release-version:hover {
+		color: var(--accent);
+	}
+	.latest-note {
+		display: inline-block;
+		font-size: 1.45rem;
+		line-height: 1;
+		color: var(--accent);
+		transform: rotate(-5deg);
+	}
+	.release-date {
+		font-size: 0.92rem;
+		color: var(--ink-soft);
+	}
+	.release-gh {
+		margin-top: 0.35rem;
+		font-size: 0.85rem;
+		color: var(--ink-soft);
+	}
+	.release-body h2 {
+		font-size: clamp(1.45rem, 2.3vw, 1.85rem);
+		font-weight: 650;
+		line-height: 1.18;
+		letter-spacing: -0.035em;
+		text-wrap: balance;
+	}
+	.release-summary {
+		max-width: 44em;
+		margin-top: 0.7rem;
+		font-size: 1.02rem;
+		line-height: 1.65;
+		color: var(--ink-soft);
+	}
+	.is-latest .release-body {
+		position: relative;
+		padding: 1.75rem 1.85rem 1.65rem;
+		background: var(--paper-raised);
+		border: 1px solid var(--rule);
+		box-shadow: 2px 10px 24px -14px var(--shadow);
+	}
+	.is-latest .release-body::before {
+		content: "";
+		position: absolute;
+		top: -0.7rem;
+		right: 2.2rem;
+		width: 5.5rem;
+		height: 1.35rem;
+		background: var(--tape);
+		border-inline: 1px dashed #c7b96566;
+		transform: rotate(3deg);
+	}
+	.change-group {
+		margin-top: 1.5rem;
+	}
+	.change-badge {
+		display: inline-block;
+		padding: 0.14rem 0.65rem;
+		font-size: 0.76rem;
+		font-weight: 650;
+		letter-spacing: 0.03em;
+		text-transform: uppercase;
+		border-radius: 99px;
+	}
+	.badge-new {
+		color: light-dark(#8b3d1e, #f2b494);
+		background: light-dark(#c9764a22, #c9764a33);
+	}
+	.badge-improved {
+		color: light-dark(#2e4d3a, #a8d1b5);
+		background: light-dark(#8da87629, #8da87633);
+	}
+	.badge-fixed {
+		color: light-dark(#33429c, #b4beff);
+		background: light-dark(#3d4ab81a, #7b88e62b);
+	}
+	.change-items {
+		display: grid;
+		gap: 0.75rem;
+		margin-top: 0.85rem;
+		padding-left: 1.1rem;
+		list-style: disc;
+		color: var(--ink-soft);
+		line-height: 1.62;
+	}
+	.change-items li::marker {
+		color: var(--rule-strong);
+	}
+	.change-items strong {
+		font-weight: 600;
+		color: var(--ink);
+	}
+	.earlier-items {
+		margin-top: 1.15rem;
+	}
+	@media (max-width: 600px) {
+		.is-latest .release-body {
+			padding: 1.4rem 1.2rem 1.35rem;
+		}
+	}
+</style>

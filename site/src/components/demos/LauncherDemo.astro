@@ -1,0 +1,242 @@
+---
+import DemoFrame from "./DemoFrame.astro";
+---
+<DemoFrame name="launcher" label="Try another search" status="Offline and instant.">
+	<div class="launcher-scene" data-step="0" aria-hidden="true">
+		<div class="launcher-bar">
+			<span class="launcher-lens"></span>
+			<span class="launcher-query">14:00 Helsinki in NYC</span>
+			<span class="launcher-mode">All</span>
+		</div>
+		<div class="launcher-result">
+			<div class="launcher-row is-active">
+				<span class="launcher-badge">=</span>
+				<div class="launcher-copy">
+					<strong class="launcher-title">07:00 EST</strong>
+					<span class="launcher-sub">Press Return to copy</span>
+				</div>
+				<span class="launcher-key">↩</span>
+			</div>
+			<div class="launcher-tabs">
+				<span data-tab="0" class="is-on">All</span>
+				<span data-tab="1">Menu</span>
+				<span data-tab="2">Files</span>
+				<span>Emoji</span>
+			</div>
+		</div>
+	</div>
+</DemoFrame>
+
+<script>
+	import { SHEET_CLOSED } from "../../scripts/sheet-events";
+	import { reduceMotion } from "../../scripts/spring";
+	import { type DemoParts, findDemo } from "./demo";
+
+	const steps = [
+		{
+			query: "14:00 Helsinki in NYC",
+			mode: "All",
+			badge: "=",
+			title: "07:00 EST",
+			sub: "Press Return to copy",
+			key: "↩",
+			tab: 0,
+			status: "Offline and instant.",
+		},
+		{
+			query: "export pdf",
+			mode: "Menu",
+			badge: "⌘",
+			title: "Export As → PDF…",
+			sub: "File menu in the front app",
+			key: "↩",
+			tab: 1,
+			status: "Any menu item, by keyboard.",
+		},
+		{
+			query: "roadmap.md",
+			mode: "Files",
+			badge: "📄",
+			title: "roadmap.md",
+			sub: "~/work/notes · Press ⌘Y to preview",
+			key: "⌘Y",
+			tab: 2,
+			status: "Instant local file preview.",
+		},
+	] as const;
+
+	function setUp({ root, button, status, sheet }: DemoParts) {
+		const scene = root.querySelector<HTMLElement>(".launcher-scene");
+		const query = root.querySelector<HTMLElement>(".launcher-query");
+		const mode = root.querySelector<HTMLElement>(".launcher-mode");
+		const badge = root.querySelector<HTMLElement>(".launcher-badge");
+		const title = root.querySelector<HTMLElement>(".launcher-title");
+		const sub = root.querySelector<HTMLElement>(".launcher-sub");
+		const key = root.querySelector<HTMLElement>(".launcher-key");
+		const row = root.querySelector<HTMLElement>(".launcher-row");
+		const tabs = [...root.querySelectorAll<HTMLElement>("[data-tab]")];
+		if (!scene || !query || !mode || !badge || !title || !sub || !key || !row) return;
+
+		let current = 0;
+		const render = (index: number, animate: boolean) => {
+			current = index;
+			const item = steps[index];
+			scene.dataset.step = String(index);
+			query.textContent = item.query;
+			mode.textContent = item.mode;
+			badge.textContent = item.badge;
+			title.textContent = item.title;
+			sub.textContent = item.sub;
+			key.textContent = item.key;
+			status.textContent = item.status;
+			for (const tab of tabs) {
+				tab.classList.toggle("is-on", Number(tab.dataset.tab) === item.tab);
+			}
+			if (animate && !reduceMotion.matches) {
+				row.animate(
+					[
+						{ opacity: 0.4, transform: "translateY(4px)" },
+						{ opacity: 1, transform: "none" },
+					],
+					{ duration: 240, easing: "cubic-bezier(.2,.8,.2,1)" },
+				);
+			}
+		};
+
+		button.addEventListener("click", () => {
+			render((current + 1) % steps.length, true);
+		});
+		sheet.addEventListener(SHEET_CLOSED, () => render(0, false));
+	}
+
+	const demo = findDemo("launcher");
+	if (demo) setUp(demo);
+</script>
+
+<style>
+	.launcher-scene {
+		display: grid;
+		gap: 0.45rem;
+		min-height: 7.4rem;
+	}
+	.launcher-bar {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		padding: 0.45rem 0.65rem;
+		background: #fffefb;
+		border: 1px solid #d7cfc9;
+		border-radius: 6px;
+		box-shadow: 0 2px 4px #0000000a;
+	}
+	.launcher-lens {
+		position: relative;
+		flex: none;
+		width: 0.75rem;
+		height: 0.75rem;
+		border: 1.8px solid #c9764a;
+		border-radius: 50%;
+	}
+	.launcher-lens::after {
+		content: "";
+		position: absolute;
+		right: -0.25rem;
+		bottom: -0.22rem;
+		width: 0.32rem;
+		height: 1.8px;
+		background: #c9764a;
+		border-radius: 2px;
+		transform: rotate(45deg);
+	}
+	.launcher-query {
+		min-width: 0;
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 0.85rem;
+		font-weight: 500;
+		color: #2f3535;
+	}
+	.launcher-mode {
+		flex: none;
+		padding: 0.08rem 0.45rem;
+		font-size: 0.68rem;
+		font-weight: 600;
+		color: #9e5430;
+		background: #f6e7dd;
+		border-radius: 99px;
+	}
+	.launcher-result {
+		display: grid;
+		gap: 0.45rem;
+	}
+	.launcher-row {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		padding: 0.5rem 0.65rem;
+		background: #f8f2ec;
+		border: 1px solid #e4d4c8;
+		border-radius: 5px;
+	}
+	.launcher-badge {
+		display: grid;
+		place-items: center;
+		flex: none;
+		width: 1.6rem;
+		height: 1.6rem;
+		font-size: 0.85rem;
+		font-weight: 650;
+		color: #9e5430;
+		background: #ffffff;
+		border: 1px solid #e4d4c8;
+		border-radius: 4px;
+	}
+	.launcher-copy {
+		display: grid;
+		min-width: 0;
+		flex: 1;
+	}
+	.launcher-title {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 0.85rem;
+		font-weight: 650;
+		color: #272b2c;
+	}
+	.launcher-sub {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 0.72rem;
+		color: #6b7271;
+	}
+	.launcher-key {
+		flex: none;
+		padding: 0.08rem 0.4rem;
+		font-size: 0.7rem;
+		font-weight: 600;
+		color: #5a6465;
+		background: #ffffff;
+		border: 1px solid #cbd3d1;
+		border-bottom-width: 2px;
+		border-radius: 4px;
+	}
+	.launcher-tabs {
+		display: flex;
+		gap: 0.35rem;
+		font-size: 0.7rem;
+		color: #7c8584;
+	}
+	.launcher-tabs span {
+		padding: 0.1rem 0.45rem;
+		border-radius: 99px;
+	}
+	.launcher-tabs span.is-on {
+		font-weight: 600;
+		color: #9e5430;
+		background: #f6e7dd;
+	}
+</style>
