@@ -16,11 +16,10 @@ Keep this file short. Add a rule only when an agent would break it without being
 - Run a build that tests capture from a folder outside `/private/tmp`. macOS does not add an app in `/private/tmp` to the Screen Recording list.
 - Website changes in `site/` use `pnpm` (`pnpm run check` and `pnpm run build`, or `just site-check`).
 
-## Workmux
+## Chasm
 
-- Create worktrees with `workmux add <branch>` (with `-b -P <prompt-file> --parent-session <session>` for parallel dispatch). Do not create worktrees in `.claude/worktrees/`, and do not use the worktree option of an agent tool.
-- List and inspect worktrees with `workmux list`, `workmux status`, and `workmux capture <handle>`.
-- Remove worktrees with `workmux rm` or `workmux merge`, so both the worktree and its tmux window close together. Never pass `--delete-branch` to `gh pr merge` for a workmux worktree, because `gh` deletes the git worktree first and leaves an orphaned tmux tab that `workmux rm` can no longer find.
+- Start agents and worktrees with `chasm agent new --harness agy` (add `--branch <branch>` for a new worktree, or `--worktree <name>` for an existing one). Default to `--harness agy` unless the user asks for another harness, because `.chasm.yaml` cannot set a per-project default harness. Do not create worktrees with `workmux`, in `.claude/worktrees/`, or with an agent tool's worktree option.
+- Remove or merge worktrees with `chasm worktree remove` or `chasm worktree merge` (or `chasm agent remove`), so Chasm archives agents, closes terminals, and snapshots the checkout cleanly. Never pass `--delete-branch` to `gh pr merge` inside a Chasm worktree.
 - When multiple worktree agents run in parallel, wrap `xcodebuild` / `just test` with `lockf /tmp/mysli-xcodebuild.lock <cmd>` so only one test suite runs at a time and the 0.15 s per-test limit does not flake under CPU contention.
 
 ## Tests

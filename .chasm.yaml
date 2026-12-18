@@ -1,0 +1,8 @@
+worktree:
+  main_branch: main
+  panes:
+    - kind: agent
+      focus: true
+    - kind: terminal
+      split: right
+      percent: 30
