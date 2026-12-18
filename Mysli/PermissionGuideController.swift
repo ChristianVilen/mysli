@@ -20,6 +20,7 @@ final class PermissionGuideController {
         var cancelClose: (() -> Void)?
         var cancelWaitLimit: (() -> Void)?
         var stopFollowing: (() -> Void)?
+        var stopWakeObserver: (() -> Void)?
         var isPanelVisible = false
         /// The System Settings frame that the panel was last placed beside, or nil for the screen corner.
         var placedBeside: CGRect?
@@ -37,6 +38,7 @@ final class PermissionGuideController {
             cancelClose?()
             cancelWaitLimit?()
             stopFollowing?()
+            stopWakeObserver?()
         }
     }
 
@@ -48,6 +50,7 @@ final class PermissionGuideController {
     private let screens: any Screens
     private let schedule: Schedule
     private let frameTicks: FrameTicks
+    private let observeWake: @MainActor (@escaping @MainActor () -> Void) -> () -> Void
     private var guide = PermissionGuide()
     private var session = Session()
     lazy var panel: PermissionGuidePanel = {
@@ -68,7 +71,8 @@ final class PermissionGuideController {
          systemSettings: @escaping @MainActor () -> SystemSettingsWindow.State,
          isSettingsFocused: @escaping @MainActor () -> Bool = PermissionGuideController.systemSettingsIsFocused,
          screens: any Screens,
-         schedule: @escaping Schedule, frameTicks: @escaping FrameTicks) {
+         schedule: @escaping Schedule, frameTicks: @escaping FrameTicks,
+         observeWake: @escaping @MainActor (@escaping @MainActor () -> Void) -> () -> Void = PermissionGuideController.observeWorkspaceWake) {
         self.permissions = permissions
         self.actions = actions
         self.required = required
@@ -77,6 +81,34 @@ final class PermissionGuideController {
         self.screens = screens
         self.schedule = schedule
         self.frameTicks = frameTicks
+        self.observeWake = observeWake
+    }
+
+    isolated deinit {
+        session.cancelAll()
+        permissions.stopPolling(for: .guide)
+    }
+
+    static func observeWorkspaceWake(_ onWake: @escaping @MainActor () -> Void) -> () -> Void {
+        let center = NSWorkspace.shared.notificationCenter
+        let appToken = center.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { onWake() }
+        }
+        let spaceToken = center.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { onWake() }
+        }
+        return {
+            center.removeObserver(appToken)
+            center.removeObserver(spaceToken)
+        }
     }
 
     /// True while System Settings is frontmost, or while Mysli is frontmost without an ordinary key window
@@ -105,9 +137,10 @@ final class PermissionGuideController {
         panel.guideView.show(guide)
         panel.guideView.render(snapshot)
         session.panelSize = panel.guideView.measuredSize()
-        if session.stopFollowing == nil {
-            session.stopFollowing = frameTicks { [weak self] in self?.followSettings() }
+        if session.stopWakeObserver == nil {
+            session.stopWakeObserver = observeWake { [weak self] in self?.workspaceDidWake() }
         }
+        startFollowingIfNeeded()
         if session.isPanelVisible, settings != .hidden, isSettingsFocused() {
             place(beside: settings.frame ?? session.placedBeside)
             panel.orderFrontRegardless()
@@ -205,7 +238,29 @@ final class PermissionGuideController {
         }
     }
 
+    private func startFollowingIfNeeded() {
+        guard guide.isOpen, session.stopFollowing == nil else { return }
+        session.stopFollowing = frameTicks { [weak self] in self?.followSettings() }
+    }
+
+    private func pauseFollowingAndPolling() {
+        session.stopFollowing?()
+        session.stopFollowing = nil
+        permissions.stopPolling(for: .guide)
+    }
+
+    private func workspaceDidWake() {
+        guard guide.isOpen else { return }
+        let settings = systemSettings()
+        guard update(snapshot: permissions.snapshot, settings: settings) else { return }
+        guard isSettingsFocused(), settings != .hidden else { return }
+        permissions.startPolling(for: .guide)
+        startFollowingIfNeeded()
+        follow(settings)
+    }
+
     private func hidePanel() {
+        pauseFollowingAndPolling()
         guard session.isPanelVisible else { return }
         session.isPanelVisible = false
         panel.orderOut(nil)

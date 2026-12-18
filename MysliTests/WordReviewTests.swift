@@ -47,6 +47,23 @@ final class WordReviewTests: XCTestCase {
         XCTAssertEqual(questions.map(\.heard), ["Kworix"])
     }
 
+    func testQuotesMatchingTimestampOrTeamsSpeakerHeadersAreDropped() {
+        let transcript = """
+        **[00:12:31] Maikki (Teams):** [EN] We should ask Convio about the rollout.
+
+        **[00:12:40] Me:** Sounds good.
+        """
+        let questions = WordQuestions.select([
+            suspect("Maikki", quote: "**[00:12:31] Maikki (Teams):** [EN] We should ask Convio about the rollout.", kind: .person),
+            suspect("Maikki", quote: "Maikki (Teams)", kind: .person),
+            suspect("Maikki", quote: "Maikki", kind: .person),
+            suspect("Convio", quote: "We should ask Convio about the rollout.", kind: .company),
+        ], in: transcript, knownWords: .empty)
+
+        XCTAssertEqual(questions.map(\.heard), ["Convio"])
+        XCTAssertEqual(questions.first?.place, "Maikki (Teams) at 00:12:31")
+    }
+
     func testAHeardTextOfMoreThanFourTokensIsDropped() {
         let questions = select([
             suspect("ask Convio about the rollout", quote: "We should ask Convio about the rollout."),

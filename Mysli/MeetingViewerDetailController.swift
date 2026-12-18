@@ -26,6 +26,7 @@ struct MeetingViewerFiles: Equatable {
     /// `error.md`, read only while the stage is failed. Missing at any other stage.
     var failure: Document<FailureReason>
     var needsUpdateNotes: Bool
+    var actionItemOverrides: [String: Bool] = [:]
 
     @concurrent
     static func read(_ meeting: MeetingFolder, knownWords: KnownWordsList) async -> MeetingViewerFiles {
@@ -38,7 +39,8 @@ struct MeetingViewerFiles: Equatable {
                                   summary: document(.summary, of: meeting, parse: SummaryPage.init(markdown:)),
                                   transcript: document(.transcript, of: meeting, parse: TranscriptPage.init(markdown:)),
                                   failure: failure,
-                                  needsUpdateNotes: meeting.needsUpdateNotes(knownWords: knownWords))
+                                  needsUpdateNotes: meeting.needsUpdateNotes(knownWords: knownWords),
+                                  actionItemOverrides: MeetingActionItemStateStore.readOverrides(for: meeting))
     }
 
     private static func document<Page>(_ document: MeetingDocument, of meeting: MeetingFolder,
@@ -465,9 +467,10 @@ final class MeetingViewerDetailController: NSViewController {
         switch files.summary {
         case .page(let page, _):
             let split = page.splitExecutiveSummary()
-            return (page.title ?? files.title, split.executiveSummary, MeetingDocumentRenderer.summaryBody(split.bodyBlocks))
+            let blocks = MeetingActionItems.applyingOverrides(files.actionItemOverrides, to: split.bodyBlocks)
+            return (page.title ?? files.title, split.executiveSummary, MeetingDocumentRenderer.summaryBody(blocks))
         case .unreadable(let reason):
-            return (files.title, nil, MeetingDocumentRenderer.summaryMessageBody("Mysli could not read summary.md. \(reason)"))
+            return (files.title, nil, MeetingDocumentRenderer.summaryMessageBody("\(Bundle.main.appName) could not read summary.md. \(reason)"))
         case .missing:
             return (files.title, nil, MeetingDocumentRenderer.summaryMessageBody("The summary is not ready yet."))
         }

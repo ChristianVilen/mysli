@@ -1,38 +1,83 @@
 import XCTest
+import os
 @testable import Mysli
 
-final class FakeLiveTranslator: LiveTranslating, @unchecked Sendable {
-    var languages: [Locale.Language] = ["en", "ko", "fi"].map(Locale.Language.init(identifier:))
-    var detected: [String: Locale.Language] = [:]
-    var availabilities: [String: LiveTranslationAvailability] = [:]
-    var translations: [String: String] = [:]
-    var error: Error?
-    private(set) var detectCalls: [String] = []
-    private(set) var translateCalls: [(text: String, source: String, target: String)] = []
-    private(set) var availabilityCalls: [(source: String, target: String)] = []
-    private(set) var resetSessionCalls = 0
+final class FakeLiveTranslator: LiveTranslating {
+    private struct State: Sendable {
+        var languages: [Locale.Language] = ["en", "ko", "fi"].map(Locale.Language.init(identifier:))
+        var detected: [String: Locale.Language] = [:]
+        var availabilities: [String: LiveTranslationAvailability] = [:]
+        var translations: [String: String] = [:]
+        var error: (any Error)?
+        var gate: (@Sendable (String) async -> Void)?
+        var detectCalls: [String] = []
+        var translateCalls: [(text: String, source: String, target: String)] = []
+        var availabilityCalls: [(source: String, target: String)] = []
+        var resetSessionCalls = 0
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    var languages: [Locale.Language] {
+        get { state.withLock { $0.languages } }
+        set { state.withLock { $0.languages = newValue } }
+    }
+    var detected: [String: Locale.Language] {
+        get { state.withLock { $0.detected } }
+        set { state.withLock { $0.detected = newValue } }
+    }
+    var availabilities: [String: LiveTranslationAvailability] {
+        get { state.withLock { $0.availabilities } }
+        set { state.withLock { $0.availabilities = newValue } }
+    }
+    var translations: [String: String] {
+        get { state.withLock { $0.translations } }
+        set { state.withLock { $0.translations = newValue } }
+    }
+    var error: (any Error)? {
+        get { state.withLock { $0.error } }
+        set { state.withLock { $0.error = newValue } }
+    }
+    var gate: (@Sendable (String) async -> Void)? {
+        get { state.withLock { $0.gate } }
+        set { state.withLock { $0.gate = newValue } }
+    }
+    var detectCalls: [String] { state.withLock { $0.detectCalls } }
+    var translateCalls: [(text: String, source: String, target: String)] { state.withLock { $0.translateCalls } }
+    var availabilityCalls: [(source: String, target: String)] { state.withLock { $0.availabilityCalls } }
+    var resetSessionCalls: Int { state.withLock { $0.resetSessionCalls } }
 
     func supportedLanguages() async -> [Locale.Language] { languages }
 
     func detectLanguage(of text: String) -> Locale.Language? {
-        detectCalls.append(text)
-        return detected[text]
+        state.withLock {
+            $0.detectCalls.append(text)
+            return $0.detected[text]
+        }
     }
 
     func availability(from source: Locale.Language, to target: Locale.Language) async -> LiveTranslationAvailability {
         let pair = "\(source.minimalIdentifier)->\(target.minimalIdentifier)"
-        availabilityCalls.append((source.minimalIdentifier, target.minimalIdentifier))
-        return availabilities[pair] ?? .installed
+        return state.withLock {
+            $0.availabilityCalls.append((source.minimalIdentifier, target.minimalIdentifier))
+            return $0.availabilities[pair] ?? .installed
+        }
     }
 
     func translate(_ text: String, from source: Locale.Language, to target: Locale.Language) async throws -> String {
-        translateCalls.append((text, source.minimalIdentifier, target.minimalIdentifier))
-        if let error { throw error }
-        return translations[text] ?? "[\(target.minimalIdentifier)] \(text)"
+        let gate = state.withLock {
+            $0.translateCalls.append((text, source.minimalIdentifier, target.minimalIdentifier))
+            return $0.gate
+        }
+        await gate?(text)
+        return try state.withLock {
+            if let error = $0.error { throw error }
+            return $0.translations[text] ?? "[\(target.minimalIdentifier)] \(text)"
+        }
     }
 
     func resetSessions() {
-        resetSessionCalls += 1
+        state.withLock { $0.resetSessionCalls += 1 }
     }
 }
 
@@ -328,7 +373,7 @@ final class LiveTranslationTests: XCTestCase {
         translator.availabilities["ko->en"] = .needsDownload
         var controller: LiveTranslationController? = LiveTranslationController(
             translator: translator, targetLanguage: Locale.Language(identifier: "en"), remoteWorker: worker)
-        weak var released = controller
+        weak let released = controller
         var changes = 0
         controller?.onChange = { changes += 1 }
         var fallback: CheckedContinuation<String?, Never>?
@@ -468,6 +513,138 @@ final class LiveTranslationTests: XCTestCase {
         XCTAssertEqual(Set(translator.translateCalls.map(\.text)), [tagalog, javanese])
         XCTAssertTrue(rows[0].translation?.hasSuffix(" → How are you?") == true)
         XCTAssertTrue(rows[1].translation?.hasSuffix(" → Good morning.") == true)
+    }
+
+    func testRollingWhisperWorkerFastForwardsSilenceWithoutRepeatedWaits() async throws {
+        let fakeRecognizer = FakeRemoteRecognizer()
+        let korean = "안녕하세요."
+        fakeRecognizer.session.detections = [.confident("ko")]
+        fakeRecognizer.session.transcription = SampleTranscription(text: korean, languageCode: "ko")
+
+        let silenceFrames: Int64 = 24 * LiveRemoteWhisperWorker.sampleRate
+        let totalFrames: Int64 = 28 * LiveRemoteWhisperWorker.sampleRate
+        let chunkSize = 4 * Int(LiveRemoteWhisperWorker.sampleRate)
+        let silentChunk = [Float](repeating: 0, count: chunkSize)
+        let speechChunk = [Float](repeating: 0.25, count: chunkSize)
+        let waits = OSAllocatedUnfairLock(initialState: 0)
+        let dynamicFrames = OSAllocatedUnfairLock(initialState: Int64(0))
+        var utterances: [LiveRemoteUtterance] = []
+        let worker = LiveRemoteWhisperWorker(
+            recognizer: fakeRecognizer,
+            frameCount: { _ in dynamicFrames.withLock { $0 } },
+            readSamples: { _, range in
+                let count = Int(range.upperBound - range.lowerBound)
+                if range.upperBound <= silenceFrames {
+                    return count == silentChunk.count ? silentChunk : [Float](repeating: 0, count: count)
+                }
+                return count == speechChunk.count ? speechChunk : [Float](repeating: 0.25, count: count)
+            },
+            wait: {
+                let count = waits.withLock { state -> Int in
+                    state += 1
+                    return state
+                }
+                if count == 1 {
+                    dynamicFrames.withLock { $0 = totalFrames }
+                    await Task.yield()
+                    return
+                }
+                throw CancellationError()
+            }
+        )
+        worker.onUtterance = { utterances.append($0) }
+        worker.start(audioURL: URL(fileURLWithPath: "/tmp/them.caf"), meetingLanguage: "en", targetIsEnglish: true)
+        await waitUntil { waits.withLock { $0 > 1 } }
+
+        XCTAssertEqual(utterances.count, 1)
+        let first = try XCTUnwrap(utterances.first)
+        XCTAssertEqual(first.start, 24, accuracy: 0.01)
+        XCTAssertEqual(first.end, 28, accuracy: 0.01)
+        XCTAssertEqual(first.text, korean)
+        XCTAssertEqual(fakeRecognizer.loadCalls, 1)
+    }
+
+    func testCancelInFlightIncrementsGenerationAndDrawerReopenDoesNotDuplicateRemoteEntries() async {
+        let korean = "잠깐만요."
+        translator.detected[korean] = Locale.Language(identifier: "ko")
+        translator.translations[korean] = "One moment."
+
+        let gateState = OSAllocatedUnfairLock(initialState: (calls: 0, firstContinuation: CheckedContinuation<Void, Never>?.none))
+        translator.gate = { _ in
+            let isFirst = gateState.withLock { state -> Bool in
+                state.calls += 1
+                return state.calls == 1
+            }
+            if isFirst {
+                await withCheckedContinuation { continuation in
+                    gateState.withLock { $0.firstContinuation = continuation }
+                }
+            }
+        }
+
+        let rows = [LiveRow(at: 2, content: .speech(.them, text: korean, isFinal: true))]
+        _ = sut.apply(preview: preview(rows), fallbackSource: Locale.Language(identifier: "en"), isRecording: true)
+        await waitUntil { gateState.withLock { $0.firstContinuation != nil } }
+
+        // Closing the drawer cancels the first task and increments generation.
+        _ = sut.apply(preview: nil, fallbackSource: Locale.Language(identifier: "en"), isRecording: true)
+        // Reopening spawns a replacement task for the same RowKey before the cancelled task's defer runs.
+        _ = sut.apply(preview: preview(rows), fallbackSource: Locale.Language(identifier: "en"), isRecording: true)
+        let releaseFirst = gateState.withLock { state -> CheckedContinuation<Void, Never>? in
+            defer { state.firstContinuation = nil }
+            return state.firstContinuation
+        }
+        releaseFirst?.resume()
+        await waitUntil { self.sut.decorated(rows)[0].translation == "One moment." }
+
+        // Another tick must not spawn a third task because the first task's defer must not have evicted the second.
+        _ = sut.apply(preview: preview(rows), fallbackSource: Locale.Language(identifier: "en"), isRecording: true)
+        await Task.yield()
+        XCTAssertEqual(translator.translateCalls.count, 2)
+
+        // Overlapping remote utterances from a 6 s catch-up rewind across close/reopen must not duplicate rows.
+        translator.gate = nil
+        let worker = LiveRemoteWhisperWorker(recognizer: FakeRemoteRecognizer())
+        let controller = LiveTranslationController(translator: translator,
+                                                   targetLanguage: Locale.Language(identifier: "en"),
+                                                   remoteWorker: worker)
+        worker.onUtterance?(LiveRemoteUtterance(start: 4, end: 8, text: korean, languageCode: "ko",
+                                                translateToEnglishFallback: nil))
+        await waitUntil { controller.decorated([]).count == 1 }
+
+        _ = controller.apply(preview: nil, fallbackSource: Locale.Language(identifier: "en"), isRecording: true)
+        worker.onUtterance?(LiveRemoteUtterance(start: 2, end: 8, text: korean, languageCode: "ko",
+                                                translateToEnglishFallback: nil))
+        await Task.yield()
+        await Task.yield()
+        XCTAssertEqual(controller.decorated([]).count, 1)
+    }
+
+    func testDecoratedPreservesTeamsSpeakerAttributionAndAdjacentEnglishRows() async throws {
+        let minji = try XCTUnwrap(TeamsSpeakerName("Minji"))
+        let korean = "내일 오전 열 시에 합시다."
+        translator.detected[korean] = Locale.Language(identifier: "ko")
+        translator.translations[korean] = "Let's do it tomorrow at 10 AM."
+
+        let worker = LiveRemoteWhisperWorker(recognizer: FakeRemoteRecognizer())
+        let controller = LiveTranslationController(translator: translator,
+                                                   targetLanguage: Locale.Language(identifier: "en"),
+                                                   remoteWorker: worker)
+        worker.onUtterance?(LiveRemoteUtterance(start: 4.0, end: 8.0, text: korean, languageCode: "ko",
+                                                translateToEnglishFallback: nil))
+        await waitUntil { controller.decorated([]).count == 1 }
+
+        let beforeEnglish = LiveRow(at: 3.5, content: .speech(.them, text: "Passing over to Minji.", isFinal: true))
+        let gibberishTeams = LiveRow(at: 4.5, content: .speech(.teams(minji), text: "nail ocean yell see", isFinal: true))
+        let afterEnglish = LiveRow(at: 8.0, content: .speech(.them, text: "Thanks Minji.", isFinal: true))
+
+        let decorated = controller.decorated([beforeEnglish, gibberishTeams, afterEnglish])
+        XCTAssertEqual(decorated.count, 3)
+        XCTAssertEqual(decorated[0], beforeEnglish)
+        XCTAssertEqual(decorated[1], LiveRow(at: 4.0,
+                                             content: .speech(.teams(minji), text: korean, isFinal: true),
+                                             translation: "Korean → Let's do it tomorrow at 10 AM."))
+        XCTAssertEqual(decorated[2], afterEnglish)
     }
 }
 

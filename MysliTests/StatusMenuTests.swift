@@ -17,7 +17,8 @@ final class StatusMenuTests: XCTestCase {
     private var meetingsRoot: URL!
     private var sut: StatusMenu!
 
-    override func setUp() async throws {
+    override func setUpWithError() throws {
+        try super.setUpWithError()
         meetingsRoot = try makeTemporaryDirectory()
         let recorder = MeetingRecorder(
             permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
@@ -149,6 +150,15 @@ final class StatusMenuTests: XCTestCase {
         let plain = sut.icon(keepAwakeActive: false, recording: nil, warning: [])
         let badged = sut.icon(keepAwakeActive: true, recording: nil, warning: [])
         XCTAssertNotEqual(plain.tiffRepresentation, badged.tiffRepresentation)
+    }
+
+    func testStatusItemDescriptionIncludesKeepAwakeWhenActive() {
+        let idle = StatusItemDescription(appName: "Mysli", phase: .idle, dictationListening: false, warning: [], keepAwakeActive: false)
+        let awake = StatusItemDescription(appName: "Mysli", phase: .idle, dictationListening: false, warning: [], keepAwakeActive: true)
+        XCTAssertEqual(idle.accessibilityLabel, "Mysli")
+        XCTAssertEqual(idle.toolTip, "Mysli")
+        XCTAssertEqual(awake.accessibilityLabel, "Mysli, keep awake")
+        XCTAssertEqual(awake.toolTip, "Mysli: keep awake")
     }
 
     func testRecordingAddsItsOwnDotNextToTheOthers() {

@@ -59,12 +59,13 @@ struct ClipboardItem: Equatable {
         }
     }
 
-    /// Image PNG byte count; 0 for text. Feeds `ClipboardHistory`'s image
+    /// Total payload byte count: UTF-8 plain text plus optional RTF and HTML
+    /// data for text, or PNG bytes for images. Feeds `ClipboardHistory`'s
     /// byte budget.
     var byteCost: Int {
         switch kind {
-        case .text:
-            return 0
+        case .text(let plain, let rtf, let html):
+            return plain.utf8.count + (rtf?.count ?? 0) + (html?.count ?? 0)
         case .image(let png, _):
             return png.count
         }

@@ -161,7 +161,7 @@ final class ClipboardPreviewView: NSView {
         let wasEmpty = imageView.image == nil
         imageView.image = image
         if wasEmpty {
-            imageView.layer?.animate("opacity", from: 0, duration: Metrics.previewReducedCrossfadeDuration)
+            imageView.layer?.animate("opacity", from: 0, duration: ClipboardMetrics.previewReducedCrossfadeDuration)
         }
     }
 
@@ -182,7 +182,7 @@ final class ClipboardPreviewView: NSView {
 
     private func animateBodyTransition(outgoing: CALayer?) {
         let reduced = reduceMotion()
-        let duration = reduced ? Metrics.previewReducedCrossfadeDuration : Metrics.previewCrossfadeDuration
+        let duration = reduced ? ClipboardMetrics.previewReducedCrossfadeDuration : ClipboardMetrics.previewCrossfadeDuration
 
         if let outgoing {
             outgoingSnapshot = outgoing
@@ -192,7 +192,7 @@ final class ClipboardPreviewView: NSView {
         guard let layer = bodyContainer.layer else { return }
         layer.animate("opacity", from: 0, duration: duration)
         if !reduced {
-            layer.animate("transform.translation.y", from: -Metrics.previewVerticalNudge, duration: duration)
+            layer.animate("transform.translation.y", from: -ClipboardMetrics.previewVerticalNudge, duration: duration)
         }
     }
 
@@ -210,7 +210,7 @@ final class ClipboardPreviewView: NSView {
         textView.isSelectable = false
         textView.isRichText = false
         textView.drawsBackground = false
-        textView.font = .systemFont(ofSize: Metrics.previewFontSize)
+        textView.font = .systemFont(ofSize: ClipboardMetrics.previewFontSize)
         textView.textColor = .labelColor
         textView.textContainerInset = NSSize(width: 0, height: 2)
         textView.textContainer?.lineFragmentPadding = 0
@@ -240,7 +240,7 @@ final class ClipboardPreviewView: NSView {
         metadataSeparator.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         metadataSeparator.translatesAutoresizingMaskIntoConstraints = false
 
-        metadataLabel.font = .systemFont(ofSize: Metrics.metadataFontSize)
+        metadataLabel.font = .systemFont(ofSize: ClipboardMetrics.metadataFontSize)
         metadataLabel.textColor = .secondaryLabelColor
         metadataLabel.maximumNumberOfLines = 1
         metadataLabel.cell?.lineBreakMode = .byTruncatingTail
@@ -255,10 +255,10 @@ final class ClipboardPreviewView: NSView {
         }
 
         NSLayoutConstraint.activate([
-            bodyContainer.topAnchor.constraint(equalTo: topAnchor, constant: Metrics.previewTopInset),
-            bodyContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.previewInset),
-            bodyContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.previewInset),
-            bodyContainer.bottomAnchor.constraint(equalTo: metadataSeparator.topAnchor, constant: -Metrics.previewMetadataGap),
+            bodyContainer.topAnchor.constraint(equalTo: topAnchor, constant: ClipboardMetrics.previewTopInset),
+            bodyContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: ClipboardMetrics.previewInset),
+            bodyContainer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -ClipboardMetrics.previewInset),
+            bodyContainer.bottomAnchor.constraint(equalTo: metadataSeparator.topAnchor, constant: -ClipboardMetrics.previewMetadataGap),
 
             textScrollView.topAnchor.constraint(equalTo: bodyContainer.topAnchor),
             textScrollView.leadingAnchor.constraint(equalTo: bodyContainer.leadingAnchor),
@@ -270,14 +270,14 @@ final class ClipboardPreviewView: NSView {
             imageView.trailingAnchor.constraint(equalTo: bodyContainer.trailingAnchor),
             imageView.bottomAnchor.constraint(equalTo: bodyContainer.bottomAnchor),
 
-            metadataSeparator.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.previewInset),
-            metadataSeparator.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.previewInset),
-            metadataSeparator.heightAnchor.constraint(equalToConstant: Metrics.separatorHeight),
-            metadataSeparator.bottomAnchor.constraint(equalTo: metadataLabel.topAnchor, constant: -Metrics.previewMetadataGap),
+            metadataSeparator.leadingAnchor.constraint(equalTo: leadingAnchor, constant: ClipboardMetrics.previewInset),
+            metadataSeparator.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -ClipboardMetrics.previewInset),
+            metadataSeparator.heightAnchor.constraint(equalToConstant: ClipboardMetrics.separatorHeight),
+            metadataSeparator.bottomAnchor.constraint(equalTo: metadataLabel.topAnchor, constant: -ClipboardMetrics.previewMetadataGap),
 
-            metadataLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.previewInset),
-            metadataLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.previewInset),
-            metadataLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Metrics.previewBottomInset),
+            metadataLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: ClipboardMetrics.previewInset),
+            metadataLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -ClipboardMetrics.previewInset),
+            metadataLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -ClipboardMetrics.previewBottomInset),
         ])
     }
 }

@@ -545,7 +545,7 @@ EXPORT void speex_echo_state_reset(SpeexEchoState *st)
       st->Eh[i] = 0;
       st->Yh[i] = 0;
    }
-   for (i=0;i<st->frame_size;i++)
+   for (i=0;i<2*st->frame_size*C;i++)
    {
       st->last_y[i] = 0;
    }
@@ -567,6 +567,7 @@ EXPORT void speex_echo_state_reset(SpeexEchoState *st)
    st->saturated = 0;
    st->adapted = 0;
    st->sum_adapt = 0;
+   st->leak_estimate = 0;
    st->Pey = st->Pyy = FLOAT_ONE;
 #ifdef TWO_PATH
    st->Davg1 = st->Davg2 = 0;

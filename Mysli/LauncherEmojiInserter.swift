@@ -42,27 +42,50 @@ final class LauncherEmojiInserter {
     private let unicodeSender: any UnicodeKeystrokeSending
     private let pasteboard: any DictationPasting
     private let copyToPasteboard: (String) -> Void
-    private let delay: @MainActor (@escaping @MainActor () -> Void) -> Void
+    private let isLauncherKeyWindow: @MainActor () -> Bool
+    private let customDelay: (@MainActor (@escaping @MainActor () -> Void) -> Void)?
+
+    private var pendingTimer: Timer?
+    private var pendingGeneration: UInt64 = 0
+    private(set) var hasPendingInsertion = false
 
     init(
         isAccessibilityTrusted: @escaping () -> Bool = { AXIsProcessTrusted() },
         unicodeSender: any UnicodeKeystrokeSending = CGEventUnicodeSender(),
         pasteboard: any DictationPasting,
         copyToPasteboard: @escaping (String) -> Void,
-        delay: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = LauncherEmojiInserter.defaultDelay
+        isLauncherKeyWindow: @escaping @MainActor () -> Bool = LauncherEmojiInserter.defaultIsLauncherKeyWindow,
+        delay: (@MainActor (@escaping @MainActor () -> Void) -> Void)? = nil
     ) {
         self.isAccessibilityTrusted = isAccessibilityTrusted
         self.unicodeSender = unicodeSender
         self.pasteboard = pasteboard
         self.copyToPasteboard = copyToPasteboard
-        self.delay = delay
+        self.isLauncherKeyWindow = isLauncherKeyWindow
+        self.customDelay = delay
+    }
+
+    isolated deinit {
+        pendingTimer?.invalidate()
     }
 
     var canInsertDirectly: Bool {
         isAccessibilityTrusted()
     }
 
+    var hasActivePendingTimer: Bool {
+        pendingTimer?.isValid == true
+    }
+
+    func cancelPending() {
+        pendingGeneration &+= 1
+        hasPendingInsertion = false
+        pendingTimer?.invalidate()
+        pendingTimer = nil
+    }
+
     func copy(_ text: String) {
+        cancelPending()
         copyToPasteboard(text)
     }
 
@@ -71,6 +94,8 @@ final class LauncherEmojiInserter {
     /// Calls `completion(true)` when direct Unicode typing or transient paste succeeded,
     /// or `completion(false)` when it fell back to copying `text` to the pasteboard.
     func insert(_ text: String, completion: (@MainActor (Bool) -> Void)? = nil) {
+        cancelPending()
+
         guard !text.isEmpty else {
             completion?(false)
             return
@@ -82,14 +107,26 @@ final class LauncherEmojiInserter {
             return
         }
 
-        let unicodeSender = self.unicodeSender
-        let pasteboard = self.pasteboard
-        let copyToPasteboard = self.copyToPasteboard
+        pendingGeneration &+= 1
+        let generation = pendingGeneration
+        hasPendingInsertion = true
 
-        delay {
+        let fire: @MainActor () -> Void = { [weak self] in
+            guard let self, self.hasPendingInsertion, self.pendingGeneration == generation else {
+                return
+            }
+            self.hasPendingInsertion = false
+            self.pendingTimer = nil
+
+            guard !self.isLauncherKeyWindow() else {
+                self.copyToPasteboard(text)
+                completion?(false)
+                return
+            }
+
             if text.utf16.count == 1 {
                 do {
-                    try unicodeSender.sendUnicode(text)
+                    try self.unicodeSender.sendUnicode(text)
                     completion?(true)
                     return
                 } catch {
@@ -98,12 +135,19 @@ final class LauncherEmojiInserter {
             }
 
             guard let pasteText = PasteText(text) else {
-                copyToPasteboard(text)
+                self.copyToPasteboard(text)
                 completion?(false)
                 return
             }
 
-            Task { @MainActor in
+            let pasteboard = self.pasteboard
+            let copyToPasteboard = self.copyToPasteboard
+            Task { @MainActor [weak self] in
+                if let self, self.isLauncherKeyWindow() {
+                    copyToPasteboard(text)
+                    completion?(false)
+                    return
+                }
                 do {
                     try await pasteboard.paste(pasteText)
                     completion?(true)
@@ -114,6 +158,20 @@ final class LauncherEmojiInserter {
                 }
             }
         }
+
+        if let customDelay {
+            customDelay(fire)
+        } else {
+            let timer = Timer(timeInterval: Self.focusSettleDelay, repeats: false) { _ in
+                MainActor.assumeIsolated { fire() }
+            }
+            pendingTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+    }
+
+    static func defaultIsLauncherKeyWindow() -> Bool {
+        NSApp?.keyWindow is LauncherPanel
     }
 
     static func defaultDelay(_ work: @escaping @MainActor () -> Void) {
@@ -135,6 +193,7 @@ final class LauncherEmojiInserter {
             unicodeSender: InertUnicodeSender(),
             pasteboard: InertDictationPasteboard(),
             copyToPasteboard: { _ in },
+            isLauncherKeyWindow: { false },
             delay: { work in work() }
         )
     }

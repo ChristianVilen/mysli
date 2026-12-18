@@ -79,9 +79,13 @@ final class MeetingCombinedPanelTests: XCTestCase {
         session.noteTime = { recorder.noteTime(for: meeting) }
         let view = MeetingTypedNotesView(session: session, requestUpdate: {})
         var closed = 0
-        panel.onCloseNotes = { closed += 1 }
+        panel.onCloseNotes = {
+            closed += 1
+            panel.detachNotes()
+        }
         panel.openTranscript()
         panel.attachNotes(view)
+        XCTAssertNotNil(view.onTimestampClick)
         let drawer = try XCTUnwrap(descendants(try XCTUnwrap(panel.contentView)).compactMap { $0 as? MeetingTranscriptDrawer }.first)
         XCTAssertFalse(drawer.isHidden)
         XCTAssertGreaterThan(drawer.frame.height, 0)
@@ -115,6 +119,7 @@ final class MeetingCombinedPanelTests: XCTestCase {
         XCTAssertGreaterThan(editorBefore.visibleRect.height, 0)
         try capture(panel, name: "combined")
         recorder.stopRecording()
+        XCTAssertNil(view.onTimestampClick)
         expire?()
         try capture(panel, name: "after-stop")
         XCTAssertTrue(panel.isVisible)
@@ -133,11 +138,48 @@ final class MeetingCombinedPanelTests: XCTestCase {
         editor.insertText(" after stop", replacementRange: editor.selectedRange())
         XCTAssertTrue(session.entries.first?.text.contains("after stop") == true)
         panel.cancelOperation(nil)
-        XCTAssertTrue(view.isHidden)
-        panel.detachNotes()
+        XCTAssertEqual(closed, 1)
+        XCTAssertFalse(panel.isVisible)
         XCTAssertFalse(view.isHidden)
         XCTAssertFalse(descendants(try XCTUnwrap(panel.contentView)).contains { $0 === view })
+        panel.close()
+    }
+
+    func testHiddenNotesAreReleasedAtStopSoSavedNoticeExpiresCleanly() async throws {
+        let root = try makeTemporaryDirectory()
+        var expire: (() -> Void)?
+        let recorder = MeetingRecorder(
+            permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+                                            microphoneAccess: { .granted }, requestMicrophoneAccess: { true }),
+            root: { root }, capture: FakeMeetingAudioCapture(), liveTranscriber: FakeLiveTranscriber(),
+            notifier: FakeNotifier(), sleepPreventer: FakeSleepPreventer(), alertStartFailure: { _, _ in false },
+            closeSavedNoticeLater: { expire = $0 })
+        let panel = MeetingControlsPanel(recorder: recorder,
+                                        settings: Settings(defaults: UserDefaults(suiteName: UUID().uuidString)!, loginItem: FakeLoginItem()),
+                                        screens: CombinedTestScreens(), liveTranslator: FixedLiveTranslator.sample,
+                                        displayOptions: { (true, true) })
+        panel.bindRecorder()
+        await recorder.toggleRecording()
+        let view = MeetingTypedNotesView(session: try MeetingTypedNotesSession(meeting: XCTUnwrap(recorder.activeMeeting)), requestUpdate: {})
+        var closed = 0
+        panel.onCloseNotes = {
+            closed += 1
+            panel.detachNotes()
+        }
+        panel.attachNotes(view)
+        panel.cancelOperation(nil)
         XCTAssertEqual(closed, 0)
+        XCTAssertTrue(view.isHidden)
+
+        recorder.stopRecording()
+        XCTAssertEqual(closed, 1)
+        XCTAssertTrue(panel.isVisible, "saved notice remains visible until timer expires")
+        XCTAssertFalse(view.isHidden)
+        XCTAssertNil(view.onTimestampClick)
+
+        expire?()
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertEqual(closed, 1)
         panel.close()
     }
 

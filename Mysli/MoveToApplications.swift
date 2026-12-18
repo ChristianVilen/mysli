@@ -20,7 +20,7 @@ final class MoveToApplications {
     func askToMove(updaterIsOn: Bool) -> Bool {
         let running = Bundle.main.bundleURL
         let original = Translocation.originalURL(of: running)
-        let question = MoveToApplicationsQuestion(bundle: running,
+        let question = MoveToApplicationsQuestion(bundle: original ?? running,
                                                   homeFolder: fileManager.homeDirectoryForCurrentUser,
                                                   updaterIsOn: updaterIsOn,
                                                   dontAskAgain: defaults.bool(forKey: Self.dontAskAgainKey))
@@ -33,8 +33,7 @@ final class MoveToApplications {
             Log.app.notice("Mysli moved to the Applications folder and starts again from there")
             return true
         } catch {
-            let code = (error as NSError).code
-            Log.app.error("Could not move Mysli to the Applications folder (code \(code)): \(error.localizedDescription)")
+            Log.app.error("Could not move \(Bundle.main.appName, privacy: .public) to the Applications folder: \(ErrorTag(error), privacy: .public)")
             showFailure(error)
             return false
         }
@@ -42,7 +41,7 @@ final class MoveToApplications {
 
     private func userChoosesMove() -> Bool {
         let alert = NSAlert()
-        alert.messageText = "Move Mysli to the Applications folder?"
+        alert.messageText = "Move \(Bundle.main.appName) to the Applications folder?"
         alert.addButton(withTitle: "Move")
         alert.addButton(withTitle: "Don't Move")
         alert.showsSuppressionButton = true
@@ -56,7 +55,7 @@ final class MoveToApplications {
 
     private func showFailure(_ error: Error) {
         let alert = NSAlert()
-        alert.messageText = "Could not move Mysli to the Applications folder"
+        alert.messageText = "Could not move \(Bundle.main.appName) to the Applications folder"
         alert.informativeText = error.localizedDescription
         alert.addButton(withTitle: "OK")
         alert.runModal()
@@ -84,7 +83,7 @@ final class MoveToApplications {
             try fileManager.trashItem(at: source, resultingItemURL: nil)
         } catch {
             // Expected on the read-only disk image.
-            Log.app.notice("The old copy of Mysli stays where it is: \(error.localizedDescription)")
+            Log.app.notice("The old copy stays where it is: \(ErrorTag(error), privacy: .public)")
         }
     }
 
@@ -149,7 +148,8 @@ private enum MoveError: LocalizedError {
     case anotherMysliRuns
 
     var errorDescription: String? {
-        "Another Mysli is open. Quit it, and then open this Mysli again to move it."
+        let name = Bundle.main.appName
+        return "Another \(name) is open. Quit it, and then open this \(name) again to move it."
     }
 }
 

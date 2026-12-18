@@ -45,7 +45,7 @@ final class CalendarReminderNotifications: CalendarReminderNotifying {
                 $0.identifier != Self.startCategory && $0.identifier != Self.endCategory
             }
             categories.insert(UNNotificationCategory(identifier: Self.startCategory,
-                actions: [UNNotificationAction(identifier: Self.startAction, title: "Start Recording", options: [.foreground])],
+                actions: [UNNotificationAction(identifier: Self.startAction, title: "Start Recording")],
                 intentIdentifiers: [], options: [.customDismissAction]))
             categories.insert(UNNotificationCategory(identifier: Self.endCategory,
                 actions: [UNNotificationAction(identifier: Self.stopAction, title: "Stop Recording"),

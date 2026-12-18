@@ -72,7 +72,7 @@ final class LogOutputTests: XCTestCase {
         output.reportFileFailure(NSError(domain: "test", code: 513,
                                          userInfo: [NSLocalizedDescriptionKey: "private error detail"]))
         await files.flush()
-        XCTAssertEqual(received.withLock { $0.map(\.message) }, ["Could not write log file (code 513): <private>"])
+        XCTAssertEqual(received.withLock { $0.map(\.message) }, ["Could not write log file: test (513)"])
         XCTAssertEqual(received.withLock { $0.map(\.category) }, ["app"])
         XCTAssertEqual(received.withLock { $0.map(\.level) }, [.error])
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])

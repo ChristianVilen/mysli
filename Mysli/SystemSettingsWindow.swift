@@ -50,7 +50,8 @@ final class SystemSettingsWindow {
                 return .onScreen(frame)
             }
             // The tracked window is off-screen or no longer normal; switch to another visible
-            // System Settings window if one exists, otherwise treat the tracked window as hidden.
+            // System Settings window if one exists, otherwise treat the tracked window as hidden
+            // (which also covers closing the window with Cmd+W while System Settings stays resident).
             if let largest = largestOnScreen() {
                 self.found = largest.id
                 return frame(of: largest.window).map(State.onScreen) ?? .hidden

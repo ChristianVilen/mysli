@@ -2,7 +2,10 @@
 """Generate Mysli/launcher-emoji-data.json from official Unicode/CLDR files.
 
 Usage:
-    python3 scripts/generate-emoji-data.py [--source-dir DIR] [--output FILE]
+    python3 scripts/generate-emoji-data.py --source-dir DIR [--output FILE]
+
+DIR holds emoji-test.txt from unicode.org and annotations.json and
+annotationsDerived.json from the CLDR JSON release.
 """
 
 from __future__ import annotations
@@ -13,10 +16,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-DEFAULT_SOURCE_DIR = Path(
-    "/Users/christian.vilen/.gemini/antigravity-cli/brain/"
-    "d814f3bd-a3d7-4acd-942e-a1f50a61d8c2/scratch/unicode-cldr"
-)
 DEFAULT_OUTPUT = Path(__file__).resolve().parent.parent / "Mysli" / "launcher-emoji-data.json"
 
 MAX_EMOJI_VERSION = (16, 0)
@@ -537,7 +536,7 @@ def main() -> None:
     parser.add_argument(
         "--source-dir",
         type=Path,
-        default=DEFAULT_SOURCE_DIR,
+        required=True,
         help="Directory containing emoji-test.txt, annotations.json, and annotationsDerived.json.",
     )
     parser.add_argument(

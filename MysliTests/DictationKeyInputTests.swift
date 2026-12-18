@@ -122,14 +122,86 @@ final class DictationKeyInputTests: XCTestCase {
         let keys = SystemDictationKeyInput(manager: HotkeyManager(), source: source)
         var events: [DictationKeyEvent] = []
         try keys.start { events.append($0) }
-        source.send(.interrupted)
+        source.send(.interrupted(fnHeld: false))
         source.send(.flagsChanged(keyCode: 63, fn: true))
-        source.send(.interrupted)
+        source.send(.interrupted(fnHeld: true))
         source.send(.flagsChanged(keyCode: 63, fn: false))
         source.send(.flagsChanged(keyCode: 63, fn: true))
         XCTAssertEqual(events, [.pressed, .cancelled, .pressed])
         XCTAssertNil(keys.failure)
         keys.stop()
+    }
+
+    func testInterruptedTapWhenFnWasReleasedResetsHoldSoNextPressIsNotSwallowed() throws {
+        let source = FakeFnSource()
+        let keys = SystemDictationKeyInput(manager: HotkeyManager(), source: source)
+        var events: [DictationKeyEvent] = []
+        try keys.start { events.append($0) }
+
+        // Fn released while tap was disabled during an active hold.
+        source.send(.flagsChanged(keyCode: 63, fn: true))
+        source.send(.interrupted(fnHeld: false))
+        source.send(.flagsChanged(keyCode: 63, fn: true))
+        source.send(.flagsChanged(keyCode: 63, fn: false))
+        XCTAssertEqual(events, [.pressed, .cancelled, .pressed, .released])
+
+        // Fn released while tap was disabled after a chord already moved hold to .cancelled.
+        events = []
+        source.send(.flagsChanged(keyCode: 63, fn: true))
+        source.send(.keyDown(0))
+        source.send(.interrupted(fnHeld: false))
+        source.send(.flagsChanged(keyCode: 63, fn: true))
+        source.send(.flagsChanged(keyCode: 63, fn: false))
+        XCTAssertEqual(events, [.pressed, .cancelled, .pressed, .released])
+        keys.stop()
+    }
+
+    func testFnPressWhileAnotherModifierIsHeldIsIgnoredUntilFnReleases() throws {
+        let source = FakeFnSource()
+        let keys = SystemDictationKeyInput(manager: HotkeyManager(), source: source)
+        var events: [DictationKeyEvent] = []
+        try keys.start { events.append($0) }
+
+        // Shift held before Fn (for example Shift+Fn+DownArrow).
+        source.send(.flagsChanged(keyCode: 56, fn: false, hasOtherModifiers: true))
+        source.send(.flagsChanged(keyCode: 63, fn: true, hasOtherModifiers: true))
+        source.send(.keyDown(125))
+        // Releasing Shift while Fn is still down must not trigger a late press.
+        source.send(.flagsChanged(keyCode: 56, fn: true, hasOtherModifiers: false))
+        source.send(.flagsChanged(keyCode: 63, fn: true, hasOtherModifiers: false))
+        source.send(.flagsChanged(keyCode: 63, fn: false, hasOtherModifiers: false))
+        XCTAssertEqual(events, [])
+
+        // Subsequent clean Fn press works normally.
+        source.send(.flagsChanged(keyCode: 63, fn: true))
+        source.send(.flagsChanged(keyCode: 63, fn: false))
+        XCTAssertEqual(events, [.pressed, .released])
+        keys.stop()
+    }
+
+    func testKeyDownTapStaysDisabledWhenIdleAndEnablesOnlyDuringHoldOrCancellableWork() throws {
+        let source = FakeFnSource()
+        let keys = SystemDictationKeyInput(manager: HotkeyManager(), source: source)
+        var events: [DictationKeyEvent] = []
+        try keys.start { events.append($0) }
+        XCTAssertFalse(source.keyDownEnabled)
+
+        source.send(.flagsChanged(keyCode: 63, fn: true))
+        XCTAssertTrue(source.keyDownEnabled)
+
+        source.send(.flagsChanged(keyCode: 63, fn: false))
+        XCTAssertFalse(source.keyDownEnabled)
+
+        try keys.setCancellable(true)
+        XCTAssertTrue(source.keyDownEnabled)
+        source.send(.keyDown(53))
+        try keys.setCancellable(false)
+        XCTAssertFalse(source.keyDownEnabled)
+        source.send(.keyDown(53))
+
+        XCTAssertEqual(events, [.pressed, .released, .cancelled])
+        keys.stop()
+        XCTAssertFalse(source.keyDownEnabled)
     }
 
     func testStopAndSourceFailureRejectStaleCallbacks() throws {
@@ -183,11 +255,20 @@ final class DictationKeyInputTests: XCTestCase {
 final class FakeFnSource: FnEventSource {
     var isAvailable = true
     var fails = false
+    private(set) var keyDownEnabled = false
     var receive: ((FnKeyEvent) -> Void)?
     func start(_ receive: @escaping (FnKeyEvent) -> Void) throws {
         if fails { throw DictationKeyFailure.source }
+        keyDownEnabled = false
         self.receive = receive
     }
-    func stop() { receive = nil }
-    func send(_ event: FnKeyEvent) { receive?(event) }
+    func setKeyDownEnabled(_ enabled: Bool) { keyDownEnabled = enabled }
+    func stop() {
+        receive = nil
+        keyDownEnabled = false
+    }
+    func send(_ event: FnKeyEvent) {
+        if case .keyDown = event, !keyDownEnabled { return }
+        receive?(event)
+    }
 }

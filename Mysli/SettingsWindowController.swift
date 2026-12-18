@@ -23,6 +23,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     let calendarReminderEvents = NSPopUpButton()
     let summaryStyle = NSPopUpButton()
     let summaryLanguage = NSPopUpButton()
+    let liveTranslation = NSPopUpButton()
     let thumbnailDuration = NSPopUpButton()
     let meetingLanguage: MeetingLanguagePopUp
     let chooseMeetingsFolder = NSButton(title: "Choose…", target: nil, action: nil)
@@ -89,7 +90,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         return page
     }
     private lazy var ai = SettingsLazy { [unowned self] in
-        let page = AISettingsView(settings: settings, apiKeys: apiKeys, shellPaths: shellPaths, place: .settings, openURL: openURL)
+        let page = AISettingsView(settings: settings, apiKeys: apiKeys, shellPaths: shellPaths, openURL: openURL)
         page.onChange = { [weak self] in self?.showAIChoices() }
         page.onPolishToolChanged = { [weak self] in self?.onDictationPolishToolChanged?() }
         return page
@@ -112,6 +113,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     var onPermissionsVisibilityChanged: ((Bool) -> Void)?
     var onMeetingsFolderChanged: ((URL) -> Void)?
     var onActionItemsViewChanged: (() -> Void)?
+    var onLiveTranslationTargetChanged: ((Locale.Language?) -> Void)?
     var onMeetingLanguageChanged: (() -> Void)?
     var onCalendarRemindersChanged: ((Bool) -> Void)?
     var onCalendarReminderRulesChanged: (() -> Void)?
@@ -159,7 +161,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         self.isWindowVisible = isWindowVisible
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 700),
                                     styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
-        window.title = "Mysli"
+        window.title = Bundle.main.appName
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 640, height: 420)
@@ -269,6 +271,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         }
         guard settingsContent.parent == nil else { return }
         onboardingView?.removeFromSuperview()
+        // Releases the mesh background of setup. Show Setup Again makes a new view.
+        onboardingView = nil
         content.addChild(settingsContent)
         SettingsLayout.fill(settingsContent.view, in: content.view)
     }
@@ -385,6 +389,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         meetingLanguage.selectCurrent()
         summaryStyle.select(representedObject: settings.summaryStyle)
         summaryLanguage.select(representedObject: settings.summaryLanguage)
+        liveTranslation.select(representedObject: settings.liveTranslationTarget?.minimalIdentifier ?? "",
+                               customTitle: settings.liveTranslationTarget.map(Self.liveTranslationTitle))
         ai.made?.refresh()
         speech.made?.render()
         showAIChoices()
@@ -399,9 +405,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     private func showAIChoices() {
         let hasKey: (LLMProvider) -> Bool = apiKeys.saved.contains
         let keyRejected: (LLMProvider) -> Bool = { [apiKeys] in apiKeys.keyState(for: $0) == .rejected }
-        summaryToolMissing.show(MissingToolNote.summary(for: settings.summaryTool, hasKey: hasKey))
+        summaryToolMissing.show(MissingToolNote.summary(for: settings.summaryTool, hasKey: hasKey, shellPaths: shellPaths))
         dictationToolMissing.show(MissingToolNote.dictation(for: settings.dictationPolishToolInEffect(keys: apiKeys),
-                                                            hasKey: hasKey, keyRejected: keyRejected))
+                                                            hasKey: hasKey, keyRejected: keyRejected, shellPaths: shellPaths))
         SettingsLayout.setValue(AISettingsView.summaryToolInWords(settings), on: summaryToolInWords)
         SettingsLayout.setValue(AISettingsView.polishToolInWords(settings, keys: apiKeys), on: polishToolInWords)
         sidebar.refreshSearchResultsIfAvailabilityChanged()
@@ -421,6 +427,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             (chooseMeetingsFolder, #selector(folderClicked)), (chooseBackground, #selector(contextClicked)),
             (clearBackground, #selector(clearClicked)), (summaryStyle, #selector(summaryStyleChanged)),
             (summaryLanguage, #selector(summaryLanguageChanged)), (thumbnailDuration, #selector(durationChanged)),
+            (liveTranslation, #selector(liveTranslationChanged)),
             (restartSetup, #selector(showSetupAgain)), (changeSummaryTool, #selector(openAIPage)),
             (changePolishTool, #selector(openAIPage)), (dictationNearbyText, #selector(nearbyTextChanged)),
             (dictationKeyboard, #selector(openDictationKeyboard)), (dictationMicrophone, #selector(dictationMicrophoneChanged))
@@ -430,14 +437,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         }
         for (view, label) in [
             (thumbnailDuration, "Show thumbnail for"), (launchAtLogin, "Launch at login"),
-            (screenshotShortcuts, "Use Mysli for screenshots"), (windowTiling, "Enable window tiling"),
+            (screenshotShortcuts, "Use \(Bundle.main.appName) for screenshots"), (windowTiling, "Enable window tiling"),
             (clipboardHistory, "Record clipboard history"), (keepAwakeEnabled, "Enable Keep Awake"),
             (meetingsEnabled, "Enable Meetings"), (dictationEnabled, "Enable Dictation"),
             (dictationNearbyText, "Send text near the cursor"), (dictationKeyboard, "Open Keyboard Settings for Fn"),
             (dictationMicrophone, "Dictation microphone"), (keepScreenOn, "Keep screen on"),
             (calendarReminders, "Calendar recording reminders"), (teamsSpeakerNames, "Teams speaker names"),
             (actionItemsView, "Action Items view"), (calendarReminderEvents, "Remind for"),
-            (summaryStyle, "Summary style"), (summaryLanguage, "Summary language"),
+            (summaryStyle, "Summary style"), (summaryLanguage, "Summary language"), (liveTranslation, "Live translation"),
             (chooseMeetingsFolder, "Choose meetings folder"), (chooseBackground, "Choose background file"),
             (clearBackground, "Clear background file"), (changeSummaryTool, "Open the AI page to change the summary tool"),
             (changePolishTool, "Open the AI page to change the polish tool"), (folderPath, "Meetings folder"),
@@ -454,6 +461,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         summaryLanguage.addItems([(SummaryLanguage.matchTranscript.displayName, SummaryLanguage.matchTranscript)])
         summaryLanguage.menu?.addItem(.separator())
         summaryLanguage.addItems(WhisperLanguages.choices.map { ($0.title, SummaryLanguage.code($0.code)) })
+        liveTranslation.addItems([("Off", "")])
+        liveTranslation.menu?.addItem(.separator())
+        liveTranslation.addItems(Self.liveTranslationTargets.map { (Self.liveTranslationTitle($0), $0.minimalIdentifier) })
         restartSetup.bezelStyle = .rounded
         var destinations: [SettingsSearchDestination] = []
         /// Search finds the row at once. Its page makes the view.
@@ -477,7 +487,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             isAvailable: { [weak self] in self?.screenshotConflictSection.made?.isHidden == false },
             target: { [unowned self] in .init(view: screenshotSection, control: screenshotSection.guide.keyboardSettings) }
         ))
-        let dictationKeyboardHelp = "For Fn, set ‘Press 🌐 key to’ to ‘Do Nothing’ in Keyboard Settings. Mysli never changes this setting."
+        let dictationKeyboardHelp = "For Fn, set ‘Press 🌐 key to’ to ‘Do Nothing’ in Keyboard Settings. \(Bundle.main.appName) never changes this setting."
         destinations.append(.init(item: .init(page: .dictation, title: dictationKeyboard.title,
                                               detail: dictationKeyboardHelp),
                                   view: dictationKeyboard, control: dictationKeyboard))
@@ -499,13 +509,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         destinations += registerToolPage(.general) { [unowned self] in
             [SettingsLayout.group([SettingsLayout.column([launch.value, loginError]), setup.value]), updatesSection]
         }
-        let screenshots = row(.screenshots, "Use Mysli for screenshots", detail: "When off, Shift + Command + 3 and 4 go back to macOS.",
+        let screenshots = row(.screenshots, "Use \(Bundle.main.appName) for screenshots", detail: "When off, Shift + Command + 3 and 4 go back to macOS.",
                               control: screenshotShortcuts, keywords: ["screen capture hotkey"])
         let thumbnail = row(.screenshots, "Show thumbnail for", control: thumbnailDuration, keywords: ["preview duration timeout seconds forever"])
         destinations += registerToolPage(.screenshots) { [unowned self] in
             [SettingsLayout.group([screenshots.value, thumbnail.value]), screenshotSection]
         }
-        let clipboard = row(.clipboard, "Clipboard history", detail: "Keep recent copies until you quit Mysli.", control: clipboardHistory,
+        let clipboard = row(.clipboard, "Clipboard history", detail: "Keep recent copies until you quit \(Bundle.main.appName).", control: clipboardHistory,
                             keywords: ["copy paste"])
         destinations += registerToolPage(.clipboard) { [SettingsLayout.group([clipboard.value])] }
         let tiling = row(.windows, "Window tiling", detail: "Move windows with Control + Option.", control: windowTiling,
@@ -515,7 +525,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         let keepScreen = row(.keepAwake, "Keep screen on", detail: "The display stays awake too while a session runs.",
                              control: keepScreenOn, keywords: ["display sleep"])
         destinations += registerToolPage(.keepAwake) {
-            [SettingsLayout.group([keepAwake.value, keepScreen.value]), SettingsNote("Start a session from the Mysli menu.")]
+            [SettingsLayout.group([keepAwake.value, keepScreen.value]), SettingsNote("Start a session from the \(Bundle.main.appName) menu.")]
         }
         let meetings = row(.meetings, "Meetings", control: meetingsEnabled, keywords: ["recording call audio transcript"])
         let folder = pathRow(.meetings, "Meetings folder", path: folderPath, buttons: [chooseMeetingsFolder], keywords: ["save location path directory"])
@@ -523,22 +533,25 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                            control: meetingLanguage, keywords: ["meeting locale transcription speech whisper english automatic detect"])
         let teams = row(.meetings, "Teams speaker names", detail: "Final remote lines can show Teams names during recording and in the saved transcript. Applies from the next recording.",
                         control: teamsSpeakerNames, keywords: ["people participants identify recognition"])
-        let reminders = row(.meetings, "Calendar reminders", detail: "Calendar events offer recording reminders. Mysli never starts or stops recording automatically.",
+        let reminders = row(.meetings, "Calendar reminders", detail: "Calendar events offer recording reminders. \(Bundle.main.appName) never starts or stops recording automatically.",
                             control: calendarReminders, keywords: ["schedule notifications alerts"])
         let remindMe = row(.meetings, "Remind me", control: calendarReminderTime, keywords: ["calendar reminder time minutes before start"])
         let remindFor = row(.meetings, "Remind for", detail: "A video meeting link is a Teams, Google Meet, or Zoom link in the event notes, location, or URL.",
                             control: calendarReminderEvents, keywords: ["calendar reminders filter events teams zoom google meet video link"])
         let style = row(.meetings, "Summary style", detail: "Adapts sections to the call, or choose a fixed template. Applies to the next summary.",
-                        control: summaryStyle, keywords: ["template format automatic adaptive standard brief slack 1:1 talk notes"])
+                        control: summaryStyle, keywords: ["template format automatic adaptive standard brief slack 1:1 one on one talk notes"])
         let sumLang = row(.meetings, "Summary language", detail: "Match the transcript, or always write notes in one language (marking translated parts).",
                           control: summaryLanguage, keywords: ["summary notes language translate english finnish swedish multilingual"])
         let background = pathRow(.meetings, "Background file", path: backgroundPath, buttons: [chooseBackground, clearBackground],
                                  keywords: ["context summary information"])
         let actionItems = row(.meetings, "Action Items view", detail: "Experimental. Show an Action Items view in the meeting viewer sidebar across recent summaries.",
-                              control: actionItemsView, keywords: ["tasks", "follow-ups", "checklist", "todo", "experimental"])
+                              control: actionItemsView, keywords: ["tasks", "follow-ups", "checklist", "todo", "to do", "owners", "experimental"])
+        let translation = row(.meetings, "Live translation", detail: "Translate remote lines in the live transcript drawer on this Mac. The Translate menu in the drawer changes it too.",
+                              control: liveTranslation, keywords: ["translation", "live translation", "live translate", "subtitles", "drawer"])
         destinations += pages.registerToolPage(.meetings) { [unowned self] in [
             SettingsLayout.sectionTitle("Recording"),
-            SettingsLayout.group([meetings.value, folder.value, SettingsLayout.column([language.value, meetingLanguage.noteLabel]), teams.value]),
+            SettingsLayout.group([meetings.value, folder.value, SettingsLayout.column([language.value, meetingLanguage.noteLabel]), teams.value,
+                                  translation.value]),
             SettingsLayout.sectionTitle("Calendar reminders"),
             SettingsLayout.group([SettingsLayout.column([reminders.value, calendarStatus]), remindMe.value, remindFor.value]),
             SettingsLayout.sectionTitle("Summary"),
@@ -684,8 +697,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         case .clipboard: [clipboardHistory]
         case .windows: [windowTiling]
         case .keepAwake: [keepAwakeEnabled, keepScreenOn]
-        case .meetings: [meetingsEnabled, chooseMeetingsFolder, meetingLanguage, teamsSpeakerNames, calendarReminders,
-                         calendarReminderTime, calendarReminderEvents, summaryStyle, summaryLanguage, chooseBackground, clearBackground, changeSummaryTool]
+        case .meetings: [meetingsEnabled, chooseMeetingsFolder, meetingLanguage, teamsSpeakerNames, liveTranslation, calendarReminders,
+                         calendarReminderTime, calendarReminderEvents, summaryStyle, summaryLanguage, chooseBackground, clearBackground,
+                         changeSummaryTool, actionItemsView]
         case .dictation: [dictationEnabled, changePolishTool, dictationKey, dictationLanguage, dictationMicrophone, dictationNearbyText, dictationKeyboard]
         case .launcher: launcherPage.controls
         case .ai: aiPage.controls + speechModelRow.controls
@@ -817,6 +831,23 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
 
     @objc private func summaryLanguageChanged() {
         if let language = summaryLanguage.selectedItem?.representedObject as? SummaryLanguage { settings.summaryLanguage = language }
+    }
+
+    /// The top-level targets of the Translate menu in the live transcript drawer, by name.
+    static var liveTranslationTargets: [Locale.Language] {
+        ["en", "fi", "sv", "de", "fr", "es", "ja", "ko"].map(Locale.Language.init(identifier:))
+            .sorted { liveTranslationTitle($0).localizedStandardCompare(liveTranslationTitle($1)) == .orderedAscending }
+    }
+
+    private static func liveTranslationTitle(_ language: Locale.Language) -> String {
+        LiveTranslationController.displayName(for: language)
+    }
+
+    @objc private func liveTranslationChanged() {
+        guard let tag = liveTranslation.selectedItem?.representedObject as? String else { return }
+        let target = tag.isEmpty ? nil : Locale.Language(identifier: tag)
+        settings.liveTranslationTarget = target
+        onLiveTranslationTargetChanged?(target)
     }
 
     @objc private func durationChanged() {

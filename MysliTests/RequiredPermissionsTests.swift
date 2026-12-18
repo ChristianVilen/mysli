@@ -6,7 +6,8 @@ final class RequiredPermissionsTests: XCTestCase {
         let cases: [(Set<MysliTool>, [MysliPermission])] = [
             ([], []), ([.screenshots], [.screenRecording]), ([.clipboard], [.accessibility]),
             ([.windows], [.accessibility]), ([.keepAwake], []),
-            ([.meetings], [.screenRecording, .microphone])
+            ([.meetings], [.screenRecording, .microphone]),
+            ([.launcher], [.accessibility, .filesAndFolders])
         ]
         for (tools, expected) in cases {
             XCTAssertEqual(RequiredPermissions(tools: tools, calendarReminders: false).permissions, expected)
@@ -16,9 +17,9 @@ final class RequiredPermissionsTests: XCTestCase {
     func testSharedPermissionsAppearOnceAndRemindersNeedMeetings() {
         let tools = Set(MysliTool.allCases)
         XCTAssertEqual(RequiredPermissions(tools: tools, calendarReminders: false).permissions,
-                       [.accessibility, .screenRecording, .microphone, .inputMonitoring])
+                       [.accessibility, .screenRecording, .microphone, .inputMonitoring, .filesAndFolders])
         XCTAssertEqual(RequiredPermissions(tools: tools, calendarReminders: true).permissions,
-                       [.accessibility, .screenRecording, .microphone, .calendar, .notifications, .inputMonitoring])
+                       [.accessibility, .screenRecording, .microphone, .calendar, .notifications, .inputMonitoring, .filesAndFolders])
         XCTAssertEqual(RequiredPermissions(tools: [.keepAwake], calendarReminders: true).permissions, [])
     }
 
@@ -35,24 +36,25 @@ final class RequiredPermissionsTests: XCTestCase {
         XCTAssertTrue(RequiredPermissions(tools: [.meetings], calendarReminders: false).allGranted(in: meeting))
         XCTAssertFalse(RequiredPermissions(tools: [.meetings], calendarReminders: true).allGranted(in: meeting))
         let complete = PermissionSnapshot(accessibility: true, screenRecording: true,
-                                          microphone: .granted, calendar: .full, notifications: .granted, inputMonitoring: true)
+                                          microphone: .granted, calendar: .full, notifications: .granted,
+                                          inputMonitoring: true, filesAndFolders: .granted)
         XCTAssertTrue(RequiredPermissions(tools: Set(MysliTool.allCases), calendarReminders: true).allGranted(in: complete))
     }
 
     func testEachMissingPermissionPreventsCompletionWhenAllToolsAndRemindersAreOn() {
         let required = RequiredPermissions(tools: Set(MysliTool.allCases), calendarReminders: true)
         let snapshots: [PermissionSnapshot] = [
-            .init(accessibility: false, screenRecording: true, microphone: .granted, calendar: .full, notifications: .granted),
-            .init(accessibility: true, screenRecording: false, microphone: .granted, calendar: .full, notifications: .granted),
-            .init(accessibility: true, screenRecording: true, microphone: .notDetermined, calendar: .full, notifications: .granted),
-            .init(accessibility: true, screenRecording: true, microphone: .granted, calendar: .denied, notifications: .granted),
-            .init(accessibility: true, screenRecording: true, microphone: .granted, calendar: .full, notifications: .denied)
+            .init(accessibility: false, screenRecording: true, microphone: .granted, calendar: .full, notifications: .granted, inputMonitoring: true, filesAndFolders: .granted),
+            .init(accessibility: true, screenRecording: false, microphone: .granted, calendar: .full, notifications: .granted, inputMonitoring: true, filesAndFolders: .granted),
+            .init(accessibility: true, screenRecording: true, microphone: .notDetermined, calendar: .full, notifications: .granted, inputMonitoring: true, filesAndFolders: .granted),
+            .init(accessibility: true, screenRecording: true, microphone: .granted, calendar: .denied, notifications: .granted, inputMonitoring: true, filesAndFolders: .granted),
+            .init(accessibility: true, screenRecording: true, microphone: .granted, calendar: .full, notifications: .denied, inputMonitoring: true, filesAndFolders: .granted),
+            .init(accessibility: true, screenRecording: true, microphone: .granted, calendar: .full, notifications: .granted, inputMonitoring: false, filesAndFolders: .granted),
+            .init(accessibility: true, screenRecording: true, microphone: .granted, calendar: .full, notifications: .granted, inputMonitoring: true, filesAndFolders: .notDetermined),
+            .init(accessibility: true, screenRecording: true, microphone: .granted, calendar: .full, notifications: .granted, inputMonitoring: true, filesAndFolders: .denied)
         ]
-        for var snapshot in snapshots {
-            snapshot.inputMonitoring = true
+        for snapshot in snapshots {
             XCTAssertFalse(required.allGranted(in: snapshot))
         }
-        XCTAssertFalse(required.allGranted(in: .init(accessibility: true, screenRecording: true,
-            microphone: .granted, calendar: .full, notifications: .granted, inputMonitoring: false)))
     }
 }

@@ -86,19 +86,36 @@ final class InMemoryAPIKeyStore: APIKeyStoring {
 
 /// Reads each key from the wrapped store until a read works, and then answers from memory, so a
 /// Keychain prompt that the user answered with Allow, not Always Allow, does not come back at each use.
-/// A read that throws is not remembered, so the next call reads again. A save or a remove writes through
-/// and then changes the memory, with no second read.
+/// A read that throws is not remembered, so the next `key(for:)` call reads again, while `cachedKey(for:)`
+/// never reads the wrapped store. A save or a remove writes through and updates memory with no second read.
 final class CachedAPIKeyStore: APIKeyStoring {
+    typealias OnRead = @Sendable (LLMProvider, Bool) -> Void
+
     private struct Memory {
         var read: Set<LLMProvider> = []
         var keys: [LLMProvider: String] = [:]
+        var onRead: OnRead?
     }
 
     private let wrapped: APIKeyStoring
-    private let memory = OSAllocatedUnfairLock(initialState: Memory())
+    private let memory: OSAllocatedUnfairLock<Memory>
 
-    init(_ wrapped: APIKeyStoring) {
+    init(_ wrapped: APIKeyStoring, onRead: OnRead? = nil) {
         self.wrapped = wrapped
+        memory = OSAllocatedUnfairLock(initialState: Memory(onRead: onRead))
+    }
+
+    func setOnRead(_ onRead: @escaping OnRead) {
+        memory.withLock { $0.onRead = onRead }
+    }
+
+    /// Returns the key already held in memory without reading the wrapped store.
+    func cachedKey(for provider: LLMProvider) -> String? {
+        memory.withLock { $0.keys[provider] }
+    }
+
+    fileprivate func snapshot() -> (read: Set<LLMProvider>, saved: Set<LLMProvider>) {
+        memory.withLock { ($0.read, Set($0.keys.keys)) }
     }
 
     func key(for provider: LLMProvider) throws -> String? {
@@ -107,10 +124,13 @@ final class CachedAPIKeyStore: APIKeyStoring {
         // The lock is free during the read, which can wait for a Keychain prompt. So two first reads
         // can both read the store, and a save or a remove that ends during the read wins.
         let found = try wrapped.key(for: provider)
-        return memory.withLock { memory in
-            if memory.read.insert(provider).inserted { memory.keys[provider] = found }
-            return memory.keys[provider]
+        let (inserted, current, callback) = memory.withLock { memory -> (Bool, String?, OnRead?) in
+            let inserted = memory.read.insert(provider).inserted
+            if inserted { memory.keys[provider] = found }
+            return (inserted, memory.keys[provider], memory.onRead)
         }
+        if inserted { callback?(provider, current != nil) }
+        return current
     }
 
     func save(_ key: String, for provider: LLMProvider) throws {
@@ -143,6 +163,7 @@ enum APIKeyState: Equatable {
 @MainActor
 final class APIKeys {
     let store: any APIKeyStoring
+    private let cached: CachedAPIKeyStore
     private let entry: APIKeyEntry
     private(set) var saved: Set<LLMProvider> = []
     /// The store could not read these keys, so nobody knows whether they are saved. Not in `saved`.
@@ -156,8 +177,19 @@ final class APIKeys {
 
     init(store: APIKeyStoring, check: @escaping APIKeyEntry.Check) {
         let cached = CachedAPIKeyStore(store)
+        self.cached = cached
         self.store = cached
         entry = APIKeyEntry(store: cached, check: check)
+        cached.setOnRead { [weak self] provider, isSaved in
+            Task { @MainActor [weak self] in
+                self?.didReadKey(for: provider, isSaved: isSaved)
+            }
+        }
+    }
+
+    /// Returns the key already held in memory without reading the Keychain.
+    nonisolated func cachedKey(for provider: LLMProvider) -> String? {
+        cached.cachedKey(for: provider)
     }
 
     func keyState(for provider: LLMProvider) -> APIKeyState {
@@ -173,11 +205,12 @@ final class APIKeys {
     /// Reads which providers have a saved key. Only the first call reads; later calls wait for it.
     func load() async {
         if loading == nil {
-            loading = Task { [weak self, store] in
+            loading = Task { [weak self, store, cached] in
                 let found = await store.savedProviders()
                 guard let self else { return }
-                saved = found.saved
-                unreadable = found.unreadable
+                let current = cached.snapshot()
+                saved = found.saved.subtracting(current.read).union(current.saved)
+                unreadable = found.unreadable.subtracting(current.read)
                 hasLoaded = true
                 notifyObservers()
             }
@@ -185,8 +218,8 @@ final class APIKeys {
         await loading?.value
     }
 
-    /// Reads the `unreadable` keys again, which can bring back the macOS prompt, so only a user action
-    /// calls it. A call before the first read ended only waits for that read.
+    /// Retries keys in `unreadable`, such as when the Mysli window opens. It can show the macOS Keychain
+    /// prompt, so dictation never calls it. A call before the first read ends only waits for that read.
     func retryUnreadable() async {
         guard hasLoaded else { return await load() }
         if retrying == nil, !unreadable.isEmpty {
@@ -234,6 +267,12 @@ final class APIKeys {
         notifyObservers()
     }
 
+    private func didReadKey(for provider: LLMProvider, isSaved: Bool) {
+        guard hasLoaded, unreadable.remove(provider) != nil else { return }
+        if isSaved { saved.insert(provider) } else { saved.remove(provider) }
+        notifyObservers()
+    }
+
     private func changed(_ provider: LLMProvider, isSaved: Bool) {
         if isSaved { saved.insert(provider) } else { saved.remove(provider) }
         unreadable.remove(provider)
@@ -265,6 +304,8 @@ extension APIKeyStoring {
 }
 
 func trimmedKey(_ key: String) -> String? {
-    let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-    return trimmed.isEmpty ? nil : trimmed
+    let stripped = String(key.unicodeScalars.filter {
+        $0.properties.generalCategory != .control && !CharacterSet.newlines.contains($0)
+    }).trimmingCharacters(in: .whitespacesAndNewlines)
+    return stripped.isEmpty ? nil : stripped
 }

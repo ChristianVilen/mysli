@@ -446,6 +446,40 @@ final class DictationPolisherTests: XCTestCase {
         XCTAssertFalse(logged.contains { $0.message.contains("Zephyr") })
     }
 
+    func testRetryIfNeededLaunchesOnlyWhenEnabledWithoutDisturbingAnIdleChild() async {
+        let first = Child()
+        let second = Child()
+        var installed = false
+        var launches = 0
+        let polisher = DictationPolisher(launch: {
+            guard installed else { throw DictationClaudeFailure.notInstalled }
+            defer { launches += 1 }
+            return launches == 0 ? first : second
+        }, schedule: DictationTestClock().schedule)
+
+        // Disabled polisher starts nothing.
+        installed = true
+        polisher.retryIfNeeded()
+        for _ in 0..<5 { await Task.yield() }
+        XCTAssertEqual(launches, 0)
+
+        // Enabled polisher whose initial launch failed recovers on retryIfNeeded().
+        installed = false
+        await polisher.prepare()
+        assertUnavailable(await polisher.polish(request()), because: .notInstalled)
+        installed = true
+        polisher.retryIfNeeded()
+        await polisher.prepare()
+        XCTAssertEqual(launches, 1)
+
+        // When an idle child already exists, retryIfNeeded() leaves it in place.
+        polisher.retryIfNeeded()
+        for _ in 0..<5 { await Task.yield() }
+        XCTAssertFalse(first.retired)
+        XCTAssertEqual(launches, 1)
+        polisher.stop()
+    }
+
     private func assertUnavailable(_ result: DictationPolishResult, because expected: DictationPolishFailure? = nil,
                                    file: StaticString = #filePath, line: UInt = #line) {
         guard case .unavailable(let failure) = result else { return XCTFail("Expected unavailable", file: file, line: line) }

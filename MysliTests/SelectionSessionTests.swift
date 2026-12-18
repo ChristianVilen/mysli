@@ -159,4 +159,117 @@ final class SelectionSessionTests: XCTestCase {
         presenter.emit(.cancelled)
         _ = await task.value
     }
+
+    // MARK: - OverlayPresenter multi-display wiring
+
+    func testOverlayPresenterFallsBackToFirstOverlayWhenKeyScreenIsNilOrMissing() async throws {
+        guard let hostScreen = NSScreen.screens.first else {
+            throw XCTSkip("Requires an active display")
+        }
+        let provider = MockWindowListProvider()
+        var orderedKeyFlags: [Bool] = []
+        let realPresenter = OverlayPresenter(
+            windowListProvider: provider,
+            makeOverlay: { geometry in
+                let overlay = OverlayWindow(screen: hostScreen)
+                overlay.setFrame(geometry.frame, display: false)
+                overlay.selectionView.frame = NSRect(origin: .zero, size: geometry.frame.size)
+                return overlay
+            },
+            activateApp: {},
+            orderOverlay: { overlay, isKey in
+                orderedKeyFlags.append(isKey)
+                if isKey {
+                    overlay.makeFirstResponder(overlay.selectionView)
+                }
+            }
+        )
+        let realSession = SelectionSession(presenter: realPresenter)
+        defer {
+            if !realPresenter.overlayWindows.isEmpty {
+                realPresenter.dismissAll()
+            }
+        }
+        let runTask = Task {
+            await realSession.run(on: [screen, rightScreen], mouseLocation: CGPoint(x: -50_000, y: -50_000))
+        }
+        for _ in 0..<100 where realPresenter.overlayWindows.isEmpty { await Task.yield() }
+
+        XCTAssertEqual(orderedKeyFlags, [true, false])
+        let firstOverlay = try XCTUnwrap(realPresenter.overlayWindows.first)
+        XCTAssertTrue(firstOverlay.firstResponder === firstOverlay.selectionView)
+
+        let esc = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, characters: "\u{1b}",
+            charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
+        ))
+        firstOverlay.selectionView.keyDown(with: esc)
+
+        let result = await runTask.value
+        XCTAssertEqual(result, .cancelled)
+        XCTAssertTrue(realPresenter.overlayWindows.isEmpty)
+    }
+
+    func testOverlayPresenterSynchronizesModeAcrossDisplaysAndSelectsSecondDisplayWindow() async throws {
+        guard let hostScreen = NSScreen.screens.first else {
+            throw XCTSkip("Requires an active display")
+        }
+        let provider = MockWindowListProvider()
+        let rightWindowFrame = CGRect(x: rightScreen.frame.midX - 100, y: rightScreen.frame.midY - 80, width: 200, height: 160)
+        provider.windows = [
+            WindowInfo(windowID: 99, frame: rightWindowFrame, ownerName: "Preview", layer: 0)
+        ]
+        var pointer = mouseOnScreen
+        let realPresenter = OverlayPresenter(
+            windowListProvider: provider,
+            makeOverlay: { geometry in
+                let overlay = OverlayWindow(screen: hostScreen)
+                overlay.setFrame(geometry.frame, display: false)
+                overlay.selectionView.frame = NSRect(origin: .zero, size: geometry.frame.size)
+                overlay.selectionView.pointerLocation = { pointer }
+                return overlay
+            },
+            activateApp: {},
+            orderOverlay: { overlay, isKey in
+                if isKey {
+                    overlay.makeFirstResponder(overlay.selectionView)
+                }
+            }
+        )
+        let realSession = SelectionSession(presenter: realPresenter)
+        defer {
+            if !realPresenter.overlayWindows.isEmpty {
+                realPresenter.dismissAll()
+            }
+        }
+        let runTask = Task {
+            await realSession.run(on: [screen, rightScreen], mouseLocation: mouseOnScreen)
+        }
+        for _ in 0..<100 where realPresenter.overlayWindows.count < 2 { await Task.yield() }
+
+        let primaryOverlay = realPresenter.overlayWindows[0]
+        let secondaryOverlay = realPresenter.overlayWindows[1]
+
+        let space = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, characters: " ",
+            charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49
+        ))
+        primaryOverlay.selectionView.keyDown(with: space)
+
+        XCTAssertEqual(primaryOverlay.selectionView.mode, .windowCapture)
+        XCTAssertEqual(secondaryOverlay.selectionView.mode, .windowCapture)
+        XCTAssertEqual(provider.callCount, 1)
+
+        pointer = CGPoint(x: rightWindowFrame.midX, y: rightWindowFrame.midY)
+        let click = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseUp, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 0
+        ))
+        secondaryOverlay.selectionView.mouseUp(with: click)
+
+        let result = await runTask.value
+        XCTAssertEqual(result, .window(99, on: rightScreen))
+    }
 }

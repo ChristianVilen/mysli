@@ -225,6 +225,7 @@ final class Settings {
         }
     }
 
+    /// Uses the legacy `"dictationModel"` key from before Google dictation models existed.
     var dictationAnthropicModel: AnthropicModel {
         get {
             guard let model = defaults.string(forKey: "dictationModel").flatMap(AnthropicModel.init(rawValue:)),
@@ -306,7 +307,8 @@ final class Settings {
         set { defaults.set(newValue, forKey: "actionItemsViewEnabled") }
     }
 
-    /// Saved as `"auto"` or a BCP 47 tag such as `"en"` or `"de-DE"`. Nothing saved means US English.
+    /// Saved under the legacy `"meetingLocale"` key as `"auto"` or a BCP 47 tag such as `"en"` or `"de-DE"`.
+    /// Nothing saved means US English.
     var meetingLanguage: MeetingLanguage {
         get {
             guard let raw = defaults.string(forKey: "meetingLocale"), !raw.isEmpty else {
@@ -362,6 +364,13 @@ final class Settings {
         set { defaults.set(newValue, forKey: "didShowScreenshotShortcutSetup") }
     }
 
+    /// True after the user clicks Allow for Launcher access to Desktop, Documents, and Downloads.
+    /// While false, Mysli never opens those folders, avoiding unprompted macOS TCC alerts.
+    var launcherProtectedFoldersRequested: Bool {
+        get { defaults.bool(forKey: "launcherProtectedFoldersRequested") }
+        set { defaults.set(newValue, forKey: "launcherProtectedFoldersRequested") }
+    }
+
     /// Stored overrides for customizable shortcuts: either `["unbound": true]` or `["keyCode": Int, "modifiers": Int]`.
     /// Reads never write defaults; malformed entries fall back to the default combination (or unbound when none exists).
     private static let customShortcutsKey = "customShortcuts"
@@ -374,18 +383,22 @@ final class Settings {
     private func storedShortcutOverrides() -> [HotkeyShortcut: StoredShortcutOverride] {
         guard let raw = defaults.dictionary(forKey: Self.customShortcutsKey) else { return [:] }
         var overrides: [HotkeyShortcut: StoredShortcutOverride] = [:]
-        for (key, value) in raw {
-            guard let shortcut = HotkeyShortcut(rawValue: key), shortcut.isCustomizable,
-                  let entry = value as? [String: Any] else { continue }
+        var usedCustomCombinations: Set<KeyCombination> = []
+        for shortcut in HotkeyShortcut.allCases where shortcut.isCustomizable {
+            guard let entry = raw[shortcut.rawValue] as? [String: Any] else { continue }
             if (entry["unbound"] as? Bool) == true {
                 if shortcut.defaultCombination != nil {
                     overrides[shortcut] = .unbound
                 }
-            } else if let keyCode = (entry["keyCode"] as? NSNumber)?.intValue,
-                      let modifiers = (entry["modifiers"] as? NSNumber)?.intValue,
-                      keyCode >= 0, modifiers > 0 {
-                let combination = KeyCombination(keyCode: UInt32(keyCode), modifiers: UInt32(modifiers))
-                if combination.hasModifier, combination != shortcut.defaultCombination {
+            } else if let rawKey = (entry["keyCode"] as? NSNumber)?.int64Value,
+                      let rawModifiers = (entry["modifiers"] as? NSNumber)?.int64Value,
+                      let keyCode = UInt32(exactly: rawKey),
+                      let modifiers = UInt32(exactly: rawModifiers),
+                      modifiers > 0 {
+                let combination = KeyCombination(keyCode: keyCode, modifiers: modifiers)
+                if combination.hasModifier,
+                   combination != shortcut.defaultCombination,
+                   usedCustomCombinations.insert(combination).inserted {
                     overrides[shortcut] = .custom(combination)
                 }
             }
@@ -509,11 +522,11 @@ final class Settings {
         do {
             try loginItem.setEnabled(enabled)
             guard loginItem.isEnabled == enabled else {
-                return "Check Mysli in System Settings, General, Login Items & Extensions. macOS has not applied this change."
+                return "Check \(Bundle.main.appName) in System Settings, General, Login Items & Extensions. macOS has not applied this change."
             }
             return nil
         } catch {
-            Log.app.error("Launch at login toggle failed (code \((error as NSError).code)): \(error.localizedDescription)")
+            Log.app.error("Launch at login toggle failed: \(ErrorTag(error), privacy: .public)")
             return error.localizedDescription
         }
     }

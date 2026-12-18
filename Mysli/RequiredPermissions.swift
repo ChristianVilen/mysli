@@ -1,5 +1,5 @@
 enum MysliPermission: CaseIterable {
-    case accessibility, screenRecording, microphone, calendar, notifications, inputMonitoring
+    case accessibility, screenRecording, microphone, calendar, notifications, inputMonitoring, filesAndFolders
 
     var title: String {
         switch self {
@@ -9,17 +9,19 @@ enum MysliPermission: CaseIterable {
         case .calendar: "Calendar"
         case .notifications: "Notifications"
         case .inputMonitoring: "Input Monitoring"
+        case .filesAndFolders: "Files and Folders"
         }
     }
 
     var explanation: String {
         switch self {
-        case .accessibility: "Move windows, paste clipboard items and dictation, and read text near the cursor for dictation."
+        case .accessibility: "Move windows, paste clipboard items, emoji, and dictation, search front-app menus, and read text near the cursor for dictation."
         case .screenRecording: "Take screenshots and record Mac audio for meeting notes. macOS may ask you to quit and reopen Mysli. Unfinished setup returns to its saved step."
         case .microphone: "Record your voice for meeting notes and dictation."
         case .calendar: "Read event titles and times for calendar reminders. Mysli never changes your calendar."
         case .notifications: "Show calendar reminders when an event starts or ends."
         case .inputMonitoring: "Listen for the Fn key for dictation. Control + Option + D does not need this permission."
+        case .filesAndFolders: "Search files in Desktop, Documents, and Downloads from Launcher. Other home folders work without asking."
         }
     }
 }
@@ -39,6 +41,7 @@ struct RequiredPermissions {
             needed.formUnion([.accessibility, .microphone])
             if dictationKeyMode == .fn { needed.insert(.inputMonitoring) }
         }
+        if tools.contains(.launcher) { needed.formUnion([.accessibility, .filesAndFolders]) }
         permissions = MysliPermission.allCases.filter { needed.contains($0) }
     }
 
@@ -56,6 +59,7 @@ struct PermissionSnapshot: Equatable {
     let calendar: CalendarAccess
     let notifications: NotificationAccess
     var inputMonitoring: Bool = false
+    var filesAndFolders: ProtectedFolderAccess = .notDetermined
 
     func status(for permission: MysliPermission) -> Status {
         switch permission {
@@ -76,6 +80,12 @@ struct PermissionSnapshot: Equatable {
             }
         case .notifications:
             switch notifications {
+            case .granted: return .granted
+            case .denied: return .missing
+            case .notDetermined: return .notAsked
+            }
+        case .filesAndFolders:
+            switch filesAndFolders {
             case .granted: return .granted
             case .denied: return .missing
             case .notDetermined: return .notAsked

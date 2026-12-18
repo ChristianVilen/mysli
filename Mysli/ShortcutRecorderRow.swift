@@ -101,10 +101,11 @@ final class ShortcutRecorderButton: NSButton {
     private func installMonitor() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            MainActor.assumeIsolated {
-                guard let self, self.isRecording else { return event }
-                return self.handleKeyEvent(event) ? nil : event
+            let consumed = MainActor.assumeIsolated {
+                guard let self, self.isRecording else { return false }
+                return self.handleKeyEvent(event)
             }
+            return consumed ? nil : event
         }
     }
 

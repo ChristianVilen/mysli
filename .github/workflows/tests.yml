@@ -1,0 +1,40 @@
+name: Tests
+
+# Builds and tests the app on every pull request and push to main. It makes no release:
+# only a manual run of release.yml does that.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'site/**'
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - 'site/**'
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    # Pinned like release.yml: the build needs the macOS 26 SDK.
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check repository rules
+        run: scripts/check-rules.sh
+
+      - name: Test
+        run: |
+          xcodebuild -project Mysli.xcodeproj -scheme Mysli -destination 'platform=macOS' \
+            -resultBundlePath "$RUNNER_TEMP/Tests.xcresult" test
+
+      # Hosted runners are slower and noisier than a developer Mac, so the 0.15 s limit
+      # reports here without failing the run. `just test` enforces it locally.
+      - name: Report slow tests
+        if: always()
+        continue-on-error: true
+        run: scripts/check-tests.sh "$RUNNER_TEMP/Tests.xcresult"

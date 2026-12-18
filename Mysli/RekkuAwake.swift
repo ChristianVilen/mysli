@@ -66,11 +66,13 @@ protocol RekkuAwakeObserving: AnyObject {
 /// Watches `~/Library/Application Support/Rekku/awake.json` via a lightweight directory
 /// `DispatchSource` and sends `{"cmd":"awakeOff"}\n` to `rekku.sock` when the user cancels
 /// Rekku's manual timer. Completely silent when Rekku is not installed or not running.
-final class RekkuAwakeMonitor: RekkuAwakeObserving {
-    private struct WatcherState {
+final class RekkuAwakeMonitor: RekkuAwakeObserving, @unchecked Sendable {
+    private struct WatcherState: @unchecked Sendable {
         var source: DispatchSourceFileSystemObject?
         var watchingTargetDirectory = false
         var stopped = true
+        var awakeState: RekkuAwakeState = .inactive
+        var onStateChange: (() -> Void)?
     }
 
     static var defaultDirectoryURL: URL {
@@ -87,8 +89,14 @@ final class RekkuAwakeMonitor: RekkuAwakeObserving {
     private let watchQueue = DispatchQueue(label: "io.github.christianvilen.mysli.rekku-awake", qos: .utility)
     private let watcher = OSAllocatedUnfairLock(initialState: WatcherState())
 
-    private(set) var state: RekkuAwakeState = .inactive
-    var onStateChange: (() -> Void)?
+    var state: RekkuAwakeState {
+        watcher.withLock { $0.awakeState }
+    }
+
+    var onStateChange: (() -> Void)? {
+        get { watcher.withLock { $0.onStateChange } }
+        set { watcher.withLock { $0.onStateChange = newValue } }
+    }
 
     init(
         directoryURL: URL = RekkuAwakeMonitor.defaultDirectoryURL,
@@ -132,9 +140,12 @@ final class RekkuAwakeMonitor: RekkuAwakeObserving {
         }
 
         let nextState = readState()
-        guard nextState != state else { return }
-        state = nextState
-        onStateChange?()
+        let callback: (() -> Void)? = watcher.withLock { state in
+            guard nextState != state.awakeState else { return nil }
+            state.awakeState = nextState
+            return state.onStateChange
+        }
+        callback?()
     }
 
     func cancelManualTimer() {
@@ -144,8 +155,9 @@ final class RekkuAwakeMonitor: RekkuAwakeObserving {
             _ = await offMainActor {
                 Self.sendAwakeOff(socketURL: socketURL, timeout: timeout)
             }
+            guard let monitor = self else { return }
             await MainActor.run {
-                self?.refresh()
+                monitor.refresh()
             }
         }
     }
@@ -200,22 +212,24 @@ final class RekkuAwakeMonitor: RekkuAwakeObserving {
             }
         }
 
-        let oldSource: DispatchSourceFileSystemObject? = watcher.withLock { state in
-            guard !state.stopped else { return source }
+        let outcome: (stopped: Bool, previous: DispatchSourceFileSystemObject?) = watcher.withLock { state in
+            guard !state.stopped else { return (true, nil) }
             let previous = state.source
+            // Resume before publishing into `state.source` so a concurrent `stop()` or
+            // `attachWatcher()` never cancels and releases a suspended DispatchSource.
+            source.resume()
             state.source = source
             state.watchingTargetDirectory = watchingTarget
-            return previous
+            return (false, previous)
         }
 
-        if oldSource === source {
+        if outcome.stopped {
             source.resume()
             source.cancel()
             return
         }
 
-        source.resume()
-        oldSource?.cancel()
+        outcome.previous?.cancel()
     }
 
     static func processIsAlive(_ pid: pid_t) -> Bool {

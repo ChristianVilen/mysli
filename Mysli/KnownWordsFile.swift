@@ -11,12 +11,13 @@ enum KnownWordsFileError: LocalizedError, Equatable {
     case notReadBack(path: String)
 
     var errorDescription: String? {
+        let name = Bundle.main.appName
         switch self {
-        case .busy: return "Another Mysli is saving to the known-words list. Try again."
-        case .notText(let path): return "Mysli cannot read \(path) as text, so it did not change it."
+        case .busy: return "Another \(name) is saving to the known-words list. Try again."
+        case .notText(let path): return "\(name) cannot read \(path) as text, so it did not change it."
         case .notReadBack(let path):
-            return "Mysli did not change \(path), because it could not read the new line back. Check that the “---” block at the top and every code block (```) in the list are closed."
-        case .couldNotWrite(let path, let reason): return "Mysli could not save to \(path): \(reason)."
+            return "\(name) did not change \(path), because it could not read the new line back. Check that the “---” block at the top and every code block (```) in the list are closed."
+        case .couldNotWrite(let path, let reason): return "\(name) could not save to \(path): \(reason)."
         }
     }
 }
@@ -25,7 +26,9 @@ enum KnownWordsFileError: LocalizedError, Equatable {
 /// and the user's own tools edit the file at any time.
 struct KnownWordsFile {
     /// Not next to the list, so Mysli puts no file in the folder of the user's own list.
-    static let defaultLockURL = URL.applicationSupportDirectory.appendingPathComponent("Mysli/known-words.lock")
+    static var defaultLockURL: URL {
+        URL.applicationSupportDirectory.appendingPathComponent("\(Bundle.main.appName)/known-words.lock")
+    }
 
     private let url: () -> URL
     private let lockURL: URL

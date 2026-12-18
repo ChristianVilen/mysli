@@ -1,6 +1,13 @@
 import Foundation
 import IOKit.pwr_mgt
 
+extension WakeSession {
+    func isExpired(at date: Date) -> Bool {
+        guard let expiresAt else { return false }
+        return date >= expiresAt
+    }
+}
+
 /// Seam over the IOKit power assertion so the orchestration logic can be
 /// tested without touching real system sleep state.
 protocol SleepPreventing: AnyObject {
@@ -25,6 +32,10 @@ final class IOKitSleepPreventer: SleepPreventing {
 
     init(log: Log = .keepAwake) {
         self.log = log
+    }
+
+    deinit {
+        end()
     }
 
     func begin(reason: String, keepDisplayAwake: Bool) -> Bool {
@@ -86,7 +97,7 @@ final class WakeManager {
         }
     }
 
-    private static let assertionReason = "Mysli Keep Awake"
+    private static var assertionReason: String { "\(Bundle.main.appName) Keep Awake" }
 
     /// Fired whenever the active/inactive state or session changes.
     var onStateChange: (() -> Void)?
@@ -100,6 +111,11 @@ final class WakeManager {
         self.preventer = preventer
         self.now = now
         self.scheduleExpiry = scheduleExpiry
+    }
+
+    deinit {
+        cancelExpiry?()
+        preventer.end()
     }
 
     static func afterInterval(_ interval: TimeInterval, _ work: @escaping () -> Void) -> () -> Void {
@@ -127,6 +143,28 @@ final class WakeManager {
         }
 
         onStateChange?()
+    }
+
+    /// Checks wall-clock `expiresAt` against `now()` so a timed session whose
+    /// run-loop timer paused during lid-close sleep still ends on wake or menu
+    /// refresh. When `rescheduleIfRemaining` is true and time remains, replaces
+    /// the paused timer with one for the remaining wall-clock interval.
+    @discardableResult
+    func checkExpiry(rescheduleIfRemaining: Bool = false) -> Bool {
+        guard let session else { return false }
+        let currentTime = now()
+        if session.isExpired(at: currentTime) {
+            deactivate(expired: true)
+            return true
+        }
+        if rescheduleIfRemaining, let expiresAt = session.expiresAt {
+            cancelExpiry?()
+            let interval = max(0, expiresAt.timeIntervalSince(currentTime))
+            cancelExpiry = scheduleExpiry(interval) { [weak self] in
+                self?.deactivate(expired: true)
+            }
+        }
+        return false
     }
 
     func deactivate(expired: Bool = false) {

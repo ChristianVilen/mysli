@@ -273,4 +273,27 @@ final class MeetingActionItemsTests: XCTestCase {
         XCTAssertTrue(split.sidebar.actionItemsView.groups.isEmpty)
         split.leave()
     }
+
+    func testApplyingOverridesUpdatesMatchingSummaryActionBlocksOnly() throws {
+        let meeting = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 10, 14, 0))
+        let markdown = """
+        # Review
+
+        ## Action items
+        - [ ] **Maikki:** Send notes.
+        - [ ] **Maikki:** Send notes.
+        - [x] Jon: Ship build.
+        """
+        let items = MeetingActionItems.parse(markdown: markdown, meeting: meeting, meetingTitle: "Review", meetingStart: nil)
+        XCTAssertEqual(items.count, 3)
+
+        let page = SummaryPage(markdown: markdown)
+        let overrides = [items[1].key: true, items[2].key: false]
+        let updated = MeetingActionItems.applyingOverrides(overrides, to: page.blocks)
+        let actions = updated.compactMap { block -> Bool? in
+            if case .action(let done, _, _) = block { return done }
+            return nil
+        }
+        XCTAssertEqual(actions, [false, true, false])
+    }
 }

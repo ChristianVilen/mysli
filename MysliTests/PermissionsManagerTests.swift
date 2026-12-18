@@ -375,4 +375,63 @@ final class PermissionsManagerTests: XCTestCase {
         XCTAssertEqual(prompts, 0)
         XCTAssertEqual(opened, ["x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Microphone"])
     }
+
+    func testFilesAndFoldersProbeNeverOpensProtectedFoldersBeforeRequest() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("mysli-ff-\(UUID().uuidString)", isDirectory: true)
+        let desktop = home.appendingPathComponent("Desktop", isDirectory: true)
+        try FileManager.default.createDirectory(at: desktop, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        XCTAssertEqual(PermissionsManager.systemFilesAndFoldersAccess(requested: { false }, homeDirectory: home),
+                       .notDetermined)
+        XCTAssertEqual(PermissionsManager.systemFilesAndFoldersAccess(requested: { true }, homeDirectory: home),
+                       .granted)
+    }
+
+    func testRequestFilesAndFoldersPromptsOnceAndOpensSettingsWhenDenied() async {
+        var current: ProtectedFolderAccess = .notDetermined
+        var prompts = 0
+        var opened: [String] = []
+        var panes: [MysliPermission] = []
+        let sut = PermissionsManager(
+            isAccessibilityTrusted: { true },
+            hasScreenCaptureAccess: { true },
+            filesAndFoldersAccess: { current },
+            requestFilesAndFoldersAccess: {
+                prompts += 1
+                current = .denied
+                return current
+            },
+            openURL: { opened.append($0.absoluteString); return true }
+        )
+        sut.onPaneOpened = { panes.append($0) }
+
+        await sut.requestFilesAndFolders()
+        XCTAssertEqual(prompts, 1)
+        XCTAssertEqual(sut.filesAndFolders, .denied)
+        XCTAssertTrue(opened.isEmpty)
+
+        await sut.requestFilesAndFolders()
+        XCTAssertEqual(prompts, 1)
+        XCTAssertEqual(panes, [.filesAndFolders])
+        XCTAssertEqual(opened, ["x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders"])
+    }
+
+    func testRequestCalendarRefreshesBeforePromptingOrOpeningSettings() async {
+        var prompts = 0
+        var opened: [String] = []
+        let sut = PermissionsManager(
+            isAccessibilityTrusted: { true },
+            hasScreenCaptureAccess: { true },
+            calendarAccess: { .full },
+            requestCalendarAccess: { prompts += 1; return true },
+            openURL: { opened.append($0.absoluteString); return true }
+        )
+
+        await sut.requestCalendar()
+
+        XCTAssertEqual(sut.calendar, .full)
+        XCTAssertEqual(prompts, 0)
+        XCTAssertTrue(opened.isEmpty)
+    }
 }

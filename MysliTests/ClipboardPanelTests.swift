@@ -6,7 +6,8 @@ final class ClipboardPanelTests: XCTestCase {
     func testFinishedDecodeFillsOnlyTheRowOfItsOwnItem() throws {
         let pasteboard = FakePasteboard()
         let controller = ClipboardHistoryController(reader: pasteboard, writer: pasteboard,
-                                                    keystrokes: FakeKeystrokeSender(), delay: { $0() })
+                                                    keystrokes: FakeKeystrokeSender(), delay: { $0() },
+                                                    startPollTimer: { _ in {} })
         let decodes = HeldThumbnailDecodes()
         let panel = ClipboardPanel(controller: controller, screens: FakeScreens(), runThumbnailDecode: decodes.run)
         defer { panel.close() }
@@ -44,7 +45,8 @@ final class ClipboardPanelTests: XCTestCase {
         let t0 = Date(timeIntervalSince1970: 1_000_000)
         let pasteboard = FakePasteboard()
         let controller = ClipboardHistoryController(reader: pasteboard, writer: pasteboard,
-                                                    keystrokes: FakeKeystrokeSender(), delay: { $0() })
+                                                    keystrokes: FakeKeystrokeSender(), delay: { $0() },
+                                                    startPollTimer: { _ in {} })
         let previewDecodes = HeldThumbnailDecodes()
         let panel = ClipboardPanel(
             controller: controller,
@@ -116,7 +118,8 @@ final class ClipboardPanelTests: XCTestCase {
         var reduced = false
         let pasteboard = FakePasteboard()
         let controller = ClipboardHistoryController(reader: pasteboard, writer: pasteboard,
-                                                    keystrokes: FakeKeystrokeSender(), delay: { $0() })
+                                                    keystrokes: FakeKeystrokeSender(), delay: { $0() },
+                                                    startPollTimer: { _ in {} })
         let panel = ClipboardPanel(controller: controller, screens: FakeScreens(), reduceMotion: { reduced })
         defer { panel.close() }
         panel.bindController()
@@ -139,7 +142,8 @@ final class ClipboardPanelTests: XCTestCase {
         let t0 = Date(timeIntervalSince1970: 1_000_000)
         let pasteboard = FakePasteboard()
         let controller = ClipboardHistoryController(reader: pasteboard, writer: pasteboard,
-                                                    keystrokes: FakeKeystrokeSender(), delay: { $0() })
+                                                    keystrokes: FakeKeystrokeSender(), delay: { $0() },
+                                                    startPollTimer: { _ in {} })
         let panel = ClipboardPanel(controller: controller, screens: FakeScreens(), reduceMotion: { reduced })
         defer { panel.close() }
         panel.bindController()
@@ -228,7 +232,8 @@ final class ClipboardPanelTests: XCTestCase {
         let pasteboard = FakePasteboard()
         let keystrokes = FakeKeystrokeSender()
         let controller = ClipboardHistoryController(reader: pasteboard, writer: pasteboard,
-                                                    keystrokes: keystrokes, delay: { $0() })
+                                                    keystrokes: keystrokes, delay: { $0() },
+                                                    startPollTimer: { _ in {} })
         let panel = ClipboardPanel(controller: controller, screens: FakeScreens(), reduceMotion: { false })
         defer { panel.close() }
         panel.bindController()
@@ -263,7 +268,8 @@ final class ClipboardPanelTests: XCTestCase {
         let pasteboard = FakePasteboard()
         let keystrokes = FakeKeystrokeSender()
         let controller = ClipboardHistoryController(reader: pasteboard, writer: pasteboard,
-                                                    keystrokes: keystrokes, delay: { $0() })
+                                                    keystrokes: keystrokes, delay: { $0() },
+                                                    startPollTimer: { _ in {} })
         let panel = ClipboardPanel(controller: controller, screens: FakeScreens(), reduceMotion: { reduced })
         defer { panel.close() }
         panel.bindController()
@@ -290,6 +296,41 @@ final class ClipboardPanelTests: XCTestCase {
         XCTAssertFalse(panel.isPastePulseActive)
         XCTAssertEqual(pasteboard.writes.count, 1)
         XCTAssertEqual(keystrokes.sendCount, 1)
+    }
+
+    func testRemovingItemOpenInChooserReturnsPanelToListAndClearsPreview() throws {
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        let pasteboard = FakePasteboard()
+        let keystrokes = FakeKeystrokeSender()
+        let controller = ClipboardHistoryController(reader: pasteboard, writer: pasteboard,
+                                                    keystrokes: keystrokes, delay: { $0() },
+                                                    startPollTimer: { _ in {} })
+        let panel = ClipboardPanel(controller: controller, screens: FakeScreens(), reduceMotion: { true })
+        defer { panel.close() }
+        panel.bindController()
+        controller.enable()
+        defer { controller.disable() }
+
+        let secret = ClipboardItem.text(plain: "concealed secret", html: Data("<b>concealed secret</b>".utf8), copiedAt: t0)
+        pasteboard.currentItem = secret
+        pasteboard.changeCount += 1
+        controller.pollNow()
+
+        panel.show()
+        controller.enterPressed()
+        let preview = try XCTUnwrap(descendants(of: try XCTUnwrap(panel.contentView))
+            .compactMap { $0 as? ClipboardPreviewView }.first)
+        XCTAssertEqual(preview.displayedText, "concealed secret")
+
+        controller.removeItem(hash: secret.contentHash)
+
+        XCTAssertEqual(controller.mode, .list)
+        XCTAssertFalse(preview.isShowingContent)
+        XCTAssertNil(preview.displayedText)
+
+        controller.enterPressed()
+        XCTAssertTrue(pasteboard.writes.isEmpty)
+        XCTAssertEqual(keystrokes.sendCount, 0)
     }
 
     private func descendants(of view: NSView) -> [NSView] {

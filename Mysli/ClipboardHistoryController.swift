@@ -11,17 +11,17 @@ enum ClipboardPanelMode: Equatable {
 
 /// Owns everything the clipboard-history feature needs except the AppKit
 /// panel itself: the poll timer, the in-memory `ClipboardHistory`, and all
-/// state a (dumb, view-only) panel would render. The panel is expected to
-/// read this controller's state and forward key events to its entry
-/// points; the app's status-menu toggle calls `enable()`/`disable()` to
-/// turn the feature on and off.
+/// state the panel renders. The panel reads this controller's state and
+/// forwards key events to its entry points, while the tool owner calls
+/// `enable()` and `disable()` to turn polling on and off.
 ///
 /// macOS has no clipboard-change notification, so production polls
-/// `NSPasteboard.general.changeCount` on a 0.5s main-queue timer. Tests skip
-/// the timer entirely and call `pollNow()` directly to simulate a tick.
+/// `NSPasteboard.general.changeCount` on a 0.5 s main-run-loop timer. Tests
+/// inject an inert `startPollTimer` and call `pollNow()` directly.
 @MainActor
 final class ClipboardHistoryController {
     private static let pollInterval: TimeInterval = 0.5
+    private static let pollTolerance: TimeInterval = 0.1
 
     /// The two chooser rows, in display order. `.withoutFormatting` is
     /// always pre-selected when the chooser opens.
@@ -49,9 +49,10 @@ final class ClipboardHistoryController {
     /// tests can run it synchronously by invoking the closure immediately,
     /// or capture it to run later, as the ordering test does.
     private let delay: (@escaping () -> Void) -> Void
+    private let startPollTimer: @MainActor (@escaping @MainActor () -> Void) -> () -> Void
 
     private var history = ClipboardHistory()
-    private var timer: Timer?
+    private var stopPollTimer: (() -> Void)?
     /// The `changeCount` as of the last processed poll (or the baseline
     /// captured at `init`/`enable()`/our own paste). A poll only touches
     /// the reader when the current count differs from this, with one
@@ -115,20 +116,26 @@ final class ClipboardHistoryController {
         keystrokes: KeystrokeSending = CGEventKeystrokeSender(),
         delay: @escaping (@escaping () -> Void) -> Void = { work in
             // A one-shot, non-repeating timer sidesteps GCD's asyncAfter,
-            // whose completion handler must be @Sendable — `work` isn't,
-            // since callers of `delay` capture plain (non-Sendable) state.
+            // whose completion handler must be @Sendable; `work` is not,
+            // since callers of `delay` capture plain non-Sendable state.
             let timer = Timer(timeInterval: 0.05, repeats: false) { _ in work() }
             RunLoop.main.add(timer, forMode: .common)
-        }
+        },
+        startPollTimer: @escaping @MainActor (@escaping @MainActor () -> Void) -> () -> Void = ClipboardHistoryController.scheduleMainPollTimer
     ) {
         self.reader = reader
         self.writer = writer
         self.keystrokes = keystrokes
         self.delay = delay
+        self.startPollTimer = startPollTimer
         // Baseline the change count up front so whatever was already on the
-        // pasteboard before launch is never recorded — only changes from
+        // pasteboard before launch is never recorded; only changes from
         // here on are.
         self.lastSeenChangeCount = reader.changeCount
+    }
+
+    isolated deinit {
+        stopPollTimer?()
     }
 
     // MARK: - Enable / disable
@@ -147,8 +154,8 @@ final class ClipboardHistoryController {
     func disable() {
         guard isEnabled else { return }
         isEnabled = false
-        timer?.invalidate()
-        timer = nil
+        stopPollTimer?()
+        stopPollTimer = nil
         history.clear()
         resetToListMode()
         refilter()
@@ -296,10 +303,18 @@ final class ClipboardHistoryController {
         onSelectionChanged?()
     }
 
-    /// Drops one item from the history by content hash — e.g. when the
-    /// screenshot it represents is deleted from its thumbnail or editor.
+    /// Drops one item from the history by content hash, such as when a
+    /// screenshot is deleted or a delayed opt-out marker arrives. If the
+    /// chooser is currently open for that item, exits back to list mode and
+    /// restores the saved list selection so the removed item cannot remain
+    /// visible or be pasted and re-added on Return.
     func removeItem(hash: String) {
         history.remove(hash: hash)
+        if case .chooser(let chosen, let savedListSelection) = panelState,
+           chosen.contentHash == hash {
+            panelState = .list
+            selectionIndex = savedListSelection
+        }
         refilter()
     }
 
@@ -368,14 +383,21 @@ final class ClipboardHistoryController {
         }
     }
 
-    private func startTimer() {
-        timer?.invalidate()
-        let newTimer = Timer(timeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
+    private static func scheduleMainPollTimer(_ tick: @escaping @MainActor () -> Void) -> () -> Void {
+        let timer = Timer(timeInterval: pollInterval, repeats: true) { _ in
             // Timers scheduled from the main thread fire on the main run loop.
-            MainActor.assumeIsolated { self?.pollNow() }
+            MainActor.assumeIsolated { tick() }
         }
-        RunLoop.main.add(newTimer, forMode: .common)
-        timer = newTimer
+        timer.tolerance = pollTolerance
+        RunLoop.main.add(timer, forMode: .common)
+        return { timer.invalidate() }
+    }
+
+    private func startTimer() {
+        stopPollTimer?()
+        stopPollTimer = startPollTimer { [weak self] in
+            self?.pollNow()
+        }
     }
 }
 

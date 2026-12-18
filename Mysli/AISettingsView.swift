@@ -5,8 +5,6 @@ import Cocoa
 /// `Settings` and `APIKeys` again at `refresh()` and after each change of the keys or of the shell paths.
 @MainActor
 final class AISettingsView: NSStackView {
-    enum Place { case setup, settings }
-
     let summaryTool = NSPopUpButton()
     let summaryModel = NSPopUpButton()
     let dictationPolishTool = NSPopUpButton()
@@ -15,7 +13,6 @@ final class AISettingsView: NSStackView {
     private let settings: Settings
     private let apiKeys: APIKeys
     private let shellPaths: ShellToolPaths
-    private let place: Place
     private let summaryToolMissing = SettingsNote()
     private let dictationToolMissing = SettingsNote()
     private var cliRows: [(cli: SummaryCLI, status: NSTextField, detail: NSTextField)] = []
@@ -36,12 +33,10 @@ final class AISettingsView: NSStackView {
     private var showsDictationModel: Bool { polishTool.provider != nil }
     private var polishTool: DictationPolishTool { settings.dictationPolishToolInEffect(keys: apiKeys) }
 
-    init(settings: Settings, apiKeys: APIKeys, shellPaths: ShellToolPaths, place: Place,
-         openURL: @escaping (URL) -> Void) {
+    init(settings: Settings, apiKeys: APIKeys, shellPaths: ShellToolPaths, openURL: @escaping (URL) -> Void) {
         self.settings = settings
         self.apiKeys = apiKeys
         self.shellPaths = shellPaths
-        self.place = place
         apiKeyRows = SettingsAPIKeysView(keys: apiKeys, openURL: openURL)
         super.init(frame: .zero)
         orientation = .vertical
@@ -88,7 +83,7 @@ final class AISettingsView: NSStackView {
     func refresh() {
         summaryTool.select(summaryTool.itemArray.first { $0.representedObject as? SummaryTool == settings.summaryTool })
         for (cli, status, detail) in cliRows {
-            let path = cli.installedPath()
+            let path = cli.installedPath(shellPath: shellPaths.path(for:))
             status.stringValue = path == nil ? "Not installed" : "Installed"
             detail.stringValue = path.map { "\(Self.usage(of: cli)) Found at \(($0 as NSString).abbreviatingWithTildeInPath)." }
                 ?? "\(Self.usage(of: cli)) \(cli.setUpHint)"
@@ -163,7 +158,7 @@ final class AISettingsView: NSStackView {
             SettingsNote("Claude API and Gemini API use your saved key. Claude Code uses the claude CLI with Haiku. Local only cleans text on this Mac without sending it anywhere."),
             SettingsLayout.sectionTitle("API keys"), apiKeyRows,
             SettingsLayout.sectionTitle("Command-line tools"), tools,
-            SettingsNote("Mysli looks for each tool in /opt/homebrew/bin, /usr/local/bin, and ~/.local/bin, and then in the PATH of your login shell.")
+            SettingsNote("\(Bundle.main.appName) looks for each tool in /opt/homebrew/bin, /usr/local/bin, and ~/.local/bin, and then in the PATH of your login shell.")
         ] {
             SettingsLayout.add(view, to: self)
         }
@@ -173,12 +168,11 @@ final class AISettingsView: NSStackView {
     private func refreshKeyDependents() {
         let hasKey: (LLMProvider) -> Bool = apiKeys.saved.contains
         let keyRejected: (LLMProvider) -> Bool = { [apiKeys] in apiKeys.keyState(for: $0) == .rejected }
-        let later = place == .setup ? " You can continue now and set this up later in \(SettingsPage.ai.settingsPath)." : ""
         let tool = polishTool
         dictationPolishTool.select(dictationPolishTool.itemArray.first { $0.representedObject as? DictationPolishTool == tool })
-        summaryToolMissing.show(MissingToolNote.summary(for: settings.summaryTool, hasKey: hasKey).map { $0 + later })
-        dictationToolMissing.show(MissingToolNote.dictation(for: tool, hasKey: hasKey,
-                                                            keyRejected: keyRejected).map { $0 + later })
+        summaryToolMissing.show(MissingToolNote.summary(for: settings.summaryTool, hasKey: hasKey, shellPaths: shellPaths))
+        dictationToolMissing.show(MissingToolNote.dictation(for: tool, hasKey: hasKey, keyRejected: keyRejected,
+                                                            shellPaths: shellPaths))
         summaryModel.removeAllItems()
         if let provider = settings.summaryTool.provider {
             let choices = LLMModel.summaryChoices(for: provider)

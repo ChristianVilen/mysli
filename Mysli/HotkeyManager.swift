@@ -79,7 +79,8 @@ final class HotkeyManager {
     func refresh() {
         guard isRunning else { return }
         if isSuspended {
-            _ = registrar.reconcile(desired: [:] as [HotkeyShortcut: KeyCombination])
+            _ = registrar.reconcile(desired: [:])
+            onDictationAvailabilityChange?()
             return
         }
         let current = combinations()

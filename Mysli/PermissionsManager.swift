@@ -12,6 +12,7 @@ enum SettingsPane {
     case keyboardShortcuts
     case keyboard
     case inputMonitoring
+    case filesAndFolders
 
     var urls: [URL] {
         urls(bundleIdentifier: Bundle.main.bundleIdentifier)
@@ -25,6 +26,7 @@ enum SettingsPane {
         case .microphone: anchor = "Privacy_Microphone"
         case .calendars: anchor = "Privacy_Calendars"
         case .inputMonitoring: anchor = "Privacy_ListenEvent"
+        case .filesAndFolders: anchor = "Privacy_FilesAndFolders"
         case .keyboard:
             return [URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!]
         case .notifications:
@@ -78,6 +80,12 @@ enum NotificationAccess: Equatable {
     }
 }
 
+/// The Files and Folders state of Desktop, Documents, and Downloads together. macOS has no call that reads
+/// it, so Mysli reads it by opening the folders, and only after the user asked from Launcher.
+enum ProtectedFolderAccess: Equatable, Sendable {
+    case granted, denied, notDetermined
+}
+
 /// macOS offers no callback when the user grants a permission in System
 /// Settings, so status is re-read either on demand (`refresh()`) or on a
 /// short timer while the Permissions page or the permission guide needs it
@@ -95,6 +103,7 @@ final class PermissionsManager {
     private(set) var calendar = CalendarAccess.notDetermined
     private(set) var notifications = NotificationAccess.notDetermined
     private(set) var inputMonitoring = false
+    private(set) var filesAndFolders = ProtectedFolderAccess.notDetermined
 
     /// Notification reads can call this after `refresh()` returns.
     var onChange: (@MainActor () -> Void)?
@@ -111,22 +120,25 @@ final class PermissionsManager {
     private let requestCalendarAccess: @MainActor () async -> Bool
     private let notificationAccess: @MainActor () async -> NotificationAccess
     private let requestNotificationAccess: @MainActor () async -> Bool
+    private let filesAndFoldersAccess: () -> ProtectedFolderAccess
+    private let requestFilesAndFoldersAccess: @MainActor () async -> ProtectedFolderAccess
     private let openURL: (URL) -> Bool
     private let startPollTimer: PollTimer
     private var pollingNeeds: Set<PollingNeed> = []
     private var stopPollTimer: (() -> Void)?
     private var notificationRevision = 0
     private var notificationRefresh: Task<Void, Never>?
+    private var activationObserver: NSObjectProtocol?
 
     var snapshot: PermissionSnapshot {
         PermissionSnapshot(accessibility: accessibility, screenRecording: screenRecording,
                            microphone: microphone, calendar: calendar, notifications: notifications,
-                           inputMonitoring: inputMonitoring)
+                           inputMonitoring: inputMonitoring, filesAndFolders: filesAndFolders)
     }
 
     /// The probes and the opener default to the real system calls; tests inject stand-ins.
-    /// Calendar and notification probes are supplied by the app, so their defaults never reach
-    /// EventKit or the notification center.
+    /// Calendar, notification, and Files and Folders probes are supplied by the app, so their defaults
+    /// never reach EventKit, the notification center, or a protected home folder.
     init(
         isAccessibilityTrusted: @escaping () -> Bool = { AXIsProcessTrusted() },
         hasScreenCaptureAccess: @escaping () -> Bool = { CGPreflightScreenCaptureAccess() },
@@ -137,6 +149,8 @@ final class PermissionsManager {
         requestCalendarAccess: @escaping @MainActor () async -> Bool = { false },
         notificationAccess: @escaping @MainActor () async -> NotificationAccess = { .notDetermined },
         requestNotificationAccess: @escaping @MainActor () async -> Bool = { false },
+        filesAndFoldersAccess: @escaping () -> ProtectedFolderAccess = { .notDetermined },
+        requestFilesAndFoldersAccess: @escaping @MainActor () async -> ProtectedFolderAccess = { .notDetermined },
         openURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
         startPollTimer: @escaping PollTimer = PermissionsManager.everyHalfSecond
     ) {
@@ -149,8 +163,16 @@ final class PermissionsManager {
         self.requestCalendarAccess = requestCalendarAccess
         self.notificationAccess = notificationAccess
         self.requestNotificationAccess = requestNotificationAccess
+        self.filesAndFoldersAccess = filesAndFoldersAccess
+        self.requestFilesAndFoldersAccess = requestFilesAndFoldersAccess
         self.openURL = openURL
         self.startPollTimer = startPollTimer
+    }
+
+    isolated deinit {
+        stopPollTimer?()
+        notificationRefresh?.cancel()
+        if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
     }
 
     /// Re-read every status without prompting the user.
@@ -161,6 +183,7 @@ final class PermissionsManager {
         microphone = microphoneAccess()
         inputMonitoring = inputMonitoringAccess()
         calendar = calendarAccess()
+        filesAndFolders = filesAndFoldersAccess()
         notificationRevision += 1
         let revision = notificationRevision
         notificationRefresh = Task { [weak self, notificationAccess] in
@@ -194,6 +217,7 @@ final class PermissionsManager {
     /// Asks macOS for calendar access when it never asked; macOS asks only once, so after a
     /// refusal this opens the Calendars pane instead. Calendar reminders stay as they are.
     func requestCalendar() async {
+        refresh()
         switch calendar {
         case .full:
             return
@@ -217,9 +241,74 @@ final class PermissionsManager {
         openPane(for: .inputMonitoring)
     }
 
+    /// Reads one entry of each protected home folder when macOS never asked, so macOS shows its one-time
+    /// Files and Folders prompt. After a refusal this opens the Files and Folders pane instead.
+    func requestFilesAndFolders() async {
+        refresh()
+        switch filesAndFolders {
+        case .granted:
+            return
+        case .denied:
+            openPane(for: .filesAndFolders)
+        case .notDetermined:
+            _ = await requestFilesAndFoldersAccess()
+            refresh()
+        }
+    }
+
+    nonisolated static let protectedFolderNames = ["Desktop", "Documents", "Downloads"]
+
+    /// Reads the Files and Folders state without a prompt. Until the user asked from Launcher, it opens no
+    /// protected folder, because macOS can show its prompt for any open. After that, macOS remembers the
+    /// answer, so an open of an existing folder only reports it. A missing folder does not count.
+    nonisolated static func systemFilesAndFoldersAccess(
+        requested: () -> Bool,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> ProtectedFolderAccess {
+        guard requested() else { return .notDetermined }
+        for name in protectedFolderNames {
+            let path = homeDirectory.appendingPathComponent(name, isDirectory: true).path
+            let descriptor = Darwin.open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            if descriptor >= 0 {
+                Darwin.close(descriptor)
+                continue
+            }
+            if errno == EPERM || errno == EACCES { return .denied }
+        }
+        return .granted
+    }
+
+    /// Marks the request first, so later reads open the folders, then reads one entry of each existing
+    /// protected folder off the main actor. macOS shows its one-time prompt for the first read that needs it
+    /// and blocks that read until the user answers.
+    static func systemRequestFilesAndFoldersAccess(
+        markRequested: @MainActor () -> Void,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) async -> ProtectedFolderAccess {
+        markRequested()
+        return await readProtectedFolders(in: homeDirectory)
+    }
+
+    @concurrent
+    private static func readProtectedFolders(in homeDirectory: URL) async -> ProtectedFolderAccess {
+        var access = ProtectedFolderAccess.granted
+        for name in protectedFolderNames {
+            let path = homeDirectory.appendingPathComponent(name, isDirectory: true).path
+            guard let directory = opendir(path) else {
+                if errno == EPERM || errno == EACCES { access = .denied }
+                continue
+            }
+            errno = 0
+            if readdir(directory) == nil, errno == EPERM || errno == EACCES { access = .denied }
+            closedir(directory)
+        }
+        return access
+    }
+
     /// Shows the system prompt when the user was never asked; macOS shows it
     /// only once, so after a refusal this opens the Microphone pane instead.
     func requestMicrophone() async -> Bool {
+        refresh()
         switch microphone {
         case .granted:
             return true
@@ -250,9 +339,10 @@ final class PermissionsManager {
 
     /// Keep status fresh outside the Permissions page: re-read whenever the
     /// app becomes active — catches grants (or revocations) made in System
-    /// Settings while we weren't polling. Runs for the app's lifetime.
+    /// Settings while we weren't polling. Runs for the app's lifetime, and a second call adds no observer.
     func startMonitoring() {
-        _ = NotificationCenter.default.addObserver(
+        guard activationObserver == nil else { return }
+        activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification,
             object: nil,
             queue: .main
@@ -301,6 +391,7 @@ private extension MysliPermission {
         case .calendar: .calendars
         case .notifications: .notifications
         case .inputMonitoring: .inputMonitoring
+        case .filesAndFolders: .filesAndFolders
         }
     }
 }

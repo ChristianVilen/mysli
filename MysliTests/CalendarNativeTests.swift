@@ -1,6 +1,7 @@
 import XCTest
 import EventKit
 import UserNotifications
+import os
 @testable import Mysli
 
 @MainActor
@@ -155,6 +156,31 @@ final class CalendarNativeTests: XCTestCase {
         XCTAssertEqual(other.first?.id.item, "other-account-item")
     }
 
+    func testEventKitStoreReaderQueriesRunOffTheMainThread() async throws {
+        let sample = fields()
+        let offMain = OSAllocatedUnfairLock(initialState: (events: false, item: false))
+        let reader = EventKitStoreReader(
+            events: { _, _ in
+                let isOffMain = !Thread.isMainThread
+                offMain.withLock { $0.events = isOffMain }
+                return [sample]
+            },
+            item: { _ in
+                let isOffMain = !Thread.isMainThread
+                offMain.withLock { $0.item = isOffMain }
+                return sample
+            }
+        )
+        let source = EventKitCalendarSource(reader: reader, authorization: { .fullAccess })
+        let events = try await source.occurrences(from: date, to: date.addingTimeInterval(60))
+        XCTAssertEqual(events.map(\.title), ["Planning"])
+        let exact = try await source.occurrence(id: sample.occurrence.id)
+        XCTAssertEqual(exact?.title, "Planning")
+        let recorded = offMain.withLock { $0 }
+        XCTAssertTrue(recorded.events)
+        XCTAssertTrue(recorded.item)
+    }
+
     func testLateNativeAddIsRemovedAfterTokenInvalidation() async throws {
         let center = CalendarCenterFake()
         var continuation: CheckedContinuation<Void, Never>?
@@ -212,10 +238,13 @@ final class CalendarNativeTests: XCTestCase {
         XCTAssertEqual(request.content.title, "Planning")
         XCTAssertEqual(request.content.userInfo as? [String: String], ["calendarToken": token.uuidString])
         XCTAssertNil(request.trigger)
-        XCTAssertEqual(center.registered.first { $0.identifier == "calendar-recording.start" }?.actions.map(\.identifier),
-                       ["calendar-recording.start-recording"])
-        XCTAssertEqual(center.registered.first { $0.identifier == "calendar-recording.end" }?.actions.map(\.identifier),
+        let startCategory = try XCTUnwrap(center.registered.first { $0.identifier == "calendar-recording.start" })
+        XCTAssertEqual(startCategory.actions.map(\.identifier), ["calendar-recording.start-recording"])
+        XCTAssertEqual(startCategory.actions.map(\.options), [[]])
+        let endCategory = try XCTUnwrap(center.registered.first { $0.identifier == "calendar-recording.end" })
+        XCTAssertEqual(endCategory.actions.map(\.identifier),
                        ["calendar-recording.stop-recording", "calendar-recording.continue-recording"])
+        XCTAssertEqual(endCategory.actions.map(\.options), [[], []])
         XCTAssertTrue(center.registered.contains { $0.identifier == "other" })
         let end = UUID()
         try await adapter.add(.init(token: end, kind: .end, title: "Planning"))

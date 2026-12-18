@@ -31,14 +31,14 @@ enum SettingsPage: CaseIterable {
 
     var subtitle: String {
         switch self {
-        case .general: "Start Mysli with your Mac, keep it up to date, or go through setup again. Changes save automatically."
+        case .general: "Start \(Bundle.main.appName) with your Mac, keep it up to date, or go through setup again. Changes save automatically."
         case .screenshots: "Capture an area or the screen, then draw, crop, or combine."
         case .clipboard: "Find and paste what you copied before."
         case .windows: "Move the active window with the keyboard."
         case .keepAwake: "Keep your Mac awake while a long task runs."
-        case .meetings: "Record a call. Mysli writes a transcript and a summary on this Mac."
+        case .meetings: "Record a call. \(Bundle.main.appName) writes a transcript and a summary on this Mac."
         case .dictation: "Hold a key, speak, then release to paste."
-        case .launcher: "Launch apps, search local files and front-app menus, insert emoji & symbols, run offline calculations, and trigger Mysli actions from the keyboard."
+        case .launcher: "Launch apps, search local files and front-app menus, insert emoji & symbols, run offline calculations, and trigger \(Bundle.main.appName) actions from the keyboard."
         case .ai: "Choose the AI tools and providers for meeting summaries and dictation."
         case .permissions, .help: ""
         }
@@ -83,22 +83,22 @@ enum SettingsPage: CaseIterable {
             ("Clipboard history", "Press Shift + Command + C. Type to filter recent copies, use the arrow keys to select an item, and press Return to paste. For rich text, choose whether to keep formatting; paste without formatting is selected first. Escape goes back or closes the panel. History stays in memory until you quit. Turning Clipboard history off above clears it and releases its shortcut. Password-manager items marked as concealed or transient are not recorded.")
         ]
         case .keepAwake: [
-            ("Keep Awake", "Open the Mysli menu and choose 30m, 1h, 2h, or 4h. Choose ∞ to keep the session on until you turn it off. Choose Turn Off to end the session. Keep screen on, here or in the menu, prevents the display from sleeping while the session runs. Closing the lid still sleeps your Mac.")
+            ("Keep Awake", "Open the \(Bundle.main.appName) menu and choose 30m, 1h, 2h, or 4h. Choose ∞ to keep the session on until you turn it off. Choose Turn Off to end the session. Keep screen on, here or in the menu, prevents the display from sleeping while the session runs. Closing the lid still sleeps your Mac.")
         ]
         case .meetings: [
-            ("Meeting notes", "Choose Start Recording Meeting in the menu. Allow Microphone and Screen Recording access when asked. The microphone records Me. Mac audio records Them. Use Pause, Resume, and Stop on the floating controls. The live draft stays in memory. While recording or paused, the pencil button opens the notes below the live transcript. People who can see your shared screen can see both. Typed notes save to notes.md and remain editable after Stop. Recent Meeting Notes reopens them. Update summary includes later edits without changing the transcript or word review. If a save fails, use Retry save. Processing waits for a successful save. After Stop, Mysli transcribes on this Mac and sends the transcript and saved typed notes to the summary tool. The complete optional background file also goes to the tool. Summary style chooses whether Automatic adapts sections to the call or uses a fixed template; Update Summary As in the meeting window regenerates one meeting in another style without changing the default. Automatic may use both providers. Choose one provider in Summary tool on the AI page to use it for each job. Claude API and Gemini API use your key from the same page. Find transcript.md and summary.md in the dated meeting folder. The audio stays in the audio folder of the meeting until you delete it. Check Words lets you correct suspect words. Update Notes rebuilds the transcript and summary from the heard copy and replaces transcript edits. With Calendar reminders on, a calendar event offers to start and stop recording. With Teams speaker names on, final remote lines can show names during recording and in the saved transcript.")
+            ("Meeting notes", "Choose Start Recording Meeting in the menu. Allow Microphone and Screen Recording access when asked. The microphone records Me. Mac audio records Them. Use Pause, Resume, and Stop on the floating controls. The live draft stays in memory. While recording or paused, the pencil button opens the notes below the live transcript. People who can see your shared screen can see both. Typed notes save to notes.md and remain editable after Stop. Recent Meeting Notes reopens them. Update summary includes later edits without changing the transcript or word review. If a save fails, use Retry save. Processing waits for a successful save. After Stop, \(Bundle.main.appName) transcribes on this Mac and sends the transcript and saved typed notes to the summary tool. The complete optional background file also goes to the tool. Summary style chooses whether Automatic adapts sections to the call or uses a fixed template; Update Summary As in the meeting window regenerates one meeting in another style without changing the default. Automatic may use both providers. Choose one provider in Summary tool on the AI page to use it for each job. Claude API and Gemini API use your key from the same page. Find transcript.md and summary.md in the dated meeting folder. The audio stays in the audio folder of the meeting until you delete it. Check Words lets you correct suspect words. Update Notes rebuilds the transcript and summary from the heard copy and replaces transcript edits. With Calendar reminders on, a calendar event offers to start and stop recording. With Teams speaker names on, final remote lines can show names during recording and in the saved transcript.")
         ]
         case .permissions: [
-            ("Permissions and shortcut setup", "Accessibility allows window tiling and paste; Screen Recording allows screenshots and Mac audio. Microphone is needed for meetings and dictation. Fn dictation also needs Input Monitoring. Grant access in System Settings. If macOS already uses the screenshot shortcuts, the Screenshots page shows how to turn those macOS shortcuts off. Registration warnings appear in the Mysli menu. You can use this window without these permissions.")
+            ("Permissions and shortcut setup", "Accessibility allows window tiling and paste; Screen Recording allows screenshots and Mac audio. Microphone is needed for meetings and dictation. Fn dictation also needs Input Monitoring. Grant access in System Settings. If macOS already uses the screenshot shortcuts, the Screenshots page shows how to turn those macOS shortcuts off. Registration warnings appear in the \(Bundle.main.appName) menu. You can use this window without these permissions.")
         ]
         case .dictation: [
-            ("Dictate and paste", "Hold Fn or Control + Option + D for at least 0.3 seconds. Release to transcribe with Whisper and optionally polish with the tool chosen on the AI page (Claude API, Gemini API, Claude Code, or Local only). Choose Automatic or a specific language in Language above; spoken formatting such as comma and new line applies only to English. Escape cancels. A hold stops after two minutes. A triangle means local text was pasted without polish; a cross means an error. A crossed-out microphone means that Mysli heard no speech; choose a different microphone above or in the menu. A raised hand means that the focus moved to another app or field before the paste, so nothing was pasted. Paste last dictation again in the menu uses the last text in memory. Dictation never sends Return. During a meeting, the meeting microphone also records your dictated words.")
+            ("Dictate and paste", "Hold Fn or Control + Option + D for at least 0.3 seconds. Release to transcribe with Whisper and optionally polish with the tool chosen on the AI page (Claude API, Gemini API, Claude Code, or Local only). Choose Automatic or a specific language in Language above; spoken formatting such as comma and new line applies only to English. Escape cancels. A hold stops after two minutes. A triangle means local text was pasted without polish; a cross means an error. A crossed-out microphone means that \(Bundle.main.appName) heard no speech; choose a different microphone above or in the menu. A raised hand means that the focus moved to another app or field before the paste, so nothing was pasted. Paste last dictation again in the menu uses the last text in memory. Dictation never sends Return. During a meeting, the meeting microphone also records your dictated words.")
         ]
         case .launcher: [
-            ("Launcher shortcuts and calculator", "Press Command + Space to open or close Launcher. Reopening within 10 seconds restores and selects your last query so typing replaces it immediately. Type to fuzzy-search apps, local files, System Settings panes, enabled Mysli actions, and recent meeting titles (meeting titles never appear when the search field is empty). Offline calculations and conversions appear inline in the search bar, for example 15% of 240, 12,5 * 4, 0xff to dec, 100 km/h in mph, 14:00 Helsinki in NYC, or today + 14 days, and pressing Return copies the answer. Press Command + Return to run an item's secondary action (such as Reveal in Finder), Command + Y to toggle Quick Look for a local file, or Command + K to open the full action menu (including Hide, Quit, and Force Quit for running apps). Everything runs offline on this Mac."),
+            ("Launcher shortcuts and calculator", "Press Command + Space to open or close Launcher. Reopening within 10 seconds restores and selects your last query so typing replaces it immediately. Type to fuzzy-search apps, local files, System Settings panes, enabled \(Bundle.main.appName) actions, and recent meeting titles (meeting titles never appear when the search field is empty). Offline calculations and conversions appear inline in the search bar, for example 15% of 240, 12,5 * 4, 0xff to dec, 100 km/h in mph, 14:00 Helsinki in NYC, or today + 14 days, and pressing Return copies the answer. Press Command + Return to run an item's secondary action (such as Reveal in Finder), Command + Y to toggle Quick Look for a local file, or Command + K to open the full action menu (including Hide, Quit, and Force Quit for running apps). Everything runs offline on this Mac."),
             ("File Search", "Open Launcher and press Tab to switch to Files, or bind an optional direct shortcut above. Files mode shows matching local files and folders on the left with a live preview and metadata pane on the right; top file matches also appear below apps and actions in All mode without stealing Return from app hits. Press Return to open, Command + Return to reveal in Finder, Command + Y for Quick Look, or Command + K for Copy Path and Copy File. The file index stays in memory, excludes your active meetings folder by default, and skips thumbnails and Quick Look for iCloud placeholders so nothing downloads automatically."),
             ("Emoji & Symbols", "Press Control + Command + Space to open Emoji & Symbols directly, or open Launcher and press Tab to switch modes. Your Top 10 frequent and recent picks appear above categorized emoji and common symbols. Press Return to insert directly into the frontmost app when Accessibility is granted (otherwise Return copies to the clipboard), or press Command + Return to copy without pasting. Press Command + K on a skin-tone-capable emoji to choose a one-off skin tone override without changing your default setting. Apple's built-in viewer stays available with Globe + E."),
-            ("Search Menu Items", "Open Launcher and press Tab to switch to Search Menu Items, or bind an optional direct shortcut above. Search enabled items in the frontmost app's menu bar by command name or breadcrumb path, with shortcuts shown inline, and press Return to trigger the selected menu command. Search Menu Items uses Accessibility; when not granted, an inline row opens Mysli's Permissions page. Menus are read on demand and never cached to disk or logged.")
+            ("Search Menu Items", "Open Launcher and press Tab to switch to Search Menu Items, or bind an optional direct shortcut above. Search enabled items in the frontmost app's menu bar by command name or breadcrumb path, with shortcuts shown inline, and press Return to trigger the selected menu command. Search Menu Items uses Accessibility; when not granted, an inline row opens \(Bundle.main.appName)'s Permissions page. Menus are read on demand and never cached to disk or logged.")
         ]
         case .general, .ai, .help: []
         }
@@ -443,7 +443,7 @@ final class SettingsNote: NSView {
 enum MissingToolNote {
     /// `keyRejected` is true while the last API request to that provider did not accept the saved key.
     static func dictation(for tool: DictationPolishTool, hasKey: (LLMProvider) -> Bool,
-                          keyRejected: (LLMProvider) -> Bool) -> String? {
+                          keyRejected: (LLMProvider) -> Bool, shellPaths: ShellToolPaths) -> String? {
         let page = SettingsPage.ai.settingsPath
         if let provider = tool.provider {
             if keyRejected(provider) {
@@ -456,18 +456,19 @@ enum MissingToolNote {
         }
         guard tool == .claudeCode else { return nil }
         let claude = SummaryCLI.claude
-        guard claude.installedPath() == nil else { return nil }
+        guard claude.installedPath(shellPath: shellPaths.path(for:)) == nil else { return nil }
         return "⚠️ \(claude.productName) is not installed, so dictated text is pasted without polish. "
             + "\(claude.setUpHint) Or choose another polish tool in \(page)."
     }
 
-    static func summary(for tool: SummaryTool, hasKey: (LLMProvider) -> Bool) -> String? {
-        guard !tool.isReady(hasKey: hasKey) else { return nil }
+    static func summary(for tool: SummaryTool, hasKey: (LLMProvider) -> Bool, shellPaths: ShellToolPaths) -> String? {
         let consequence = "so meetings get a transcript but no summary."
-        if tool.provider != nil {
+        if let provider = tool.provider {
+            guard !hasKey(provider) else { return nil }
             return "⚠️ No API key is saved for \(tool.title), \(consequence) Add one in \(SettingsPage.ai.settingsPath)."
         }
         let clis = tool.clis
+        guard !clis.contains(where: { $0.installedPath(shellPath: shellPaths.path(for:)) != nil }) else { return nil }
         if clis.count == 1, let cli = clis.first {
             return "⚠️ \(cli.productName) is not installed, \(consequence) \(cli.setUpHint)"
         }
@@ -480,10 +481,10 @@ enum MissingToolNote {
         switch status {
         case .off, .ready: ""
         case .requestingAccess: "Asking for Calendar access…"
-        case .calendarAccessRequired: "Allow Calendar access for Mysli in System Settings > Privacy & Security > Calendars."
-        case .notificationsRequired: "Allow notifications for Mysli in System Settings > Notifications."
-        case .readFailed: "Mysli could not read your calendars. It tries again every minute."
-        case .notificationFailed: "Mysli could not show a calendar reminder. It tries again every minute."
+        case .calendarAccessRequired: "Allow Calendar access for \(Bundle.main.appName) in System Settings > Privacy & Security > Calendars."
+        case .notificationsRequired: "Allow notifications for \(Bundle.main.appName) in System Settings > Notifications."
+        case .readFailed: "\(Bundle.main.appName) could not read your calendars. It tries again every minute."
+        case .notificationFailed: "\(Bundle.main.appName) could not show a calendar reminder. It tries again every minute."
         }
     }
 }

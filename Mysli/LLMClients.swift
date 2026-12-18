@@ -1,7 +1,7 @@
 import Foundation
 
-/// Sends a key check or a summary request to the client of the provider. Dictation uses
-/// `AnthropicClient` directly, because it uses only Claude.
+/// Sends a key check or a summary request to the client of the provider. Dictation calls
+/// `AnthropicClient` and `GeminiClient` directly through `DictationAPIChild`.
 struct LLMClients: Sendable {
     private let anthropic: AnthropicClient
     private let gemini: GeminiClient
@@ -24,7 +24,8 @@ struct LLMClients: Sendable {
             let request = AnthropicRequest(model: model, prompt: prompt, maxTokens: 16_000, effort: .medium, timeout: timeout)
             return try await anthropic.send(request, key: key)
         case .google(let model):
-            return try await gemini.send(GeminiRequest(model: model, prompt: prompt, timeout: timeout), key: key)
+            let request = GeminiRequest(model: model, prompt: prompt, maxOutputTokens: 16_000, timeout: timeout)
+            return try await gemini.send(request, key: key)
         }
     }
 }

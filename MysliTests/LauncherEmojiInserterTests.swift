@@ -12,6 +12,7 @@ final class LauncherEmojiInserterTests: XCTestCase {
     private var pasteboard: FakeEmojiPasteboard!
     private var copied: [String]!
     private var delayedWork: [@MainActor () -> Void]!
+    private var launcherIsKey = false
 
     override func setUp() {
         super.setUp()
@@ -19,6 +20,7 @@ final class LauncherEmojiInserterTests: XCTestCase {
         pasteboard = FakeEmojiPasteboard()
         copied = []
         delayedWork = []
+        launcherIsKey = false
     }
 
     override func tearDown() {
@@ -26,6 +28,7 @@ final class LauncherEmojiInserterTests: XCTestCase {
         pasteboard = nil
         copied = nil
         delayedWork = nil
+        launcherIsKey = false
         super.tearDown()
     }
 
@@ -38,6 +41,7 @@ final class LauncherEmojiInserterTests: XCTestCase {
             unicodeSender: unicodeSender,
             pasteboard: pasteboard,
             copyToPasteboard: { [unowned self] text in self.copied.append(text) },
+            isLauncherKeyWindow: { [unowned self] in self.launcherIsKey },
             delay: { [unowned self] work in
                 if immediateDelay {
                     work()
@@ -54,15 +58,18 @@ final class LauncherEmojiInserterTests: XCTestCase {
 
         var outcomes: [Bool] = []
         inserter.insert("⌘") { outcomes.append($0) }
-        inserter.insert("→") { outcomes.append($0) }
 
         // Nothing fires before the focus-settle delay elapses.
-        XCTAssertEqual(delayedWork.count, 2)
+        XCTAssertEqual(delayedWork.count, 1)
         XCTAssertTrue(unicodeSender.sent.isEmpty)
         XCTAssertTrue(pasteboard.pasted.isEmpty)
         XCTAssertTrue(copied.isEmpty)
 
-        for work in delayedWork { work() }
+        delayedWork.removeFirst()()
+
+        inserter.insert("→") { outcomes.append($0) }
+        XCTAssertEqual(delayedWork.count, 1)
+        delayedWork.removeFirst()()
 
         XCTAssertEqual(unicodeSender.sent, ["⌘", "→"])
         XCTAssertTrue(pasteboard.pasted.isEmpty)
@@ -161,5 +168,63 @@ final class LauncherEmojiInserterTests: XCTestCase {
         XCTAssertTrue(unicodeSender.sent.isEmpty)
         XCTAssertTrue(pasteboard.pasted.isEmpty)
         XCTAssertEqual(copied, ["⌘", "👍🏽"])
+    }
+
+    func testNewInsertionAndCancelPendingInvalidatePendingTimerAndSkipStaleWork() {
+        let inserter = makeInserter(trusted: true, immediateDelay: false)
+
+        // Starting a second insertion before the first delay elapses cancels the first insertion.
+        var outcomes: [Bool] = []
+        inserter.insert("⌘") { outcomes.append($0) }
+        inserter.insert("→") { outcomes.append($0) }
+        XCTAssertEqual(delayedWork.count, 2)
+
+        for work in delayedWork { work() }
+        delayedWork.removeAll()
+
+        XCTAssertEqual(unicodeSender.sent, ["→"])
+        XCTAssertEqual(outcomes, [true])
+
+        // Explicit cancelPending() drops queued work completely.
+        inserter.insert("★") { outcomes.append($0) }
+        XCTAssertTrue(inserter.hasPendingInsertion)
+        inserter.cancelPending()
+        XCTAssertFalse(inserter.hasPendingInsertion)
+        for work in delayedWork { work() }
+        delayedWork.removeAll()
+
+        XCTAssertEqual(unicodeSender.sent, ["→"])
+        XCTAssertEqual(outcomes, [true])
+
+        // Real RunLoop Timer path stores and invalidates the 50 ms Timer synchronously without waiting.
+        let timerInserter = LauncherEmojiInserter(
+            isAccessibilityTrusted: { true },
+            unicodeSender: unicodeSender,
+            pasteboard: pasteboard,
+            copyToPasteboard: { [unowned self] text in self.copied.append(text) },
+            isLauncherKeyWindow: { false }
+        )
+        timerInserter.insert("⌘")
+        XCTAssertTrue(timerInserter.hasActivePendingTimer)
+        timerInserter.cancelPending()
+        XCTAssertFalse(timerInserter.hasActivePendingTimer)
+        XCTAssertFalse(timerInserter.hasPendingInsertion)
+    }
+
+    func testLauncherPanelBecomingKeyAgainSkipsSyntheticEventsAndFallsBackToCopy() {
+        let inserter = makeInserter(trusted: true, immediateDelay: false)
+
+        var outcomes: [Bool] = []
+        inserter.insert("⌘") { outcomes.append($0) }
+        launcherIsKey = true
+        delayedWork.removeFirst()()
+
+        inserter.insert("🔥") { outcomes.append($0) }
+        delayedWork.removeFirst()()
+
+        XCTAssertTrue(unicodeSender.sent.isEmpty)
+        XCTAssertTrue(pasteboard.pasted.isEmpty)
+        XCTAssertEqual(copied, ["⌘", "🔥"])
+        XCTAssertEqual(outcomes, [false, false])
     }
 }

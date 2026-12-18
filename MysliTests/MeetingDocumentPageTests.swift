@@ -480,6 +480,29 @@ final class MeetingDocumentPageTests: XCTestCase {
         XCTAssertNil(summaryOnly.splitExecutiveSummary().executiveSummary)
     }
 
+    @MainActor func testBriefSlackSummaryWithHighlightsKeepsSummarySectionInBody() {
+        let page = SummaryPage(markdown: SummaryDocument.markdown(title: title, body: """
+        ## Summary
+        We aligned on Friday's rollout and cut the extra migration step.
+
+        ## Highlights
+        - Rollout stays on Friday.
+        - Migration moves to next sprint.
+
+        ## Action items
+        - [ ] Mira: Post the rollout checklist.
+        """))
+
+        let split = page.splitExecutiveSummary()
+        XCTAssertNil(split.executiveSummary)
+        XCTAssertEqual(split.bodyBlocks, page.blocks)
+        let body = MeetingDocumentRenderer.summaryBody(split.bodyBlocks).string
+        XCTAssertTrue(body.contains("Summary"))
+        XCTAssertTrue(body.contains("We aligned on Friday's rollout"))
+        XCTAssertTrue(body.contains("Highlights"))
+        XCTAssertTrue(body.contains("Action items"))
+    }
+
     func testExecutiveSummaryPreviewStripsItalicsLinksAndEscapes() throws {
         let page = SummaryPage(markdown: """
         # Sync

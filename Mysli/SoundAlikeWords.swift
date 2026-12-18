@@ -31,7 +31,8 @@ enum SoundAlikeWords {
             guard let text = Transcript.spokenLine(line[...])?.text else { continue }
             for token in Phrase(String(text))?.tokens ?? [] {
                 let word = token.hasSuffix("'s") ? String(token.dropLast(2)) : token
-                guard seen.insert(word).inserted, let right = closest(to: word, among: rightForms), !knownWords.knows(word),
+                guard seen.insert(word).inserted, !knownWords.knows(word),
+                      let right = closest(to: word, among: rightForms),
                       let phrase = Phrase(word)
                 else { continue }
                 candidates.append(Candidate(word: word, right: right, quote: sentence(containing: phrase, in: String(text))))

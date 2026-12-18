@@ -327,6 +327,16 @@ final class SettingsTests: XCTestCase {
         let message = pending.setLaunchAtLogin(true)
         XCTAssertTrue(message?.contains("Login Items & Extensions") ?? false, message ?? "no message")
     }
+
+    func testLauncherProtectedFoldersRequestedDefaultsFalseWithoutWritingAndPersistsOnUserChoice() {
+        XCTAssertFalse(sut.launcherProtectedFoldersRequested)
+        XCTAssertNil(defaults.object(forKey: "launcherProtectedFoldersRequested"))
+
+        sut.launcherProtectedFoldersRequested = true
+
+        XCTAssertEqual(defaults.object(forKey: "launcherProtectedFoldersRequested") as? Bool, true)
+        XCTAssertTrue(Settings(defaults: defaults, loginItem: loginItem).launcherProtectedFoldersRequested)
+    }
 }
 
 /// Accepts every request but stays off, as macOS does while a login item waits for approval.

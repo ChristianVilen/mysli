@@ -1,4 +1,5 @@
 import Darwin
+import os
 import XCTest
 @testable import Mysli
 
@@ -95,6 +96,44 @@ final class RekkuAwakeTests: XCTestCase {
         XCTAssertEqual(changeCount, 2)
     }
 
+    func testConcurrentStartStopAndRefreshRemainThreadSafe() throws {
+        let parent = try makeTemporaryDirectory()
+        let rekkuDir = parent.appendingPathComponent("Rekku", isDirectory: true)
+        try FileManager.default.createDirectory(at: rekkuDir, withIntermediateDirectories: true)
+        let stateFile = rekkuDir.appendingPathComponent("awake.json")
+        try Data(#"{"pid":4242,"active":true,"activeAgents":2}"#.utf8).write(to: stateFile, options: .atomic)
+
+        let monitor = RekkuAwakeMonitor(
+            directoryURL: rekkuDir,
+            now: { self.now },
+            isProcessAlive: { $0 == 4242 }
+        )
+        defer { monitor.stop() }
+
+        let callbacks = OSAllocatedUnfairLock(initialState: 0)
+        monitor.onStateChange = {
+            callbacks.withLock { $0 += 1 }
+        }
+
+        DispatchQueue.concurrentPerform(iterations: 64) { index in
+            switch index % 4 {
+            case 0:
+                monitor.start()
+            case 1:
+                monitor.stop()
+            case 2:
+                monitor.refresh()
+            default:
+                _ = monitor.state
+            }
+        }
+
+        monitor.stop()
+        monitor.refresh()
+        XCTAssertEqual(monitor.state, RekkuAwakeState(activeAgents: 2, manualUntil: nil))
+        XCTAssertGreaterThanOrEqual(callbacks.withLock { $0 }, 1)
+    }
+
     // MARK: - Control socket framing
 
     func testSendAwakeOffToMissingSocketReturnsFalse() throws {
@@ -103,7 +142,14 @@ final class RekkuAwakeTests: XCTestCase {
         XCTAssertFalse(RekkuAwakeMonitor.sendAwakeOff(socketURL: socketURL, timeout: 0.2))
     }
 
+    func testSendAwakeOffRejectsOverlongSocketPath() {
+        let overlong = "/tmp/" + String(repeating: "a", count: 120) + ".sock"
+        XCTAssertFalse(RekkuAwakeMonitor.sendAwakeOff(socketURL: URL(fileURLWithPath: overlong), timeout: 0.2))
+    }
+
     func testSendAwakeOffSendsCommandAndParsesReply() throws {
+        // `sockaddr_un.sun_path` holds 104 bytes on macOS; `FileManager.default.temporaryDirectory`
+        // under `/var/folders/...` can exceed that limit, so socket tests bind short paths in `/tmp`.
         let socketPath = "/tmp/mysli-rekku-\(UUID().uuidString.prefix(8)).sock"
         let socketURL = URL(fileURLWithPath: socketPath)
         defer { unlink(socketPath) }
@@ -111,7 +157,7 @@ final class RekkuAwakeTests: XCTestCase {
         let serverFD = try bindUnixSocket(at: socketPath)
         defer { Darwin.close(serverFD) }
 
-        var receivedRequest = ""
+        let receivedRequest = OSAllocatedUnfairLock(initialState: "")
         let serverDone = expectation(description: "server handled request")
         DispatchQueue.global().async {
             let clientFD = Darwin.accept(serverFD, nil, nil)
@@ -119,7 +165,8 @@ final class RekkuAwakeTests: XCTestCase {
                 var buf = [UInt8](repeating: 0, count: 256)
                 let n = Darwin.read(clientFD, &buf, buf.count)
                 if n > 0 {
-                    receivedRequest = String(decoding: buf[0..<n], as: UTF8.self)
+                    let text = String(decoding: buf[0..<n], as: UTF8.self)
+                    receivedRequest.withLock { $0 = text }
                 }
                 let reply = Data("{\"ok\":true,\"active\":false,\"activeAgents\":0}\n".utf8)
                 _ = reply.withUnsafeBytes { Darwin.write(clientFD, $0.baseAddress!, reply.count) }
@@ -132,7 +179,7 @@ final class RekkuAwakeTests: XCTestCase {
         wait(for: [serverDone], timeout: 1.0)
 
         XCTAssertTrue(ok)
-        XCTAssertEqual(receivedRequest, "{\"cmd\":\"awakeOff\"}\n")
+        XCTAssertEqual(receivedRequest.withLock { $0 }, "{\"cmd\":\"awakeOff\"}\n")
     }
 
     func testSendAwakeOffReturnsFalseOnErrorReply() throws {

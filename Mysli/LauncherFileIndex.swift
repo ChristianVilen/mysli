@@ -32,18 +32,24 @@ protocol LauncherFileIndexing: AnyObject, Sendable {
     func start()
     func stop()
     func updateExcludedFolder(_ url: URL)
+    func resyncProtectedFolders()
     func search(query: String, limit: Int) async -> [LauncherFileMatch]
     func recentFiles(frecencyPaths: [String], limit: Int) async -> [LauncherFileMetadata]
     func state() async -> LauncherFileIndexState
 }
 
+extension LauncherFileIndexing {
+    func resyncProtectedFolders() {}
+}
+
 // MARK: - System FSEvents Watcher
 
-final class SystemFSEventsWatcher: LauncherFileWatching, @unchecked Sendable {
-    private final class CallbackBox: @unchecked Sendable {
+final class SystemFSEventsWatcher: LauncherFileWatching {
+    private final class CallbackBox: Sendable {
         let onEvents: @Sendable ([LauncherFileEvent]) -> Void
         init(_ onEvents: @escaping @Sendable ([LauncherFileEvent]) -> Void) { self.onEvents = onEvents }
     }
+    // FSEventStreamRef is an opaque C pointer guarded exclusively by streamLock.
     private struct StreamBox: @unchecked Sendable { var ref: FSEventStreamRef? }
 
     private let queue = DispatchQueue(label: "io.github.christianvilen.mysli.launcher.fsevents", qos: .utility)
@@ -52,29 +58,45 @@ final class SystemFSEventsWatcher: LauncherFileWatching, @unchecked Sendable {
     deinit { stop() }
 
     func start(roots: [URL], onEvents: @escaping @Sendable ([LauncherFileEvent]) -> Void) -> Bool {
-        stop()
         let paths = roots.map { $0.standardizedFileURL.path }
-        guard !paths.isEmpty else { return false }
-        let box = CallbackBox(onEvents)
-        var context = FSEventStreamContext(
-            version: 0, info: Unmanaged.passUnretained(box).toOpaque(),
-            retain: { $0.map { _ = Unmanaged<CallbackBox>.fromOpaque($0).retain(); return $0 } },
-            release: { $0.map { Unmanaged<CallbackBox>.fromOpaque($0).release() } },
-            copyDescription: nil
-        )
-        let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer)
-        let created: FSEventStreamRef? = withExtendedLifetime(box) {
-            FSEventStreamCreate(kCFAllocatorDefault, Self.callback, &context, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.3, flags)
+        return streamLock.withLock { state in
+            if let prev = state.ref {
+                state.ref = nil
+                Self.teardown(prev)
+            }
+            guard !paths.isEmpty else { return false }
+            let box = CallbackBox(onEvents)
+            var context = FSEventStreamContext(
+                version: 0, info: Unmanaged.passUnretained(box).toOpaque(),
+                retain: { $0.map { _ = Unmanaged<CallbackBox>.fromOpaque($0).retain(); return $0 } },
+                release: { $0.map { Unmanaged<CallbackBox>.fromOpaque($0).release() } },
+                copyDescription: nil
+            )
+            let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer)
+            let created: FSEventStreamRef? = withExtendedLifetime(box) {
+                FSEventStreamCreate(kCFAllocatorDefault, Self.callback, &context, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.3, flags)
+            }
+            guard let stream = created else { Log.launcher.error("Could not create FSEvents stream"); return false }
+            FSEventStreamSetDispatchQueue(stream, queue)
+            guard FSEventStreamStart(stream) else {
+                FSEventStreamInvalidate(stream)
+                FSEventStreamRelease(stream)
+                Log.launcher.error("Could not start FSEvents stream")
+                return false
+            }
+            state.ref = stream
+            return true
         }
-        guard let stream = created else { Log.launcher.error("Could not create FSEvents stream"); return false }
-        FSEventStreamSetDispatchQueue(stream, queue)
-        guard FSEventStreamStart(stream) else { FSEventStreamInvalidate(stream); FSEventStreamRelease(stream); Log.launcher.error("Could not start FSEvents stream"); return false }
-        let next = StreamBox(ref: stream)
-        if let prev = streamLock.withLock({ cur -> StreamBox in defer { cur = next }; return cur }).ref { Self.teardown(prev) }
-        return true
     }
 
-    func stop() { if let stream = streamLock.withLock({ cur -> StreamBox in defer { cur = StreamBox() }; return cur }).ref { Self.teardown(stream) } }
+    func stop() {
+        streamLock.withLock { state in
+            if let stream = state.ref {
+                state.ref = nil
+                Self.teardown(stream)
+            }
+        }
+    }
     private static func teardown(_ stream: FSEventStreamRef) { FSEventStreamStop(stream); FSEventStreamInvalidate(stream); FSEventStreamRelease(stream) }
 
     private static let callback: FSEventStreamCallback = { _, info, count, pathsPtr, flagsPtr, _ in
@@ -94,18 +116,27 @@ struct LauncherFileExclusionRules: Equatable, Sendable {
         ".pnpm-store", ".local", ".orbstack", ".docker", ".colima", ".pyenv", ".rbenv", ".nvm", ".bun",
         ".cocoapods", ".m2", ".Spotlight-V100", ".fseventsd",
     ]
+    static let protectedHomeFolderNames = ["Desktop", "Documents", "Downloads"]
     static let packageExtensions: Set<String> = [
-        "app", "framework", "bundle", "xcodeproj", "xcworkspace", "playground", "xcassets",
-        "photoslibrary", "musiclibrary", "tvlibrary", "rtfd", "pages", "numbers", "key",
+        "app", "xcodeproj", "xcworkspace", "bundle", "framework", "kext", "plugin",
+        "appex", "pkg", "mpkg", "rtfd", "pages", "numbers", "key", "playground",
+        "doccarchive", "xcassets", "lproj", "photoslibrary", "tvlibrary", "musiclibrary",
+        "scnassets", "scnp", "band", "logicx", "fcpbundle", "vmwarevm", "utm",
     ]
 
     let excludedPaths: Set<String>
     private let foldedExcludedPaths: Set<String>
 
-    init(excludedFolder: URL) {
+    init(excludedFolder: URL, additionalExcludedPaths: [String] = []) {
         let raw = Self.normalize(excludedFolder.standardizedFileURL.path)
         let resolved = Self.normalize(Self.resolveRealPath(raw))
-        let paths: Set<String> = [raw, resolved]
+        var paths: Set<String> = [raw, resolved]
+        for extra in additionalExcludedPaths {
+            let normalized = Self.normalize(extra)
+            if !normalized.isEmpty {
+                paths.insert(normalized)
+            }
+        }
         self.excludedPaths = paths
         self.foldedExcludedPaths = Set(paths.map { Self.foldForComparison($0) })
     }
@@ -167,6 +198,26 @@ struct LauncherFileExclusionRules: Equatable, Sendable {
             folded == prefix || (prefix == "/" ? folded.hasPrefix("/") : folded.hasPrefix(prefix + "/"))
         }
     }
+
+    func isSymlinkExcluded(at symlinkPath: String) -> Bool {
+        var buf = [CChar](repeating: 0, count: Int(PATH_MAX))
+        let len = buf.withUnsafeMutableBufferPointer { ptr -> Int in
+            guard let base = ptr.baseAddress else { return -1 }
+            return Darwin.readlink(symlinkPath, base, ptr.count)
+        }
+        if len > 0 {
+            let rawTarget = String(decoding: buf.prefix(len).lazy.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            let parent = (symlinkPath as NSString).deletingLastPathComponent
+            let joined = rawTarget.hasPrefix("/") ? rawTarget : (parent == "/" ? "/\(rawTarget)" : "\(parent)/\(rawTarget)")
+            let standardized = URL(fileURLWithPath: joined).standardizedFileURL.path
+            if isExcluded(standardized) || isExcluded(Self.resolveRealPath(standardized)) {
+                return true
+            }
+        }
+        let resolved = Self.resolveRealPath(symlinkPath)
+        return resolved != Self.normalize(symlinkPath) && isExcluded(resolved)
+    }
+
     static func isExcludedDir(_ name: String) -> Bool { name.utf8.first == 0x2E || excludedDirectoryNames.contains(name) }
 
     static func isPackage(_ name: String) -> Bool {
@@ -199,7 +250,7 @@ struct LauncherFileRoot: Equatable, Sendable {
 struct LauncherFileTree: Sendable {
     enum NodeFlags {
         static let isDirectory: UInt8 = 1 << 0, isDataless: UInt8 = 1 << 1, isDeleted: UInt8 = 1 << 2
-        static let hasModTime: UInt8 = 1 << 3, isPackage: UInt8 = 1 << 4
+        static let hasModTime: UInt8 = 1 << 3, isPackage: UInt8 = 1 << 4, isSymlink: UInt8 = 1 << 5
     }
 
     struct TreeNode: Sendable {
@@ -213,6 +264,7 @@ struct LauncherFileTree: Sendable {
         @inline(__always) var isDeleted: Bool { (flags & NodeFlags.isDeleted) != 0 }
         @inline(__always) var hasModTime: Bool { (flags & NodeFlags.hasModTime) != 0 }
         @inline(__always) var isPackage: Bool { (flags & NodeFlags.isPackage) != 0 }
+        @inline(__always) var isSymlink: Bool { (flags & NodeFlags.isSymlink) != 0 }
     }
 
     var nodes: [TreeNode] = [], rawArena: [UInt8] = [], foldedArena: [UInt8] = []
@@ -222,8 +274,10 @@ struct LauncherFileTree: Sendable {
     var needsCompaction: Bool { nodes.count > 2000 && tombstoneCount * 4 > nodes.count }
 
     @discardableResult
-    mutating func addRoot(path: String) -> Int32 {
-        let index = Int32(nodes.count), bytes = Array(path.utf8.prefix(Int(UInt16.max))), rawOffset = UInt32(rawArena.count)
+    mutating func addRoot(path: String) -> Int32? {
+        let bytes = Array(path.utf8.prefix(Int(UInt16.max)))
+        guard nodes.count < Int(Int32.max), rawArena.count <= Int(UInt32.max) - bytes.count else { return nil }
+        let index = Int32(nodes.count), rawOffset = UInt32(rawArena.count)
         rawArena.append(contentsOf: bytes)
         nodes.append(TreeNode(parentIndex: -1, rawOffset: rawOffset, rawLen: UInt16(bytes.count), foldedOffset: 0, foldedLen: 0, bitmask: 0, flags: NodeFlags.isDirectory, modTime: 0, size: 0))
         rootIndices.append(index); dirPathToIndex[path] = index; dirChildren[index] = []
@@ -231,20 +285,30 @@ struct LauncherFileTree: Sendable {
     }
 
     @discardableResult
-    mutating func appendNode(parentIndex: Int32, rawName: UnsafeBufferPointer<UInt8>, flags: UInt8, modTime: Int64, size: UInt64, directoryPath: String? = nil) -> Int32? {
-        guard !rawName.isEmpty, rawName.count <= Int(UInt16.max), rawArena.count + rawName.count <= Int(UInt32.max) else { return nil }
-        let index = Int32(nodes.count), rawOffset = UInt32(rawArena.count), foldedOffset = UInt32(foldedArena.count)
-        rawArena.append(contentsOf: rawName)
-        var mask: UInt64 = 0, foldedCount = 0
+    mutating func appendNode(parentIndex: Int32, rawName: UnsafeRawBufferPointer, flags: UInt8, modTime: Int64, size: UInt64, directoryPath: String? = nil) -> Int32? {
+        guard nodes.count < Int(Int32.max),
+              !rawName.isEmpty,
+              rawName.count <= Int(UInt16.max),
+              rawArena.count <= Int(UInt32.max) - rawName.count else { return nil }
+        var mask: UInt64 = 0
+        let foldedOffset: UInt32
+        let foldedCount: Int
         if rawName.allSatisfy({ $0 < 0x80 }) {
+            guard foldedArena.count <= Int(UInt32.max) - rawName.count else { return nil }
+            foldedOffset = UInt32(foldedArena.count)
             foldedArena.reserveCapacity(foldedArena.count + rawName.count)
             for b in rawName { let f = (b >= 0x41 && b <= 0x5A) ? (b &+ 32) : b; foldedArena.append(f); mask |= LauncherTextFolding.bit(for: f) }
             foldedCount = rawName.count
         } else {
-            for b in LauncherTextFolding.foldedString(String(decoding: rawName, as: UTF8.self)).utf8 where foldedCount < Int(UInt16.max) {
-                foldedArena.append(b); mask |= LauncherTextFolding.bit(for: b); foldedCount += 1
-            }
+            let foldedBytes = Array(LauncherTextFolding.foldedString(String(decoding: rawName, as: UTF8.self)).utf8.prefix(Int(UInt16.max)))
+            guard foldedArena.count <= Int(UInt32.max) - foldedBytes.count else { return nil }
+            foldedOffset = UInt32(foldedArena.count)
+            foldedArena.append(contentsOf: foldedBytes)
+            for b in foldedBytes { mask |= LauncherTextFolding.bit(for: b) }
+            foldedCount = foldedBytes.count
         }
+        let index = Int32(nodes.count), rawOffset = UInt32(rawArena.count)
+        rawArena.append(contentsOf: rawName)
         nodes.append(TreeNode(parentIndex: parentIndex, rawOffset: rawOffset, rawLen: UInt16(rawName.count), foldedOffset: foldedOffset, foldedLen: UInt16(foldedCount), bitmask: mask, flags: flags, modTime: modTime, size: size))
         dirChildren[parentIndex, default: []].append(index)
         if let directoryPath, (flags & NodeFlags.isDirectory) != 0, (flags & NodeFlags.isPackage) == 0 {
@@ -272,8 +336,11 @@ struct LauncherFileTree: Sendable {
     }
 
     mutating func pruneExcluded(_ rules: LauncherFileExclusionRules) {
-        for idx in nodes.indices where !nodes[idx].isRoot && !nodes[idx].isDeleted && rules.isExcluded(path(of: Int32(idx), includeRoot: true)) {
-            tombstoneSubtree(at: Int32(idx))
+        for idx in nodes.indices where !nodes[idx].isRoot && !nodes[idx].isDeleted {
+            let fullPath = path(of: Int32(idx), includeRoot: true)
+            if rules.isExcluded(fullPath) || (nodes[idx].isSymlink && rules.isSymlinkExcluded(at: fullPath)) {
+                tombstoneSubtree(at: Int32(idx))
+            }
         }
     }
 
@@ -341,8 +408,10 @@ struct LauncherFileTree: Sendable {
         let cap = max(limit * 6, 300), arena = foldedArena.span
 
         if trimmed.contains("/") || !trimmed.contains(where: \.isWhitespace) {
-            let hasSlash = trimmed.contains("/"), endsWithSlash = hasSlash && trimmed.hasSuffix("/")
-            let segments = (hasSlash ? trimmed.split(separator: "/").map(String.init) : [trimmed]).map(LauncherFuzzyQuery.init).filter { !$0.isEmpty }
+            let stripped = Self.stripHomePrefix(trimmed, homePaths: homePaths)
+            guard !stripped.isEmpty else { return [] }
+            let hasSlash = stripped.contains("/"), endsWithSlash = hasSlash && stripped.hasSuffix("/")
+            let segments = (hasSlash ? stripped.split(separator: "/").map(String.init) : [stripped]).map(LauncherFuzzyQuery.init).filter { !$0.isEmpty }
             guard !segments.isEmpty else { return [] }
             let leafQuery: LauncherFuzzyQuery? = endsWithSlash ? nil : segments.last
             let parentQueries = endsWithSlash ? segments : Array(segments.dropLast()), parentMask = parentQueries.reduce(UInt64(0)) { $0 | $1.bitmask }
@@ -479,6 +548,29 @@ struct LauncherFileTree: Sendable {
         return maxRun * 20 + boundaries * 15 - min(len - m, 60) + (isPrefix ? (m == len ? 1000 : 500) : 0)
     }
 
+    private static func stripHomePrefix(_ query: String, homePaths: [String]) -> String {
+        let precomposed = query.precomposedStringWithCanonicalMapping
+        if precomposed == "~" { return "" }
+        if precomposed.hasPrefix("~/") {
+            var rest = precomposed.dropFirst(2)
+            while rest.hasPrefix("/") { rest = rest.dropFirst() }
+            return String(rest)
+        }
+        let sortedHomes = homePaths.filter { !$0.isEmpty && $0 != "/" }.sorted { $0.count > $1.count }
+        for home in sortedHomes {
+            if let slashRange = precomposed.range(of: home + "/", options: [.anchored, .caseInsensitive]) {
+                var rest = precomposed[slashRange.upperBound...]
+                while rest.hasPrefix("/") { rest = rest.dropFirst() }
+                return String(rest)
+            }
+            if let exactRange = precomposed.range(of: home, options: [.anchored, .caseInsensitive]),
+               exactRange.upperBound == precomposed.endIndex {
+                return ""
+            }
+        }
+        return query
+    }
+
     private static func mergeRanges(_ ranges: [NSRange]) -> [NSRange] {
         guard ranges.count > 1 else { return ranges }
         let sorted = ranges.sorted { $0.location != $1.location ? $0.location < $1.location : $0.length < $1.length }
@@ -511,7 +603,10 @@ enum LauncherFileCrawler {
     static func crawl(roots: [LauncherFileRoot], excluded: LauncherFileExclusionRules) async -> LauncherFileTree? {
         var tree = LauncherFileTree()
         tree.nodes.reserveCapacity(1024)
-        let initial = roots.compactMap { r -> (Int32, String, Int)? in excluded.isExcluded(r.canonicalPath) ? nil : (tree.addRoot(path: r.canonicalPath), r.canonicalPath, 0) }
+        let initial = roots.compactMap { r -> (Int32, String, Int)? in
+            guard !excluded.isExcluded(r.canonicalPath), let idx = tree.addRoot(path: r.canonicalPath) else { return nil }
+            return (idx, r.canonicalPath, 0)
+        }
         return crawlQueue(initial, into: &tree, excluded: excluded, checkCancel: true) ? tree : nil
     }
 
@@ -553,7 +648,7 @@ enum LauncherFileCrawler {
         }
     }
 
-    private static func insertEntry(_ parentIdx: Int32, _ dirPath: String, _ depth: Int, _ nameBuf: UnsafeBufferPointer<UInt8>, _ name: String, _ flags: UInt8, _ modTime: Int64, _ size: UInt64, into tree: inout LauncherFileTree, queue: inout [(Int32, String, Int)]) -> Int32? {
+    private static func insertEntry(_ parentIdx: Int32, _ dirPath: String, _ depth: Int, _ nameBuf: UnsafeRawBufferPointer, _ name: String, _ flags: UInt8, _ modTime: Int64, _ size: UInt64, into tree: inout LauncherFileTree, queue: inout [(Int32, String, Int)]) -> Int32? {
         let isDir = (flags & LauncherFileTree.NodeFlags.isDirectory) != 0, isPkg = (flags & LauncherFileTree.NodeFlags.isPackage) != 0
         let childPath = LauncherFileExclusionRules.normalize(dirPath == "/" ? "/\(name)" : "\(dirPath)/\(name)")
         let canRecurse = isDir && !isPkg && depth + 1 < LauncherFileExclusionRules.maxDepth
@@ -585,7 +680,7 @@ enum LauncherFileCrawler {
         )
     }
 
-    private static func scanDirectory(_ dirPath: String, followSymlink: Bool, excluded: LauncherFileExclusionRules, attrList: inout attrlist, buffer: UnsafeMutableRawPointer, onEntry: (UnsafeBufferPointer<UInt8>, String, UInt8, Int64, UInt64) -> Void) -> ScanResult {
+    private static func scanDirectory(_ dirPath: String, followSymlink: Bool, excluded: LauncherFileExclusionRules, attrList: inout attrlist, buffer: UnsafeMutableRawPointer, onEntry: (UnsafeRawBufferPointer, String, UInt8, Int64, UInt64) -> Void) -> ScanResult {
         let openFlags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | (followSymlink ? 0 : O_NOFOLLOW)
         let fd = open(dirPath, openFlags)
         guard fd >= 0 else { return .notAccessible }
@@ -600,6 +695,7 @@ enum LauncherFileCrawler {
             var offset = 0
             for _ in 0..<count {
                 guard offset + MemoryLayout<UInt32>.size <= bulkBufferSize else { break }
+                // getattrlistbulk aligns entries and fields to 4 bytes, placing 8-byte timespec at offset 36, so every read must use loadUnaligned.
                 let entryStart = buffer.advanced(by: offset), entryLen = Int(entryStart.loadUnaligned(as: UInt32.self))
                 guard entryLen >= MemoryLayout<UInt32>.size + MemoryLayout<attribute_set_t>.size, offset + entryLen <= bulkBufferSize else { break }
                 let entryEnd = entryStart.advanced(by: entryLen)
@@ -612,22 +708,26 @@ enum LauncherFileCrawler {
 
                 // getattrlist(2) strictly returns commonattr in ascending bit order after ATTR_CMN_RETURNED_ATTRS.
                 guard let returned = read(attribute_set_t.self) else { offset += entryLen; continue }
-                var nameBuf: UnsafeBufferPointer<UInt8>?
+                var nameBuf: UnsafeRawBufferPointer?
                 if (returned.commonattr & attrgroup_t(ATTR_CMN_NAME)) != 0 {
                     let refPtr = ptr
                     guard let ref = read(attrreference_t.self) else { offset += entryLen; continue }
                     let rel = entryStart.distance(to: refPtr) + Int(ref.attr_dataoffset)
                     var len = Int(ref.attr_length)
                     if rel >= 0 && len >= 0 && rel <= entryLen && len <= entryLen - rel {
-                        let typed = entryStart.advanced(by: rel).assumingMemoryBound(to: UInt8.self)
-                        while len > 0 && typed[len - 1] == 0 { len -= 1 }
-                        if len > 0 { nameBuf = UnsafeBufferPointer(start: typed, count: len) }
+                        let nameStart = UnsafeRawPointer(entryStart.advanced(by: rel))
+                        while len > 0 && nameStart.load(fromByteOffset: len - 1, as: UInt8.self) == 0 { len -= 1 }
+                        if len > 0 { nameBuf = UnsafeRawBufferPointer(start: nameStart, count: len) }
                     }
                 }
                 var flags: UInt8 = 0, modTime: Int64 = 0, size: UInt64 = 0
                 if (returned.commonattr & attrgroup_t(ATTR_CMN_OBJTYPE)) != 0 {
                     guard let objType = read(fsobj_type_t.self) else { offset += entryLen; continue }
-                    if objType == fsobj_type_t(VDIR.rawValue) { flags |= LauncherFileTree.NodeFlags.isDirectory }
+                    if objType == fsobj_type_t(VDIR.rawValue) {
+                        flags |= LauncherFileTree.NodeFlags.isDirectory
+                    } else if objType == fsobj_type_t(VLNK.rawValue) {
+                        flags |= LauncherFileTree.NodeFlags.isSymlink
+                    }
                 }
                 if (returned.commonattr & attrgroup_t(ATTR_CMN_MODTIME)) != 0 {
                     guard let ts = read(timespec.self) else { offset += entryLen; continue }
@@ -648,7 +748,9 @@ enum LauncherFileCrawler {
                 let isPkg = isDir && LauncherFileExclusionRules.isPackage(name)
                 if isPkg { flags |= LauncherFileTree.NodeFlags.isPackage }
                 if isDir && !isPkg && LauncherFileExclusionRules.isExcludedDir(name) { continue }
-                guard !excluded.isExcluded(dirPath == "/" ? "/\(name)" : "\(dirPath)/\(name)") else { continue }
+                let entryPath = dirPath == "/" ? "/\(name)" : "\(dirPath)/\(name)"
+                guard !excluded.isExcluded(entryPath) else { continue }
+                if (flags & LauncherFileTree.NodeFlags.isSymlink) != 0, excluded.isSymlinkExcluded(at: entryPath) { continue }
                 onEntry(nameBuf, name, flags, modTime, size)
             }
         }
@@ -659,28 +761,55 @@ enum LauncherFileCrawler {
 // MARK: - Actor & Public Facade
 
 private struct LauncherFileControlState: Sendable {
-    var isRunning = false, generation: UInt64 = 0, excluded: LauncherFileExclusionRules, exclusionVersion: UInt64 = 0, pendingEvents: [LauncherFileEvent] = []
+    var isRunning = false
+    var generation: UInt64 = 0
+    var excludedFolder: URL
+    var allowsProtected: Bool
+    var excluded: LauncherFileExclusionRules
+    var exclusionVersion: UInt64 = 0
+    var pendingEvents: [LauncherFileEvent] = []
 }
 
 actor LauncherFileIndexActor {
     private static let maxBufferedCrawlEvents = 4_096
 
-    private let roots: [LauncherFileRoot], homePaths: [String], control: OSAllocatedUnfairLock<LauncherFileControlState>
+    private let roots: [LauncherFileRoot], homePaths: [String], protectedPaths: [String]
+    private let allowsProtectedFolders: @Sendable () -> Bool
+    private let control: OSAllocatedUnfairLock<LauncherFileControlState>
     private var tree = LauncherFileTree(), indexState: LauncherFileIndexState = .idle
     private var appliedGeneration: UInt64 = 0, appliedExclusionVersion: UInt64 = 0
     private var activeCrawlTask: Task<Void, Never>?, activeCrawlGeneration: UInt64?
     private var pendingRecrawlRequested = false
     private var bufferedCrawlEvents: [LauncherFileEvent] = []
 
-    fileprivate init(roots: [LauncherFileRoot], homeDirectory: URL, control: OSAllocatedUnfairLock<LauncherFileControlState>) {
-        self.roots = roots; self.control = control
-        let rawHome = LauncherFileExclusionRules.normalize(homeDirectory.standardizedFileURL.path)
-        let resolvedHome = LauncherFileExclusionRules.resolveRealPath(rawHome)
-        self.homePaths = resolvedHome == rawHome ? [rawHome] : [rawHome, resolvedHome]
+    fileprivate init(
+        roots: [LauncherFileRoot],
+        homePaths: [String],
+        protectedPaths: [String],
+        allowsProtectedFolders: @escaping @Sendable () -> Bool,
+        control: OSAllocatedUnfairLock<LauncherFileControlState>
+    ) {
+        self.roots = roots
+        self.homePaths = homePaths
+        self.protectedPaths = protectedPaths
+        self.allowsProtectedFolders = allowsProtectedFolders
+        self.control = control
     }
 
     func syncStateAndEvents() {
+        let currentAllows = allowsProtectedFolders()
         let (isRunning, generation, excluded, exclusionVersion, events) = control.withLock { s in
+            if s.allowsProtected != currentAllows {
+                s.allowsProtected = currentAllows
+                let updated = LauncherFileExclusionRules(
+                    excludedFolder: s.excludedFolder,
+                    additionalExcludedPaths: currentAllows ? [] : protectedPaths
+                )
+                if s.excluded != updated {
+                    s.excluded = updated
+                    s.exclusionVersion &+= 1
+                }
+            }
             let drained = s.pendingEvents; s.pendingEvents.removeAll(keepingCapacity: true)
             return (s.isRunning, s.generation, s.excluded, s.exclusionVersion, drained)
         }
@@ -789,7 +918,7 @@ actor LauncherFileIndexActor {
     private func applyEvents(_ events: [LauncherFileEvent], generation: UInt64, excluded: LauncherFileExclusionRules) {
         let fullMask = FSEventStreamEventFlags(kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagMount | kFSEventStreamEventFlagUnmount | kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagUserDropped)
         let mustScanMask = FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs)
-        let dirMutationMask = FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed)
+        let dirCreateOrRenameMask = FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRenamed)
         let isDirFlag = FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir)
 
         var dirsToResync: Set<String> = []
@@ -810,7 +939,7 @@ actor LauncherFileIndexActor {
                 }
                 continue
             }
-            if (event.flags & isDirFlag) != 0 && (event.flags & dirMutationMask) != 0 {
+            if (event.flags & isDirFlag) != 0 && (event.flags & dirCreateOrRenameMask) != 0 {
                 needsBackgroundRecrawl = true
             }
             if canonical == root.canonicalPath {
@@ -863,26 +992,70 @@ actor LauncherFileIndexActor {
         let parts = suffix.split(separator: "/")
         return parts.enumerated().contains { i, part in
             let name = String(part)
-            return name.utf8.first == 0x2E || (i < parts.count - 1 && (LauncherFileExclusionRules.isExcludedDir(name) || LauncherFileExclusionRules.isPackage(name)))
+            return LauncherFileExclusionRules.isExcludedDir(name)
+                || (i < parts.count - 1 && LauncherFileExclusionRules.isPackage(name))
         }
     }
 }
 
 final class LauncherFileIndex: LauncherFileIndexing, Sendable {
-    private let roots: [URL], watcher: any LauncherFileWatching, control: OSAllocatedUnfairLock<LauncherFileControlState>, indexActor: LauncherFileIndexActor
+    private let roots: [URL], watcher: any LauncherFileWatching, protectedPaths: [String]
+    private let allowsProtectedFolders: @Sendable () -> Bool
+    private let control: OSAllocatedUnfairLock<LauncherFileControlState>
+    private let indexActor: LauncherFileIndexActor
     private let watcherLock = OSAllocatedUnfairLock(initialState: ())
 
-    init(roots: [URL] = [FileManager.default.homeDirectoryForCurrentUser], excludedFolder: URL, watcher: any LauncherFileWatching = SystemFSEventsWatcher(), homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) {
-        self.roots = roots; self.watcher = watcher
-        let control = OSAllocatedUnfairLock(initialState: LauncherFileControlState(excluded: LauncherFileExclusionRules(excludedFolder: excludedFolder)))
+    init(
+        roots: [URL] = [FileManager.default.homeDirectoryForCurrentUser],
+        excludedFolder: URL,
+        watcher: any LauncherFileWatching = SystemFSEventsWatcher(),
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        allowsProtectedFolders: @escaping @Sendable () -> Bool = { true }
+    ) {
+        self.roots = roots
+        self.watcher = watcher
+        self.allowsProtectedFolders = allowsProtectedFolders
+        let rawHome = LauncherFileExclusionRules.normalize(homeDirectory.standardizedFileURL.path)
+        let resolvedHome = LauncherFileExclusionRules.resolveRealPath(rawHome)
+        let homePaths = resolvedHome == rawHome ? [rawHome] : [rawHome, resolvedHome]
+        let protectedPaths = homePaths.flatMap { home in
+            LauncherFileExclusionRules.protectedHomeFolderNames.map { home == "/" ? "/\($0)" : "\(home)/\($0)" }
+        }
+        self.protectedPaths = protectedPaths
+        let allowsProtected = allowsProtectedFolders()
+        let initialExcluded = LauncherFileExclusionRules(
+            excludedFolder: excludedFolder,
+            additionalExcludedPaths: allowsProtected ? [] : protectedPaths
+        )
+        let control = OSAllocatedUnfairLock(initialState: LauncherFileControlState(
+            excludedFolder: excludedFolder,
+            allowsProtected: allowsProtected,
+            excluded: initialExcluded
+        ))
         self.control = control
-        self.indexActor = LauncherFileIndexActor(roots: roots.map(LauncherFileRoot.init), homeDirectory: homeDirectory, control: control)
+        self.indexActor = LauncherFileIndexActor(
+            roots: roots.map(LauncherFileRoot.init),
+            homePaths: homePaths,
+            protectedPaths: protectedPaths,
+            allowsProtectedFolders: allowsProtectedFolders,
+            control: control
+        )
     }
 
     func start() {
+        let allowsProtected = allowsProtectedFolders()
+        let protectedPaths = self.protectedPaths
         let generation: UInt64? = watcherLock.withLock { _ in
             guard let gen: UInt64 = control.withLock({ s in
                 guard !s.isRunning else { return nil }
+                if s.allowsProtected != allowsProtected {
+                    s.allowsProtected = allowsProtected
+                    s.excluded = LauncherFileExclusionRules(
+                        excludedFolder: s.excludedFolder,
+                        additionalExcludedPaths: allowsProtected ? [] : protectedPaths
+                    )
+                    s.exclusionVersion &+= 1
+                }
                 s.isRunning = true; s.generation &+= 1; s.pendingEvents.removeAll()
                 return s.generation
             }) else { return nil }
@@ -911,8 +1084,33 @@ final class LauncherFileIndex: LauncherFileIndexing, Sendable {
     }
 
     func updateExcludedFolder(_ url: URL) {
-        let newRules = LauncherFileExclusionRules(excludedFolder: url)
+        let allowsProtected = allowsProtectedFolders()
+        let newRules = LauncherFileExclusionRules(
+            excludedFolder: url,
+            additionalExcludedPaths: allowsProtected ? [] : protectedPaths
+        )
         let shouldSync = control.withLock { s -> Bool in
+            s.excludedFolder = url
+            s.allowsProtected = allowsProtected
+            guard s.excluded != newRules else { return false }
+            s.excluded = newRules
+            s.exclusionVersion &+= 1
+            return s.isRunning
+        }
+        if shouldSync {
+            Task { [indexActor] in await indexActor.syncStateAndEvents() }
+        }
+    }
+
+    func resyncProtectedFolders() {
+        let allowsProtected = allowsProtectedFolders()
+        let protectedPaths = self.protectedPaths
+        let shouldSync = control.withLock { s -> Bool in
+            let newRules = LauncherFileExclusionRules(
+                excludedFolder: s.excludedFolder,
+                additionalExcludedPaths: allowsProtected ? [] : protectedPaths
+            )
+            s.allowsProtected = allowsProtected
             guard s.excluded != newRules else { return false }
             s.excluded = newRules
             s.exclusionVersion &+= 1

@@ -47,8 +47,10 @@ struct MultiTextViewFindIndex<Section: Hashable>: Equatable {
 /// Bridges `NSTextFinder` across multiple `NSTextView` instances inside one scroll view.
 /// Tracks the active find selection independently of `window.firstResponder`, because the find bar's
 /// search field holds first responder while the user steps through matches.
+/// AppKit calls `NSTextFinderClient` only on the main thread, but the SDK does not mark the protocol
+/// `@MainActor`, so the conformance is `@preconcurrency`.
 @MainActor
-final class MultiTextViewFinderClient: NSObject, NSTextFinderClient {
+final class MultiTextViewFinderClient: NSObject, @preconcurrency NSTextFinderClient {
     private struct Binding {
         let fallbackView: () -> NSView
         let index: () -> MultiTextViewFindIndex<AnyHashable>
@@ -75,11 +77,19 @@ final class MultiTextViewFinderClient: NSObject, NSTextFinderClient {
         prepareReveal: @escaping (Section) -> Void = { _ in },
         scrollToMatch: @escaping (Section, NSRange) -> Void
     ) {
+        // NSTextFinder asks for the index many times per search. Reuse the erased copy while the
+        // typed index is unchanged.
+        var lastTyped: MultiTextViewFindIndex<Section>?
+        var lastErased = MultiTextViewFindIndex<AnyHashable>(sections: [])
         binding = Binding(
             fallbackView: fallbackView,
             index: {
                 let typed = index()
-                return MultiTextViewFindIndex(sections: typed.segments.map { (AnyHashable($0.section), $0.text) })
+                if typed != lastTyped {
+                    lastTyped = typed
+                    lastErased = MultiTextViewFindIndex(sections: typed.segments.map { (AnyHashable($0.section), $0.text) })
+                }
+                return lastErased
             },
             textView: { key in (key.base as? Section).flatMap(textView) },
             focused: { focused().map { (AnyHashable($0.section), $0.range) } },

@@ -52,4 +52,28 @@ if hits=$(grep -nE '<string>https?://[^<]*appcast' Mysli/Info.plist 2>/dev/null)
     failed=1
 fi
 
+# An async setUp or tearDown costs 0.1 to 0.2 s for each test in this host, so it must await something.
+if hits=$(python3 - MysliTests/*.swift <<'PY'
+import re, sys
+start = re.compile(r'override func (setUp|tearDown)(WithError)?\(\) async')
+for path in sys.argv[1:]:
+    lines = open(path, encoding="utf-8").read().splitlines()
+    for number, line in enumerate(lines):
+        if not start.search(line):
+            continue
+        depth, body = 0, []
+        for candidate in lines[number:]:
+            body.append(candidate)
+            depth += candidate.count("{") - candidate.count("}")
+            if depth <= 0 and "{" in "".join(body):
+                break
+        if not any("await" in part for part in body):
+            print(f"{path}:{number + 1}: {line.strip()}")
+PY
+); [ -n "$hits" ]; then
+    echo "Make setUp and tearDown sync when they await nothing:"
+    echo "$hits"
+    failed=1
+fi
+
 exit $failed

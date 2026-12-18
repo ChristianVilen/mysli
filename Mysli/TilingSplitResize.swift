@@ -1,3 +1,5 @@
+import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 
@@ -155,18 +157,40 @@ final class SplitResizeCoordinator {
     private let windowControl: WindowControlling
     private let observer: WindowFrameObserving
     private let now: () -> Date
+    private let isOnActiveSpace: (WindowHandle, CGRect) -> Bool
+    private let workspaceNotificationCenter: NotificationCenter
 
     private var stateByScreen: [CGRect: ScreenState] = [:]
     private var suppressedUntil: [WindowHandle: Date] = [:]
+    private var spaceObserver: NSObjectProtocol?
 
     init(
         windowControl: WindowControlling,
         observer: WindowFrameObserving,
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        isOnActiveSpace: ((WindowHandle, CGRect) -> Bool)? = nil,
+        workspaceNotificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter
     ) {
         self.windowControl = windowControl
         self.observer = observer
         self.now = now
+        self.workspaceNotificationCenter = workspaceNotificationCenter
+        if let isOnActiveSpace {
+            self.isOnActiveSpace = isOnActiveSpace
+        } else if windowControl is AccessibilityWindowControl {
+            self.isOnActiveSpace = Self.windowIsOnActiveSpace
+        } else {
+            self.isOnActiveSpace = { _, _ in true }
+        }
+    }
+
+    isolated deinit {
+        removeSpaceObserver()
+    }
+
+    func trackedHandles(on screenFrame: CGRect) -> (left: WindowHandle?, right: WindowHandle?, isPaired: Bool) {
+        guard let state = stateByScreen[screenFrame] else { return (nil, nil, false) }
+        return (state.left?.handle, state.right?.handle, state.pair != nil)
     }
 
     func recordHalfTile(
@@ -180,6 +204,7 @@ final class SplitResizeCoordinator {
         guard direction == .left || direction == .right else {
             // Tiling a top/bottom half on this screen breaks any horizontal split on it.
             deactivatePair(on: screenFrame, clearSlots: true)
+            updateSpaceObserver()
             return
         }
 
@@ -194,21 +219,28 @@ final class SplitResizeCoordinator {
             screenState.right = (handle, achievedFrame)
         }
         stateByScreen[screenFrame] = screenState
+        updateSpaceObserver()
 
         guard let left = screenState.left,
               let right = screenState.right,
               left.handle != right.handle else { return }
 
-        let partnerHandle = direction == .left ? right.handle : left.handle
-        let partnerExpected = direction == .left ? right.frame : left.frame
+        let partnerSide: TiledSplitSide = direction == .left ? .right : .left
+        let partnerHandle = partnerSide == .left ? left.handle : right.handle
+        let partnerExpected = partnerSide == .left ? left.frame : right.frame
         guard let partnerLive = windowControl.frame(of: partnerHandle),
-              TilingSplitResize.matchesFrame(partnerLive, expected: partnerExpected, tolerance: TilingSplitResize.pairTolerance) else {
+              TilingSplitResize.matchesFrame(partnerLive, expected: partnerExpected, tolerance: TilingSplitResize.pairTolerance),
+              isOnActiveSpace(partnerHandle, partnerLive) else {
+            clearSlot(side: partnerSide, on: screenFrame)
             return
         }
 
         let leftFrame = direction == .left ? achievedFrame : partnerLive
         let rightFrame = direction == .right ? achievedFrame : partnerLive
-        guard TilingSplitResize.canPair(left: leftFrame, right: rightFrame) else { return }
+        guard TilingSplitResize.canPair(left: leftFrame, right: rightFrame) else {
+            clearSlot(side: partnerSide, on: screenFrame)
+            return
+        }
 
         let pair = TiledSplitPair(
             screenFrame: screenFrame,
@@ -245,9 +277,11 @@ final class SplitResizeCoordinator {
             }
         }
         suppressedUntil.removeValue(forKey: handle)
+        updateSpaceObserver()
     }
 
     func stopAll() {
+        removeSpaceObserver()
         observer.stopAll()
         stateByScreen.removeAll()
         suppressedUntil.removeAll()
@@ -291,6 +325,29 @@ final class SplitResizeCoordinator {
         } else {
             stateByScreen[screenFrame] = screenState
         }
+        updateSpaceObserver()
+    }
+
+    private func clearSlot(side: TiledSplitSide, on screenFrame: CGRect) {
+        guard var screenState = stateByScreen[screenFrame] else { return }
+        let evicted: WindowHandle?
+        switch side {
+        case .left:
+            evicted = screenState.left?.handle
+            screenState.left = nil
+        case .right:
+            evicted = screenState.right?.handle
+            screenState.right = nil
+        }
+        if let evicted {
+            suppressedUntil.removeValue(forKey: evicted)
+        }
+        if screenState.isEmpty {
+            stateByScreen.removeValue(forKey: screenFrame)
+        } else {
+            stateByScreen[screenFrame] = screenState
+        }
+        updateSpaceObserver()
     }
 
     private func handleFrameChanged(for handle: WindowHandle) {
@@ -313,7 +370,8 @@ final class SplitResizeCoordinator {
             let expectedPartner = partnerSide == .left ? pair.leftFrame : pair.rightFrame
 
             guard let livePartner = windowControl.frame(of: partnerHandle),
-                  TilingSplitResize.matchesFrame(livePartner, expected: expectedPartner, tolerance: TilingSplitResize.edgeTolerance) else {
+                  TilingSplitResize.matchesFrame(livePartner, expected: expectedPartner, tolerance: TilingSplitResize.edgeTolerance),
+                  isOnActiveSpace(partnerHandle, livePartner) else {
                 deactivatePair(on: screenFrame, clearSlots: true)
                 return
             }
@@ -367,5 +425,96 @@ final class SplitResizeCoordinator {
             if pair.right == handle { return (screenFrame, pair, .right) }
         }
         return nil
+    }
+
+    private func updateSpaceObserver() {
+        if stateByScreen.isEmpty {
+            removeSpaceObserver()
+        } else if spaceObserver == nil {
+            spaceObserver = workspaceNotificationCenter.addObserver(
+                forName: NSWorkspace.activeSpaceDidChangeNotification,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { self?.pruneOffSpaceUnpairedSlots() }
+                } else {
+                    Task { @MainActor [weak self] in self?.pruneOffSpaceUnpairedSlots() }
+                }
+            }
+        }
+    }
+
+    private func removeSpaceObserver() {
+        if let spaceObserver {
+            workspaceNotificationCenter.removeObserver(spaceObserver)
+            self.spaceObserver = nil
+        }
+    }
+
+    private func pruneOffSpaceUnpairedSlots() {
+        for (screenFrame, var state) in stateByScreen where state.pair == nil {
+            var changed = false
+            if let left = state.left, !isOnActiveSpace(left.handle, left.frame) {
+                suppressedUntil.removeValue(forKey: left.handle)
+                state.left = nil
+                changed = true
+            }
+            if let right = state.right, !isOnActiveSpace(right.handle, right.frame) {
+                suppressedUntil.removeValue(forKey: right.handle)
+                state.right = nil
+                changed = true
+            }
+            if changed {
+                if state.isEmpty {
+                    stateByScreen.removeValue(forKey: screenFrame)
+                } else {
+                    stateByScreen[screenFrame] = state
+                }
+            }
+        }
+        updateSpaceObserver()
+    }
+
+    nonisolated static func matchesOnScreenWindow(
+        pid: pid_t,
+        expectedNSFrame: CGRect,
+        primaryScreenHeight: CGFloat,
+        windowList: [[CFString: Any]]
+    ) -> Bool {
+        guard pid > 0, primaryScreenHeight > 0 else { return false }
+        return windowList.contains { window in
+            guard let ownerPID = (window[kCGWindowOwnerPID] as? NSNumber)?.int32Value, ownerPID == pid,
+                  (window[kCGWindowLayer] as? NSNumber)?.intValue == 0,
+                  ((window[kCGWindowAlpha] as? NSNumber)?.doubleValue ?? 1) > 0,
+                  let boundsDict = window[kCGWindowBounds] as? NSDictionary,
+                  let cgBounds = CGRect(dictionaryRepresentation: boundsDict) else {
+                return false
+            }
+            let nsBounds = ScreenCoordinates.flipVertical(cgBounds, primaryScreenHeight: primaryScreenHeight)
+            return TilingSplitResize.matchesFrame(
+                nsBounds,
+                expected: expectedNSFrame,
+                tolerance: TilingSplitResize.pairTolerance
+            )
+        }
+    }
+
+    private static func windowIsOnActiveSpace(_ handle: WindowHandle, expectedNSFrame: CGRect) -> Bool {
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(handle.element, &pid) == .success, pid > 0,
+              let primaryHeight = NSScreen.screens.first?.frame.height,
+              let windowList = CGWindowListCopyWindowInfo(
+                  [.optionOnScreenOnly, .excludeDesktopElements],
+                  kCGNullWindowID
+              ) as? [[CFString: Any]] else {
+            return false
+        }
+        return matchesOnScreenWindow(
+            pid: pid,
+            expectedNSFrame: expectedNSFrame,
+            primaryScreenHeight: primaryHeight,
+            windowList: windowList
+        )
     }
 }

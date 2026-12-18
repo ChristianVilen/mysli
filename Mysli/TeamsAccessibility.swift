@@ -253,7 +253,7 @@ final class TeamsAccessibility<Reader: TeamsAXReading> {
         let node: Reader.Node
         let parent: Int?
         let identifier: String
-        var buttons: [Reader.Node] = []
+        var buttons: [Int] = []
     }
     private struct Ownership {
         var bounds = CGRect.infinite
@@ -360,7 +360,7 @@ final class TeamsAccessibility<Reader: TeamsAXReading> {
     private func budget(_ deadline: TimeInterval) throws -> TimeInterval {
         let remaining = deadline - now()
         guard !Task.isCancelled, remaining > 0 else { throw TeamsScanReason.deadline }
-        return min(0.05, remaining)
+        return max(0.001, remaining)
     }
 
     private func walk(_ node: Reader.Node, parent: Int?, ownership: Ownership, depth: Int, tree: inout Tree, count: inout Int,
@@ -397,7 +397,7 @@ final class TeamsAccessibility<Reader: TeamsAXReading> {
         }
         if metadata.role == "AXButton", metadata.enabled, Self.validBounds(metadata.bounds),
            let owner = ownership.control {
-            tree.controls[owner].buttons.append(node)
+            tree.controls[owner].buttons.append(index)
         }
         let descendants = Ownership(
             bounds: Self.validBounds(metadata.bounds) ? ownership.bounds.intersection(metadata.bounds) : .null,
@@ -432,30 +432,35 @@ final class TeamsAccessibility<Reader: TeamsAXReading> {
                 knownScope = label == "Meeting controls" || label == "Calling controls"
             }
             guard knownScope else { continue }
-            if try hasEndCallButton(control.buttons, deadline: deadline) { return true }
-            for (index, group) in tree.items.enumerated() {
+            if try hasEndCallButton(control.buttons, in: tree, deadline: deadline) { return true }
+            for (groupIndex, group) in tree.items.enumerated() {
                 let metadata = group.metadata
                 guard group.parent == control.parent, metadata.role == "AXGroup",
                       group.rootOwned, metadata.visible, !group.selfOwned, !forbidden(metadata) else { continue }
-                let buttons = tree.items.filter {
-                    $0.parent == index && $0.metadata.role == "AXButton"
-                        && $0.metadata.enabled && $0.metadata.visible && $0.bounded && !forbidden($0.metadata)
-                }.map(\.node)
+                let buttons = tree.items.indices.filter {
+                    let item = tree.items[$0]
+                    return item.parent == groupIndex && item.metadata.role == "AXButton"
+                        && item.metadata.enabled && item.metadata.visible && item.bounded && !forbidden(item.metadata)
+                }
                 guard !buttons.isEmpty else { continue }
                 let callingControls: Bool
                 if metadata.identifier.lowercased() == "calling-controls" { callingControls = true }
                 else {
                     callingControls = try readLabel(group.node, kind: .control, deadline: deadline) == "Calling controls"
                 }
-                if callingControls, try hasEndCallButton(buttons, deadline: deadline) { return true }
+                if callingControls, try hasEndCallButton(buttons, in: tree, deadline: deadline) { return true }
             }
         }
         return false
     }
 
-    private func hasEndCallButton(_ buttons: [Reader.Node], deadline: TimeInterval) throws -> Bool {
-        for button in buttons {
-            let label = try readLabel(button, kind: .control, deadline: deadline)
+    private static var endCallIdentifiers: Set<String> { ["hangup-button", "call-hangup"] }
+
+    private func hasEndCallButton(_ buttons: [Int], in tree: Tree, deadline: TimeInterval) throws -> Bool {
+        for index in buttons {
+            let item = tree.items[index]
+            if Self.endCallIdentifiers.contains(item.metadata.identifier.lowercased()) { return true }
+            let label = try readLabel(item.node, kind: .control, deadline: deadline)
             if label == "Hang up" || label == "Leave" { return true }
         }
         return false

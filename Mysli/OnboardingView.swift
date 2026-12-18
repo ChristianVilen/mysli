@@ -69,9 +69,10 @@ final class OnboardingView: NSView {
         return box
     }()
     private lazy var dictationKeyRow = optionRow(
-        title: "Dictation key", detail: "Hold this key to dictate. Fn needs Input Monitoring. Control + Option + D does not.",
+        title: "Dictation key", detail: dictationKeyDetail,
         icon: MysliTool.neutralIcon(symbolName: "keyboard", size: Self.optionIconSize, description: "Dictation key"),
         control: dictationKey)
+    let dictationKeyDetail = SettingsLayout.label("", size: 12, secondary: true)
     private let dictationNeeds = SettingsLayout.label("", size: 11, secondary: true)
     private let toolsHint = SettingsLayout.label("Select at least one tool. You can change this later in Settings.", size: 12, secondary: true)
     /// The step whose values the view last read, so that a new render of the same step reads nothing again.
@@ -253,7 +254,7 @@ final class OnboardingView: NSView {
             aiStep = step
         case .screenshots where screenshotGuide == nil:
             let guide = SystemShortcutConflictGuide(spec: .screenshots, openKeyboardSettings: openKeyboardSettings)
-            SettingsLayout.add(SettingsLayout.page(title: "Screenshot shortcuts", subtitle: "macOS uses Shift + Command + 3 or 4 for its own screenshots. Turn off its shortcuts so that Mysli can use them. You can also continue and do this later on the Screenshots page in Settings."), to: screenshots)
+            SettingsLayout.add(SettingsLayout.page(title: "Screenshot shortcuts", subtitle: "macOS uses Shift + Command + 3 or 4 for its own screenshots. Turn off its shortcuts so that \(Bundle.main.appName) can use them. You can also continue and do this later on the Screenshots page in Settings."), to: screenshots)
             SettingsLayout.add(guide, to: screenshots)
             screenshotGuide = guide
         case .permissions where !accessBuilt:
@@ -290,6 +291,8 @@ final class OnboardingView: NSView {
         let mode = settings.dictationKeyMode
         dictationKey.setCarbonTitle(settings.dictationCarbonTitle)
         dictationKey.mode = mode
+        let alternative = settings.keyCombination(for: .dictation).map { " \($0.spokenName) does not." } ?? ""
+        dictationKeyDetail.stringValue = "Hold this key to dictate. Fn needs Input Monitoring.\(alternative)"
         let needed = RequiredPermissions(tools: [.dictation], calendarReminders: false, dictationKeyMode: mode).permissions
         dictationNeeds.stringValue = "Needs: \(needed.map(\.title).joined(separator: ", "))"
     }
@@ -370,7 +373,7 @@ final class OnboardingView: NSView {
             case .windows: "Tile windows with Control + Option and the arrow keys."
             case .keepAwake: "Keep the Mac awake for a set time."
             case .meetings: "Record calls on this Mac. The summary tool you choose gets the transcript and your typed notes."
-            case .dictation: "Hold a key to dictate. Send the words to Claude, then paste them."
+            case .dictation: "Hold a key to dictate. Transcribe speech on this Mac, optionally polish it, and paste it."
             case .launcher: "Launch apps, find local files, search menus, insert emoji & symbols, run calculations, and trigger \(appName) actions with Command + Space."
             }
             let button = OnboardingCheckmarkButton(title: tool.title, accent: tool.onboardingTint, target: self, action: #selector(toolChanged(_:)))
@@ -416,8 +419,8 @@ final class OnboardingView: NSView {
     }
 
     /// A choice that belongs to the tool row above it, indented below that row's icon.
-    private func optionRow(title: String, detail: String, icon: NSImage, control: NSPopUpButton) -> NSStackView {
-        let copy = Self.copy(title: title, labels: [SettingsLayout.label(detail, size: 12, secondary: true)])
+    private func optionRow(title: String, detail: NSTextField, icon: NSImage, control: NSPopUpButton) -> NSStackView {
+        let copy = Self.copy(title: title, labels: [detail])
         control.setContentHuggingPriority(.required, for: .horizontal)
         control.setContentCompressionResistancePriority(.required, for: .horizontal)
         control.widthAnchor.constraint(equalToConstant: SettingsLayout.popUpWidth).isActive = true

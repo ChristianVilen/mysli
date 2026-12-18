@@ -38,13 +38,19 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     private let scrollView = NSScrollView()
     private let filePreviewPane: LauncherFilePreviewPane
     private let expandedFilePreviewView: LauncherExpandedFilePreviewView
+    private let protectedFoldersBar = NSView()
+    private let protectedFoldersLabel = NSTextField(labelWithString: "")
+    private let protectedFoldersButton = NSButton(title: "Allow", target: nil, action: nil)
     private let emojiGridView: LauncherEmojiGridView
     private let actionMenuOverlay: LauncherActionMenuOverlay
 
     private var drawerHeightConstraint: NSLayoutConstraint!
     private var scrollViewFullTrailingConstraint: NSLayoutConstraint!
     private var scrollViewSplitTrailingConstraint: NSLayoutConstraint!
+    private var scrollViewBottomToDrawerConstraint: NSLayoutConstraint!
+    private var scrollViewBottomToBannerConstraint: NSLayoutConstraint!
     private var filePreviewBottomConstraint: NSLayoutConstraint!
+    private var filePreviewBottomToBannerConstraint: NSLayoutConstraint!
     private var expandedPreviewBottomConstraint: NSLayoutConstraint!
     private var actionMenuBottomConstraint: NSLayoutConstraint!
     private var tableFrameObserver: NSObjectProtocol?
@@ -311,20 +317,37 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         scrollView.isHidden = isEmoji || isCalcOnlyActionMenu || isExpanded
         filePreviewPane.isHidden = !isFiles || isExpanded
         expandedFilePreviewView.isHidden = !isExpanded
+        let banner = controller.protectedFoldersBanner
+        let showsProtectedBanner = banner != nil
+        protectedFoldersBar.isHidden = !showsProtectedBanner
+        if let banner {
+            protectedFoldersLabel.stringValue = banner.message
+            protectedFoldersButton.title = banner.buttonTitle
+            protectedFoldersButton.setAccessibilityLabel("\(banner.buttonTitle) Files and Folders")
+        }
         if isExpanded {
             scrollViewSplitTrailingConstraint.isActive = false
+            scrollViewBottomToBannerConstraint.isActive = false
+            scrollViewBottomToDrawerConstraint.isActive = true
             filePreviewBottomConstraint.isActive = false
+            filePreviewBottomToBannerConstraint.isActive = false
             scrollViewFullTrailingConstraint.isActive = true
             expandedPreviewBottomConstraint.isActive = true
         } else if isFiles {
             expandedPreviewBottomConstraint.isActive = false
             scrollViewFullTrailingConstraint.isActive = false
             scrollViewSplitTrailingConstraint.isActive = true
-            filePreviewBottomConstraint.isActive = true
+            scrollViewBottomToDrawerConstraint.isActive = !showsProtectedBanner
+            scrollViewBottomToBannerConstraint.isActive = showsProtectedBanner
+            filePreviewBottomConstraint.isActive = !showsProtectedBanner
+            filePreviewBottomToBannerConstraint.isActive = showsProtectedBanner
         } else {
             expandedPreviewBottomConstraint.isActive = false
             scrollViewSplitTrailingConstraint.isActive = false
+            scrollViewBottomToBannerConstraint.isActive = false
+            scrollViewBottomToDrawerConstraint.isActive = true
             filePreviewBottomConstraint.isActive = false
+            filePreviewBottomToBannerConstraint.isActive = false
             scrollViewFullTrailingConstraint.isActive = true
         }
         if !isFiles || isExpanded {
@@ -821,8 +844,11 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         }
         expandedFilePreviewView.isHidden = true
 
+        configureProtectedFoldersBar()
+
         drawerSurface.content.addSubview(scrollView)
         drawerSurface.content.addSubview(filePreviewPane)
+        drawerSurface.content.addSubview(protectedFoldersBar)
         drawerSurface.content.addSubview(expandedFilePreviewView)
         drawerSurface.content.addSubview(emojiGridView)
         drawerSurface.content.addSubview(actionMenuOverlay)
@@ -835,8 +861,19 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
             equalTo: filePreviewPane.leadingAnchor,
             constant: -4
         )
+        scrollViewBottomToDrawerConstraint = scrollView.bottomAnchor.constraint(
+            equalTo: drawerSurface.content.bottomAnchor,
+            constant: -LauncherMetrics.tableVerticalInset
+        )
+        scrollViewBottomToBannerConstraint = scrollView.bottomAnchor.constraint(
+            equalTo: protectedFoldersBar.topAnchor,
+            constant: -4
+        )
         filePreviewBottomConstraint = filePreviewPane.bottomAnchor.constraint(
             equalTo: drawerSurface.content.bottomAnchor
+        )
+        filePreviewBottomToBannerConstraint = filePreviewPane.bottomAnchor.constraint(
+            equalTo: protectedFoldersBar.topAnchor
         )
         expandedPreviewBottomConstraint = expandedFilePreviewView.bottomAnchor.constraint(
             equalTo: drawerSurface.content.bottomAnchor
@@ -850,11 +887,16 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
             scrollView.leadingAnchor.constraint(equalTo: drawerSurface.content.leadingAnchor, constant: LauncherMetrics.tableHorizontalInset),
             scrollViewFullTrailingConstraint,
             scrollView.topAnchor.constraint(equalTo: drawerSurface.content.topAnchor, constant: LauncherMetrics.tableVerticalInset),
-            scrollView.bottomAnchor.constraint(equalTo: drawerSurface.content.bottomAnchor, constant: -LauncherMetrics.tableVerticalInset),
+            scrollViewBottomToDrawerConstraint,
 
             filePreviewPane.trailingAnchor.constraint(equalTo: drawerSurface.content.trailingAnchor),
             filePreviewPane.topAnchor.constraint(equalTo: drawerSurface.content.topAnchor),
             filePreviewPane.widthAnchor.constraint(equalToConstant: LauncherMetrics.filePreviewPaneWidth),
+
+            protectedFoldersBar.leadingAnchor.constraint(equalTo: drawerSurface.content.leadingAnchor),
+            protectedFoldersBar.trailingAnchor.constraint(equalTo: drawerSurface.content.trailingAnchor),
+            protectedFoldersBar.bottomAnchor.constraint(equalTo: drawerSurface.content.bottomAnchor),
+            protectedFoldersBar.heightAnchor.constraint(equalToConstant: 36),
 
             expandedFilePreviewView.leadingAnchor.constraint(equalTo: drawerSurface.content.leadingAnchor),
             expandedFilePreviewView.trailingAnchor.constraint(equalTo: drawerSurface.content.trailingAnchor),
@@ -868,6 +910,61 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
             actionMenuOverlay.trailingAnchor.constraint(equalTo: drawerSurface.content.trailingAnchor, constant: -10),
             actionMenuBottomConstraint,
         ])
+    }
+
+    private func configureProtectedFoldersBar() {
+        protectedFoldersBar.translatesAutoresizingMaskIntoConstraints = false
+        protectedFoldersBar.isHidden = true
+
+        let separator = NSBox()
+        separator.boxType = .separator
+        separator.translatesAutoresizingMaskIntoConstraints = false
+
+        let icon = NSImageView()
+        icon.image = NSImage(systemSymbolName: "folder.badge.questionmark", accessibilityDescription: nil)
+        icon.contentTintColor = .secondaryLabelColor
+        icon.translatesAutoresizingMaskIntoConstraints = false
+
+        protectedFoldersLabel.font = .systemFont(ofSize: 12)
+        protectedFoldersLabel.textColor = .secondaryLabelColor
+        protectedFoldersLabel.lineBreakMode = .byTruncatingTail
+        protectedFoldersLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        protectedFoldersLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        protectedFoldersButton.bezelStyle = .rounded
+        protectedFoldersButton.controlSize = .small
+        protectedFoldersButton.target = self
+        protectedFoldersButton.action = #selector(protectedFoldersClicked)
+        protectedFoldersButton.setContentHuggingPriority(.required, for: .horizontal)
+        protectedFoldersButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        protectedFoldersButton.translatesAutoresizingMaskIntoConstraints = false
+
+        protectedFoldersBar.addSubview(separator)
+        protectedFoldersBar.addSubview(icon)
+        protectedFoldersBar.addSubview(protectedFoldersLabel)
+        protectedFoldersBar.addSubview(protectedFoldersButton)
+
+        NSLayoutConstraint.activate([
+            separator.leadingAnchor.constraint(equalTo: protectedFoldersBar.leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: protectedFoldersBar.trailingAnchor),
+            separator.topAnchor.constraint(equalTo: protectedFoldersBar.topAnchor),
+
+            icon.leadingAnchor.constraint(equalTo: protectedFoldersBar.leadingAnchor, constant: 14),
+            icon.centerYAnchor.constraint(equalTo: protectedFoldersBar.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            icon.heightAnchor.constraint(equalToConstant: 16),
+
+            protectedFoldersLabel.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            protectedFoldersLabel.centerYAnchor.constraint(equalTo: protectedFoldersBar.centerYAnchor),
+            protectedFoldersLabel.trailingAnchor.constraint(lessThanOrEqualTo: protectedFoldersButton.leadingAnchor, constant: -10),
+
+            protectedFoldersButton.trailingAnchor.constraint(equalTo: protectedFoldersBar.trailingAnchor, constant: -12),
+            protectedFoldersButton.centerYAnchor.constraint(equalTo: protectedFoldersBar.centerYAnchor),
+        ])
+    }
+
+    @objc private func protectedFoldersClicked() {
+        controller.requestProtectedFoldersAccess()
     }
 
     // MARK: - Pointer Actions

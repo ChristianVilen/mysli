@@ -30,6 +30,7 @@ final class EditorWindowTests: XCTestCase {
         savedConfirmationFrames = []
         editor = EditorWindow(image: NSImage(size: NSSize(width: 20, height: 20)), fileURL: fileURL, store: store, screens: screens,
                               liveText: liveText,
+                              activation: .fake(),
                               showSaveFailure: { [unowned self] _, error in
                                   self.shownSaveFailures.append(error.localizedDescription)
                               },
@@ -79,7 +80,8 @@ final class EditorWindowTests: XCTestCase {
         // image caps first to w=800, then height wins: h=640, w=640 —
         // content is 640 wide, 640 + 44 toolbar tall.
         let capped = EditorWindow(image: NSImage(size: NSSize(width: 1000, height: 1000)),
-                                  fileURL: fileURL, store: store, screens: screens, liveText: FakeEditorLiveText())
+                                  fileURL: fileURL, store: store, screens: screens, liveText: FakeEditorLiveText(),
+                                  activation: .fake())
         defer { capped.close() }
 
         XCTAssertEqual(capped.contentView?.frame.size, NSSize(width: 640, height: 684))
@@ -87,7 +89,8 @@ final class EditorWindowTests: XCTestCase {
 
     func testNarrowImageStillGetsTheMinimumToolbarWidth() {
         let narrow = EditorWindow(image: NSImage(size: NSSize(width: 100, height: 100)),
-                                  fileURL: fileURL, store: store, screens: screens, liveText: FakeEditorLiveText())
+                                  fileURL: fileURL, store: store, screens: screens, liveText: FakeEditorLiveText(),
+                                  activation: .fake())
         defer { narrow.close() }
 
         XCTAssertEqual(narrow.contentView?.frame.size, NSSize(width: 490, height: 144))
@@ -99,6 +102,7 @@ final class EditorWindowTests: XCTestCase {
         let cg = MockScreenCapture.makeImage(width: 200, height: 100)
         let image = NSImage(cgImage: cg, size: NSSize(width: 200, height: 100))
         let cropping = EditorWindow(image: image, fileURL: fileURL, store: store, screens: screens, liveText: FakeEditorLiveText(),
+                                    activation: .fake(),
                                     showSavedConfirmation: { _, _ in })
         defer { cropping.close() }
 
@@ -111,7 +115,7 @@ final class EditorWindowTests: XCTestCase {
     }
 
     func testUndoMenuActionRemovesAnnotationsAndUpdatesValidation() {
-        let undoItem = NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let undoItem = NSMenuItem(title: "Undo", action: #selector(EditorWindow.undo(_:)), keyEquivalent: "z")
         XCTAssertFalse(editor.validateMenuItem(undoItem))
 
         editor.activeTool = .arrow
@@ -138,6 +142,7 @@ final class EditorWindowTests: XCTestCase {
         let image = NSImage(cgImage: context.makeImage()!, size: NSSize(width: 100, height: 80))
 
         let annotating = EditorWindow(image: image, fileURL: fileURL, store: store, screens: screens, liveText: FakeEditorLiveText(),
+                                      activation: .fake(),
                                       showSavedConfirmation: { _, _ in })
         defer { annotating.close() }
 
@@ -189,7 +194,8 @@ final class EditorWindowTests: XCTestCase {
     func testUnsupportedLiveTextStaysDisabledWhenTextToolIsSelected() {
         let unsupported = FakeEditorLiveText(isSupported: false)
         let window = EditorWindow(image: NSImage(size: NSSize(width: 100, height: 100)),
-                                  fileURL: fileURL, store: store, screens: screens, liveText: unsupported)
+                                  fileURL: fileURL, store: store, screens: screens, liveText: unsupported,
+                                  activation: .fake())
         defer { window.close() }
 
         window.activeTool = .text
@@ -213,7 +219,7 @@ final class EditorWindowTests: XCTestCase {
         XCTAssertEqual(editor.contentView?.frame.width, EditorWindow.minimumContentWidth)
     }
 
-    func testAttachToMeetingSendsAnnotatedCroppedImageWithoutOverwritingFile() throws {
+    func testAttachToMeetingSavesEditedCompositeToStoredFileBeforeAttaching() throws {
         let context = CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpaceCreateDeviceRGB(),
                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -222,10 +228,15 @@ final class EditorWindowTests: XCTestCase {
         let image = NSImage(cgImage: context.makeImage()!, size: NSSize(width: 200, height: 100))
 
         var attached: NSImage?
+        var savedCountAtAttach = 0
         var closed = 0
         let window = EditorWindow(image: image, fileURL: fileURL, store: store, screens: screens,
-                                  liveText: FakeEditorLiveText(), canAttachToMeeting: true,
-                                  onAttachToMeeting: { attached = $0; return true })
+                                  liveText: FakeEditorLiveText(), activation: .fake(), canAttachToMeeting: true,
+                                  onAttachToMeeting: { [unowned self] img in
+                                      savedCountAtAttach = self.store.annotatedCalls.count
+                                      attached = img
+                                      return true
+                                  })
         window.onClose = { closed += 1 }
         defer { window.close() }
 
@@ -246,8 +257,64 @@ final class EditorWindowTests: XCTestCase {
         let pixel = try XCTUnwrap(rep.colorAt(x: 30, y: 10)?.usingColorSpace(.sRGB))
         XCTAssertGreaterThan(pixel.blueComponent, 0.8)
         XCTAssertLessThan(pixel.redComponent, 0.25)
+        XCTAssertEqual(savedCountAtAttach, 1)
+        XCTAssertEqual(store.annotatedCalls.count, 1)
+        XCTAssertEqual(store.annotatedCalls[0].url, fileURL)
+        let savedCG = try XCTUnwrap(store.annotatedCalls[0].image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        XCTAssertEqual(savedCG.width, 100)
+        XCTAssertEqual(savedCG.height, 60)
+        XCTAssertEqual(closed, 1)
+    }
+
+    func testAttachToMeetingWithoutEditsDoesNotRewriteStoredFile() {
+        var attachedCount = 0
+        var closed = 0
+        let window = EditorWindow(
+            image: NSImage(size: NSSize(width: 100, height: 100)),
+            fileURL: fileURL,
+            store: store,
+            screens: screens,
+            liveText: FakeEditorLiveText(),
+            activation: .fake(),
+            canAttachToMeeting: true,
+            onAttachToMeeting: { _ in attachedCount += 1; return true }
+        )
+        window.onClose = { closed += 1 }
+        defer { window.close() }
+
+        window.attachToMeetingTapped()
+
+        XCTAssertEqual(attachedCount, 1)
         XCTAssertTrue(store.annotatedCalls.isEmpty)
         XCTAssertEqual(closed, 1)
+    }
+
+    func testAttachToMeetingSaveFailureKeepsEditorOpenWithoutAttaching() {
+        store.annotatedSaveError = NSError(domain: "test", code: 2, userInfo: [NSLocalizedDescriptionKey: "Read-only volume."])
+        var shownSaveErrors: [String] = []
+        var attachCalled = false
+        var closed = 0
+        let cg = MockScreenCapture.makeImage(width: 80, height: 80)
+        let window = EditorWindow(
+            image: NSImage(cgImage: cg, size: NSSize(width: 80, height: 80)),
+            fileURL: fileURL,
+            store: store,
+            screens: screens,
+            liveText: FakeEditorLiveText(),
+            activation: .fake(),
+            canAttachToMeeting: true,
+            onAttachToMeeting: { _ in attachCalled = true; return true },
+            showSaveFailure: { _, error in shownSaveErrors.append(error.localizedDescription) }
+        )
+        window.onClose = { closed += 1 }
+        defer { window.close() }
+
+        window.cropRect = CGRect(x: 0, y: 0, width: 40, height: 40)
+        window.attachToMeetingTapped()
+
+        XCTAssertEqual(shownSaveErrors, ["Read-only volume."])
+        XCTAssertFalse(attachCalled)
+        XCTAssertEqual(closed, 0)
     }
 
     func testAttachToMeetingFailureKeepsEditorOpenAndShowsReason() {
@@ -259,6 +326,7 @@ final class EditorWindowTests: XCTestCase {
             store: store,
             screens: screens,
             liveText: FakeEditorLiveText(),
+            activation: .fake(),
             canAttachToMeeting: true,
             onAttachToMeeting: { _ in throw MeetingStepError("Disk full") },
             showAttachFailure: { _, error in shownFailures.append(error.localizedDescription) }
@@ -270,6 +338,80 @@ final class EditorWindowTests: XCTestCase {
 
         XCTAssertEqual(shownFailures, ["Disk full"])
         XCTAssertEqual(closed, 0)
+    }
+
+    func testFloatingPanelsStayVisibleWhenAppDeactivates() {
+        let base = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 80, height: 40))
+        defer { base.close() }
+        XCTAssertFalse(base.hidesOnDeactivate)
+
+        let thumb = ThumbnailPanel(
+            image: NSImage(size: NSSize(width: 80, height: 60)),
+            frame: NSRect(x: 0, y: 0, width: 80, height: 60),
+            imageSize: NSSize(width: 80, height: 60)
+        )
+        defer { thumb.close() }
+        XCTAssertFalse(thumb.hidesOnDeactivate)
+    }
+
+    func testPresentOpensOrdinaryWindowActivationAndCloseRestoresAccessoryOnce() {
+        var policies: [NSApplication.ActivationPolicy] = []
+        var activations = 0
+        let activation = OrdinaryWindowActivation.fake(
+            setPolicy: { policies.append($0) },
+            activateApp: { activations += 1 }
+        )
+        var closes = 0
+        let trackedLiveText = FakeEditorLiveText()
+        let window = EditorWindow(
+            image: NSImage(size: NSSize(width: 100, height: 100)),
+            fileURL: fileURL,
+            store: store,
+            screens: screens,
+            liveText: trackedLiveText,
+            activation: activation
+        )
+        window.onClose = { closes += 1 }
+        XCTAssertFalse((window as AnyObject) is NSPanel)
+
+        window.present(from: nil, reducedMotion: true)
+        XCTAssertEqual(policies, [.regular])
+        XCTAssertEqual(activations, 1)
+
+        window.close()
+        window.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: window))
+        window.close()
+
+        XCTAssertEqual(policies, [.regular, .accessory])
+        XCTAssertEqual(closes, 1)
+        XCTAssertEqual(trackedLiveText.stopCount, 1)
+    }
+
+    func testPresentPositionsWindowOnScreenContainingSourceThumbnail() {
+        let primary = ScreenGeometry(
+            frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            visibleFrame: CGRect(x: 0, y: 25, width: 1440, height: 875)
+        )
+        let secondary = ScreenGeometry(
+            frame: CGRect(x: 1440, y: 0, width: 1920, height: 1080),
+            visibleFrame: CGRect(x: 1440, y: 25, width: 1920, height: 1055)
+        )
+        let dualScreens = FakeScreens(all: [primary, secondary], mainIndex: 0)
+        let window = EditorWindow(
+            image: NSImage(size: NSSize(width: 200, height: 150)),
+            fileURL: fileURL,
+            store: store,
+            screens: dualScreens,
+            liveText: FakeEditorLiveText(),
+            activation: .fake()
+        )
+        defer { window.close() }
+
+        let secondaryThumb = NSRect(x: 3144, y: 41, width: 200, height: 120)
+        window.present(from: secondaryThumb, reducedMotion: true)
+
+        XCTAssertEqual(window.frame.origin, EditorWindow.centeredOrigin(for: window.frame.size, in: secondary.visibleFrame))
+        XCTAssertTrue(secondary.visibleFrame.contains(window.frame))
     }
 
     #if DEBUG

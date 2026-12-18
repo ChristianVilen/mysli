@@ -35,7 +35,7 @@ final class LogOutput: Sendable {
 
     // Unified logging only: a file failure sent back to the files would fail again and repeat.
     func reportFileFailure(_ error: Error) {
-        let message: LogMessage = "Could not write log file (code \((error as NSError).code)): \(error.localizedDescription)"
+        let message: LogMessage = "Could not write log file: \(ErrorTag(error), privacy: .public)"
         unified(LogLine(date: clock(), processID: processID, level: .error,
                         category: "app", message: message.text, timeZone: timeZone()))
     }

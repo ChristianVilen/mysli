@@ -4,8 +4,8 @@ import Cocoa
 /// the alignments between the search row and the list rows stay in step
 /// when they are tuned by eye at first run. Lives here with the row views
 /// rather than in `ClipboardPanel`, because these are the numbers a row
-/// draws itself against — the panel reads the same table for its chrome.
-enum Metrics {
+/// draws itself against and the panel reads the same table for its chrome.
+enum ClipboardMetrics {
     static let size = NSSize(width: 720, height: 420)
     /// Width of the left-hand list column beside the preview pane.
     static let listWidth: CGFloat = 340
@@ -102,7 +102,7 @@ final class ClipboardHistoryCellView: NSTableCellView {
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.contentTintColor = .secondaryLabelColor
 
-        label.font = .systemFont(ofSize: Metrics.rowFontSize)
+        label.font = .systemFont(ofSize: ClipboardMetrics.rowFontSize)
         label.maximumNumberOfLines = 1
         label.cell?.usesSingleLineMode = true
         label.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -125,18 +125,18 @@ final class ClipboardHistoryCellView: NSTableCellView {
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.distribution = .fill
-        stack.spacing = Metrics.iconGap
+        stack.spacing = ClipboardMetrics.iconGap
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
 
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.cellInset),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.cellInset),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: ClipboardMetrics.cellInset),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -ClipboardMetrics.cellInset),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: Metrics.iconSlot),
-            icon.heightAnchor.constraint(equalToConstant: Metrics.iconSlot),
-            thumbnailView.widthAnchor.constraint(lessThanOrEqualToConstant: Metrics.thumbnailBox.width),
-            thumbnailView.heightAnchor.constraint(lessThanOrEqualToConstant: Metrics.thumbnailBox.height),
+            icon.widthAnchor.constraint(equalToConstant: ClipboardMetrics.iconSlot),
+            icon.heightAnchor.constraint(equalToConstant: ClipboardMetrics.iconSlot),
+            thumbnailView.widthAnchor.constraint(lessThanOrEqualToConstant: ClipboardMetrics.thumbnailBox.width),
+            thumbnailView.heightAnchor.constraint(lessThanOrEqualToConstant: ClipboardMetrics.thumbnailBox.height),
         ])
     }
 
@@ -176,7 +176,7 @@ final class ClipboardHistoryCellView: NSTableCellView {
         // An attributed value ignores the cell's line break mode, so the tail truncation goes in here.
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
-        let font = label.font ?? .systemFont(ofSize: Metrics.rowFontSize)
+        let font = label.font ?? .systemFont(ofSize: ClipboardMetrics.rowFontSize)
         let text = NSMutableAttributedString()
         for (index, line) in lines.enumerated() {
             if index > 0 {

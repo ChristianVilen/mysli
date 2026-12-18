@@ -55,7 +55,13 @@ final class SettingsPageRegistry {
             return content
         }
         return shortcuts.map { title, keys, makeView, focus in
-            let names = keys.flatMap { $0.defaultCombination?.allKeycaps ?? [] }.map(\.name)
+            var names = keys.flatMap { key in
+                let active = settings?.keyCombination(for: key)
+                let fallback = key.defaultCombination
+                let combos = [active, fallback].compactMap { $0 }
+                return combos.flatMap(\.allKeycaps).map(\.name)
+            }
+            names.append(contentsOf: ["shortcut", "hotkey"])
             return SettingsSearchDestination(item: .init(page: page, title: title, keywords: names)) {
                 .init(view: makeView(), control: focus())
             }

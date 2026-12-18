@@ -97,6 +97,101 @@ final class ImageStoreTests: XCTestCase {
         XCTAssertEqual(sut.generateCombinedFileName(for: date), "Screenshot_2026-02-25_at_14-30-00_combined.png")
     }
 
+    func testDateFormatterUsesEnUSPosixLocale() {
+        XCTAssertEqual(ImageStore.fileNameFormatterLocale.identifier, "en_US_POSIX")
+        let utc = TimeZone(secondsFromGMT: 0)!
+        let fixed = Date(timeIntervalSince1970: 1_772_029_800)
+        XCTAssertEqual(ImageStore.dateString(for: fixed, timeZone: utc), "2026-02-25_at_14-30-00")
+    }
+
+    // MARK: - Retina scale
+
+    func testStoreWithPointScalePreservesLogicalSizeAndRetinaPNGMetadata() throws {
+        let cg = MockScreenCapture.makeImage(width: 200, height: 120)
+        let result = try sut.store(cgImage: cg, pointScale: 2)
+
+        XCTAssertEqual(result.image.size, NSSize(width: 100, height: 60))
+        let storedCG = try XCTUnwrap(result.image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        XCTAssertEqual(storedCG.width, 200)
+        XCTAssertEqual(storedCG.height, 120)
+
+        let png = try XCTUnwrap(mockFileManager.writtenFiles.last?.data)
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: png))
+        XCTAssertEqual(rep.pixelsWide, 200)
+        XCTAssertEqual(rep.pixelsHigh, 120)
+        XCTAssertEqual(rep.size.width, 100, accuracy: 0.1)
+        XCTAssertEqual(rep.size.height, 60, accuracy: 0.1)
+
+        let second = try sut.store(cgImage: MockScreenCapture.makeImage(width: 200, height: 80), pointScale: 2)
+        let combined = try XCTUnwrap(sut.storeCombined(top: result.image, bottom: second.image))
+        XCTAssertEqual(combined.image.size, NSSize(width: 100, height: 100))
+        let combinedRep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(mockFileManager.writtenFiles.last?.data)))
+        XCTAssertEqual(combinedRep.pixelsWide, 200)
+        XCTAssertEqual(combinedRep.pixelsHigh, 200)
+        XCTAssertEqual(combinedRep.size.width, 100, accuracy: 0.1)
+        XCTAssertEqual(combinedRep.size.height, 100, accuracy: 0.1)
+    }
+
+    func testCaptureManagerForwardsPointScaleToImageStore() async throws {
+        final class ScaledScreenCapture: ScreenCapturing {
+            func captureScreen(rect: CGRect, excludingWindowIDs: Set<CGWindowID>) async -> CGImage? {
+                MockScreenCapture.makeImage(width: 200, height: 100)
+            }
+            func captureWindow(windowID: CGWindowID) async -> CGImage? {
+                MockScreenCapture.makeImage(width: 160, height: 80)
+            }
+            func captureScreenImage(rect: CGRect, excludingWindowIDs: Set<CGWindowID>) async -> CapturedImage? {
+                CapturedImage(cgImage: MockScreenCapture.makeImage(width: 200, height: 100), pointScale: 2)
+            }
+            func captureWindowImage(windowID: CGWindowID) async -> CapturedImage? {
+                CapturedImage(cgImage: MockScreenCapture.makeImage(width: 160, height: 80), pointScale: 2)
+            }
+        }
+
+        let manager = CaptureManager(screenCapture: ScaledScreenCapture(), store: sut)
+        let frame = CGRect(x: 0, y: 0, width: 1440, height: 900)
+
+        let areaResult = try await manager.capture(rect: CGRect(x: 0, y: 0, width: 100, height: 50),
+                                                   screenFrame: frame, primaryHeight: 900, excludingWindowIDs: [])
+        let area = try XCTUnwrap(areaResult)
+        XCTAssertEqual(area.image.size, NSSize(width: 100, height: 50))
+
+        let windowResult = try await manager.captureWindow(windowID: 1)
+        let window = try XCTUnwrap(windowResult)
+        XCTAssertEqual(window.image.size, NSSize(width: 80, height: 40))
+    }
+
+    func testSystemClipboardWritesPngAndTiffAtomicallyOnMainThread() throws {
+        final class Box: @unchecked Sendable {
+            var ranOffMainThread = false
+            var result: CaptureResult?
+        }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let clipboard = SystemClipboard(pasteboard: board)
+        let store = ImageStore(fileManager: mockFileManager, clipboard: clipboard)
+
+        let capturedOnBackground = expectation(description: "background store finished")
+        let box = Box()
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            box.ranOffMainThread = !Thread.isMainThread
+            box.result = try? store.store(cgImage: MockScreenCapture.makeImage(width: 6, height: 4))
+            capturedOnBackground.fulfill()
+        }
+        wait(for: [capturedOnBackground], timeout: 1.0)
+
+        XCTAssertTrue(box.ranOffMainThread)
+        let result = try XCTUnwrap(box.result)
+        XCTAssertEqual(board.pasteboardItems?.count, 1)
+        XCTAssertNotNil(board.data(forType: .png))
+        XCTAssertNotNil(board.data(forType: .tiff))
+        XCTAssertEqual(clipboard.pngData, mockFileManager.writtenFiles.last?.data)
+
+        store.delete(at: result.fileURL)
+        XCTAssertNil(board.data(forType: .png))
+    }
+
     // MARK: - saveAnnotated()
 
     func testSaveAnnotatedWritesFileAndCopiesToClipboard() throws {

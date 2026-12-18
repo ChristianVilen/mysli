@@ -261,6 +261,15 @@ struct LauncherCalculator: Sendable {
         if clean != 0 && abs(clean) < 0.01 {
             digits = max(digits, 8)
         }
+        var integerDigits = 0
+        if abs(clean) >= 1 {
+            var intPart = UInt64(abs(clean))
+            while intPart > 0 {
+                integerDigits += 1
+                intPart /= 10
+            }
+        }
+        digits = min(digits, max(0, 15 - integerDigits))
 
         var formatted = String(format: "%.*f", digits, clean)
         if formatted.contains(".") {

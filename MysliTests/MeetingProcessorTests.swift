@@ -1,4 +1,6 @@
+import AppKit
 import XCTest
+import os
 @testable import Mysli
 
 @MainActor
@@ -490,6 +492,109 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
         XCTAssertEqual(meeting.stage(), .pending(.transcribe))
         XCTAssertEqual(apple.downloads, [])
         XCTAssertEqual(apple.loads, [])
+    }
+
+    func testAutomaticEnglishMeetingRunsSoundAlikeWordsWithResolvedDictionary() async throws {
+        guard NSSpellChecker.shared.availableLanguages.contains(where: { $0 == "en" || $0.hasPrefix("en_") }) else {
+            throw XCTSkip("This Mac has no English spelling dictionary.")
+        }
+        let meeting = try makeMeeting()
+        whisper.automaticChoice = "en"
+        whisper.byFileName["them.caf"] = .success(TrackTranscript(
+            segments: [TranscriptSegment(start: 1, end: 3, text: "Kornetic ran genetic tests on Friday")], duration: 60))
+        knownWords = KnownWordsList(markdown: "- Konetik → **Conetic** ✓\n")
+        let processor = makeMeetingProcessor(
+            transcribers: [whisper, apple],
+            roomLabeller: labeller,
+            runner: runner,
+            knownWords: { [unowned self] in knownWords },
+            isOrdinary: OrdinaryWords.dictionaryCheck(language: { .automatic }),
+            language: .automatic
+        )
+
+        let outcome = await process(meeting, with: processor)
+        XCTAssertEqual(outcome, .done(summary: meeting.url(for: .summary)))
+        XCTAssertTrue(try meeting.read(.transcript).contains("Transcript by Whisper in English, chosen by Automatic."))
+        let review = try XCTUnwrap(meeting.wordReview(knownWords: .empty))
+        XCTAssertEqual(review.questions.map(\.heard), ["Kornetic"])
+        XCTAssertEqual(review.questions.map(\.suggestion), ["Conetic"])
+    }
+
+    func testUpdateNotesWritesTranscriptOnlyAfterSummaryFinishesAndNotWhenCancelled() async throws {
+        let meeting = try makeMeeting()
+        whisper.byFileName["them.caf"] = .success(TrackTranscript(
+            segments: [TranscriptSegment(start: 1, end: 3, text: "Ask Convio on Friday")], duration: 60))
+        let initial = await process(meeting)
+        XCTAssertEqual(initial, .done(summary: meeting.url(for: .summary)))
+        let originalTranscript = try meeting.read(.transcript)
+        let originalSummary = try meeting.read(.summary)
+
+        knownWords = KnownWordsList(markdown: "- Convio → **Konvio** ✓\n")
+
+        // 1. Pre-cancelled updateNotes and process write nothing.
+        let preCancelledUpdate = Task { () -> NotesUpdateOutcome in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await makeProcessor().updateNotes(meeting, engines: .automatic)
+        }
+        let preCancelledOutcome = await preCancelledUpdate.value
+        XCTAssertEqual(preCancelledOutcome, .cancelled)
+        XCTAssertEqual(try meeting.read(.transcript), originalTranscript)
+
+        let pendingMeeting = try makeMeeting()
+        let preCancelledProcess = Task { () -> MeetingOutcome in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await makeProcessor().process(pendingMeeting, engines: .automatic) { _ in }
+        }
+        let preCancelledProcessOutcome = await preCancelledProcess.value
+        XCTAssertEqual(preCancelledProcessOutcome, .cancelled)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pendingMeeting.url(for: .transcript).path))
+
+        // 2. Cancelling updateNotes while the summary tool runs leaves transcript.md untouched.
+        let blocking = BlockingSummaryRunner()
+        let cancellingProcessor = makeProcessor(runner: blocking)
+        let inFlight = Task { await cancellingProcessor.updateNotes(meeting, engines: .automatic) }
+        await waitUntil { blocking.isStarted }
+        XCTAssertEqual(try meeting.read(.transcript), originalTranscript)
+        inFlight.cancel()
+        blocking.release()
+        let cancelledOutcome = await inFlight.value
+        XCTAssertEqual(cancelledOutcome, .cancelled)
+        XCTAssertEqual(try meeting.read(.transcript), originalTranscript)
+        XCTAssertEqual(try meeting.read(.summary), originalSummary)
+
+        // 3. A non-cancelled summary tool failure still updates transcript.md while preserving summary.md.
+        runner.results["agy"] = .success(CommandResult(termination: .exited(1), stdout: "", stderr: "failed"))
+        runner.results["claude"] = .success(CommandResult(termination: .timedOut, stdout: "", stderr: ""))
+        let failedOutcome = await makeProcessor().updateNotes(meeting, engines: .automatic)
+        guard case .summaryToolFailed = failedOutcome else { return XCTFail("\(failedOutcome)") }
+        XCTAssertTrue(try meeting.read(.transcript).contains("Ask Konvio on Friday"))
+        XCTAssertEqual(try meeting.read(.summary), originalSummary)
+    }
+}
+
+private final class BlockingSummaryRunner: CommandRunning {
+    private let state = OSAllocatedUnfairLock(initialState: (started: false, continuation: CheckedContinuation<Void, Never>?.none))
+
+    var isStarted: Bool { state.withLock { $0.started } }
+
+    func release() {
+        let continuation = state.withLock { state -> CheckedContinuation<Void, Never>? in
+            defer { state.continuation = nil }
+            return state.continuation
+        }
+        continuation?.resume()
+    }
+
+    func run(executable: URL, arguments: [String], input: String?, searchPath: [String],
+             timeout: Duration) async throws -> CommandResult {
+        await withCheckedContinuation { continuation in
+            state.withLock {
+                $0.started = true
+                $0.continuation = continuation
+            }
+        }
+        try Task.checkCancellation()
+        return CommandResult(termination: .exited(0), stdout: defaultNotes, stderr: "")
     }
 }
 

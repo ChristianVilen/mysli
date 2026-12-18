@@ -223,16 +223,18 @@ final class LiveTranslationController {
     /// Cancels in-flight translation tasks without discarding cached translations for the active meeting.
     func cancelInFlight() {
         remoteWorker?.stop()
+        if !remoteTasks.isEmpty || !tasks.isEmpty {
+            generation += 1
+        }
         for task in remoteTasks.values { task.cancel() }
         remoteTasks.removeAll()
-        guard !tasks.isEmpty else { return }
         for task in tasks.values { task.cancel() }
         tasks.removeAll()
     }
 
     /// Clears all in-memory translations and cancels tasks and sessions. Called at Stop or new meeting.
     func reset() {
-        remoteWorker?.stop()
+        remoteWorker?.reset()
         let hadWork = !tasks.isEmpty || !outcomes.isEmpty || !pairAvailability.isEmpty || !remoteEntries.isEmpty || !remoteTasks.isEmpty
         if hadWork {
             generation += 1
@@ -288,7 +290,7 @@ final class LiveTranslationController {
     }
 
     func decorated(_ rows: [LiveRow]) -> [LiveRow] {
-        guard targetLanguage != nil else { return rows }
+        guard let target = targetLanguage else { return rows }
         var result: [LiveRow]
         if translatedCount > 0 {
             result = rows.map { row in
@@ -301,15 +303,37 @@ final class LiveTranslationController {
             result = rows
         }
         guard !remoteEntries.isEmpty else { return result }
-        // Replace overlapping Apple remote rows (which become English phonetic gibberish when speakers
-        // switch to another language such as Korean) with the Whisper native-script + translated rows.
-        result.removeAll { row in
+        let targetCode = WhisperLanguages.normalizedCode(for: target)
+        func shouldReplace(_ row: LiveRow, with entry: RemoteEntry) -> Bool {
             guard case .speech(let speaker, _, _) = row.content, speaker.track == .system else { return false }
-            return remoteEntries.contains { row.at >= $0.start - 0.75 && row.at <= $0.end + 0.75 }
+            if let code = row.languageCode.map({ WhisperLanguages.normalizedCode(for: Locale.Language(identifier: $0)) }),
+               code == targetCode {
+                return false
+            }
+            if entry.end > entry.start {
+                return row.at >= entry.start && row.at < entry.end
+            }
+            return row.at == entry.start
         }
-        for entry in remoteEntries {
+        // Preserve validated Teams speaker attribution from the replaced system rows when unanimous.
+        let speakers: [Speaker] = remoteEntries.map { entry in
+            let teamsNames = Set(result.compactMap { row -> TeamsSpeakerName? in
+                guard shouldReplace(row, with: entry),
+                      case .speech(.teams(let name), _, _) = row.content else { return nil }
+                return name
+            })
+            if teamsNames.count == 1, let name = teamsNames.first {
+                return .teams(name)
+            }
+            return MeetingTrack.system.speaker
+        }
+        // Replace only overlapping Apple remote rows inside the foreign utterance window.
+        result.removeAll { row in
+            remoteEntries.contains { shouldReplace(row, with: $0) }
+        }
+        for (entry, speaker) in zip(remoteEntries, speakers) {
             result.append(LiveRow(at: entry.start,
-                                  content: .speech(MeetingTrack.system.speaker, text: entry.originalText, isFinal: true),
+                                  content: .speech(speaker, text: entry.originalText, isFinal: true),
                                   translation: "\(entry.sourceLanguageName) → \(entry.translatedText)"))
         }
         return result.sorted { $0.at < $1.at }
@@ -379,8 +403,32 @@ final class LiveTranslationController {
         }
     }
 
+    private static func normalizedUtterance(_ text: String) -> String {
+        text.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
     private func appendRemoteEntry(_ entry: RemoteEntry) {
-        remoteEntries.append(entry)
+        let newNormalized = Self.normalizedUtterance(entry.originalText)
+        var replaced = false
+        for (index, existing) in remoteEntries.enumerated() where existing.start < entry.end && entry.start < existing.end {
+            let existingNormalized = Self.normalizedUtterance(existing.originalText)
+            if existingNormalized == newNormalized || (!newNormalized.isEmpty && existingNormalized.contains(newNormalized)) {
+                if status != .ready { status = .ready }
+                return
+            }
+            if !existingNormalized.isEmpty && newNormalized.contains(existingNormalized) {
+                remoteEntries[index] = entry
+                replaced = true
+                break
+            }
+        }
+        if !replaced {
+            remoteEntries.append(entry)
+        }
+        remoteEntries.sort { $0.start < $1.start }
         if status != .ready { status = .ready }
         onChange?()
     }

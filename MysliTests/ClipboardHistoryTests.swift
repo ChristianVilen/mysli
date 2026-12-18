@@ -1,3 +1,4 @@
+import Cocoa
 import XCTest
 @testable import Mysli
 
@@ -96,43 +97,29 @@ final class ClipboardHistoryTests: XCTestCase {
         XCTAssertEqual(history.items.map(\.contentHash), [d.contentHash, c.contentHash])
     }
 
-    func testImageByteBudgetSkipsTextItemsWhenEvicting() {
+    func testTextByteCostCountsPlainRtfAndHtmlAndEvictsOldestWhenOverBudget() {
+        let richA = text("aaaa", rtf: Data(repeating: 0x01, count: 20), html: Data(repeating: 0x02, count: 16), at: 0)
+        XCTAssertEqual(richA.byteCost, 40)
+
         var history = smallHistory()
-        // Interleave texts and images: oldest→newest is
-        // textOld1, imageA, textOld2, imageB, textNew, imageC. Naive
-        // tail-eviction (removeLast() regardless of kind) would delete
-        // textOld1 first without freeing any budget, since text costs 0.
-        // The fix must skip straight to the oldest *image* (imageA).
-        let textOld1 = text("old one", at: 0)
-        let imageA = image(bytes: 40, fill: 0x01, at: 1)
-        let textOld2 = text("old two", at: 2)
-        let imageB = image(bytes: 40, fill: 0x02, at: 3)
-        let textNew = text("new", at: 4)
-        let imageC = image(bytes: 40, fill: 0x03, at: 5)
+        let richB = text("bbbb", rtf: Data(repeating: 0x03, count: 36), at: 1) // 40 bytes
+        let plainC = text(String(repeating: "c", count: 35), at: 2) // 35 bytes
 
-        history.add(textOld1)
-        history.add(imageA)
-        history.add(textOld2)
-        history.add(imageB)
-        history.add(textNew)
-        history.add(imageC) // total image bytes 120 > 100 budget
+        history.add(richA)
+        history.add(richB)
+        history.add(plainC) // total 115 > 100 budget -> evicts oldest (richA), leaving 75 bytes
 
-        let hashes = Set(history.items.map(\.contentHash))
-        XCTAssertFalse(hashes.contains(imageA.contentHash), "oldest image should be evicted")
-        XCTAssertTrue(hashes.contains(imageB.contentHash))
-        XCTAssertTrue(hashes.contains(imageC.contentHash))
-        XCTAssertTrue(hashes.contains(textOld1.contentHash), "text must survive the byte-budget eviction regardless of age")
-        XCTAssertTrue(hashes.contains(textOld2.contentHash))
-        XCTAssertTrue(hashes.contains(textNew.contentHash))
-        XCTAssertEqual(history.items.count, 5)
+        XCTAssertEqual(history.items.map(\.contentHash), [plainC.contentHash, richB.contentHash])
     }
 
     func testItemAboveMaxItemBytesIsRefused() {
         var history = smallHistory()
         let keeper = text("keeper", at: 0)
         history.add(keeper)
-        let tooBig = image(bytes: 51, at: 1)
-        history.add(tooBig)
+        let tooBigImage = image(bytes: 51, at: 1)
+        history.add(tooBigImage)
+        let tooBigRichText = text("hi", rtf: Data(repeating: 0x01, count: 30), html: Data(repeating: 0x02, count: 20), at: 2)
+        history.add(tooBigRichText)
         XCTAssertEqual(history.items.map(\.contentHash), [keeper.contentHash])
     }
 
@@ -199,5 +186,99 @@ final class ClipboardHistoryTests: XCTestCase {
         let item = text("\n \n")
         XCTAssertEqual(item.previewLabel, "(whitespace)")
         XCTAssertEqual(item.previewLines, ["(whitespace)"])
+    }
+
+    // MARK: - SystemPasteboard
+
+    func testSystemPasteboardSkipsFinderFileCopyIconAndAllowsPathnameCopy() throws {
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        let adapter = SystemPasteboard(pasteboard: pb)
+
+        let iconTIFF = try makeBitmapData(width: 16, height: 16, format: .tiff)
+        pb.clearContents()
+        pb.setString("file:///tmp/Report.pdf", forType: .fileURL)
+        pb.setString("Report.pdf", forType: .string)
+        pb.setData(iconTIFF, forType: .tiff)
+
+        XCTAssertNil(adapter.readCurrentItem(now: t0))
+
+        // Finder's Option+Cmd+C ("Copy as Pathname") omits `.fileURL` and writes the path as `.string`.
+        pb.clearContents()
+        pb.setString("/tmp/Report.pdf", forType: .string)
+        let pathnameItem = adapter.readCurrentItem(now: t0)
+        XCTAssertEqual(pathnameItem, .text(plain: "/tmp/Report.pdf", copiedAt: t0))
+    }
+
+    func testSystemPasteboardReadsTiffImageAndEnforcesRawByteAndPixelLimits() throws {
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+
+        let tiff = try makeBitmapData(width: 4, height: 3, format: .tiff)
+        pb.clearContents()
+        pb.setData(tiff, forType: .tiff)
+
+        let normalAdapter = SystemPasteboard(pasteboard: pb)
+        let decoded = try XCTUnwrap(normalAdapter.readCurrentItem(now: t0))
+        if case .image(_, let pixelSize) = decoded.kind {
+            XCTAssertEqual(pixelSize, CGSize(width: 4, height: 3))
+        } else {
+            XCTFail("expected image item")
+        }
+
+        // Pixel limit rejects a 4x3 (12 px) image without falling back to `.string`.
+        pb.setString("should not fall back to text", forType: .string)
+        let pixelCapped = SystemPasteboard(pasteboard: pb, maxImagePixels: 8)
+        XCTAssertNil(pixelCapped.readCurrentItem(now: t0))
+
+        // Raw TIFF byte limit rejects before transcoding.
+        let byteCapped = SystemPasteboard(pasteboard: pb, maxRawTIFFBytes: 16)
+        XCTAssertNil(byteCapped.readCurrentItem(now: t0))
+    }
+
+    func testSystemPasteboardRespectsOptOutMarkersAndRoundTripsWrites() throws {
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        let adapter = SystemPasteboard(pasteboard: pb)
+
+        pb.clearContents()
+        pb.setString("secret", forType: .string)
+        pb.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        XCTAssertTrue(adapter.hasOptOutMarker)
+        XCTAssertNil(adapter.readCurrentItem(now: t0))
+
+        let rich = ClipboardItem.text(
+            plain: "Hello",
+            rtf: Data("{\\rtf1 Hello}".utf8),
+            html: Data("<b>Hello</b>".utf8),
+            copiedAt: t0
+        )
+        let richWriteCount = adapter.write(rich, withFormatting: true)
+        XCTAssertEqual(adapter.changeCount, richWriteCount)
+        XCTAssertEqual(adapter.readCurrentItem(now: t0), rich)
+
+        _ = adapter.write(rich, withFormatting: false)
+        XCTAssertEqual(adapter.readCurrentItem(now: t0), .text(plain: "Hello", copiedAt: t0))
+
+        let png = try makeBitmapData(width: 5, height: 4, format: .png)
+        let imageItem = ClipboardItem.image(png: png, pixelSize: CGSize(width: 5, height: 4), copiedAt: t0)
+        _ = adapter.write(imageItem, withFormatting: false)
+        XCTAssertEqual(adapter.readCurrentItem(now: t0)?.contentHash, imageItem.contentHash)
+    }
+
+    private func makeBitmapData(width: Int, height: Int, format: NSBitmapImageRep.FileType) throws -> Data {
+        let context = try XCTUnwrap(CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(red: 0.2, green: 0.5, blue: 0.8, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let cgImage = try XCTUnwrap(context.makeImage())
+        return try XCTUnwrap(NSBitmapImageRep(cgImage: cgImage).representation(using: format, properties: [:]))
     }
 }

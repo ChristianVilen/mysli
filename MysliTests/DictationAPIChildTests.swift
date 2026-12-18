@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import Mysli
 
@@ -207,6 +208,50 @@ final class DictationAPIChildTests: XCTestCase {
 
         XCTAssertTrue(transport.requests.isEmpty)
         XCTAssertFalse(received)
+    }
+
+    func testAnUnreadableKeyAtLoadIsNeverRetriedAtDictationUntilAnotherReaderLoadsIt() async throws {
+        final class UnreadableStore: APIKeyStoring {
+            struct Denied: Error {}
+            private let readsLock = OSAllocatedUnfairLock(initialState: [LLMProvider: Int]())
+            private let denyLock = OSAllocatedUnfairLock(initialState: true)
+            var reads: [LLMProvider: Int] { readsLock.withLock { $0 } }
+            func allowReads() { denyLock.withLock { $0 = false } }
+            func key(for provider: LLMProvider) throws -> String? {
+                readsLock.withLock { $0[provider, default: 0] += 1 }
+                if denyLock.withLock({ $0 }) { throw Denied() }
+                return provider == .anthropic ? "sk-recovered" : "AIza-recovered"
+            }
+            func save(_ key: String, for provider: LLMProvider) throws {}
+            func remove(for provider: LLMProvider) throws {}
+        }
+
+        let backing = UnreadableStore()
+        keys = APIKeys(store: backing, check: { _, _ in })
+        await keys.load()
+        XCTAssertEqual(keys.unreadable, [.anthropic, .google])
+        XCTAssertEqual(backing.reads, [.anthropic: 1, .google: 1])
+
+        // Even after the Keychain would succeed, dictation must not call it.
+        backing.allowReads()
+        let firstAttempt = await reply(of: anthropicChild())
+        let secondAttempt = await reply(of: geminiChild())
+        XCTAssertThrowsError(try firstAttempt.get()) { XCTAssertEqual(DictationPolishFailure($0), .notReady) }
+        XCTAssertThrowsError(try secondAttempt.get()) { XCTAssertEqual(DictationPolishFailure($0), .notReady) }
+        XCTAssertEqual(backing.reads, [.anthropic: 1, .google: 1])
+        XCTAssertTrue(transport.requests.isEmpty)
+
+        // Once a summary job or window retry reads the store, dictation uses the cached key without re-reading.
+        let updated = DictationTestGate<Void>()
+        keys.addObserver { updated.resume(()) }
+        let keyStore = keys.store
+        _ = try await Task.detached { try keyStore.key(for: .anthropic) }.value
+        await updated.value()
+
+        let recovered = await reply(of: anthropicChild())
+        XCTAssertEqual(try recovered.get(), "Please send the draft before lunch.")
+        XCTAssertEqual(transport.requests.last.map(headers)?["x-api-key"], "sk-recovered")
+        XCTAssertEqual(backing.reads, [.anthropic: 2, .google: 1])
     }
 }
 

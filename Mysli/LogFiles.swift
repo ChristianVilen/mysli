@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import os
 
 struct LogFileIdentity: Hashable, Sendable {
     let url: URL
@@ -71,26 +72,40 @@ final class LogFiles: @unchecked Sendable {
         }
     }
 
+    private static let cachedDayFormatters = OSAllocatedUnfairLock<[String: DateFormatter]>(initialState: [:])
+
     static func name(for date: Date, timeZone: TimeZone) -> String {
-        "Mysli-\(dayFormatter(timeZone: timeZone).string(from: date)).log"
+        "Mysli-\(withDayFormatter(timeZone: timeZone) { $0.string(from: date) }).log"
     }
 
     static func day(of name: String, timeZone: TimeZone) -> Date? {
         guard let match = name.wholeMatch(of: #/Mysli-([0-9]{4}-[0-9]{2}-[0-9]{2})\.log/#) else { return nil }
         let text = String(match.1)
-        let formatter = dayFormatter(timeZone: timeZone)
-        guard let date = formatter.date(from: text), formatter.string(from: date) == text else { return nil }
-        return date
+        return withDayFormatter(timeZone: timeZone) { formatter in
+            guard let date = formatter.date(from: text), formatter.string(from: date) == text else { return nil }
+            return date
+        }
     }
 
-    private static func dayFormatter(timeZone: TimeZone) -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.isLenient = false
-        return formatter
+    private static func withDayFormatter<T>(timeZone: TimeZone, _ body: (DateFormatter) -> T) -> T {
+        cachedDayFormatters.withLock { cache in
+            let key = "\(timeZone.identifier):\(timeZone.secondsFromGMT())"
+            let formatter: DateFormatter
+            if let existing = cache[key] {
+                formatter = existing
+            } else {
+                let created = DateFormatter()
+                created.locale = Locale(identifier: "en_US_POSIX")
+                created.calendar = Calendar(identifier: .gregorian)
+                created.timeZone = timeZone
+                created.dateFormat = "yyyy-MM-dd"
+                created.isLenient = false
+                if cache.count >= 8 { cache.removeAll(keepingCapacity: true) }
+                cache[key] = created
+                formatter = created
+            }
+            return body(formatter)
+        }
     }
 
     private func prepareFolder() throws {

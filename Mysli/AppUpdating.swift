@@ -10,7 +10,8 @@ protocol AppUpdating: AnyObject {
 
 extension AppUpdating {
     var versionText: String {
-        isAvailable ? "Mysli \(version)" : "Mysli \(version) · Updates are off in this build"
+        let name = Bundle.main.appName
+        return isAvailable ? "\(name) \(version)" : "\(name) \(version) · Updates are off in this build"
     }
 }
 

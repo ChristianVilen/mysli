@@ -30,7 +30,7 @@ final class ClipboardThumbnailCache {
 
     /// `isListed` is asked when a decode ends: the thumbnail of an item that
     /// is no longer in the list is dropped.
-    init(box: NSSize = Metrics.thumbnailBox,
+    init(box: NSSize = ClipboardMetrics.thumbnailBox,
          countLimit: Int = ClipboardHistory.maxItems,
          runDecode: @escaping DecodeRunner = ClipboardThumbnailCache.decodeOffMainThread,
          isListed: @escaping (String) -> Bool) {

@@ -29,16 +29,16 @@ final class ClipboardPanel: FloatingPanel {
     private let searchField = NSTextField()
     private let filterPlaceholder = NSAttributedString(
         string: "Type to filter…",
-        attributes: [.font: NSFont.systemFont(ofSize: Metrics.searchFontSize), .foregroundColor: NSColor.secondaryLabelColor]
+        attributes: [.font: NSFont.systemFont(ofSize: ClipboardMetrics.searchFontSize), .foregroundColor: NSColor.secondaryLabelColor]
     )
     private let headerLabel = NSTextField(labelWithString: "")
     private let tableView = NSTableView()
     private let selectionHighlightView = SlidingSelectionHighlightView(style: .init(
-        horizontalInset: Metrics.selectionInset,
-        verticalInset: Metrics.selectionVerticalInset,
-        cornerRadius: Metrics.selectionRadius,
-        springDuration: Metrics.selectionSpringDuration,
-        springBounce: Metrics.selectionSpringBounce
+        horizontalInset: ClipboardMetrics.selectionInset,
+        verticalInset: ClipboardMetrics.selectionVerticalInset,
+        cornerRadius: ClipboardMetrics.selectionRadius,
+        springDuration: ClipboardMetrics.selectionSpringDuration,
+        springBounce: ClipboardMetrics.selectionSpringBounce
     ))
     private let scrollView = NSScrollView()
     private let previewView: ClipboardPreviewView
@@ -46,7 +46,7 @@ final class ClipboardPanel: FloatingPanel {
     private var scrollTopConstraint: NSLayoutConstraint!
     private var tableFrameObserver: NSObjectProtocol?
 
-    /// Thumbnails only — each one is at most 2× `Metrics.thumbnailBox`, so
+    /// Thumbnails only, each at most 2× `ClipboardMetrics.thumbnailBox`, so
     /// the panel never holds a full-size bitmap.
     private let thumbnails: ClipboardThumbnailCache
     /// Larger, bounded-count previews for the right-hand pane; decoded off
@@ -72,12 +72,12 @@ final class ClipboardPanel: FloatingPanel {
         }
         thumbnails = ClipboardThumbnailCache(runDecode: runThumbnailDecode, isListed: isListed)
         previewImages = ClipboardThumbnailCache(
-            box: Metrics.previewImageBox,
+            box: ClipboardMetrics.previewImageBox,
             countLimit: Self.previewImageCacheLimit,
             runDecode: runPreviewDecode,
             isListed: isListed
         )
-        super.init(contentRect: NSRect(origin: .zero, size: Metrics.size))
+        super.init(contentRect: NSRect(origin: .zero, size: ClipboardMetrics.size))
 
         // Mysli never activates; the NSPanel default would hide it as soon as it appears.
         hidesOnDeactivate = false
@@ -157,13 +157,13 @@ final class ClipboardPanel: FloatingPanel {
         makeFirstResponder(searchField)
 
         guard !wasVisible, animateEntrance else { return }
-        fadeIn(duration: Metrics.entranceFadeDuration, timingFunction: Motion.easeOut)
+        fadeIn(duration: ClipboardMetrics.entranceFadeDuration, timingFunction: Motion.easeOut)
         animateEntranceScale(
             key: Self.entranceScaleKey,
-            fromScale: Metrics.entranceScale,
-            fallbackSize: Metrics.size,
-            duration: Metrics.entranceDuration,
-            bounce: Metrics.entranceBounce
+            fromScale: ClipboardMetrics.entranceScale,
+            fallbackSize: ClipboardMetrics.size,
+            duration: ClipboardMetrics.entranceDuration,
+            bounce: ClipboardMetrics.entranceBounce
         )
     }
 
@@ -203,23 +203,23 @@ final class ClipboardPanel: FloatingPanel {
         guard let screen = ScreenGeometry.under(mouseLocation, in: layout) ?? layout.first else { return nil }
 
         let visible = screen.visibleFrame
-        let x = visible.midX - Metrics.size.width / 2
-        let topEdge = visible.maxY - visible.height * Metrics.topFraction
+        let x = visible.midX - ClipboardMetrics.size.width / 2
+        let topEdge = visible.maxY - visible.height * ClipboardMetrics.topFraction
         // On a display shorter than the panel, the top clamp wins to keep search in view.
-        var y = max(topEdge - Metrics.size.height, visible.minY)
-        y = min(y, visible.maxY - Metrics.size.height)
+        var y = max(topEdge - ClipboardMetrics.size.height, visible.minY)
+        y = min(y, visible.maxY - ClipboardMetrics.size.height)
         return NSPoint(x: x.rounded(), y: y.rounded())
     }
 
     func reload() {
         if case .chooser(let item) = controller.mode {
             headerLabel.show(Self.headerText(for: item))
-            scrollTopConstraint.constant = Metrics.chooserTopGap
+            scrollTopConstraint.constant = ClipboardMetrics.chooserTopGap
             // The chooser refuses typing, so the field must not ask for it.
             searchField.placeholderAttributedString = nil
         } else {
             headerLabel.show(nil)
-            scrollTopConstraint.constant = Metrics.listTopGap
+            scrollTopConstraint.constant = ClipboardMetrics.listTopGap
             searchField.placeholderAttributedString = filterPlaceholder
         }
 
@@ -254,10 +254,10 @@ final class ClipboardPanel: FloatingPanel {
     /// Caps the chooser header even on displays wide enough to show the whole preview.
     private static func headerText(for item: ClipboardItem) -> String {
         let preview = item.previewLabel
-        guard preview.count > Metrics.headerPreviewMaxLength else {
+        guard preview.count > ClipboardMetrics.headerPreviewMaxLength else {
             return "Paste “\(preview)”"
         }
-        let shortened = preview.prefix(Metrics.headerPreviewMaxLength)
+        let shortened = preview.prefix(ClipboardMetrics.headerPreviewMaxLength)
             .trimmingCharacters(in: .whitespaces)
         return "Paste “\(shortened)…”"
     }
@@ -322,7 +322,7 @@ final class ClipboardPanel: FloatingPanel {
     private func buildChrome() {
         let container = NSView(frame: .zero)
         container.wantsLayer = true
-        container.layer?.cornerRadius = Metrics.cornerRadius
+        container.layer?.cornerRadius = ClipboardMetrics.cornerRadius
         // The list scrolls right up to the glass edge, so the rounding has
         // to clip it rather than only being painted behind it.
         container.layer?.masksToBounds = true
@@ -348,37 +348,37 @@ final class ClipboardPanel: FloatingPanel {
             container.addSubview(view)
         }
 
-        scrollTopConstraint = scrollView.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: Metrics.listTopGap)
+        scrollTopConstraint = scrollView.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: ClipboardMetrics.listTopGap)
 
         NSLayoutConstraint.activate([
-            searchGlyph.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Metrics.contentInset),
-            searchGlyph.widthAnchor.constraint(equalToConstant: Metrics.iconSlot),
-            searchGlyph.heightAnchor.constraint(equalToConstant: Metrics.iconSlot),
+            searchGlyph.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: ClipboardMetrics.contentInset),
+            searchGlyph.widthAnchor.constraint(equalToConstant: ClipboardMetrics.iconSlot),
+            searchGlyph.heightAnchor.constraint(equalToConstant: ClipboardMetrics.iconSlot),
             searchGlyph.centerYAnchor.constraint(equalTo: searchField.centerYAnchor),
 
-            searchField.topAnchor.constraint(equalTo: container.topAnchor, constant: Metrics.searchTopInset),
-            searchField.leadingAnchor.constraint(equalTo: searchGlyph.trailingAnchor, constant: Metrics.iconGap),
-            searchField.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Metrics.contentInset),
+            searchField.topAnchor.constraint(equalTo: container.topAnchor, constant: ClipboardMetrics.searchTopInset),
+            searchField.leadingAnchor.constraint(equalTo: searchGlyph.trailingAnchor, constant: ClipboardMetrics.iconGap),
+            searchField.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -ClipboardMetrics.contentInset),
 
-            separator.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: Metrics.separatorGap),
+            separator.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: ClipboardMetrics.separatorGap),
             separator.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            separator.heightAnchor.constraint(equalToConstant: Metrics.separatorHeight),
+            separator.heightAnchor.constraint(equalToConstant: ClipboardMetrics.separatorHeight),
 
             verticalSeparator.topAnchor.constraint(equalTo: separator.bottomAnchor),
             verticalSeparator.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            verticalSeparator.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Metrics.listWidth),
-            verticalSeparator.widthAnchor.constraint(equalToConstant: Metrics.separatorHeight),
+            verticalSeparator.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: ClipboardMetrics.listWidth),
+            verticalSeparator.widthAnchor.constraint(equalToConstant: ClipboardMetrics.separatorHeight),
 
-            headerLabel.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: Metrics.listTopGap),
-            headerLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Metrics.contentInset),
-            headerLabel.trailingAnchor.constraint(equalTo: verticalSeparator.leadingAnchor, constant: -Metrics.contentInset),
-            headerLabel.heightAnchor.constraint(equalToConstant: Metrics.headerHeight),
+            headerLabel.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: ClipboardMetrics.listTopGap),
+            headerLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: ClipboardMetrics.contentInset),
+            headerLabel.trailingAnchor.constraint(equalTo: verticalSeparator.leadingAnchor, constant: -ClipboardMetrics.contentInset),
+            headerLabel.heightAnchor.constraint(equalToConstant: ClipboardMetrics.headerHeight),
 
             scrollTopConstraint,
-            scrollView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Metrics.tableInset),
-            scrollView.trailingAnchor.constraint(equalTo: verticalSeparator.leadingAnchor, constant: -Metrics.tableInset),
-            scrollView.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -Metrics.bottomInset),
+            scrollView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: ClipboardMetrics.tableInset),
+            scrollView.trailingAnchor.constraint(equalTo: verticalSeparator.leadingAnchor, constant: -ClipboardMetrics.tableInset),
+            scrollView.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -ClipboardMetrics.bottomInset),
 
             previewView.topAnchor.constraint(equalTo: separator.bottomAnchor),
             previewView.leadingAnchor.constraint(equalTo: verticalSeparator.trailingAnchor),
@@ -386,11 +386,11 @@ final class ClipboardPanel: FloatingPanel {
             previewView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
 
-        let glass = NSGlassEffectView(frame: NSRect(origin: .zero, size: Metrics.size))
+        let glass = NSGlassEffectView(frame: NSRect(origin: .zero, size: ClipboardMetrics.size))
         glass.wantsLayer = true
         // Regular glass keeps text legible over the wallpaper.
         glass.style = .regular
-        glass.cornerRadius = Metrics.cornerRadius
+        glass.cornerRadius = ClipboardMetrics.cornerRadius
         glass.contentView = container
         contentView = glass
 
@@ -400,13 +400,13 @@ final class ClipboardPanel: FloatingPanel {
         NSLayoutConstraint.activate([
             container.leadingAnchor.constraint(equalTo: glass.leadingAnchor),
             container.topAnchor.constraint(equalTo: glass.topAnchor),
-            container.widthAnchor.constraint(equalToConstant: Metrics.size.width),
-            container.heightAnchor.constraint(equalToConstant: Metrics.size.height),
+            container.widthAnchor.constraint(equalToConstant: ClipboardMetrics.size.width),
+            container.heightAnchor.constraint(equalToConstant: ClipboardMetrics.size.height),
         ])
     }
 
     private func configureSearchRow() {
-        let font = NSFont.systemFont(ofSize: Metrics.searchFontSize)
+        let font = NSFont.systemFont(ofSize: ClipboardMetrics.searchFontSize)
 
         searchGlyph.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
         searchGlyph.contentTintColor = .secondaryLabelColor
@@ -436,7 +436,7 @@ final class ClipboardPanel: FloatingPanel {
     }
 
     private func configureHeader() {
-        headerLabel.font = .systemFont(ofSize: Metrics.headerFontSize, weight: .medium)
+        headerLabel.font = .systemFont(ofSize: ClipboardMetrics.headerFontSize, weight: .medium)
         headerLabel.textColor = .secondaryLabelColor
         headerLabel.maximumNumberOfLines = 1
         headerLabel.cell?.lineBreakMode = .byTruncatingTail
@@ -452,7 +452,7 @@ final class ClipboardPanel: FloatingPanel {
         tableView.addTableColumn(column)
         tableView.headerView = nil
         tableView.style = .plain
-        tableView.rowHeight = Metrics.rowHeight
+        tableView.rowHeight = ClipboardMetrics.rowHeight
         tableView.rowSizeStyle = .custom
         tableView.intercellSpacing = .zero
         tableView.gridStyleMask = []
@@ -606,7 +606,7 @@ private final class PastePulsePanel: FloatingPanel {
 
         let root = NSView(frame: .zero)
         root.wantsLayer = true
-        pillLayer.cornerRadius = Metrics.selectionRadius
+        pillLayer.cornerRadius = ClipboardMetrics.selectionRadius
         root.layer?.addSublayer(pillLayer)
         contentView = root
     }
@@ -640,17 +640,17 @@ private final class PastePulsePanel: FloatingPanel {
                 self?.finishPulse(token: token)
             }
         }
-        pillLayer.animate("opacity", from: 0.95, duration: Metrics.pastePulseDuration)
+        pillLayer.animate("opacity", from: 0.95, duration: ClipboardMetrics.pastePulseDuration)
 
         let scale = CAKeyframeAnimation(keyPath: "transform")
         let identity = NSValue(caTransform3D: CATransform3DIdentity)
         scale.values = [
             identity,
-            pillLayer.scaledAboutCenter(Metrics.pastePulseScale, size: screenRect.size),
+            pillLayer.scaledAboutCenter(ClipboardMetrics.pastePulseScale, size: screenRect.size),
             identity,
         ]
         scale.keyTimes = [0, 0.35, 1.0]
-        scale.duration = Metrics.pastePulseDuration
+        scale.duration = ClipboardMetrics.pastePulseDuration
         scale.timingFunction = Motion.easeOut
         pillLayer.add(scale, forKey: "motion.transform")
         CATransaction.commit()

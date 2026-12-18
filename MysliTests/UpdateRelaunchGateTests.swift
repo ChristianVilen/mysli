@@ -21,7 +21,8 @@ final class UpdateRelaunchGateTests: XCTestCase {
     func testEachBusyReasonAlonePostponesTheRelaunch() {
         let reasons: [UpdateRelaunchGate.Activity] = [
             .init(recorder: .paused), .init(dictation: .transcribing),
-            .init(pasteRestoreOwed: true), .init(meetingNotesBusy: true)
+            .init(pasteRestoreOwed: true), .init(meetingNotesBusy: true),
+            .init(hasUnsavedTypedNotes: true), .init(editorOpen: true)
         ]
         for reason in reasons {
             activity = reason

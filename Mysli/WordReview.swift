@@ -45,7 +45,7 @@ enum WordQuestions {
     /// in its quote, with one space for each run of whitespace: the quote's spelling and case,
     /// without the punctuation that the CLI may have kept around the word.
     static func select(_ suspects: [SuspectWord], in transcript: String, knownWords: KnownWordsList) -> [WordQuestion] {
-        let content = Phrase.fold(transcript)
+        let spokenLines = foldedSpokenLines(in: transcript)
         let rightForms = Set(knownWords.words.compactMap { Phrase($0.right)?.tokens })
         var keys: Set<String> = []
         func group(_ suspect: SuspectWord) -> Int {
@@ -53,9 +53,11 @@ enum WordQuestions {
             return suspect.kind == .person ? 1 : 2
         }
         let kept = suspects.compactMap { suspect -> (suspect: SuspectWord, heard: String, group: Int)? in
-            guard let heard = Phrase(suspect.heard), heard.tokens.count <= maximumTokens,
+            let foldedQuote = Phrase.fold(suspect.quote)
+            guard !foldedQuote.isEmpty,
+                  let heard = Phrase(suspect.heard), heard.tokens.count <= maximumTokens,
                   let match = PhraseMatcher([heard]).matches(in: suspect.quote).first,
-                  content.contains(Phrase.fold(suspect.quote)),
+                  spokenLines.contains(where: { $0.contains(foldedQuote) }),
                   !knownWords.knows(suspect.heard),
                   keys.insert(WordQuestion.key(of: suspect.heard)).inserted
             else { return nil }
@@ -69,6 +71,32 @@ enum WordQuestions {
         let others = sorted.filter { $0.group != 0 }.prefix(limitWithoutRightForm)
         return (withRightForm + others).prefix(limit)
             .map { WordQuestion($0.suspect, heard: $0.heard, place: Transcript.place(of: $0.suspect.quote, in: transcript)) }
+    }
+
+    private static func foldedSpokenLines(in transcript: String) -> [String] {
+        var spoken: [String] = []
+        var hasSpokenHeaders = false
+        var isContinuingSpoken = false
+        for rawLine in transcript.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty {
+                isContinuingSpoken = false
+                continue
+            }
+            if let parsed = Transcript.spokenLine(trimmed[...]) {
+                hasSpokenHeaders = true
+                isContinuingSpoken = true
+                spoken.append(Phrase.fold(String(parsed.text)))
+            } else if isContinuingSpoken, !spoken.isEmpty {
+                let extra = Phrase.fold(trimmed)
+                if !extra.isEmpty {
+                    spoken[spoken.count - 1] = spoken[spoken.count - 1].isEmpty
+                        ? extra
+                        : spoken[spoken.count - 1] + " " + extra
+                }
+            }
+        }
+        return hasSpokenHeaders ? spoken : [Phrase.fold(transcript)]
     }
 }
 

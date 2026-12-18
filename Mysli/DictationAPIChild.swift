@@ -45,9 +45,10 @@ final class DictationAPIChild: DictationClaudeChild {
         let provider = self.provider
         let sendRequest = self.sendRequest
         task = Task { [keys] in
-            let key = await savedAPIKey(for: provider, in: keys.store)
             guard !Task.isCancelled else { return }
-            guard let key else { receive(.failure(DictationPolishFailure.notReady)); return }
+            if !keys.hasLoaded { await keys.load() }
+            guard !Task.isCancelled else { return }
+            guard let key = keys.cachedKey(for: provider) else { receive(.failure(DictationPolishFailure.notReady)); return }
             let result: Result<String, Error>
             do { result = .success(try DictationClaudeWire.checkedReply(try await sendRequest(content, key))) }
             catch {
@@ -60,7 +61,7 @@ final class DictationAPIChild: DictationClaudeChild {
                     result = .failure(error)
                 }
             }
-            await Self.mark(keys, provider: provider, after: result, of: key)
+            Self.mark(keys, provider: provider, after: result, of: key)
             guard !Task.isCancelled else { return }
             receive(result)
         }
@@ -77,7 +78,7 @@ final class DictationAPIChild: DictationClaudeChild {
         }
     }
 
-    private static func mark(_ keys: APIKeys, provider: LLMProvider, after result: Result<String, Error>, of sentKey: String) async {
+    private static func mark(_ keys: APIKeys, provider: LLMProvider, after result: Result<String, Error>, of sentKey: String) {
         let accepted: Bool
         switch result {
         case .success: accepted = true
@@ -85,7 +86,7 @@ final class DictationAPIChild: DictationClaudeChild {
         case .failure: return
         }
         // A key saved or removed during the request makes the answer about a key that is no longer saved.
-        guard await savedAPIKey(for: provider, in: keys.store) == sentKey, !Task.isCancelled else { return }
+        guard keys.cachedKey(for: provider) == sentKey, !Task.isCancelled else { return }
         if accepted { keys.markKeyAccepted(for: provider) } else { keys.markKeyRejected(for: provider) }
     }
 }
@@ -160,10 +161,4 @@ final class DictationPolishLauncher {
         currentTool = selected
         if changed { onPathChange?() }
     }
-}
-
-// The first read of a key can wait while macOS asks the user for access, so it never runs on the main actor.
-@concurrent
-private func savedAPIKey(for provider: LLMProvider, in store: APIKeyStoring) async -> String? {
-    try? store.key(for: provider)
 }

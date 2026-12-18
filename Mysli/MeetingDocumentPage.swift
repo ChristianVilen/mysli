@@ -138,13 +138,29 @@ struct SummaryPage: Equatable {
     }
 
     /// Splits out an explicit `## Executive summary` section, or falls back to `## Summary` for older meetings
-    /// that also have other sections below it, returning the remaining body blocks without duplicating that section.
+    /// (excluding `Brief / Slack` notes that pair `## Summary` with `## Highlights`), returning the remaining
+    /// body blocks without duplicating that section.
     func splitExecutiveSummary() -> (executiveSummary: ExecutiveSummary?, bodyBlocks: [Block]) {
-        let match = section(matching: ["executive summary", "tl;dr", "tldr"])
-            ?? section(matching: ["summary"]).flatMap { $0.range.count < blocks.count ? $0 : nil }
-        guard let match else { return (nil, blocks) }
+        let explicit = section(matching: ["executive summary", "tl;dr", "tldr"])
+        let fallback: (blocks: [Block], range: Range<Int>)?
+        if explicit != nil || hasHeading(matching: ["highlights"]) {
+            fallback = nil
+        } else {
+            fallback = section(matching: ["summary"]).flatMap { $0.range.count < blocks.count ? $0 : nil }
+        }
+        guard let match = explicit ?? fallback else { return (nil, blocks) }
         let remaining = blocks.enumerated().compactMap { match.range.contains($0.offset) ? nil : $0.element }
         return (ExecutiveSummary(blocks: match.blocks), remaining)
+    }
+
+    private func hasHeading(matching names: Set<String>) -> Bool {
+        blocks.contains { block in
+            guard case .heading(let title) = block else { return false }
+            let normalized = SummaryPage.stripInlineMarkdown(title)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            return names.contains(normalized)
+        }
     }
 
     private func section(matching names: Set<String>) -> (blocks: [Block], range: Range<Int>)? {

@@ -10,7 +10,7 @@ final class AISettingsViewTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let keys = APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in })
         let sut = AISettingsView(settings: Settings(defaults: defaults), apiKeys: keys, shellPaths: .inert,
-                                 place: .settings, openURL: { _ in })
+                                 openURL: { _ in })
         XCTAssertEqual(sut.dictationPolishTool.titleOfSelectedItem, DictationPolishTool.claudeCode.title)
 
         _ = await keys.save("sk-test", for: .anthropic)

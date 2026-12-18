@@ -1,7 +1,7 @@
 import Foundation
 
-/// What the tools that are on use. A meeting needs the models for its language. Dictation always uses
-/// the en-US Whisper model.
+/// What the tools that are on use. A meeting needs the models for its language. Dictation uses the
+/// multilingual Whisper model (probed with `MeetingLanguage.default`).
 struct SpeechModelNeeds: Equatable {
     var meetingLanguage: MeetingLanguage?
     var dictation: Bool
@@ -136,7 +136,9 @@ final class SpeechModels: SpeechModelDownloading {
             guard let self else { return }
             removing = false
             removeFailure = failure
-            await refresh(needs())
+            let currentNeeds = needs()
+            runningNeeds = currentNeeds
+            await refresh(currentNeeds)
             notify()
         }
     }
@@ -169,6 +171,10 @@ final class SpeechModels: SpeechModelDownloading {
         let found = await inventory(of: needs)
         guard !Task.isCancelled else { return }
         inventory = found
+        if !canRemove, removeFailure != nil {
+            removeFailure = nil
+            notify()
+        }
         if found.missing.isEmpty || !mayDownload() {
             state = found.state
         } else {

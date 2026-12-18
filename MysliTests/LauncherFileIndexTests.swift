@@ -4,8 +4,8 @@ import os
 import XCTest
 @testable import Mysli
 
-private final class FakeFileWatcher: LauncherFileWatching, @unchecked Sendable {
-    private struct State {
+private final class FakeFileWatcher: LauncherFileWatching {
+    private struct State: Sendable {
         var isStarted = false
         var startCount = 0
         var stopCount = 0
@@ -598,5 +598,155 @@ final class LauncherFileIndexTests: XCTestCase {
         }
         let hits = await index.search(query: "fast.txt", limit: 10)
         XCTAssertEqual(hits.map(\.file.name), ["fast.txt"])
+    }
+
+    func testHomeAndTildePathQueriesMatchIndexedFiles() async throws {
+        let reportURL = try createFile("Documents/report.pdf", content: "pdf")
+        let notesURL = try createFile("work/notes.txt", content: "notes")
+        let topURL = try createFile("readme.txt", content: "top")
+
+        let (index, _) = makeIndex()
+        index.start()
+        await index.waitForCurrentCrawl()
+        defer { index.stop() }
+
+        let tildeNested = await index.search(query: "~/Documents/report.pdf", limit: 10)
+        XCTAssertEqual(tildeNested.first?.file.url.standardizedFileURL, reportURL.standardizedFileURL)
+
+        let tildeTrailingSlash = await index.search(query: "~/Documents/", limit: 10)
+        XCTAssertEqual(tildeTrailingSlash.map(\.file.name), ["report.pdf"])
+
+        let tildeTop = await index.search(query: "~/readme.txt", limit: 10)
+        XCTAssertEqual(tildeTop.first?.file.url.standardizedFileURL, topURL.standardizedFileURL)
+
+        let rawHomeQuery = "\(tempDir.standardizedFileURL.path)/work/notes.txt"
+        let rawHomeHits = await index.search(query: rawHomeQuery, limit: 10)
+        XCTAssertEqual(rawHomeHits.first?.file.url.standardizedFileURL, notesURL.standardizedFileURL)
+
+        let resolvedHome = LauncherFileExclusionRules.resolveRealPath(tempDir.standardizedFileURL.path)
+        let resolvedHomeHits = await index.search(query: "\(resolvedHome)/work/notes.txt", limit: 10)
+        XCTAssertEqual(resolvedHomeHits.first?.file.url.standardizedFileURL, notesURL.standardizedFileURL)
+    }
+
+    func testExcludedLeafDirsAndDirRemovalsDoNotTriggerFullRecrawlWhileUnifiedPackagesStopAtLeaf() async throws {
+        for idx in 0..<8 {
+            try createFile("keep/alive-\(idx).txt", content: "ok")
+        }
+        let victimDir = try createDir("sandbox/victim-dir")
+        try createFile("sandbox/victim-dir/child.txt", content: "gone")
+        try createFile("Music/Song.logicx/Alternatives/000/ProjectData", content: "pkg")
+
+        let (index, watcher) = makeIndex()
+        index.start()
+        await index.waitForCurrentCrawl()
+        defer { index.stop() }
+
+        let logicxHits = await index.search(query: "Song.logicx", limit: 10)
+        XCTAssertEqual(logicxHits.map(\.file.name), ["Song.logicx"])
+        let innerPkgHits = await index.search(query: "ProjectData", limit: 10)
+        XCTAssertTrue(innerPkgHits.isEmpty)
+
+        // Write an unannounced file without emitting an FSEvent; any full recrawl would index it.
+        try createFile("unannounced/canary.txt", content: "canary")
+
+        let dirFlags = FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir | kFSEventStreamEventFlagItemCreated)
+        watcher.emit([
+            LauncherFileEvent(path: tempDir.appendingPathComponent("keep/node_modules").path, flags: dirFlags),
+            LauncherFileEvent(path: tempDir.appendingPathComponent("DerivedData").path, flags: dirFlags),
+            LauncherFileEvent(path: tempDir.appendingPathComponent("Library").path, flags: dirFlags),
+        ])
+        let afterSkippedDirEvents = await index.search(query: "canary.txt", limit: 10)
+        XCTAssertTrue(afterSkippedDirEvents.isEmpty)
+
+        try FileManager.default.removeItem(at: victimDir)
+        let removeDirFlags = FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir | kFSEventStreamEventFlagItemRemoved)
+        watcher.emit([LauncherFileEvent(path: victimDir.path, flags: removeDirFlags)])
+
+        let deletedChild = await index.search(query: "child.txt", limit: 10)
+        XCTAssertTrue(deletedChild.isEmpty)
+        let deletedDir = await index.search(query: "victim-dir", limit: 10)
+        XCTAssertTrue(deletedDir.isEmpty)
+        await index.waitForCurrentCrawl()
+        let canaryAfterRemove = await index.search(query: "canary.txt", limit: 10)
+        XCTAssertTrue(canaryAfterRemove.isEmpty)
+    }
+
+    func testSymlinksPointingIntoExcludedMeetingsFolderAreSkippedAndPruned() async throws {
+        let secretSummary = try createFile("meetings/2026-12-16/summary.md", content: "secret")
+        let publicFolder = try createDir("public-docs")
+        let publicFile = try createFile("public-docs/guide.md", content: "public")
+        try createDir("work")
+
+        let absLeakLink = tempDir.appendingPathComponent("work/abs-leak.md")
+        try FileManager.default.createSymbolicLink(at: absLeakLink, withDestinationURL: secretSummary)
+        let relLeakLink = tempDir.appendingPathComponent("work/rel-leak")
+        try FileManager.default.createSymbolicLink(atPath: relLeakLink.path, withDestinationPath: "../meetings/2026-12-16")
+        let validLink = tempDir.appendingPathComponent("work/guide-link.md")
+        try FileManager.default.createSymbolicLink(at: validLink, withDestinationURL: publicFile)
+
+        let (index, _) = makeIndex(excludedFolder: meetingsDir)
+        index.start()
+        await index.waitForCurrentCrawl()
+        defer { index.stop() }
+
+        let absLeakHits = await index.search(query: "abs-leak", limit: 10)
+        XCTAssertTrue(absLeakHits.isEmpty)
+        let relLeakHits = await index.search(query: "rel-leak", limit: 10)
+        XCTAssertTrue(relLeakHits.isEmpty)
+        let validHits = await index.search(query: "guide-link.md", limit: 10)
+        XCTAssertEqual(validHits.map(\.file.name), ["guide-link.md"])
+
+        index.updateExcludedFolder(publicFolder)
+        let prunedLinkHits = await index.search(query: "guide-link.md", limit: 10)
+        XCTAssertTrue(prunedLinkHits.isEmpty)
+    }
+
+    func testProtectedFoldersSeamSkipsTopLevelDesktopDocumentsDownloadsUntilAllowed() async throws {
+        let desktopShot = try createFile("Desktop/shot.png", content: "png")
+        try createFile("Documents/secret.pdf", content: "pdf")
+        try createFile("Downloads/installer.dmg", content: "dmg")
+        try createFile("work/Documents/nested-spec.md", content: "allowed")
+
+        let allowed = OSAllocatedUnfairLock(initialState: false)
+        let watcher = FakeFileWatcher()
+        let index = LauncherFileIndex(
+            roots: [tempDir],
+            excludedFolder: meetingsDir,
+            watcher: watcher,
+            homeDirectory: tempDir,
+            allowsProtectedFolders: { allowed.withLock { $0 } }
+        )
+        index.start()
+        await index.waitForCurrentCrawl()
+        defer { index.stop() }
+
+        let initialDesktop = await index.search(query: "shot.png", limit: 10)
+        XCTAssertTrue(initialDesktop.isEmpty)
+        let initialDocs = await index.search(query: "secret.pdf", limit: 10)
+        XCTAssertTrue(initialDocs.isEmpty)
+        let initialDownloads = await index.search(query: "installer.dmg", limit: 10)
+        XCTAssertTrue(initialDownloads.isEmpty)
+        let nestedDocs = await index.search(query: "nested-spec.md", limit: 10)
+        XCTAssertEqual(nestedDocs.map(\.file.name), ["nested-spec.md"])
+
+        watcher.emit([LauncherFileEvent(path: desktopShot.path, flags: FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated))])
+        let stillBlocked = await index.search(query: "shot.png", limit: 10)
+        XCTAssertTrue(stillBlocked.isEmpty)
+
+        allowed.withLock { $0 = true }
+        index.resyncProtectedFolders()
+        await index.waitForCurrentCrawl()
+
+        let allowedDesktop = await index.search(query: "shot.png", limit: 10)
+        XCTAssertEqual(allowedDesktop.map(\.file.name), ["shot.png"])
+        let allowedDocs = await index.search(query: "secret.pdf", limit: 10)
+        XCTAssertEqual(allowedDocs.map(\.file.name), ["secret.pdf"])
+        let allowedDownloads = await index.search(query: "installer.dmg", limit: 10)
+        XCTAssertEqual(allowedDownloads.map(\.file.name), ["installer.dmg"])
+
+        allowed.withLock { $0 = false }
+        index.resyncProtectedFolders()
+        let prunedDocs = await index.search(query: "secret.pdf", limit: 10)
+        XCTAssertTrue(prunedDocs.isEmpty)
     }
 }

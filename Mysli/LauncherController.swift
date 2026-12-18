@@ -18,6 +18,11 @@ final class LauncherController {
         var selectionIndex = 0
     }
 
+    struct ProtectedFoldersBanner: Equatable {
+        let message: String
+        let buttonTitle: String
+    }
+
     static let queryMemoryWindow: TimeInterval = 10
     static let emojiGridColumns = 10
 
@@ -37,6 +42,8 @@ final class LauncherController {
     private let emojiIndex: LauncherEmojiIndex
     private let emojiInserter: LauncherEmojiInserter
     private let emojiSkinTone: () -> LauncherEmojiSkinTone
+    private let protectedFoldersAccess: () -> ProtectedFolderAccess
+    private let requestProtectedFolders: () -> Void
     private let frontmostApp: @MainActor () -> LauncherFrontApp?
     private let menuSession: LauncherMenuSession
     private let fileSession: LauncherFileSession
@@ -113,6 +120,23 @@ final class LauncherController {
     var actionMenuSelectionIndex: Int { actionMenu?.selectionIndex ?? 0 }
     var currentSkinTone: LauncherEmojiSkinTone { emojiSkinTone() }
     var canInsertEmojiDirectly: Bool { emojiInserter.canInsertDirectly }
+    var protectedFoldersBanner: ProtectedFoldersBanner? {
+        guard mode == .files, !fileSession.isExpandedPreviewOpen else { return nil }
+        switch protectedFoldersAccess() {
+        case .granted:
+            return nil
+        case .notDetermined:
+            return ProtectedFoldersBanner(
+                message: "Desktop, Documents, and Downloads are not enabled.",
+                buttonTitle: "Allow"
+            )
+        case .denied:
+            return ProtectedFoldersBanner(
+                message: "Desktop, Documents, and Downloads access is off in System Settings.",
+                buttonTitle: "Open Settings"
+            )
+        }
+    }
 
     var selectedMatchedItem: LauncherMatchedItem? {
         guard case .row(let index) = selection,
@@ -145,6 +169,8 @@ final class LauncherController {
         emojiIndex: LauncherEmojiIndex = LauncherEmojiIndex(),
         emojiInserter: LauncherEmojiInserter = .inert(),
         emojiSkinTone: @escaping () -> LauncherEmojiSkinTone = { .default },
+        protectedFoldersAccess: @escaping () -> ProtectedFolderAccess = { .granted },
+        requestProtectedFolders: @escaping () -> Void = {},
         frontmostApp: @escaping @MainActor () -> LauncherFrontApp? = { LauncherFrontApp.currentFrontmost() },
         menuBarSource: LauncherMenuBarSource = LauncherMenuBarSource(),
         fileIndex: any LauncherFileIndexing = InertLauncherFileIndex(),
@@ -167,6 +193,8 @@ final class LauncherController {
         self.emojiIndex = emojiIndex
         self.emojiInserter = emojiInserter
         self.emojiSkinTone = emojiSkinTone
+        self.protectedFoldersAccess = protectedFoldersAccess
+        self.requestProtectedFolders = requestProtectedFolders
         self.frontmostApp = frontmostApp
         self.menuSession = LauncherMenuSession(menuBarSource: menuBarSource)
         self.fileSession = LauncherFileSession(
@@ -193,6 +221,7 @@ final class LauncherController {
         defer { signposter.endInterval("PanelOpen", interval) }
 
         isPresented = true
+        emojiInserter.cancelPending()
         actionMenu = nil
         presentationMode = initialMode
         rootSourcesRefreshed = false
@@ -473,7 +502,8 @@ final class LauncherController {
     }
 
     func toggleQuickLook() {
-        if actionMenu != nil {
+        let closedActionMenu = actionMenu != nil
+        if closedActionMenu {
             actionMenu = nil
             if fileSession.isExpandedPreviewOpen {
                 fileSession.closeExpandedPreview()
@@ -484,16 +514,28 @@ final class LauncherController {
         let iconLookup: @MainActor (String) -> NSImage? = { [weak self] path in
             self?.fileIconProvider?(path)
         }
+        var notified = false
         fileSession.toggleExpandedPreview(
             for: selectedFileMetadata,
             iconProvider: iconLookup,
-            onStateChanged: { [weak self] in self?.onStateChanged?() },
+            onStateChanged: { [weak self] in
+                notified = true
+                self?.onStateChanged?()
+            },
             onPreviewChanged: { [weak self] in self?.onPreviewChanged?() },
             onDatalessDiscovered: { [weak self] in
                 guard let self, self.isPresented else { return }
                 self.recompute(notify: true, preservingSelection: true)
             }
         )
+        if closedActionMenu, !notified {
+            onStateChanged?()
+        }
+    }
+
+    func requestProtectedFoldersAccess() {
+        onPanelShouldClose?()
+        requestProtectedFolders()
     }
 
     func closeExpandedFilePreview() {
@@ -883,11 +925,13 @@ final class LauncherController {
         }
 
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let boost = frecencyStore.boostLookup(for: trimmed)
+        let frecencyBoost: (String, String) -> Double = { itemID, _ in boost.boost(for: itemID) }
         if mode == .files {
             calculation = nil
             rows = fileSession.filesModeRows(
                 trimmedQuery: trimmed,
-                frecencyBoost: frecencyStore.frecencyBoost(for:query:)
+                frecencyBoost: frecencyBoost
             )
         } else if mode == .menu {
             calculation = nil
@@ -899,7 +943,7 @@ final class LauncherController {
                 mysli: mysliEntries,
                 systemSettings: systemSettingsEntries,
                 modeEntries: modeEntries,
-                frecencyBoost: frecencyStore.frecencyBoost(for:query:)
+                frecencyBoost: frecencyBoost
             )
         } else {
             calculation = calculator.evaluate(trimmed)
@@ -911,10 +955,10 @@ final class LauncherController {
                 meetings: queryRestoredWithoutTyping ? [] : meetingEntries,
                 modeEntries: modeEntries,
                 appName: appName,
-                frecencyBoost: frecencyStore.frecencyBoost(for:query:)
+                frecencyBoost: frecencyBoost
             )
             combined.append(contentsOf: fileSession.rootFileRows(
-                frecencyBoost: frecencyStore.frecencyBoost(for:query:),
+                frecencyBoost: frecencyBoost,
                 query: trimmed
             ))
             rows = combined

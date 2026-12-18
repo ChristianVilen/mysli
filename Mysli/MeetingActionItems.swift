@@ -191,6 +191,25 @@ enum MeetingActionItems {
         return items
     }
 
+    /// Returns `blocks` with any saved `action-items.json` completion overrides applied to `.action` blocks.
+    static func applyingOverrides(_ overrides: [String: Bool], to blocks: [SummaryPage.Block]) -> [SummaryPage.Block] {
+        guard !overrides.isEmpty else { return blocks }
+        var occurrences: [String: Int] = [:]
+        return blocks.map { block in
+            guard case .action(let done, let rawOwner, let rawTask) = block else { return block }
+            let cleanOwner = rawOwner.map(SummaryPage.stripInlineMarkdown)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let owner = (cleanOwner?.isEmpty == false) ? cleanOwner : nil
+            let task = SummaryPage.stripInlineMarkdown(rawTask).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !task.isEmpty else { return block }
+            let signature = "\(normalizePlainText(owner ?? ""))\n\(normalizePlainText(task))"
+            let occurrence = occurrences[signature, default: 0]
+            occurrences[signature] = occurrence + 1
+            let key = itemKey(normalizedBase: signature, occurrence: occurrence)
+            guard let overridden = overrides[key], overridden != done else { return block }
+            return .action(done: overridden, owner: rawOwner, task: rawTask)
+        }
+    }
+
     /// Reads action items off the main actor. Returns nil if cancelled.
     @concurrent
     static func read(from rows: [MeetingLibraryRow]) async -> [MeetingActionItemGroup]? {

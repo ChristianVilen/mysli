@@ -209,6 +209,27 @@ final class DictationMicrophoneTests: XCTestCase {
         XCTAssertEqual(source.starts, 0)
     }
 
+    @MainActor
+    func testZeroFrameCallbacksAreIgnoredWithoutFailingConversion() async throws {
+        let source = FakeDictationAudioSource()
+        let queue = DispatchQueue(label: "dictation.test")
+        let microphone = DictationMicrophone(microphones: DictationTestMicrophones(), selectedMicrophone: { nil },
+                                             authorized: { true }, makeSource: { source }, queue: queue,
+                                             startMeter: { _ in {} })
+        let capture = try microphone.begin(level: { _ in }, failed: { _ in XCTFail("Zero-frame buffer must not fail capture") })
+        await source.started.value()
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let zeroCapacity = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 0))
+        source.receive?(zeroCapacity)
+        source.receive?(try Self.pcm(frames: 0, rate: 16_000, channels: [0.5]))
+        source.receive?(try Self.pcm(frames: 320, rate: 16_000, channels: [0.25]))
+        source.receive?(zeroCapacity)
+        capture.seal()
+        let audio = try await capture.audio()
+        XCTAssertEqual(audio.samples.count, 320)
+        XCTAssertEqual(audio.samples[160], 0.25, accuracy: 0.001)
+    }
+
     static func pcm(frames: Int, rate: Double, channels: [Float]) throws -> AVAudioPCMBuffer {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: AVAudioChannelCount(channels.count)))
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))

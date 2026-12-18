@@ -43,7 +43,7 @@ final class SparkleUpdater: NSObject, AppUpdating {
         // would stay regular.
         guard controller.updater.canCheckForUpdates else {
             let alert = NSAlert()
-            alert.messageText = "Mysli is already checking for updates"
+            alert.messageText = "\(Bundle.main.appName) is already checking for updates"
             alert.informativeText = "Try again in a moment."
             alert.addButton(withTitle: "OK")
             NSApp.activate()
@@ -64,9 +64,11 @@ extension SparkleUpdater: SPUUpdaterDelegate {
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
-        let error = error as NSError
-        guard !(error.domain == SUSparkleErrorDomain && error.code == Int(SUError.noUpdateError.rawValue)) else { return }
-        Log.updates.error("Update stopped (code \(error.code)): \(error.localizedDescription)")
+        showsScheduledUpdateInFocus = false
+        activation.close(self)
+        let nsError = error as NSError
+        guard !(nsError.domain == SUSparkleErrorDomain && nsError.code == Int(SUError.noUpdateError.rawValue)) else { return }
+        Log.updates.error("Update stopped: \(ErrorTag(error), privacy: .public)")
     }
 }
 

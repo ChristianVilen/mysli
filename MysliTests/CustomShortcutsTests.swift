@@ -36,13 +36,19 @@ final class CustomShortcutsTests: XCTestCase {
 
         let malformed: [String: Any] = [
             "center": ["keyCode": Int(kVK_ANSI_C), "modifiers": 0],
+            "maximize": ["keyCode": Int(UInt32.max) + 99, "modifiers": Int(cmdKey)],
+            "tileLeft": ["keyCode": Int(kVK_ANSI_J), "modifiers": Int(UInt32.max) + 99],
+            "tileRight": ["keyCode": -5, "modifiers": Int(cmdKey)],
             "unknownShortcut": ["unbound": true],
             "dictationEscape": ["unbound": true]
         ]
         defaults.set(malformed, forKey: "customShortcuts")
         XCTAssertEqual(settings.keyCombination(for: .center), HotkeyShortcut.center.defaultCombination)
+        XCTAssertEqual(settings.keyCombination(for: .maximize), HotkeyShortcut.maximize.defaultCombination)
+        XCTAssertEqual(settings.keyCombination(for: .tileLeft), HotkeyShortcut.tileLeft.defaultCombination)
+        XCTAssertEqual(settings.keyCombination(for: .tileRight), HotkeyShortcut.tileRight.defaultCombination)
         XCTAssertEqual(settings.keyCombination(for: .dictationEscape), HotkeyShortcut.dictationEscape.defaultCombination)
-        XCTAssertEqual(defaults.dictionary(forKey: "customShortcuts")?.count, 3)
+        XCTAssertEqual(defaults.dictionary(forKey: "customShortcuts")?.count, 6)
     }
 
     func testCustomizeUnbindAndResetPersistAndValidateDuplicatesAndModifiers() throws {

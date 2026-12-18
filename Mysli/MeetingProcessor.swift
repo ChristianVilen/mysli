@@ -76,6 +76,7 @@ struct MeetingProcessor {
     private func update(_ meeting: MeetingFolder, source: SummarySource, engines: [SummaryEngine], style: SummaryStyle,
                         summaryLanguage: SummaryLanguage,
                         summaryInput: (String) -> Void) async -> NotesUpdateOutcome {
+        if Task.isCancelled { return .cancelled }
         let lock: FileLock
         do {
             lock = try meeting.lock()
@@ -85,15 +86,21 @@ struct MeetingProcessor {
             return .notReady
         }
         defer { lock.release() }
+        if Task.isCancelled { return .cancelled }
         guard meeting.stage() == .done else { return .notReady }
         do {
             let typedNotes = try TypedNotes(in: meeting)
+            let prepared: CorrectedContent?
             let content: String
             let list: KnownWordsList
             switch source {
             case .correctedTranscript:
-                (content, list) = try await correctedContent(in: meeting)
+                let corrected = try await prepareCorrectedContent(in: meeting)
+                prepared = corrected
+                content = corrected.summaryContent
+                list = corrected.list
             case .savedTranscript:
+                prepared = nil
                 let saved = try meeting.read(.transcript)
                 content = await offMainActor { Transcript.contentForSummary(Transcript.withoutCorrectionNote(saved)) }
                 list = knownWords()
@@ -101,13 +108,19 @@ struct MeetingProcessor {
             let result = try await summarizeContent(content, in: meeting, list: list, typedNotes: typedNotes,
                                                     engines: engines, style: style, summaryLanguage: summaryLanguage,
                                                     summaryInput: summaryInput)
+            if Task.isCancelled { return .cancelled }
             switch result {
             case .written(let notes, _, _, _):
+                try prepared?.writeTranscript(to: meeting)
                 try meeting.write(SummaryDocument.markdown(title: meeting.title, body: notes), to: .summary)
             case .failed(let failures):
-                if Task.isCancelled { return .cancelled }
+                try prepared?.writeTranscript(to: meeting)
                 return .summaryToolFailed(failures: failures)
+            case .cancelled:
+                return .cancelled
             }
+        } catch is CancellationError {
+            return .cancelled
         } catch {
             if Task.isCancelled { return .cancelled }
             return .failed(message: error.localizedDescription)
@@ -120,6 +133,7 @@ struct MeetingProcessor {
                  summaryLanguage: SummaryLanguage = .matchTranscript,
                  summaryInput: (String) -> Void = { _ in },
                  progress: (MeetingProgress) -> Void) async -> MeetingOutcome {
+        if Task.isCancelled { return .cancelled }
         let lock: FileLock
         do {
             lock = try meeting.lock()
@@ -154,12 +168,15 @@ struct MeetingProcessor {
                                                    summaryLanguage: summaryLanguage, summaryInput: summaryInput) {
                         case .written: break
                         case .noSpeech: return .noSpeech
+                        case .cancelled: return .cancelled
                         case .failed(let failures):
                             if Task.isCancelled { return .cancelled }
                             _ = fail(meeting, at: step, message: failures.map(\.description).joined(separator: "\n"))
                             return .summaryToolFailed(failures: failures)
                         }
                     }
+                } catch is CancellationError {
+                    return .cancelled
                 } catch {
                     if Task.isCancelled { return .cancelled }
                     return fail(meeting, at: step, message: error.localizedDescription)
@@ -298,7 +315,7 @@ struct MeetingProcessor {
         throw MeetingStepError(failures.map(\.description).joined(separator: "\n"))
     }
 
-    private enum SummaryCompletion { case written, noSpeech, failed([SummaryFailure]) }
+    private enum SummaryCompletion { case written, noSpeech, failed([SummaryFailure]), cancelled }
 
     private func summarize(_ meeting: MeetingFolder, engines: [SummaryEngine], style: SummaryStyle,
                            summaryLanguage: SummaryLanguage,
@@ -311,7 +328,10 @@ struct MeetingProcessor {
             Log.meeting.error("Could not delete the early text of \(meeting.name) (code \((error as NSError).code)): \(error.localizedDescription)")
         }
         let typedNotes = try TypedNotes(in: meeting)
-        let (content, list) = try await correctedContent(in: meeting)
+        let prepared = try await prepareCorrectedContent(in: meeting)
+        try prepared.writeTranscript(to: meeting)
+        let content = prepared.summaryContent
+        let list = prepared.list
         let isSilent = await offMainActor { Transcript.isSilent(content) }
         try Task.checkCancellation()
         if isSilent, typedNotes.forTool.isEmpty {
@@ -324,7 +344,9 @@ struct MeetingProcessor {
         switch result {
         case .written(let notes, let suspects, _, _):
             let candidates = await offMainActor { SoundAlikeWords.candidates(in: content, knownWords: list) }
-            let soundAlikes = SoundAlikeWords.suspects(among: candidates, isOrdinary: isOrdinary)
+            let soundAlikes = OrdinaryWords.withTranscript(prepared.heard) {
+                SoundAlikeWords.suspects(among: candidates, isOrdinary: isOrdinary)
+            }
             let questions = await offMainActor { WordQuestions.select(suspects + soundAlikes, in: content, knownWords: list) }
             try Task.checkCancellation()
             // The questions, or the removal of old ones, go before `summary.md`, which marks the meeting done.
@@ -332,22 +354,48 @@ struct MeetingProcessor {
             try meeting.write(SummaryDocument.markdown(title: meeting.title, body: notes), to: .summary)
         case .failed(let failures):
             return .failed(failures)
+        case .cancelled:
+            return .cancelled
         }
         return .written
     }
 
-    /// Rebuilds `transcript.md` from the heard copy, so corrections never apply twice and a removed
-    /// list line undoes its replacement. This also replaces hand edits to `transcript.md`.
-    private func correctedContent(in meeting: MeetingFolder) async throws -> (content: String, list: KnownWordsList) {
-        let heard = try meeting.heardTranscript()
+    private struct CorrectedContent {
+        let heard: String
+        let writeHeardCopy: Bool
+        let markdown: String
+        let summaryContent: String
+        let list: KnownWordsList
+
+        func writeTranscript(to meeting: MeetingFolder) throws {
+            if writeHeardCopy {
+                try meeting.write(heard, to: .heardTranscript)
+            }
+            try meeting.write(markdown, to: .transcript)
+        }
+    }
+
+    /// Rebuilds `transcript.md` from the heard copy without writing to disk until the caller commits,
+    /// so corrections never apply twice, a removed list line undoes its replacement, and a cancelled
+    /// Update Notes job leaves `transcript.md` untouched.
+    private func prepareCorrectedContent(in meeting: MeetingFolder) async throws -> CorrectedContent {
+        let heard: String
+        let writeHeardCopy: Bool
+        do {
+            heard = try meeting.read(.heardTranscript)
+            writeHeardCopy = false
+        } catch CocoaError.fileReadNoSuchFile {
+            heard = Transcript.withoutCorrectionNote(try meeting.read(.transcript))
+            writeHeardCopy = true
+        }
         let list = knownWords()
-        let (markdown, content) = await offMainActor {
+        let (markdown, summaryContent) = await offMainActor {
             let corrected = Transcript.corrected(heard, by: list.corrector)
             return (corrected.markdown, Transcript.contentForSummary(corrected.body))
         }
         try Task.checkCancellation()
-        try meeting.write(markdown, to: .transcript)
-        return (content, list)
+        return CorrectedContent(heard: heard, writeHeardCopy: writeHeardCopy,
+                                markdown: markdown, summaryContent: summaryContent, list: list)
     }
 
     /// A blank row stays in the saved file but never reaches the tool, so only `forTool` tells
@@ -374,7 +422,7 @@ struct MeetingProcessor {
                                                 typedNotes: typedNotes.forTool, style: style,
                                                 summaryLanguage: summaryLanguage)
         Log.meeting.notice("Step time: summary tool answered after \(seconds(since: summaryStart)) s")
-        try Task.checkCancellation()
+        if Task.isCancelled { return .cancelled }
         switch result {
         case .written(_, _, let engine, let earlier):
             for failure in earlier {
@@ -384,6 +432,8 @@ struct MeetingProcessor {
             for failure in failures {
                 Log.meeting.error("Could not summarize \(meeting.name): \(failure.logMessage)")
             }
+        case .cancelled:
+            return .cancelled
         }
         return result
     }

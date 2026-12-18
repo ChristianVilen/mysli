@@ -105,13 +105,15 @@ final class LiveRemoteWhisperWorker {
     private var task: Task<Void, Never>?
     private var activeURL: URL?
     private var cursorFrame: Int64 = 0
+    private var lastCompletedURL: URL?
+    private var lastCompletedFrame: Int64 = 0
     private var targetIsEnglish = true
 
     var onUtterance: ((LiveRemoteUtterance) -> Void)?
 
     init(recognizer: any LiveRemoteRecognizing,
-         frameCount: @escaping @MainActor (URL) throws -> Int64 = AudioTrackWriter.frameCount(at:),
-         readSamples: @escaping @Sendable (URL, Range<Int64>) throws -> [Float] = AudioTrackWriter.readSamples(from:frames:),
+         frameCount: @escaping @MainActor (URL) throws -> Int64 = { try AudioTrackWriter.frameCount(at: $0) },
+         readSamples: @escaping @Sendable (URL, Range<Int64>) throws -> [Float] = { try AudioTrackWriter.readSamples(from: $0, frames: $1) },
          wait: @escaping @MainActor () async throws -> Void = { try await Task.sleep(for: .seconds(3.5)) }) {
         self.recognizer = recognizer
         self.frameCount = frameCount
@@ -131,7 +133,8 @@ final class LiveRemoteWhisperWorker {
         stop()
         activeURL = audioURL
         let existing = (try? frameCount(audioURL)) ?? 0
-        cursorFrame = max(0, existing - Self.catchUpFrames)
+        let floorFrame = (lastCompletedURL == audioURL) ? lastCompletedFrame : 0
+        cursorFrame = max(floorFrame, existing - Self.catchUpFrames)
         task = Task { [weak self] in
             await self?.run(audioURL: audioURL, meetingLanguage: meetingLanguage)
         }
@@ -144,6 +147,12 @@ final class LiveRemoteWhisperWorker {
         cursorFrame = 0
     }
 
+    func reset() {
+        stop()
+        lastCompletedURL = nil
+        lastCompletedFrame = 0
+    }
+
     private func run(audioURL: URL, meetingLanguage: String) async {
         guard await recognizer.isAvailable() else {
             Log.meeting.notice("Live multilingual Whisper worker off: Whisper model is not installed.")
@@ -151,9 +160,13 @@ final class LiveRemoteWhisperWorker {
         }
         // Loaded lazily on the first non-silent chunk and retained until stop() or cancellation.
         var session: (any LiveRemoteSession)?
+        var shouldWait = true
         while !Task.isCancelled {
             do {
-                try await wait()
+                if shouldWait {
+                    try await wait()
+                }
+                shouldWait = true
                 try Task.checkCancellation()
                 guard activeURL == audioURL else { return }
                 let total = (try? frameCount(audioURL)) ?? 0
@@ -165,7 +178,13 @@ final class LiveRemoteWhisperWorker {
 
                 let samples = try await Self.loadSamples(url: audioURL, frames: startFrame..<endFrame, reader: readSamples)
                 try Task.checkCancellation()
-                guard LanguageSampleWindows.hasSpeech(samples) else { continue }
+                guard activeURL == audioURL else { return }
+                guard LanguageSampleWindows.hasSpeech(samples) else {
+                    lastCompletedURL = audioURL
+                    lastCompletedFrame = endFrame
+                    shouldWait = false
+                    continue
+                }
 
                 let activeSession: any LiveRemoteSession
                 if let existing = session {
@@ -177,40 +196,45 @@ final class LiveRemoteWhisperWorker {
                     activeSession = loaded
                 }
 
-                let detection = try await activeSession.detectLanguage(samples: samples)
-                try Task.checkCancellation()
-                guard let language = ForeignSpeechGate.foreignLanguage(in: detection, meetingLanguage: meetingLanguage) else {
-                    if let detection {
-                        let top = LanguageDetection.baseCode(detection.topLanguage)
-                        if !top.isEmpty, top != LanguageDetection.baseCode(meetingLanguage), let probability = detection.topProbability {
-                            let formatted = String(format: "%.2f", probability)
-                            Log.meeting.info("Live multilingual Whisper skipped slice: detected=\(top, privacy: .public), p=\(formatted, privacy: .public)")
+                for span in Self.voicedSpans(in: samples, startFrame: startFrame, endFrame: endFrame) {
+                    let detection = try await activeSession.detectLanguage(samples: span.samples)
+                    try Task.checkCancellation()
+                    guard let language = ForeignSpeechGate.foreignLanguage(in: detection, meetingLanguage: meetingLanguage) else {
+                        if let detection {
+                            let top = LanguageDetection.baseCode(detection.topLanguage)
+                            if !top.isEmpty, top != LanguageDetection.baseCode(meetingLanguage), let probability = detection.topProbability {
+                                let formatted = String(format: "%.2f", probability)
+                                Log.meeting.info("Live multilingual Whisper skipped slice: detected=\(top, privacy: .public), p=\(formatted, privacy: .public)")
+                            }
                         }
+                        continue
                     }
-                    continue
+                    let duration = String(format: "%.1f", Double(span.frames.upperBound - span.frames.lowerBound) / Double(Self.sampleRate))
+                    let probability = detection?.topProbability.map { String(format: "%.2f", $0) } ?? "unknown"
+                    Log.meeting.info("Live multilingual Whisper detected foreign speech: lang=\(language, privacy: .public), p=\(probability, privacy: .public), duration=\(duration, privacy: .public)s")
+                    let heard = try await activeSession.transcribeLive(samples: span.samples, languageCode: language)
+                    try Task.checkCancellation()
+                    guard activeURL == audioURL else { return }
+                    guard let heard, !heard.text.isEmpty else { continue }
+                    let spanSamples = span.samples
+                    let fallback: (() async -> String?)? = (targetIsEnglish && language != "en")
+                        ? { [activeSession, spanSamples, original = heard.text] in
+                            guard let candidate = try? await activeSession.translateToEnglish(samples: spanSamples),
+                                  candidate.caseInsensitiveCompare(original) != .orderedSame else { return nil }
+                            return candidate
+                        }
+                        : nil
+                    let utterance = LiveRemoteUtterance(
+                        start: Double(span.frames.lowerBound) / Double(Self.sampleRate),
+                        end: Double(span.frames.upperBound) / Double(Self.sampleRate),
+                        text: heard.text,
+                        languageCode: language,
+                        translateToEnglishFallback: fallback
+                    )
+                    onUtterance?(utterance)
                 }
-                let duration = String(format: "%.1f", Double(endFrame - startFrame) / Double(Self.sampleRate))
-                let probability = detection?.topProbability.map { String(format: "%.2f", $0) } ?? "unknown"
-                Log.meeting.info("Live multilingual Whisper detected foreign speech: lang=\(language, privacy: .public), p=\(probability, privacy: .public), duration=\(duration, privacy: .public)s")
-                let heard = try await activeSession.transcribeLive(samples: samples, languageCode: language)
-                try Task.checkCancellation()
-                guard activeURL == audioURL else { return }
-                guard let heard, !heard.text.isEmpty else { continue }
-                let fallback: (() async -> String?)? = (targetIsEnglish && language != "en")
-                    ? { [activeSession, samples, original = heard.text] in
-                        guard let candidate = try? await activeSession.translateToEnglish(samples: samples),
-                              candidate.caseInsensitiveCompare(original) != .orderedSame else { return nil }
-                        return candidate
-                    }
-                    : nil
-                let utterance = LiveRemoteUtterance(
-                    start: Double(startFrame) / Double(Self.sampleRate),
-                    end: Double(endFrame) / Double(Self.sampleRate),
-                    text: heard.text,
-                    languageCode: language,
-                    translateToEnglishFallback: fallback
-                )
-                onUtterance?(utterance)
+                lastCompletedURL = audioURL
+                lastCompletedFrame = endFrame
             } catch is CancellationError {
                 return
             } catch {
@@ -219,6 +243,68 @@ final class LiveRemoteWhisperWorker {
                 }
             }
         }
+    }
+
+    /// Splits a 16 kHz slice at pauses of 0.8 s or longer so an English sentence and a foreign
+    /// sentence in the same rolling window get separate language detections and exact bounds.
+    static func voicedSpans(in samples: [Float], startFrame: Int64,
+                            endFrame: Int64) -> [(frames: Range<Int64>, samples: [Float])] {
+        guard samples.count == Int(endFrame - startFrame), !samples.isEmpty else {
+            return [(startFrame..<endFrame, samples)]
+        }
+        let blockSize = 320 // 20 ms at 16 kHz
+        let pauseBlocks = 40 // 0.8 s
+        let padBlocks = 8 // 0.16 s
+        let blockCount = (samples.count + blockSize - 1) / blockSize
+        var voiced = [Bool](repeating: false, count: blockCount)
+        for block in 0..<blockCount {
+            let low = block * blockSize
+            let high = min(samples.count, low + blockSize)
+            for index in low..<high where abs(samples[index]) >= LanguageSampleWindows.speechPeak {
+                voiced[block] = true
+                break
+            }
+        }
+        var rawSpans: [Range<Int>] = []
+        var block = 0
+        while block < blockCount {
+            guard voiced[block] else {
+                block += 1
+                continue
+            }
+            let spanStart = block
+            var lastVoiced = block
+            block += 1
+            while block < blockCount {
+                if voiced[block] {
+                    lastVoiced = block
+                    block += 1
+                } else if block - lastVoiced < pauseBlocks {
+                    block += 1
+                } else {
+                    break
+                }
+            }
+            rawSpans.append(spanStart..<(lastVoiced + 1))
+        }
+        guard !rawSpans.isEmpty else { return [] }
+        // Keep the full range untouched when speech spans the entire window without leading/trailing pauses.
+        if rawSpans.count == 1, rawSpans[0].lowerBound == 0, rawSpans[0].upperBound == blockCount {
+            return [(startFrame..<endFrame, samples)]
+        }
+        var results: [(frames: Range<Int64>, samples: [Float])] = []
+        for (index, span) in rawSpans.enumerated() {
+            let lowerFloor = index == 0 ? 0 : (rawSpans[index - 1].upperBound + span.lowerBound) / 2
+            let upperCeiling = index + 1 == rawSpans.count ? blockCount : (span.upperBound + rawSpans[index + 1].lowerBound) / 2
+            let paddedStartBlock = max(lowerFloor, span.lowerBound - padBlocks)
+            let paddedEndBlock = min(upperCeiling, span.upperBound + padBlocks)
+            let lowSample = paddedStartBlock * blockSize
+            let highSample = min(samples.count, paddedEndBlock * blockSize)
+            guard highSample > lowSample else { continue }
+            let sliceFrames = (startFrame + Int64(lowSample))..<(startFrame + Int64(highSample))
+            results.append((sliceFrames, Array(samples[lowSample..<highSample])))
+        }
+        return results
     }
 
     @concurrent

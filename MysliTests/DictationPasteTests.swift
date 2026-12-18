@@ -208,6 +208,51 @@ final class DictationPasteTests: XCTestCase {
         try await task.value
         XCTAssertEqual(board.contents, original)
     }
+
+    func testUnfulfilledSecondaryPromisedFlavorDoesNotFailPasteAndReadableFlavorsRestore() async throws {
+        let promisedType = NSPasteboard.PasteboardType("dyn.promised.secondary")
+        let board = DictationTestPasteboard()
+        board.customItems = [
+            PartialPasteboardItem(
+                advertised: [.string, .rtf, promisedType],
+                available: [.string: Data("copied".utf8), .rtf: Data("rtf-bytes".utf8)]
+            )
+        ]
+        let keys = DictationPasteTestKeys()
+        let paster = DictationPasteboard(board: board, keystrokes: keys,
+                                         schedule: { _, work in work(); return {} },
+                                         adoptOwnWrite: { _ in })
+
+        try await paster.paste(PasteText("dictated")!)
+
+        XCTAssertEqual(keys.count, 1)
+        XCTAssertEqual(board.contents, [[.string: Data("copied".utf8), .rtf: Data("rtf-bytes".utf8)]])
+    }
+
+    func testConcealedAndTransientItemsAreNeverReadOrRestoredAfterSettle() async throws {
+        for marker in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] {
+            let markerType = NSPasteboard.PasteboardType(marker)
+            var secretReads = 0
+            let board = DictationTestPasteboard()
+            board.customItems = [
+                PartialPasteboardItem(
+                    advertised: [.string, markerType],
+                    available: [.string: Data("top-secret".utf8), markerType: Data()],
+                    onRead: { type in if type == .string { secretReads += 1 } }
+                )
+            ]
+            let keys = DictationPasteTestKeys()
+            let paster = DictationPasteboard(board: board, keystrokes: keys,
+                                             schedule: { _, work in work(); return {} },
+                                             adoptOwnWrite: { _ in })
+
+            try await paster.paste(PasteText("dictated")!)
+
+            XCTAssertEqual(secretReads, 0, marker)
+            XCTAssertEqual(keys.count, 1, marker)
+            XCTAssertEqual(board.contents, [], marker)
+        }
+    }
 }
 
 @MainActor
@@ -215,6 +260,7 @@ final class DictationTestPasteboard: DictationPasteboardAccess, @MainActor Paste
     var changeCount = 0
     var hasOptOutMarker: Bool { false }
     var contents: DictationPasteSnapshot = []
+    var customItems: [any DictationPasteboardItem]?
     var incomplete = false
     var raceOnRead = false
     var writes = 0
@@ -223,12 +269,14 @@ final class DictationTestPasteboard: DictationPasteboardAccess, @MainActor Paste
     var afterWrite: (() -> Void)?
     var items: [any DictationPasteboardItem] {
         if raceOnRead { changeCount += 1 }
+        if let customItems { return customItems }
         return contents.map { DictationTestPasteboardItem(data: $0, incomplete: incomplete) }
     }
     func replace(with snapshot: DictationPasteSnapshot) -> DictationPasteWrite {
         writes += 1
         changeCount += 1
         let count = changeCount
+        customItems = nil
         contents = snapshot
         afterWrite?()
         return .init(changeCount: count, succeeded: writes != failWrite)
@@ -247,6 +295,17 @@ struct DictationTestPasteboardItem: DictationPasteboardItem {
     let incomplete: Bool
     var types: [NSPasteboard.PasteboardType] { Array(data.keys) }
     func data(forType type: NSPasteboard.PasteboardType) -> Data? { incomplete ? nil : data[type] }
+}
+
+private struct PartialPasteboardItem: DictationPasteboardItem {
+    let advertised: [NSPasteboard.PasteboardType]
+    let available: [NSPasteboard.PasteboardType: Data]
+    var onRead: ((NSPasteboard.PasteboardType) -> Void)?
+    var types: [NSPasteboard.PasteboardType] { advertised }
+    func data(forType type: NSPasteboard.PasteboardType) -> Data? {
+        onRead?(type)
+        return available[type]
+    }
 }
 
 final class DictationPasteTestKeys: KeystrokeSending {

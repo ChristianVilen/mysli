@@ -120,8 +120,8 @@ struct DictationContext {
 
     static func precedingText(in node: any DictationContextNode) -> String? {
         guard let role = node.role, ["AXTextField", "AXTextArea"].contains(role),
-              let subrole = node.subrole, subrole != "AXSecureTextField",
-              node.protected == false,
+              node.subrole != "AXSecureTextField",
+              node.protected != true,
               let selection = node.selection,
               selection.location >= 0, selection.length >= 0,
               selection.length <= Int.max - selection.location else { return nil }

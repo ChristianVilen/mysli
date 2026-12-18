@@ -232,4 +232,97 @@ final class DictationTextTests: XCTestCase {
         let englishBaseline = PasteText("Please check the server logs before tomorrow morning.")!
         XCTAssertNil(DictationText.accept("Tarkista palvelimen lokit ennen huomista aamua.", baseline: englishBaseline, isEnglish: true))
     }
+
+    func testUnspacedScriptPolishAcceptsMinorEditsAndRejectsHallucinations() {
+        let japanese = PasteText("明日快議があります。")!
+        XCTAssertEqual(DictationText.accept("明日会議があります。", baseline: japanese, isEnglish: false)?.value,
+                       "明日会議があります。")
+        XCTAssertEqual(DictationText.accept("明日は会議があります。", baseline: PasteText("明日会議があります。")!, isEnglish: false)?.value,
+                       "明日は会議があります。")
+        XCTAssertNil(DictationText.accept("東京の天気はとても晴れですね。", baseline: japanese, isEnglish: false))
+
+        let chinese = PasteText("请今天下午发草稿。")!
+        XCTAssertEqual(DictationText.accept("请今天下午发初稿。", baseline: chinese, isEnglish: false)?.value,
+                       "请今天下午发初稿。")
+        XCTAssertNil(DictationText.accept("春天的花开得非常漂亮。", baseline: chinese, isEnglish: false))
+
+        let korean = PasteText("내일 회의가 있읍니다.")!
+        XCTAssertEqual(DictationText.accept("내일 회의가 있습니다.", baseline: korean, isEnglish: false)?.value,
+                       "내일 회의가 있습니다.")
+        XCTAssertNil(DictationText.accept("오늘 점심 메뉴는 김치찌개입니다.", baseline: korean, isEnglish: false))
+
+        let thai = PasteText("พรุ่งนี้มีประชุมเช้า.")!
+        XCTAssertEqual(DictationText.accept("พรุ่งนี้มีประชุมตอนเช้า.", baseline: thai, isEnglish: false)?.value,
+                       "พรุ่งนี้มีประชุมตอนเช้า.")
+        XCTAssertNil(DictationText.accept("วันนี้อากาศร้อนมากที่กรุงเทพ.", baseline: thai, isEnglish: false))
+    }
+
+    func testOrdinaryProseWithVersionsTimesFilesDashesQuotesAndShortPhrasesStaysProse() {
+        let englishProse: [(String, String)] = [
+            ("version 2.0 is ready", "Version 2.0 is ready."),
+            ("Version 2.0", "Version 2.0."),
+            ("meet at 3.30", "Meet at 3.30."),
+            ("3.30 works for me", "3.30 works for me."),
+            ("notes.pdf", "Notes.pdf."),
+            ("check notes.pdf before lunch", "Check notes.pdf before lunch."),
+            ("Anna opened notes.pdf", "Anna opened notes.pdf."),
+            ("wait - let me check", "Wait - let me check."),
+            ("Anna said \"hello\" today", "Anna said \"hello\" today."),
+            ("sounds good", "Sounds good."),
+            ("good morning team", "Good morning team."),
+            ("see you tomorrow", "See you tomorrow."),
+            ("Either/or works", "Either/or works."),
+        ]
+        for (heard, expected) in englishProse {
+            let prepared = DictationText.local(heard, knownWords: .empty)
+            XCTAssertEqual(prepared?.text.value, expected, heard)
+            if case .prose = prepared {} else { XCTFail("Expected prose for: \(heard)") }
+        }
+
+        let nonEnglishProse: [(String, String)] = [
+            ("versio 2.0 on valmis", "Versio 2.0 on valmis."),
+            ("tapaaminen kello 3.30", "Tapaaminen kello 3.30."),
+            ("katso notes.pdf", "Katso notes.pdf."),
+            ("Anna - mitä kuuluu", "Anna - mitä kuuluu."),
+            ("Anna sanoi \"hei\"", "Anna sanoi \"hei\"."),
+        ]
+        for (heard, expected) in nonEnglishProse {
+            let prepared = DictationText.local(heard, knownWords: .empty, spokenFormatting: false)
+            XCTAssertEqual(prepared?.text.value, expected, heard)
+            if case .prose = prepared {} else { XCTFail("Expected non-English prose for: \(heard)") }
+        }
+
+        let shellCommands = [
+            "git status -s",
+            "cd /usr/local/bin",
+            "npm run build",
+            "./scripts/check-rules.sh",
+            "xcodebuild -project Mysli.xcodeproj",
+        ]
+        for command in shellCommands {
+            let prepared = DictationText.local(command, knownWords: .empty)
+            XCTAssertEqual(prepared?.text.value, command, command)
+            if case .final = prepared {} else { XCTFail("Expected final command for: \(command)") }
+        }
+    }
+
+    func testCleanProseDoesNotAppendPeriodAfterQuotedOrBracketedTerminalPunctuationOrEllipsis() {
+        let alreadyTerminated = [
+            "She asked, \"Are you free?\"",
+            "He shouted \"Stop!\"",
+            "She said \"Done.\"",
+            "(\"Really?\")",
+            "Wait…",
+        ]
+        for sentence in alreadyTerminated {
+            XCTAssertEqual(DictationText.local(sentence, knownWords: .empty)?.text.value, sentence, sentence)
+        }
+
+        for cjk in ["「なるほど…」", "「すごい！」", "「はい。」"] {
+            XCTAssertEqual(DictationText.local(cjk, knownWords: .empty, spokenFormatting: false)?.text.value, cjk, cjk)
+        }
+
+        XCTAssertEqual(DictationText.local("I called it \"Mysli\"", knownWords: .empty)?.text.value,
+                       "I called it \"Mysli\".")
+    }
 }

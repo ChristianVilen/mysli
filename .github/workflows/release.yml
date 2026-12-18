@@ -28,6 +28,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check repository rules
+        run: scripts/check-rules.sh
+
       - name: Test
         run: xcodebuild -project Mysli.xcodeproj -scheme Mysli -destination 'platform=macOS' test
 

@@ -68,12 +68,40 @@ struct SystemMenuBarAccessibility: LauncherMenuBarAccessibility {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &value) == .success,
               let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        return SystemAXMenuNode(element: unsafeBitCast(value, to: AXUIElement.self))
+        return SystemAXMenuNode(element: unsafeBitCast(value, to: AXUIElement.self), capturedPID: pid)
     }
 }
 
 /// Thin Sendable wrapper around an `AXUIElement` captured for one ephemeral menu bar snapshot.
-private struct SystemAXMenuNode: LauncherAXMenuNode, @unchecked Sendable {
+// AXUIElement is a thread-safe Mach-IPC CFTypeRef without Sendable conformance in ApplicationServices.
+struct SystemAXMenuNode: LauncherAXMenuNode, @unchecked Sendable {
+    struct PressHooks: Sendable {
+        var frontmostPID: @Sendable () -> pid_t?
+        var elementPID: @Sendable (AXUIElement) -> pid_t?
+        var setTimeout: @Sendable (AXUIElement, Float) -> Bool
+        var isElementEnabled: @Sendable (AXUIElement) -> Bool
+        var performPress: @Sendable (AXUIElement) -> Bool
+
+        static let live = PressHooks(
+            frontmostPID: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+            elementPID: { element in
+                var pid: pid_t = 0
+                return AXUIElementGetPid(element, &pid) == .success ? pid : nil
+            },
+            setTimeout: { AXUIElementSetMessagingTimeout($0, $1) == .success },
+            isElementEnabled: { element in
+                var value: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(element, kAXEnabledAttribute as CFString, &value) == .success,
+                      let value,
+                      CFGetTypeID(value) == CFBooleanGetTypeID() else {
+                    return false
+                }
+                return CFBooleanGetValue(unsafeBitCast(value, to: CFBoolean.self))
+            },
+            performPress: { AXUIElementPerformAction($0, kAXPressAction as CFString) == .success }
+        )
+    }
+
     private static let attributeNames: [String] = [
         kAXRoleAttribute,
         kAXTitleAttribute,
@@ -86,6 +114,14 @@ private struct SystemAXMenuNode: LauncherAXMenuNode, @unchecked Sendable {
     ]
 
     let element: AXUIElement
+    let capturedPID: pid_t
+    let hooks: PressHooks
+
+    init(element: AXUIElement, capturedPID: pid_t, hooks: PressHooks = .live) {
+        self.element = element
+        self.capturedPID = capturedPID
+        self.hooks = hooks
+    }
 
     func readAttributes(timeout: Float) -> LauncherAXMenuAttributes? {
         guard timeout > 0, AXUIElementSetMessagingTimeout(element, timeout) == .success else { return nil }
@@ -109,7 +145,11 @@ private struct SystemAXMenuNode: LauncherAXMenuNode, @unchecked Sendable {
             ?? (role == kAXMenuBarRole || role == kAXMenuRole || role == kAXMenuBarItemRole)
         let children: [any LauncherAXMenuNode] = (Self.presentValue(values[3]) as? [AnyObject])?.compactMap { obj in
             guard CFGetTypeID(obj) == AXUIElementGetTypeID() else { return nil }
-            return SystemAXMenuNode(element: unsafeBitCast(obj, to: AXUIElement.self))
+            return SystemAXMenuNode(
+                element: unsafeBitCast(obj, to: AXUIElement.self),
+                capturedPID: capturedPID,
+                hooks: hooks
+            )
         } ?? []
 
         return LauncherAXMenuAttributes(
@@ -125,8 +165,15 @@ private struct SystemAXMenuNode: LauncherAXMenuNode, @unchecked Sendable {
     }
 
     func press(timeout: Float) -> Bool {
-        guard timeout > 0, AXUIElementSetMessagingTimeout(element, timeout) == .success else { return false }
-        return AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
+        guard timeout > 0,
+              hooks.elementPID(element) == capturedPID,
+              hooks.frontmostPID() == capturedPID,
+              hooks.setTimeout(element, timeout),
+              hooks.isElementEnabled(element),
+              hooks.frontmostPID() == capturedPID else {
+            return false
+        }
+        return hooks.performPress(element)
     }
 
     private static func presentValue(_ object: AnyObject) -> AnyObject? {

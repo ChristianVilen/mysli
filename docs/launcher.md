@@ -4,9 +4,9 @@
 
 Launcher is an opt-in seventh tool in Mysli (`MysliTool.launcher`). It provides a fast, offline, keyboard-first floating bar for five workflows: app launching, offline math and conversions, an emoji and symbol picker, front-app menu bar search, and local file search—plus dynamic Mysli actions, running-app controls, and recent meeting titles.
 
-## Phased rollout
+## Phases
 
-Build in four verifiable phases, putting file search last so low-risk daily value ships first:
+Launcher shipped in four phases, with file search last so low-risk daily value shipped first:
 
 1. **Phase 1 — Core Launcher:** AppKit capsule + morphing drawer (`NSGlassEffectView`), `Command+Space` registration & conflict guide, Apps & System Settings, Mysli actions (including Window Tiling actions and running-app Quit / Hide / Force Quit), recent meeting titles, `Command+K` action menu, offline Calculator & Conversions, and frecency persistence.
 2. **Phase 2 — Emoji & Symbols:** `Control+Command+Space` picker, bundled CLDR + symbols dataset, Top 10 frecency row, default skin tone setting, and direct insertion / paste-and-restore.
@@ -31,9 +31,10 @@ Extensions or plugin store, web search bangs, snippets, floating scratchpad note
 
 ## Settings, onboarding, and shortcuts
 
-- **Opt-in by default:** `Settings.launcherEnabled` defaults to `false`, and **Skip setup** leaves it off (like Dictation) so Mysli never surprises a user with a `Command+Space` conflict or folder-access prompts.
+- **Opt-in by default:** `Settings.launcherEnabled` defaults to `false`, and **Skip setup** leaves it off (like Dictation) so Mysli never surprises a user with a `Command+Space` conflict.
+- **Folder access on request:** turning Launcher on never opens `~/Desktop`, `~/Documents`, or `~/Downloads`, because opening them shows a macOS Files and Folders prompt. The file index skips those three folders until the user clicks **Allow** on the Files and Folders permission row (onboarding, the Permissions page) or in the bar that Files mode shows. Allow sets `Settings.launcherProtectedFoldersRequested`, reads each folder once so macOS asks one time, and resyncs the index. After a refusal, the button opens the Files and Folders pane instead.
 - **Carbon registration only:** all global shortcuts register through `CarbonHotkeyRegistrar` and are individually rebindable or clearable on the **Launcher** Settings page. Mysli never modifies macOS keyboard preferences.
-  - **Open / Close Launcher:** `Command+Space` by default. Pressing it while open dismisses the panel; reopening within ~10 seconds restores the last query (highlighted so typing immediately replaces it, unless a completed action or meeting row cleared it). When Spotlight owns `Command+Space` in `CopySymbolicHotKeys`, the **Launcher** Settings page shows a conflict guide pointing to Keyboard Settings (same pattern as `ScreenshotShortcutGuide`). If registration fails because another app holds `Command+Space` (e.g. during migration from Raycast), the warning stays generic and never blames another app.
+  - **Open / Close Launcher:** `Command+Space` by default. Pressing it while open dismisses the panel; reopening within ~10 seconds restores the last query (highlighted so typing immediately replaces it, unless a completed action or meeting row cleared it). When Spotlight owns `Command+Space` in `CopySymbolicHotKeys`, the **Launcher** Settings page shows a conflict guide pointing to Keyboard Settings (`SystemShortcutConflictGuide` with the Spotlight spec). If registration fails because another app holds `Command+Space` (e.g. during migration from Raycast), the warning stays generic and never blames another app.
   - **Open Emoji & Symbols:** `Control+Command+Space` by default, opening directly in Emoji & Symbols mode with the search field focused and highlighted. Settings explicitly explains that this takes over `Edit ▸ Emoji & Symbols` system-wide and that macOS's built-in viewer remains available via `Globe+E`.
   - **Open File Search / Search Menu Items:** optional, unbound by default; users can bind direct shortcuts in Settings.
 - **In-panel key equivalents:** Follow `AGENTS.md`—key equivalents (`Command+K` for the action menu, `Command+Return` for secondary action, `Command+Y` for Quick Look) route through `StatusMenu.applicationMenu()`, never ad hoc inside the panel. Bare `Command+C` is reserved for copying selected text in the search field; secondary file actions (Copy Path, Copy File, Reveal in Finder, Quick Look) live in the `Command+K` action list (discoverable and VoiceOver-accessible).
@@ -53,7 +54,7 @@ Extensions or plugin store, web search bangs, snippets, floating scratchpad note
 - **Non-empty query:** ranks results in one pass:
   1. Live **Calculator / Conversion** answer appears inline as a right-aligned pill inside the search capsule (`= 558 ↵`) only when the query unambiguously parses as a calculation/conversion. Pressing `Return` copies the formatted result to the clipboard (allowing it into Clipboard History) and closes.
   2. **Apps, System Settings, Mysli actions, and matching meeting titles** ranked by fuzzy score + frecency.
-  3. **Top matching files** (Phase 4, capped to 3–5 hits below apps/actions).
+  3. **Top matching files** (up to `LauncherFileSession.maxRootFileResults`, 5, below apps/actions).
 
 ### Sub-modes
 
@@ -99,7 +100,7 @@ Measure key-down to first rendered frame on screen:
 ### Emoji & Symbols insertion
 
 - Bundled static CLDR emoji + common symbols dataset (~400 KB) derived from official Unicode/CLDR data (never linking Apple's private `CoreEmoji` framework), loaded lazily on first use.
-- **Insertion:** reuse `DictationPasteboard` (which already marks writes with `org.nspasteboard.TransientType` and restores the previous clipboard without polluting Clipboard History). Evaluate `CGEventKeyboardSetUnicodeString` for single-glyph insertion without touching the clipboard (same Accessibility permission), keeping `DictationPasteboard` as the fallback for multi-scalar ZWJ/skin-tone sequences or apps that drop synthetic Unicode events.
+- **Insertion:** single glyphs go through `CGEventKeyboardSetUnicodeString` when Accessibility is granted, without touching the clipboard. Multi-scalar ZWJ and skin-tone sequences, and apps that drop synthetic Unicode events, fall back to `DictationPasteboard`, which marks its write with `org.nspasteboard.TransientType` and restores the previous clipboard. A pending insertion is cancelled when Launcher opens again before the 50 ms focus delay ends.
 
 ### Search Menu Items (`AXMenuBar`)
 
@@ -109,17 +110,18 @@ Measure key-down to first rendered frame on screen:
 
 ### File Search (Phase 4)
 
-- **Default privacy exclusion:** exclude the active `Settings.meetingsFolder` from File Search by default (matched case-insensitively on NFC-normalized paths and POSIX `realpath(3)` symlink resolutions, and re-crawled when changed in Settings). Meeting folder names can contain meeting titles, which must not leak into file results during screen sharing.
+- **Default privacy exclusion:** exclude the active `Settings.meetingsFolder` from File Search by default (matched case-insensitively on NFC-normalized paths and POSIX `realpath(3)` symlink resolutions, and re-crawled when changed in Settings). A symlink elsewhere that points into the meetings folder is also excluded, both in the index and in the preview loader. Meeting folder names can contain meeting titles, which must not leak into file results during screen sharing.
 - **Benchmark outcome:** release-mode (`swiftc -O`) interleaved benchmarks on 149,409 home-directory entries measured tuned Spotlight (`MDQuery` with `maxCount=200` and unsorted `NSMetadataQuery`) at 63–274 ms median (135 ms `mds` scan floor on specific queries) with arbitrary short-query truncation, whereas the custom `getattrlistbulk(2)` tree crawled in 0.84 s warm / 2.28 s cold (~13.2 MB RAM) and answered every query in 0.63–2.50 ms median.
 - **Pure in-memory tree index (`LauncherFileIndex`):**
-  - **Tree representation:** stores each entry as `(parentIndex, rawOffset, rawLen, foldedOffset, foldedLen, bitmask, flags, modTime, size)` rather than full paths; no disk snapshot is written because the full crawl completes in ~1 s.
+  - **Tree representation:** stores each entry as `(parentIndex, rawOffset, rawLen, foldedOffset, foldedLen, bitmask, flags, modTime, size)` rather than full paths, plus a `dirPathToIndex` map with the canonical path of each indexed directory for `FSEvents` resync. No disk snapshot is written because the full crawl completes in ~1 s.
   - **No CoW stalls:** all live-tree mutations and queries serialize on one `LauncherFileIndexActor`, while full crawls run `@concurrent` off-actor and swap in atomically.
   - **Two-stage search:** single-word queries match filenames only directly over the folded byte arena before running `LauncherFuzzyMatcher` on the top coarse shortlist; queries with `/` or multiple words match reconstructed relative paths.
-  - **`FSEvents` resilience:** `SystemFSEventsWatcher` handles `kFSEventStreamEventFlagMustScanSubDirs`, `RootChanged`, dropped events, mount/unmount, directory mutations, and buffering events during active crawls, offloading recursive rescans to background crawls and compacting tombstones automatically.
+  - **`FSEvents` resilience:** `SystemFSEventsWatcher` handles `kFSEventStreamEventFlagMustScanSubDirs`, `RootChanged`, dropped events, mount/unmount, directory creates and renames, and buffering events during active crawls, offloading recursive rescans to background crawls and compacting tombstones automatically. Events on excluded directories (`node_modules`, `DerivedData`, `Library`, and the rest) and directory removals never start a full recrawl.
+  - **Path queries:** a query that starts with `~/` or the home folder path is matched relative to the home folder.
   - **Integrated file previews (`LauncherFilePreviewContent`, `LauncherFilePreviewPane`, `LauncherExpandedFilePreviewView`):**
     - Inline split pane renders bounded off-main-thread UTF-8 text/code/markdown with lightweight syntax tinting (`LauncherSyntaxHighlighter`), bounded folder contents peeks, and `QLThumbnailGenerator` thumbnails (with header-only `ImageIO` pixel dimensions for images), using `ClipboardPreviewView`-style crossfades when stepping between files.
     - `⌘Y` expands a unified, keyboard-first full-width preview right inside `LauncherPanel`'s single `LauncherGlassSurface` (no separate macOS window), with a minimal header (icon, filename, metadata, quiet `Esc` hint), native scrollable code/text/markdown/folder viewers, and an embedded `QLPreviewView` (`shouldCloseWithWindow = false`) for PDFs, images, media, and Office documents. `↑`/`↓` always scroll the preview rather than jumping files.
-  - **iCloud placeholders:** checks `SF_DATALESS` (from `ATTR_CMN_FLAGS` during crawl and off-main-actor `lstat`/`stat` including symlink targets) before reading bytes, listing folders, or invoking `QLThumbnailGenerator`/`QLPreviewView` so Mysli never triggers silent iCloud downloads.
+  - **iCloud placeholders:** checks `SF_DATALESS` (from `ATTR_CMN_FLAGS` during crawl and off-main-actor `lstat`/`stat` including symlink targets) before reading bytes, listing folders, or invoking `QLThumbnailGenerator`/`QLPreviewView` so Mysli never triggers silent iCloud downloads. Before `⌘Y` hands a package document (`.pages`, `.numbers`, `.key`, `.rtfd`) to `QLPreviewView`, a bounded shallow scan checks its inner files for `SF_DATALESS` too.
 
 ## Privacy, permissions, and persistence
 
@@ -137,8 +139,8 @@ Three competing interactive browser prototypes live in [launcher-prototypes.html
 2. **Direction B — Floating Pill + Morphing Drawer (chosen):** detached top search capsule, persistent quick-mode rail (`All · Files · Menu · Emoji`, `Tab` to cycle), inline right-aligned calc answer pill, and row-level action hints without a footer bar.
 3. Direction C — Inspector Command Deck (persistent dual-pane inspector).
 
-## Planned verification
+## Verification
 
 - **Unit tests (fakes, <0.1 s each):** NFD/NFC + Finnish diacritic folding & highlight offset mapping; fuzzy matcher & short-query bounds; calculator/unit/timezone/date parser (including decimal comma and non-trigger cases like `2048`, `1password`, `2fa`); dynamic Mysli action filtering; screen-sharing rule (no meeting titles on empty query, `Settings.meetingsFolder` excluded from File Search); `AXMenuBar` flattening, timeout, and node caps over fake AX snapshots; frecency decay, short-prefix learning (verifying meetings/files are excluded), and Top 10 ordering; shortcut conflict & `StatusMenu.applicationMenu()` routing (`⌘K`, `⌘Return`, `⌘Y`); paste-and-restore isolation; `getattrlistbulk` tree index, `FSEvents` resilience, `SF_DATALESS` placeholder skipping, bounded UTF-8/folder/image-dimension content loading, syntax highlighting, and unified in-drawer `⌘Y` preview + keyboard scrolling.
 - **UI verification:** native AppKit `#Preview` surfaces and opt-in light/dark snapshot tests.
-- **Manual checks (not covered by unit tests):** `os_signpost` key-down-to-frame latency; fast typing race (`⌘Space`, `saf`, `Return` in <150 ms with zero dropped keys or bleed to previous app); `Command+Space` / `Control+Command+Space` across full-screen spaces; `getattrlistbulk` + `QLThumbnailGenerator` macOS TCC folder prompts on `~/Documents`/`~/Desktop`/`~/Downloads`; live `AXMenuBar` traversal in heavy/hung apps; Emoji insertion (`CGEventKeyboardSetUnicodeString` vs `DictationPasteboard`) across native & Electron apps; live Quick Look (`⌘Y`) and real iCloud `SF_DATALESS` files; and VoiceOver navigation (including `Command+K` actions).
+- **Manual checks (nobody has done these yet):** `os_signpost` key-down-to-frame latency; fast typing race (`⌘Space`, `saf`, `Return` in <150 ms with zero dropped keys or bleed to previous app); `Command+Space` / `Control+Command+Space` across full-screen spaces; the Files and Folders prompt after **Allow** on `~/Documents`/`~/Desktop`/`~/Downloads`, and no prompt before it; live `AXMenuBar` traversal in heavy/hung apps; Emoji insertion (`CGEventKeyboardSetUnicodeString` vs `DictationPasteboard`) across native & Electron apps; live Quick Look (`⌘Y`) and real iCloud `SF_DATALESS` files; and VoiceOver navigation (including `Command+K` actions).

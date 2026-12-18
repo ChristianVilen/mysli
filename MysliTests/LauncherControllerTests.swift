@@ -86,7 +86,9 @@ final class LauncherControllerTests: XCTestCase {
     private func makeController(
         apps: [LauncherAppRecord]? = nil,
         refreshMeetings: LauncherController.MeetingsRefresh? = nil,
-        emojiIndex: LauncherEmojiIndex? = nil
+        emojiIndex: LauncherEmojiIndex? = nil,
+        protectedFoldersAccess: @escaping () -> ProtectedFolderAccess = { .granted },
+        requestProtectedFolders: @escaping () -> Void = {}
     ) -> LauncherController {
         let records = apps ?? [
             LauncherAppRecord(url: URL(fileURLWithPath: "/Applications/Safari.app"), bundleID: "com.apple.Safari", displayName: "Safari"),
@@ -120,7 +122,9 @@ final class LauncherControllerTests: XCTestCase {
                 openMeeting: { [unowned self] in self.openedMeetings.append($0) }
             ),
             emojiIndex: emojiIndex ?? LauncherEmojiIndex(entries: LauncherEmojiFixtures.sampleEntries()),
-            emojiInserter: .inert(canInsert: true)
+            emojiInserter: .inert(canInsert: true),
+            protectedFoldersAccess: protectedFoldersAccess,
+            requestProtectedFolders: requestProtectedFolders
         )
         controller.onPanelShouldClose = { [unowned self] in self.panelCloseCount += 1 }
         return controller
@@ -128,7 +132,7 @@ final class LauncherControllerTests: XCTestCase {
 
     // MARK: - Opt-in tool, permissions & settings
 
-    func testLauncherIsOptInAndRequiresZeroPermissions() {
+    func testLauncherIsOptInAndRequiresLauncherPermissions() {
         let suite = "LauncherSettingsTest-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -137,7 +141,8 @@ final class LauncherControllerTests: XCTestCase {
         XCTAssertFalse(settings.launcherEnabled)
         XCTAssertFalse(MysliTool.defaultSelection.contains(.launcher))
         XCTAssertFalse(settings.enabledTools.contains(.launcher))
-        XCTAssertTrue(RequiredPermissions(tools: [.launcher], calendarReminders: false).permissions.isEmpty)
+        XCTAssertEqual(RequiredPermissions(tools: [.launcher], calendarReminders: false).permissions,
+                       [.accessibility, .filesAndFolders])
         XCTAssertEqual(HotkeyShortcut.openLauncher.defaultCombination, KeyCombination(keyCode: 49, modifiers: 256))
     }
 
@@ -490,6 +495,33 @@ final class LauncherControllerTests: XCTestCase {
     // MARK: - Emoji & Symbols Mode
 
     // MARK: - Opt-in Light/Dark UI Snapshots
+
+    func testProtectedFoldersBannerTracksAccessStateAndActionMenuClosesOnQuickLook() {
+        var access: ProtectedFolderAccess = .notDetermined
+        var requests = 0
+        let controller = makeController(
+            protectedFoldersAccess: { access },
+            requestProtectedFolders: { requests += 1 }
+        )
+        controller.prepareForPresentation(initialMode: .files)
+
+        XCTAssertEqual(controller.protectedFoldersBanner?.buttonTitle, "Allow")
+        controller.requestProtectedFoldersAccess()
+        XCTAssertEqual(requests, 1)
+
+        access = .denied
+        XCTAssertEqual(controller.protectedFoldersBanner?.buttonTitle, "Open Settings")
+
+        access = .granted
+        XCTAssertNil(controller.protectedFoldersBanner)
+
+        controller.prepareForPresentation(initialMode: .all)
+        controller.setQuery("saf")
+        controller.toggleActionMenu()
+        XCTAssertNotNil(controller.actionMenu)
+        controller.toggleQuickLook()
+        XCTAssertNil(controller.actionMenu)
+    }
 
     #if DEBUG
     /// Writes light and dark PNGs of each Direction B Launcher panel state when MYSLI_LAUNCHER_SNAPSHOTS is set:

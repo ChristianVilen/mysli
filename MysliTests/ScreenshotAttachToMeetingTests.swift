@@ -104,4 +104,96 @@ final class ScreenshotAttachToMeetingTests: MeetingNotesTestCase {
         let files = (try? FileManager.default.contentsOfDirectory(atPath: attachmentsDir.path)) ?? []
         XCTAssertTrue(files.isEmpty, "failed attach on an unopened session must not leave an orphaned PNG: \(files)")
     }
+
+    func testEditorAttachWithBlurRedactionOverwritesStoredFileAndClipboard() async throws {
+        let striped = Self.makeStripedCGImage(width: 100, height: 80)
+        let mockFiles = MockFileManager()
+        let mockClipboard = MockClipboard()
+        let imageStore = ImageStore(fileManager: mockFiles, clipboard: mockClipboard)
+        let captured = try imageStore.store(cgImage: striped, pointScale: 2)
+        XCTAssertEqual(captured.image.size, NSSize(width: 50, height: 40))
+
+        await recorder.toggleRecording()
+        let active = try XCTUnwrap(recorder.activeMeeting)
+        let screens = FakeScreens(
+            all: [ScreenGeometry(frame: CGRect(x: 0, y: 0, width: 1000, height: 800),
+                                 visibleFrame: CGRect(x: 0, y: 0, width: 1000, height: 800))],
+            mainIndex: 0
+        )
+
+        let editor = EditorWindow(
+            image: captured.image,
+            fileURL: captured.fileURL,
+            store: imageStore,
+            screens: screens,
+            liveText: StubEditorLiveText(),
+            activation: .fake(),
+            canAttachToMeeting: true,
+            onAttachToMeeting: { [unowned self] image in
+                try self.sut.attachScreenshotToActiveMeeting(image)
+            }
+        )
+        defer { editor.close() }
+
+        // Blur the top half in 50x40 pt view coordinates -> top-down pixels y: 4..36.
+        editor.activeTool = .blur
+        editor.drawingView.beginDrag(at: CGPoint(x: 4, y: 22))
+        editor.drawingView.drag(to: CGPoint(x: 46, y: 38))
+        editor.drawingView.endDrag()
+        editor.attachToMeetingTapped()
+
+        XCTAssertEqual(mockFiles.writtenFiles.count, 2, "initial capture write plus redacted overwrite on attach")
+        XCTAssertEqual(mockFiles.writtenFiles.last?.url, captured.fileURL)
+
+        let diskData = try XCTUnwrap(mockFiles.writtenFiles.last?.data)
+        let clipboardData = try XCTUnwrap(mockClipboard.lastPngData)
+        let entries = MeetingNoteDocument.parse(try active.read(.notes))
+        let attachmentName = try XCTUnwrap(entries.first?.attachments.first)
+        let attachedData = try XCTUnwrap(MeetingScreenshotStore(meeting: active).read(named: attachmentName))
+
+        for (label, pngData) in [("disk", diskData), ("clipboard", clipboardData), ("meeting", attachedData)] {
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: pngData), label)
+            XCTAssertEqual(rep.pixelsWide, 100, label)
+            XCTAssertEqual(rep.pixelsHigh, 80, label)
+            let blurred = try XCTUnwrap(rep.colorAt(x: 50, y: 18)?.usingColorSpace(.deviceRGB), label)
+            XCTAssertGreaterThan(blurred.redComponent, 0.2, label)
+            XCTAssertLessThan(blurred.redComponent, 0.8, label)
+            XCTAssertGreaterThan(blurred.greenComponent, 0.2, label)
+            XCTAssertLessThan(blurred.greenComponent, 0.8, label)
+        }
+
+        let diskRep = try XCTUnwrap(NSBitmapImageRep(data: diskData))
+        XCTAssertEqual(diskRep.size.width, 50, accuracy: 0.1)
+        XCTAssertEqual(diskRep.size.height, 40, accuracy: 0.1)
+    }
+
+    private static func makeStripedCGImage(width: Int, height: Int) -> CGImage {
+        let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        for x in 0..<width {
+            if x.isMultiple(of: 2) {
+                context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+            } else {
+                context.setFillColor(red: 0, green: 1, blue: 0, alpha: 1)
+            }
+            context.fill(CGRect(x: x, y: 0, width: 1, height: height))
+        }
+        return context.makeImage()!
+    }
+}
+
+@MainActor
+private final class StubEditorLiveText: EditorLiveText {
+    let isSupported = false
+    let overlayView = NSView()
+    func attach(to contentView: NSView, image: NSImage) {}
+    func setEnabled(_ enabled: Bool) {}
+    func stop() {}
 }

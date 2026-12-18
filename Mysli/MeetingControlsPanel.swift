@@ -74,7 +74,12 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private let notesGrip = MeetingDrawerGrip()
     private let splitDivider = MeetingDrawerGrip()
     private var notesView: MeetingTypedNotesView?
+    private var isClosingNotes = false
     var onCloseNotes: (() -> Void)?
+
+    private var drawerGrip: MeetingDrawerGrip? {
+        drawer.subviews.lazy.compactMap { $0 as? MeetingDrawerGrip }.first
+    }
 
     /// Shows `view` in the floating panel (independently of the live transcript) and gives it the keyboard.
     func attachNotes(_ view: MeetingTypedNotesView) {
@@ -84,9 +89,10 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
             root.addSubview(view, positioned: .below, relativeTo: auroraRim)
             root.notes = view
         }
-        view.showsPinButton = recorder.phase.isCapturing
-        view.onSnapScreenshot = onSnapScreenshot
-        view.onTimestampClick = { [weak self] time in self?.jumpLiveTranscript(to: time) }
+        let isCapturing = recorder.phase.isCapturing
+        view.showsPinButton = isCapturing
+        view.onSnapScreenshot = isCapturing ? onSnapScreenshot : nil
+        view.onTimestampClick = isCapturing ? { [weak self] time in self?.jumpLiveTranscript(to: time) } : nil
         view.onContentCountChanged = { [weak self] count in self?.updateNotesCount(count) }
         updateNotesCount(view.session.contentCount)
         showsNotes = true
@@ -217,6 +223,11 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         recorder.onControlsRequest = { [weak self] in self?.handle($0) }
     }
 
+    func setLiveTranslationTarget(_ target: Locale.Language?) {
+        liveTranslation.setTargetLanguage(target)
+        reload()
+    }
+
     /// For keyboard use after Show Meeting Controls. A click on a button never makes it key.
     override var canBecomeKey: Bool { true }
 
@@ -227,9 +238,32 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     }
 
     override func cancelOperation(_ sender: Any?) {
+        let hadNotesAfterStop = !recorder.phase.isCapturing && notesView != nil
         showsTranscript = false
         showsNotes = false
+        if releaseHiddenStoppedNotesIfNeeded() {
+            if hadNotesAfterStop, recorder.controls?.status == .saved {
+                recorder.dismissControls()
+            }
+            return
+        }
+        if hadNotesAfterStop, recorder.controls?.status == .saved {
+            recorder.dismissControls()
+            return
+        }
         reload()
+    }
+
+    @discardableResult
+    private func releaseHiddenStoppedNotesIfNeeded() -> Bool {
+        guard !isClosingNotes, !recorder.phase.isCapturing, !showsNotes, notesView != nil else { return false }
+        isClosingNotes = true
+        defer { isClosingNotes = false }
+        onCloseNotes?()
+        if notesView != nil {
+            detachNotes()
+        }
+        return true
     }
 
     /// End returns to live from any control. Keys a control does not use come here.
@@ -257,6 +291,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
             updateNotesCount(0)
             liveTranslation.reset()
         }
+        if releaseHiddenStoppedNotesIfNeeded() { return }
         let controls = recorder.controls
         if let announcement = MeetingPanelCopy.announcement(from: announcedStatus, to: controls?.status) {
             announce(announcement.text, announcement.priority)
@@ -364,12 +399,21 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
         noteLabel.show(shape.isOpen ? nil : MeetingPanelCopy.note(for: status))
 
+        let isCapturing = status == .recording || status == .paused
         root.content = shape.content
         notesView?.isHidden = !shape.content.showsNotes
-        notesView?.showsPinButton = (status == .recording || status == .paused)
-        notesView?.onSnapScreenshot = (status == .recording || status == .paused) ? onSnapScreenshot : nil
+        notesView?.showsPinButton = isCapturing
+        notesView?.onSnapScreenshot = isCapturing ? onSnapScreenshot : nil
+        if isCapturing {
+            if notesView?.onTimestampClick == nil {
+                notesView?.onTimestampClick = { [weak self] time in self?.jumpLiveTranscript(to: time) }
+            }
+        } else if notesView?.onTimestampClick != nil {
+            notesView?.onTimestampClick = nil
+        }
         notesGrip.isHidden = !shape.content.showsNotes
         splitDivider.isHidden = shape.content != .transcriptAndNotes
+        drawerGrip?.isHidden = shape.content == .transcriptAndNotes
         drawer.isHidden = !shape.content.showsTranscript
         drawer.showMessage(for: shape.liveStatus)
     }
@@ -534,7 +578,8 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private func splitMoved(by offset: CGSize) {
         guard let start = splitStartRatio else { return }
         let contentHeight = max(1, root.bounds.height - root.pillHeight)
-        let next = min(max(start + offset.height / contentHeight, 0.25), 0.75)
+        let delta = (placement?.drawerAbove == true ? -offset.height : offset.height) / contentHeight
+        let next = min(max(start + delta, 0.25), 0.75)
         root.notesRatio = next
         root.needsLayout = true
     }
@@ -709,7 +754,6 @@ private final class RootView: NSView {
 
     override func layout() {
         pill?.frame = NSRect(x: 0, y: drawerAbove ? 0 : bounds.height - pillHeight, width: bounds.width, height: pillHeight)
-        let contentY = drawerAbove ? pillHeight : 0
         let contentHeight = max(0, bounds.height - pillHeight)
         let notesHeight: CGFloat = switch content {
         case .notesOnly: contentHeight
@@ -717,16 +761,30 @@ private final class RootView: NSView {
         case .none, .transcript: 0
         }
         let dividerHeight: CGFloat = content == .transcriptAndNotes ? Self.splitHeight : 0
-        if notesHeight > 0 {
-            notesGrip?.frame = NSRect(x: 0, y: contentY, width: bounds.width, height: Self.gripHeight)
-            notes?.frame = NSRect(x: 0, y: contentY + Self.gripHeight, width: bounds.width,
-                                  height: max(0, notesHeight - Self.gripHeight))
+        let drawerHeight = max(0, contentHeight - notesHeight - dividerHeight)
+        if drawerAbove {
+            drawer?.frame = NSRect(x: 0, y: pillHeight, width: bounds.width, height: drawerHeight)
+            if dividerHeight > 0 {
+                splitDivider?.frame = NSRect(x: 0, y: pillHeight + drawerHeight, width: bounds.width, height: dividerHeight)
+            }
+            if notesHeight > 0 {
+                let notesY = pillHeight + drawerHeight + dividerHeight
+                let grip = min(Self.gripHeight, notesHeight)
+                let notesBodyHeight = max(0, notesHeight - grip)
+                notes?.frame = NSRect(x: 0, y: notesY, width: bounds.width, height: notesBodyHeight)
+                notesGrip?.frame = NSRect(x: 0, y: notesY + notesBodyHeight, width: bounds.width, height: grip)
+            }
+        } else {
+            if notesHeight > 0 {
+                let grip = min(Self.gripHeight, notesHeight)
+                notesGrip?.frame = NSRect(x: 0, y: 0, width: bounds.width, height: grip)
+                notes?.frame = NSRect(x: 0, y: grip, width: bounds.width, height: max(0, notesHeight - grip))
+            }
+            if dividerHeight > 0 {
+                splitDivider?.frame = NSRect(x: 0, y: notesHeight, width: bounds.width, height: dividerHeight)
+            }
+            drawer?.frame = NSRect(x: 0, y: notesHeight + dividerHeight, width: bounds.width, height: drawerHeight)
         }
-        if dividerHeight > 0 {
-            splitDivider?.frame = NSRect(x: 0, y: contentY + notesHeight, width: bounds.width, height: dividerHeight)
-        }
-        drawer?.frame = NSRect(x: 0, y: contentY + notesHeight + dividerHeight, width: bounds.width,
-                               height: max(0, contentHeight - notesHeight - dividerHeight))
         auroraRim?.frame = bounds
         super.layout()
     }

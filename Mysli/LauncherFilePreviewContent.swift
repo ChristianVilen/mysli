@@ -106,13 +106,6 @@ enum LauncherCodeLanguage: Equatable, Sendable {
         "png", "jpg", "jpeg", "heic", "heif", "webp", "gif", "tiff", "tif", "bmp", "icns", "ico", "avif",
     ]
 
-    private static let packageExtensions: Set<String> = [
-        "app", "xcodeproj", "xcworkspace", "bundle", "framework", "kext", "plugin",
-        "appex", "pkg", "mpkg", "rtfd", "pages", "numbers", "key", "playground",
-        "doccarchive", "xcassets", "lproj", "photoslibrary", "tvlibrary", "musiclibrary",
-        "scnassets", "scnp", "band", "logicx", "fcpbundle", "vmwarevm", "utm",
-    ]
-
     static func detect(for file: LauncherFileMetadata) -> LauncherCodeLanguage? {
         guard !file.isDirectory else { return nil }
         let lowerName = file.name.lowercased()
@@ -138,7 +131,7 @@ enum LauncherCodeLanguage: Equatable, Sendable {
 
     static func isPackageDirectory(_ file: LauncherFileMetadata) -> Bool {
         guard file.isDirectory else { return false }
-        return packageExtensions.contains(file.fileExtension.lowercased())
+        return LauncherFileExclusionRules.packageExtensions.contains(file.fileExtension.lowercased())
     }
 }
 
@@ -186,14 +179,16 @@ final class SystemFileContentLoader: LauncherFileContentLoading {
     typealias DatalessCheck = @Sendable (URL) -> Bool
 
     private static let maxInspectedFolderEntries = 2_000
+    private static let maxPackageInspectionDepth = 3
+    private static let maxPackageInspectedEntries = 256
 
     private final class CachedResult: NSObject {
         let value: LauncherFileContentResult
         init(_ value: LauncherFileContentResult) { self.value = value }
     }
 
-    private final class RequestToken: @unchecked Sendable {
-        struct State {
+    private final class RequestToken: Sendable {
+        struct State: Sendable {
             var isCancelled = false
             var task: Task<Void, Never>?
         }
@@ -229,20 +224,44 @@ final class SystemFileContentLoader: LauncherFileContentLoading {
 
     private enum SafePathCheck {
         case regularFile(resolvedPath: String, stat: stat)
-        case directory
+        case directory(resolvedPath: String)
         case dataless
         case unsupported
     }
 
+    private enum PackageInspection {
+        case safe
+        case dataless
+        case excluded
+    }
+
     private let cache = NSCache<NSString, CachedResult>()
+    private let excludedRulesLock: OSAllocatedUnfairLock<LauncherFileExclusionRules?>
     private let isDatalessOnDisk: DatalessCheck
 
     init(
         countLimit: Int = 80,
+        excludedFolder: URL? = nil,
         isDatalessOnDisk: @escaping DatalessCheck = { SystemFileThumbnailLoader.systemIsDatalessOnDisk($0) }
     ) {
         self.isDatalessOnDisk = isDatalessOnDisk
+        self.excludedRulesLock = OSAllocatedUnfairLock(
+            initialState: excludedFolder.map { LauncherFileExclusionRules(excludedFolder: $0) }
+        )
         self.cache.countLimit = countLimit
+    }
+
+    @MainActor
+    func updateExcludedFolder(_ url: URL?) {
+        let next = url.map { LauncherFileExclusionRules(excludedFolder: $0) }
+        let changed = excludedRulesLock.withLock { current -> Bool in
+            guard current != next else { return false }
+            current = next
+            return true
+        }
+        if changed {
+            cache.removeAllObjects()
+        }
     }
 
     @MainActor
@@ -256,6 +275,12 @@ final class SystemFileContentLoader: LauncherFileContentLoading {
             return nil
         }
 
+        let excluded = excludedRulesLock.withLock { $0 }
+        if let excluded, excluded.isExcluded(file.path) {
+            completion(.unavailable)
+            return nil
+        }
+
         let key = Self.cacheKey(for: file, scope: scope)
         if let cached = cache.object(forKey: key as NSString) {
             completion(cached.value)
@@ -265,7 +290,12 @@ final class SystemFileContentLoader: LauncherFileContentLoading {
         let token = RequestToken()
         let check = isDatalessOnDisk
         let task = Task { [weak self] in
-            let result = await Self.loadOffMainThread(file: file, scope: scope, isDatalessOnDisk: check)
+            let result = await Self.loadOffMainThread(
+                file: file,
+                scope: scope,
+                excluded: excluded,
+                isDatalessOnDisk: check
+            )
             guard !Task.isCancelled, !token.isCancelled else { return }
             await MainActor.run { [weak self] in
                 guard !token.isCancelled else { return }
@@ -302,6 +332,7 @@ final class SystemFileContentLoader: LauncherFileContentLoading {
     private static func loadOffMainThread(
         file: LauncherFileMetadata,
         scope: LauncherPreviewScope,
+        excluded: LauncherFileExclusionRules?,
         isDatalessOnDisk: DatalessCheck
     ) async -> LauncherFileContentResult {
         if isDatalessOnDisk(file.url) {
@@ -309,7 +340,7 @@ final class SystemFileContentLoader: LauncherFileContentLoading {
         }
 
         if file.isDirectory && !LauncherCodeLanguage.isPackageDirectory(file) {
-            return loadFolderEntries(at: file.url, maxEntries: scope.maxFolderEntries)
+            return loadFolderEntries(at: file.url, maxEntries: scope.maxFolderEntries, excluded: excluded)
         }
 
         if let language = LauncherCodeLanguage.detect(for: file) {
@@ -317,55 +348,127 @@ final class SystemFileContentLoader: LauncherFileContentLoading {
                 at: file.url,
                 language: language,
                 maxBytes: scope.maxTextBytes,
-                maxLines: scope.maxTextLines
+                maxLines: scope.maxTextLines,
+                excluded: excluded
             ) {
                 return textResult
             }
             if scope == .expanded {
-                return quickLookResultIfSafe(for: file)
+                return quickLookResultIfSafe(for: file, excluded: excluded, isDatalessOnDisk: isDatalessOnDisk)
             }
             return .unavailable
         }
 
         if scope == .inline {
-            if LauncherCodeLanguage.isImage(file), let dimensions = readImageDimensions(at: file.url) {
+            if LauncherCodeLanguage.isImage(file), let dimensions = readImageDimensions(at: file.url, excluded: excluded) {
                 return .imageDimensions(dimensions)
             }
             return .unavailable
         }
 
-        return quickLookResultIfSafe(for: file)
+        return quickLookResultIfSafe(for: file, excluded: excluded, isDatalessOnDisk: isDatalessOnDisk)
     }
 
-    private static func quickLookResultIfSafe(for file: LauncherFileMetadata) -> LauncherFileContentResult {
-        switch inspectSafePath(file.url.path) {
+    private static func quickLookResultIfSafe(
+        for file: LauncherFileMetadata,
+        excluded: LauncherFileExclusionRules?,
+        isDatalessOnDisk: DatalessCheck
+    ) -> LauncherFileContentResult {
+        switch inspectSafePath(file.url.path, excluded: excluded) {
         case .dataless:
             return .dataless
         case .regularFile:
-            let dimensions = LauncherCodeLanguage.isImage(file) ? readImageDimensions(at: file.url) : nil
+            let dimensions = LauncherCodeLanguage.isImage(file) ? readImageDimensions(at: file.url, excluded: excluded) : nil
             return .quickLookReady(file.url, dimensions: dimensions)
-        case .directory:
-            return .quickLookReady(file.url, dimensions: nil)
+        case .directory(let resolvedPath):
+            switch inspectPackageContents(at: resolvedPath, excluded: excluded, isDatalessOnDisk: isDatalessOnDisk) {
+            case .dataless:
+                return .dataless
+            case .excluded:
+                return .unavailable
+            case .safe:
+                return .quickLookReady(file.url, dimensions: nil)
+            }
         case .unsupported:
             return .unavailable
         }
     }
 
+    /// Bounded shallow scan of package directory entries so Quick Look never opens a bundle
+    /// containing evicted `SF_DATALESS` iCloud files or symlinks into an excluded folder.
+    private static func inspectPackageContents(
+        at rootPath: String,
+        excluded: LauncherFileExclusionRules?,
+        isDatalessOnDisk: DatalessCheck
+    ) -> PackageInspection {
+        var queue: [(path: String, depth: Int)] = [(rootPath, 0)]
+        var cursor = 0
+        var visited = 0
+        while cursor < queue.count && visited < maxPackageInspectedEntries {
+            if Task.isCancelled { return .excluded }
+            let (dirPath, depth) = queue[cursor]
+            cursor += 1
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: dirPath) else { continue }
+            for name in names where visited < maxPackageInspectedEntries {
+                visited += 1
+                let childPath = dirPath == "/" ? "/\(name)" : "\(dirPath)/\(name)"
+                if let excluded, excluded.isExcluded(childPath) {
+                    return .excluded
+                }
+                var childStat = stat()
+                guard lstat(childPath, &childStat) == 0 else { continue }
+                if (childStat.st_flags & LauncherFileCrawler.sfDatalessFlag) != 0 {
+                    return .dataless
+                }
+                if isDatalessOnDisk(URL(fileURLWithPath: childPath)) {
+                    return .dataless
+                }
+                let mode = childStat.st_mode & S_IFMT
+                if mode == S_IFLNK {
+                    if let resolvedPtr = realpath(childPath, nil) {
+                        defer { free(resolvedPtr) }
+                        let resolvedChild = String(cString: resolvedPtr)
+                        if let excluded, excluded.isExcluded(resolvedChild) {
+                            return .excluded
+                        }
+                        var targetStat = stat()
+                        if lstat(resolvedChild, &targetStat) == 0,
+                           (targetStat.st_flags & LauncherFileCrawler.sfDatalessFlag) != 0 {
+                            return .dataless
+                        }
+                    }
+                } else if mode == S_IFDIR, depth + 1 < maxPackageInspectionDepth {
+                    queue.append((childPath, depth + 1))
+                }
+            }
+        }
+        return .safe
+    }
+
     /// Inspects `path` using metadata-only `lstat`/`realpath` without opening or materializing
-    /// file data. Rejects FIFOs, devices, sockets, broken symlinks, and `SF_DATALESS` placeholders.
-    private static func inspectSafePath(_ path: String) -> SafePathCheck {
+    /// file data. Rejects FIFOs, devices, sockets, broken symlinks, excluded targets, and `SF_DATALESS` placeholders.
+    private static func inspectSafePath(
+        _ path: String,
+        excluded: LauncherFileExclusionRules? = nil
+    ) -> SafePathCheck {
+        if let excluded, excluded.isExcluded(path) {
+            return .unsupported
+        }
         var lst = stat()
         guard lstat(path, &lst) == 0 else { return .unsupported }
         if (lst.st_flags & LauncherFileCrawler.sfDatalessFlag) != 0 {
             return .dataless
         }
 
-        let targetPath: String
+        guard let resolvedPtr = realpath(path, nil) else { return .unsupported }
+        defer { free(resolvedPtr) }
+        let targetPath = String(cString: resolvedPtr)
+        if let excluded, excluded.isExcluded(targetPath) {
+            return .unsupported
+        }
+
         let st: stat
-        if (lst.st_mode & S_IFMT) == S_IFLNK {
-            guard let resolvedPtr = realpath(path, nil) else { return .unsupported }
-            defer { free(resolvedPtr) }
-            targetPath = String(cString: resolvedPtr)
+        if (lst.st_mode & S_IFMT) == S_IFLNK || targetPath != path {
             var targetStat = stat()
             guard lstat(targetPath, &targetStat) == 0 else { return .unsupported }
             if (targetStat.st_flags & LauncherFileCrawler.sfDatalessFlag) != 0 {
@@ -373,7 +476,6 @@ final class SystemFileContentLoader: LauncherFileContentLoading {
             }
             st = targetStat
         } else {
-            targetPath = path
             st = lst
         }
 
@@ -381,7 +483,7 @@ final class SystemFileContentLoader: LauncherFileContentLoading {
         case S_IFREG:
             return .regularFile(resolvedPath: targetPath, stat: st)
         case S_IFDIR:
-            return .directory
+            return .directory(resolvedPath: targetPath)
         default:
             return .unsupported
         }
@@ -391,14 +493,15 @@ final class SystemFileContentLoader: LauncherFileContentLoading {
         at url: URL,
         language: LauncherCodeLanguage,
         maxBytes: Int,
-        maxLines: Int
+        maxLines: Int,
+        excluded: LauncherFileExclusionRules? = nil
     ) -> LauncherFileContentResult? {
         // Verify S_IFREG and !SF_DATALESS BEFORE calling open(2), because open() on an iCloud
         // placeholder triggers silent fileproviderd downloads and open() on FIFOs/devices can
         // block or trigger side effects.
         let resolvedPath: String
         let preStat: stat
-        switch inspectSafePath(url.path) {
+        switch inspectSafePath(url.path, excluded: excluded) {
         case .dataless:
             return .dataless
         case .regularFile(let path, let st):
@@ -522,8 +625,12 @@ final class SystemFileContentLoader: LauncherFileContentLoading {
         return actualLength < expectedLength ? i : length
     }
 
-    static func loadFolderEntries(at url: URL, maxEntries: Int) -> LauncherFileContentResult {
-        switch inspectSafePath(url.path) {
+    static func loadFolderEntries(
+        at url: URL,
+        maxEntries: Int,
+        excluded: LauncherFileExclusionRules? = nil
+    ) -> LauncherFileContentResult {
+        switch inspectSafePath(url.path, excluded: excluded) {
         case .dataless:
             return .dataless
         case .directory:
@@ -590,14 +697,18 @@ final class SystemFileContentLoader: LauncherFileContentLoading {
         return .folder(entries: Array(entries.prefix(maxEntries)), totalCount: totalCount)
     }
 
-    static func readImageDimensions(at url: URL) -> LauncherImageDimensions? {
+    static func readImageDimensions(
+        at url: URL,
+        excluded: LauncherFileExclusionRules? = nil
+    ) -> LauncherImageDimensions? {
         // Verify S_IFREG and !SF_DATALESS before passing to CGImageSource so FIFOs/devices
         // cannot block the cooperative thread pool and iCloud placeholders never materialize.
-        guard case .regularFile = inspectSafePath(url.path) else {
+        guard case .regularFile(let resolvedPath, _) = inspectSafePath(url.path, excluded: excluded) else {
             return nil
         }
+        let resolvedURL = URL(fileURLWithPath: resolvedPath)
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, options),
+        guard let source = CGImageSourceCreateWithURL(resolvedURL as CFURL, options),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
               let width = props[kCGImagePropertyPixelWidth] as? Int,
               let height = props[kCGImagePropertyPixelHeight] as? Int,

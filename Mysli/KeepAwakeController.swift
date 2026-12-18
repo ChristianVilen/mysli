@@ -1,8 +1,7 @@
 import Cocoa
 
 final class KeepAwakeController: NSObject {
-    /// Selectable keep-awake durations, in chip order. The chip index is the
-    /// only identifier that travels through the panel's callback.
+    /// Selectable keep-awake durations, in chip order.
     static let presets: [(chip: String, duration: WakeDuration)] = [
         ("30m", .timed(30 * 60)),
         ("1h", .timed(60 * 60)),
@@ -15,6 +14,9 @@ final class KeepAwakeController: NSObject {
     private let now: () -> Date
     private let notifier: Notifying
     private let rekku: RekkuAwakeObserving?
+    private let appName: String
+    private let workspaceNotificationCenter: NotificationCenter
+    private var observingWake = false
 
     let panelView: KeepAwakePanelView
     private let headerItem: NSMenuItem
@@ -43,11 +45,15 @@ final class KeepAwakeController: NSObject {
          now: @escaping () -> Date = { Date() },
          keepDisplayAwake: Bool,
          notifier: Notifying = SystemNotifier.shared,
-         rekku: RekkuAwakeObserving? = nil) {
+         rekku: RekkuAwakeObserving? = nil,
+         appName: String = Bundle.main.appName,
+         workspaceNotificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter) {
         self.wakeManager = wakeManager
         self.now = now
         self.notifier = notifier
         self.rekku = rekku
+        self.appName = appName
+        self.workspaceNotificationCenter = workspaceNotificationCenter
         panelView = KeepAwakePanelView(presets: Self.presets)
         headerItem = .toolHeader(.keepAwake)
         turnOffItem = NSMenuItem(title: "Turn Off", action: #selector(turnOff(_:)), keyEquivalent: "")
@@ -70,11 +76,30 @@ final class KeepAwakeController: NSObject {
         lastReportedActive = isActive
     }
 
+    deinit {
+        if observingWake {
+            workspaceNotificationCenter.removeObserver(self, name: NSWorkspace.didWakeNotification, object: nil)
+        }
+    }
+
     func startObserving() {
         rekku?.start()
+        if !observingWake {
+            workspaceNotificationCenter.addObserver(
+                self,
+                selector: #selector(systemDidWake(_:)),
+                name: NSWorkspace.didWakeNotification,
+                object: nil
+            )
+            observingWake = true
+        }
     }
 
     func stopObserving() {
+        if observingWake {
+            workspaceNotificationCenter.removeObserver(self, name: NSWorkspace.didWakeNotification, object: nil)
+            observingWake = false
+        }
         rekku?.stop()
     }
 
@@ -116,7 +141,13 @@ final class KeepAwakeController: NSObject {
         refreshExternalAndMenu()
     }
 
+    @objc private func systemDidWake(_ notification: Notification) {
+        _ = wakeManager.checkExpiry(rescheduleIfRemaining: true)
+        refreshExternalAndMenu()
+    }
+
     private func refreshExternalAndMenu() {
+        _ = wakeManager.checkExpiry()
         rekku?.refresh()
         updateMenu()
         let active = isActive
@@ -194,7 +225,7 @@ final class KeepAwakeController: NSObject {
 
     private func notifyEnded() {
         // The notification center silently drops this if permission was denied or not asked.
-        notifier.post(title: "Mysli", body: "Keep-awake ended — your Mac can sleep again.", onClick: nil)
+        notifier.post(title: appName, body: "Keep-awake ended — your Mac can sleep again.", onClick: nil)
     }
 
     static func formatRekkuStatus(_ state: RekkuAwakeState, now: Date) -> String? {

@@ -52,10 +52,27 @@ final class OnboardingAIStep: NSStackView {
 
     private var dictationTool: DictationPolishTool { settings.dictationPolishToolInEffect(keys: apiKeys) }
 
+    /// True when dictation has its own choices: without Meetings, with Antigravity, or when the polish tool
+    /// in effect differs from the one that the summary tool sets, for example on Show Setup Again.
     private var showsSeparateDictation: Bool {
         guard hasDictation else { return false }
-        if !hasMeetings { return true }
-        return selectedSummaryTool == .antigravity
+        guard hasMeetings else { return true }
+        guard let summary = selectedSummaryTool else { return false }
+        guard let matching = Self.polishTool(matching: summary) else { return true }
+        return dictationTool != matching
+    }
+
+    /// True when the summary tool also polishes dictation.
+    private var summaryPolishesDictation: Bool { hasDictation && !showsSeparateDictation }
+
+    /// The polish tool that a click on a summary option saves, or nil for a summary tool that cannot polish.
+    private static func polishTool(matching tool: SummaryTool) -> DictationPolishTool? {
+        switch tool {
+        case .claudeAPI: .claudeAPI
+        case .geminiAPI: .geminiAPI
+        case .claude: .claudeCode
+        case .antigravity, .automatic: nil
+        }
     }
 
     var controls: [NSView] {
@@ -65,7 +82,7 @@ final class OnboardingAIStep: NSStackView {
             if selectedSummaryTool?.provider != nil {
                 result += summaryAPIKeys.controls
                 result.append(summaryModel)
-                if hasDictation {
+                if summaryPolishesDictation {
                     result.append(summaryDictationModel)
                 }
             }
@@ -242,13 +259,14 @@ final class OnboardingAIStep: NSStackView {
         } else {
             subtitleLabel.stringValue = "Choose how dictated words are polished. You can change this later in Settings."
         }
-        summaryClaudeAPIDetail.stringValue = hasDictation
+        let polishes = summaryPolishesDictation
+        summaryClaudeAPIDetail.stringValue = polishes
             ? "Use your own Anthropic API key. Also polishes dictation."
             : "Use your own Anthropic API key."
-        summaryGeminiAPIDetail.stringValue = hasDictation
+        summaryGeminiAPIDetail.stringValue = polishes
             ? "Use your own Google AI Studio API key. Also polishes dictation."
             : "Use your own Google AI Studio API key."
-        summaryClaudeCodeDetail.stringValue = hasDictation
+        summaryClaudeCodeDetail.stringValue = polishes
             ? "Use the claude CLI on this Mac. Also polishes dictation with Haiku."
             : "Use the claude CLI on this Mac."
     }
@@ -276,8 +294,8 @@ final class OnboardingAIStep: NSStackView {
             let choices = LLMModel.summaryChoices(for: provider)
             summaryModel.addItems(withTitles: choices.map(\.title))
             summaryModel.selectItem(at: choices.firstIndex(of: settings.summaryModel(for: provider)) ?? -1)
-            summaryDictationModelRow.isHidden = !hasDictation
-            if hasDictation {
+            summaryDictationModelRow.isHidden = !summaryPolishesDictation
+            if summaryPolishesDictation {
                 populateDictationModel(summaryDictationModel, for: provider)
             }
             summaryModelGroup.isHidden = false
@@ -288,7 +306,7 @@ final class OnboardingAIStep: NSStackView {
         }
 
         if let cli = chosen?.clis.first, chosen?.provider == nil {
-            let note = cli == .claude && hasDictation ? "Also polishes dictation with Haiku." : ""
+            let note = cli == .claude && summaryPolishesDictation ? "Also polishes dictation with Haiku." : ""
             summaryCLICard.render(cli: cli, path: installedPath(of: cli), installedNote: note)
             summaryCLIGroup.isHidden = false
         } else {
@@ -338,17 +356,9 @@ final class OnboardingAIStep: NSStackView {
         guard Self.summaryOptions.indices.contains(sender.tag) else { return }
         let tool = Self.summaryOptions[sender.tag]
         settings.summaryTool = tool
-        if hasDictation {
-            let matching: DictationPolishTool? = switch tool {
-            case .claudeAPI: .claudeAPI
-            case .geminiAPI: .geminiAPI
-            case .claude: .claudeCode
-            case .antigravity, .automatic: nil
-            }
-            if let matching {
-                settings.dictationPolishTool = matching
-                onPolishToolChanged?()
-            }
+        if hasDictation, let matching = Self.polishTool(matching: tool) {
+            settings.dictationPolishTool = matching
+            onPolishToolChanged?()
         }
         refresh()
         onChange?()

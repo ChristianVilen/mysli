@@ -1,5 +1,6 @@
-import XCTest
+import AppKit
 import ApplicationServices
+import XCTest
 @testable import Mysli
 
 final class TilingSplitResizeTests: XCTestCase {
@@ -298,5 +299,141 @@ final class TilingSplitResizeTests: XCTestCase {
         observer.fireFrameChanged(for: leftHandle)
         XCTAssertEqual(mock.setFrameCalls.count, callsBefore)
         XCTAssertTrue(observer.handlers.isEmpty)
+    }
+
+    @MainActor
+    func testWindowsAcrossDifferentMissionControlSpacesNeverPairAndEvictOffSpaceSlots() {
+        let mock = MockWindowControlling()
+        let observer = FakeWindowFrameObserver()
+        let workspaceCenter = NotificationCenter()
+        var activeSpaceHandles: Set<WindowHandle> = [leftHandle]
+        let coordinator = SplitResizeCoordinator(
+            windowControl: mock,
+            observer: observer,
+            isOnActiveSpace: { handle, _ in activeSpaceHandles.contains(handle) },
+            workspaceNotificationCenter: workspaceCenter
+        )
+
+        // Space 1: tile leftHandle to the left half; AX continues reporting leftFrame even after switching Spaces.
+        mock.framesByHandle[leftHandle] = leftFrame
+        mock.framesByHandle[rightHandle] = rightFrame
+        coordinator.recordHalfTile(leftHandle, direction: .left, achievedFrame: leftFrame, screenFrame: screen)
+        XCTAssertEqual(coordinator.trackedHandles(on: screen).left, leftHandle)
+
+        // Switch to Space 2 without posting notification yet: tiling rightHandle must still reject off-Space leftHandle
+        // and evict it from the left slot instead of pairing across Spaces.
+        activeSpaceHandles = [rightHandle]
+        coordinator.recordHalfTile(rightHandle, direction: .right, achievedFrame: rightFrame, screenFrame: screen)
+        XCTAssertTrue(observer.handlers.isEmpty)
+        XCTAssertNil(coordinator.trackedHandles(on: screen).left)
+        XCTAssertEqual(coordinator.trackedHandles(on: screen).right, rightHandle)
+        XCTAssertFalse(coordinator.trackedHandles(on: screen).isPaired)
+
+        // Tiling thirdHandle to the left half on Space 2 now pairs cleanly with rightHandle on Space 2.
+        activeSpaceHandles = [thirdHandle, rightHandle]
+        mock.framesByHandle[thirdHandle] = leftFrame
+        coordinator.recordHalfTile(thirdHandle, direction: .left, achievedFrame: leftFrame, screenFrame: screen)
+        XCTAssertTrue(coordinator.trackedHandles(on: screen).isPaired)
+        XCTAssertEqual(Set(observer.handlers.keys), [thirdHandle, rightHandle])
+
+        // If a partner later moves to another Space, dragging the remaining window unlinks instead of resizing off-Space.
+        activeSpaceHandles = [thirdHandle]
+        mock.framesByHandle[thirdHandle] = CGRect(x: -2381, y: 279, width: 1283, height: 1382)
+        observer.fireFrameChanged(for: thirdHandle)
+        XCTAssertTrue(mock.setFrameCalls.isEmpty)
+        XCTAssertTrue(observer.handlers.isEmpty)
+        XCTAssertNil(coordinator.trackedHandles(on: screen).left)
+        XCTAssertNil(coordinator.trackedHandles(on: screen).right)
+
+        // Active-Space change notification also prunes unpaired off-Space slots immediately.
+        activeSpaceHandles = [leftHandle]
+        coordinator.recordHalfTile(leftHandle, direction: .left, achievedFrame: leftFrame, screenFrame: screen)
+        XCTAssertEqual(coordinator.trackedHandles(on: screen).left, leftHandle)
+        activeSpaceHandles = []
+        workspaceCenter.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        XCTAssertNil(coordinator.trackedHandles(on: screen).left)
+    }
+
+    @MainActor
+    func testRecordHalfTileClearsDeadMovedOrUnpairableOppositeSlot() {
+        let mock = MockWindowControlling()
+        let observer = FakeWindowFrameObserver()
+        let coordinator = SplitResizeCoordinator(windowControl: mock, observer: observer)
+
+        // 1. Dead/closed opposite window (`frame(of:)` returns nil) is evicted when tiling the other side.
+        mock.framesByHandle[leftHandle] = leftFrame
+        coordinator.recordHalfTile(leftHandle, direction: .left, achievedFrame: leftFrame, screenFrame: screen)
+        mock.framesByHandle.removeValue(forKey: leftHandle)
+        mock.framesByHandle[rightHandle] = rightFrame
+        coordinator.recordHalfTile(rightHandle, direction: .right, achievedFrame: rightFrame, screenFrame: screen)
+        XCTAssertNil(coordinator.trackedHandles(on: screen).left)
+        XCTAssertEqual(coordinator.trackedHandles(on: screen).right, rightHandle)
+        XCTAssertFalse(coordinator.trackedHandles(on: screen).isPaired)
+
+        // 2. Moved opposite window (`matchesFrame` fails) is evicted instead of staying pinned in stateByScreen.
+        mock.framesByHandle[rightHandle] = CGRect(x: -900, y: 400, width: 700, height: 700)
+        mock.framesByHandle[leftHandle] = leftFrame
+        coordinator.recordHalfTile(leftHandle, direction: .left, achievedFrame: leftFrame, screenFrame: screen)
+        XCTAssertEqual(coordinator.trackedHandles(on: screen).left, leftHandle)
+        XCTAssertNil(coordinator.trackedHandles(on: screen).right)
+
+        // 3. Geometrically unpairable opposite window (`canPair` fails) is evicted too.
+        let shortRight = CGRect(x: -1198, y: 279, width: 1184, height: 600)
+        mock.framesByHandle[thirdHandle] = shortRight
+        coordinator.recordHalfTile(thirdHandle, direction: .right, achievedFrame: shortRight, screenFrame: screen)
+        XCTAssertNil(coordinator.trackedHandles(on: screen).left)
+        XCTAssertEqual(coordinator.trackedHandles(on: screen).right, thirdHandle)
+        XCTAssertFalse(coordinator.trackedHandles(on: screen).isPaired)
+    }
+
+    func testMatchesOnScreenWindowChecksPIDLayerAlphaAndFlippedBounds() {
+        let primaryHeight: CGFloat = 1440
+        // NS frame (-2381, 279, 1183, 1382) flips around primaryHeight 1440 to CG Y = 1440 - (279 + 1382) = -221.
+        let cgBounds = CGRect(x: -2381, y: -221, width: 1183, height: 1382).dictionaryRepresentation
+
+        let matching: [CFString: Any] = [
+            kCGWindowOwnerPID: pid_t(3001),
+            kCGWindowLayer: 0,
+            kCGWindowAlpha: 1.0,
+            kCGWindowBounds: cgBounds,
+        ]
+        XCTAssertTrue(SplitResizeCoordinator.matchesOnScreenWindow(
+            pid: 3001,
+            expectedNSFrame: leftFrame,
+            primaryScreenHeight: primaryHeight,
+            windowList: [matching]
+        ))
+
+        // Different PID, non-zero layer, zero alpha, or non-matching bounds must not match.
+        XCTAssertFalse(SplitResizeCoordinator.matchesOnScreenWindow(
+            pid: 3002,
+            expectedNSFrame: leftFrame,
+            primaryScreenHeight: primaryHeight,
+            windowList: [matching]
+        ))
+        let overlayLayer: [CFString: Any] = [
+            kCGWindowOwnerPID: pid_t(3001),
+            kCGWindowLayer: 3,
+            kCGWindowAlpha: 1.0,
+            kCGWindowBounds: cgBounds,
+        ]
+        XCTAssertFalse(SplitResizeCoordinator.matchesOnScreenWindow(
+            pid: 3001,
+            expectedNSFrame: leftFrame,
+            primaryScreenHeight: primaryHeight,
+            windowList: [overlayLayer]
+        ))
+        let transparent: [CFString: Any] = [
+            kCGWindowOwnerPID: pid_t(3001),
+            kCGWindowLayer: 0,
+            kCGWindowAlpha: 0.0,
+            kCGWindowBounds: cgBounds,
+        ]
+        XCTAssertFalse(SplitResizeCoordinator.matchesOnScreenWindow(
+            pid: 3001,
+            expectedNSFrame: leftFrame,
+            primaryScreenHeight: primaryHeight,
+            windowList: [transparent]
+        ))
     }
 }

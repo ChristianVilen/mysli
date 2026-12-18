@@ -171,6 +171,11 @@ final class DictationPolisher: DictationPolishing {
         startSuccessor()
     }
 
+    /// Starts a child only when enabled and no child is idle, active, or already launching.
+    func retryIfNeeded() {
+        startSuccessor()
+    }
+
     private func finish(_ pending: Request, _ result: DictationPolishResult) {
         guard active === pending else { return }
         active = nil

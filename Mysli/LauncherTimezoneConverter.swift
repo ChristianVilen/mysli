@@ -21,7 +21,7 @@ enum LauncherTimezoneConverter {
         for prefix in ["time in ", "now in "] {
             if lower.hasPrefix(prefix) {
                 let place = String(lower.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
-                guard let dst = resolveTimeZone(place) else { return nil }
+                guard let dst = resolveTimeZone(place, localTimeZone: localTimeZone) else { return nil }
                 return formatResult(
                     rawInput: raw,
                     date: now(),
@@ -41,30 +41,29 @@ enum LauncherTimezoneConverter {
 
         if remainder.hasPrefix("in ") || remainder.hasPrefix("to ") {
             let dstName = String(remainder.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-            guard let resolvedDst = resolveTimeZone(dstName) else { return nil }
+            guard let resolvedDst = resolveTimeZone(dstName, localTimeZone: localTimeZone) else { return nil }
             srcTZ = localTimeZone
             dst = resolvedDst
         } else if let (srcName, dstName) = LauncherCalculator.splitConversionKeyword(remainder, preferRightmost: false),
-                  let resolvedSrc = resolveTimeZone(srcName),
-                  let resolvedDst = resolveTimeZone(dstName) {
+                  let resolvedSrc = resolveTimeZone(srcName, localTimeZone: localTimeZone),
+                  let resolvedDst = resolveTimeZone(dstName, localTimeZone: localTimeZone) {
             srcTZ = resolvedSrc.timeZone
             dst = resolvedDst
         } else {
             return nil
         }
 
+        let currentNow = now()
         let srcCal = LauncherCalculator.gregorianCalendar(in: srcTZ)
-        let todayInSrc = srcCal.dateComponents([.year, .month, .day], from: now())
-        var targetComps = DateComponents()
-        targetComps.calendar = srcCal
-        targetComps.timeZone = srcTZ
-        targetComps.year = todayInSrc.year
-        targetComps.month = todayInSrc.month
-        targetComps.day = todayInSrc.day
-        targetComps.hour = hour
-        targetComps.minute = minute
-        targetComps.second = 0
-        guard let instant = srcCal.date(from: targetComps) else { return nil }
+        guard let instant = resolveClockInstant(
+            hour: hour,
+            minute: minute,
+            referenceDate: currentNow,
+            in: srcCal,
+            timeZone: srcTZ
+        ) else {
+            return nil
+        }
 
         return formatResult(
             rawInput: raw,
@@ -72,6 +71,36 @@ enum LauncherTimezoneConverter {
             sourceTimeZone: srcTZ,
             destination: dst
         )
+    }
+
+    private static func resolveClockInstant(
+        hour: Int,
+        minute: Int,
+        referenceDate: Date,
+        in calendar: Calendar,
+        timeZone: TimeZone
+    ) -> Date? {
+        let dayStart = calendar.startOfDay(for: referenceDate)
+        let matchComps = DateComponents(hour: hour, minute: minute, second: 0)
+        if let resolved = calendar.nextDate(
+            after: dayStart.addingTimeInterval(-1),
+            matching: matchComps,
+            matchingPolicy: .nextTimePreservingSmallerComponents,
+            repeatedTimePolicy: .first
+        ) {
+            return resolved
+        }
+        let today = calendar.dateComponents([.year, .month, .day], from: referenceDate)
+        var fallback = DateComponents()
+        fallback.calendar = calendar
+        fallback.timeZone = timeZone
+        fallback.year = today.year
+        fallback.month = today.month
+        fallback.day = today.day
+        fallback.hour = hour
+        fallback.minute = minute
+        fallback.second = 0
+        return calendar.date(from: fallback)
     }
 
     private static func formatResult(
@@ -250,6 +279,10 @@ enum LauncherTimezoneConverter {
         "bengaluru": "Asia/Kolkata",
         "kolkata": "Asia/Kolkata",
         // Americas
+        "et": "America/New_York",
+        "pt": "America/Los_Angeles",
+        "ct": "America/Chicago",
+        "mt": "America/Denver",
         "nyc": "America/New_York",
         "new york": "America/New_York",
         "boston": "America/New_York",
@@ -292,9 +325,12 @@ enum LauncherTimezoneConverter {
         return map
     }()
 
-    private static func resolveTimeZone(_ name: String) -> ResolvedTimeZone? {
+    private static func resolveTimeZone(_ name: String, localTimeZone: TimeZone) -> ResolvedTimeZone? {
         let key = name.trimmingCharacters(in: .whitespaces)
         guard !key.isEmpty else { return nil }
+        if key == "local" || key == "here" {
+            return ResolvedTimeZone(timeZone: localTimeZone, labelOverride: nil)
+        }
         if let fixed = fixedAbbreviations[key] {
             let tz = fixed.seconds == 0 ? TimeZone.gmt : TimeZone(secondsFromGMT: fixed.seconds)
             guard let tz else { return nil }

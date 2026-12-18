@@ -117,11 +117,12 @@ private final class CaptureStorage: @unchecked Sendable {
     private var isOpen: Bool { gate.withLock { if case .open = $0.admission { true } else { false } } }
 
     private func receive(_ input: AVAudioPCMBuffer) {
-        guard isOpen, input.format.sampleRate > 0,
+        guard isOpen, input.frameLength > 0, input.format.sampleRate > 0,
               let copy = AVAudioPCMBuffer(pcmFormat: input.format, frameCapacity: input.frameLength) else { return }
         copy.frameLength = input.frameLength
         let from = UnsafeMutableAudioBufferListPointer(input.mutableAudioBufferList)
         let to = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
+        guard from.count == to.count else { fail(.conversion); return }
         for index in from.indices {
             guard let source = from[index].mData, let destination = to[index].mData,
                   from[index].mDataByteSize >= to[index].mDataByteSize else { fail(.conversion); return }

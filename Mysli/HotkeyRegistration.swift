@@ -33,7 +33,18 @@ final class CarbonHotkeyRegistrar {
     func reconcile(desired: [HotkeyShortcut: KeyCombination]) -> [HotkeyRegistrationIssue] {
         var failures: [HotkeyShortcut: (combination: KeyCombination, failure: HotkeyRegistrationFailure)] =
             systemIssues(for: desired).mapValues { (combination: $0.combination, failure: $0.failure) }
-        let available = desired.filter { failures[$0.key] == nil }
+        // Preserve already-working registrations on a transient CopySymbolicHotKeys error;
+        // only block brand-new registrations when the lookup fails.
+        let available = desired.filter { shortcut, combination in
+            guard let issue = failures[shortcut] else { return true }
+            if case .systemLookupFailed = issue.failure,
+               let active = registrations[shortcut],
+               active.state == .active,
+               active.combination == combination {
+                return true
+            }
+            return false
+        }
         for shortcut in HotkeyShortcut.allCases {
             if let registration = registrations[shortcut],
                registration.state == .pendingRelease || available[shortcut] != registration.combination {
@@ -56,20 +67,13 @@ final class CarbonHotkeyRegistrar {
         }
     }
 
-    /// The shortcuts that an enabled macOS shortcut uses, also those that Mysli does not register now.
-    func systemConflicts(among shortcuts: Set<HotkeyShortcut>) -> Set<HotkeyShortcut> {
-        systemConflicts(for: Dictionary(uniqueKeysWithValues: shortcuts.compactMap { shortcut in
-            shortcut.defaultCombination.map { (shortcut, $0) }
-        }))
-    }
-
     func systemConflicts(for desired: [HotkeyShortcut: KeyCombination]) -> Set<HotkeyShortcut> {
         Set(systemIssues(for: desired).filter { $0.value.failure == .systemConflict }.keys)
     }
 
     @discardableResult
     func stop() -> [HotkeyRegistrationIssue] {
-        let issues = reconcile(desired: [:] as [HotkeyShortcut: KeyCombination])
+        let issues = reconcile(desired: [:])
         if let handler {
             _ = api.removeHandler(handler)
             self.handler = nil

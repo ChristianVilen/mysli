@@ -13,23 +13,24 @@ final class PermissionListViewTests: XCTestCase {
             calendar: { self.requested.append(.calendar) },
             notifications: { self.requested.append(.notifications) },
             keyboardSettings: { XCTFail("Keyboard setup is outside the permission list") },
-            inputMonitoring: { self.requested.append(.inputMonitoring) }))
+            inputMonitoring: { self.requested.append(.inputMonitoring) },
+            filesAndFolders: { self.requested.append(.filesAndFolders) }))
     }
 
     func testNeededRowsRenderGrantsAndRequestTheirOwnAccess() {
         let list = makeList()
         list.show(RequiredPermissions(tools: Set(MysliTool.allCases), calendarReminders: true).permissions)
         list.render(.init(accessibility: true, screenRecording: false, microphone: .notDetermined,
-                          calendar: .denied, notifications: .notDetermined))
+                          calendar: .denied, notifications: .notDetermined, filesAndFolders: .notDetermined))
         XCTAssertEqual(list.rows.filter { !$0.view.isHidden }.map(\.permission),
-                       [.accessibility, .screenRecording, .microphone, .calendar, .notifications, .inputMonitoring])
-        XCTAssertEqual(list.controls.map(\.isEnabled), [false, true, true, true, true, true])
+                       [.accessibility, .screenRecording, .microphone, .calendar, .notifications, .inputMonitoring, .filesAndFolders])
+        XCTAssertEqual(list.controls.map(\.isEnabled), [false, true, true, true, true, true, true])
         for button in list.controls where button.isEnabled { button.performClick(nil) }
-        XCTAssertEqual(requested, [.screenRecording, .microphone, .calendar, .notifications, .inputMonitoring])
+        XCTAssertEqual(requested, [.screenRecording, .microphone, .calendar, .notifications, .inputMonitoring, .filesAndFolders])
         list.render(.init(accessibility: false, screenRecording: true, microphone: .granted,
-                          calendar: .full, notifications: .granted, inputMonitoring: true))
+                          calendar: .full, notifications: .granted, inputMonitoring: true, filesAndFolders: .granted))
         for button in list.controls where button.isEnabled { button.performClick(nil) }
-        XCTAssertEqual(requested, [.screenRecording, .microphone, .calendar, .notifications, .inputMonitoring, .accessibility])
+        XCTAssertEqual(requested, [.screenRecording, .microphone, .calendar, .notifications, .inputMonitoring, .filesAndFolders, .accessibility])
     }
 
     func testChangingNeededRowsKeepsTheirCurrentGrantsAndHidesAnEmptyList() {

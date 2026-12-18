@@ -4,9 +4,11 @@ import XCTest
 final class KeepAwakeControllerTests: XCTestCase {
     private var clock: Date!
     private var preventer: FakeSleepPreventer!
+    private var expiry: TestWakeExpiry!
     private var manager: WakeManager!
     private var rekku: FakeRekkuAwakeObserver!
     private var notifier: FakeNotifier!
+    private var workspaceCenter: NotificationCenter!
     private var controller: KeepAwakeController!
     private var menu: NSMenu!
 
@@ -14,13 +16,22 @@ final class KeepAwakeControllerTests: XCTestCase {
         super.setUp()
         clock = Date(timeIntervalSince1970: 1_000_000)
         preventer = FakeSleepPreventer()
-        manager = WakeManager(preventer: preventer, now: { self.clock })
+        expiry = TestWakeExpiry()
+        manager = WakeManager(preventer: preventer, now: { self.clock }, scheduleExpiry: expiry.schedule)
         rekku = FakeRekkuAwakeObserver()
         notifier = FakeNotifier()
+        workspaceCenter = NotificationCenter()
         controller = KeepAwakeController(wakeManager: manager, now: { self.clock }, keepDisplayAwake: true,
-                                         notifier: notifier, rekku: rekku)
+                                         notifier: notifier, rekku: rekku, appName: "Mysli RC",
+                                         workspaceNotificationCenter: workspaceCenter)
         menu = NSMenu()
         controller.buildMenuSection(into: menu)
+    }
+
+    override func tearDown() {
+        controller.stopObserving()
+        controller.deactivate()
+        super.tearDown()
     }
 
     // MARK: - Panel lookups
@@ -251,6 +262,66 @@ final class KeepAwakeControllerTests: XCTestCase {
         XCTAssertEqual(changes, 1)
     }
 
+    func testExpiryPostsEndedNotificationWithInjectedAppName() {
+        controller.activate(.timed(30 * 60))
+        XCTAssertTrue(expiry.isPending)
+
+        expiry.fire()
+
+        XCTAssertFalse(controller.isActive)
+        XCTAssertEqual(notifier.posted.count, 1)
+        XCTAssertEqual(notifier.posted.first?.title, "Mysli RC")
+        XCTAssertEqual(notifier.posted.first?.body, "Keep-awake ended — your Mac can sleep again.")
+    }
+
+    func testMenuWillOpenAndMenuTickExpirePastDueSessionWhenSleepPausedTimer() throws {
+        let header = try XCTUnwrap(menu.items.first { $0.isSectionHeader })
+        controller.activate(.timed(30 * 60))
+        var stateChanges = 0
+        controller.onStateChange = { stateChanges += 1 }
+
+        // Advance the wall clock past `expiresAt` without firing the run-loop timer.
+        clock = clock.addingTimeInterval(31 * 60)
+        controller.menuWillOpen()
+
+        XCTAssertFalse(controller.isActive)
+        XCTAssertFalse(expiry.isPending)
+        XCTAssertEqual(preventer.endCount, 1)
+        XCTAssertEqual(header.title, "Keep Awake")
+        XCTAssertEqual(stateChanges, 1)
+        XCTAssertEqual(notifier.posted.count, 1)
+
+        // Verify `menuTick()` does the same check.
+        controller.activate(.timed(60 * 60))
+        clock = clock.addingTimeInterval(60 * 60)
+        controller.menuTick()
+
+        XCTAssertFalse(controller.isActive)
+        XCTAssertEqual(preventer.endCount, 2)
+        XCTAssertEqual(notifier.posted.count, 2)
+    }
+
+    func testSystemWakeReschedulesRemainingTimeAndExpiresPastDueSession() {
+        controller.startObserving()
+        controller.activate(.timed(60 * 60))
+        XCTAssertEqual(expiry.intervals, [3600])
+
+        // Waking 20 minutes into a 1-hour session reschedules the timer for the remaining 40 minutes.
+        clock = clock.addingTimeInterval(20 * 60)
+        workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        XCTAssertTrue(controller.isActive)
+        XCTAssertEqual(expiry.intervals, [3600, 2400])
+        XCTAssertEqual(notifier.posted.count, 0)
+
+        // Waking after the remaining 40 minutes have elapsed expires immediately.
+        clock = clock.addingTimeInterval(45 * 60)
+        workspaceCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        XCTAssertFalse(controller.isActive)
+        XCTAssertFalse(preventer.isPreventing)
+        XCTAssertEqual(notifier.posted.count, 1)
+        XCTAssertEqual(notifier.posted.first?.title, "Mysli RC")
+    }
+
     /// Writes PNGs of the duration chips, idle and running, in light and dark, when
     /// MYSLI_KEEP_AWAKE_SNAPSHOTS names a folder. The other rows of the section are native menu
     /// items, which only the open menu draws:
@@ -283,5 +354,26 @@ private final class FakeRekkuAwakeObserver: RekkuAwakeObserving {
     func setState(_ newState: RekkuAwakeState) {
         state = newState
         onStateChange?()
+    }
+}
+
+private final class TestWakeExpiry {
+    private(set) var intervals: [TimeInterval] = []
+    private var pending: (id: Int, work: () -> Void)?
+    var isPending: Bool { pending != nil }
+
+    func schedule(_ interval: TimeInterval, _ work: @escaping () -> Void) -> () -> Void {
+        intervals.append(interval)
+        let id = intervals.count
+        pending = (id, work)
+        return { [weak self] in
+            if self?.pending?.id == id { self?.pending = nil }
+        }
+    }
+
+    func fire() {
+        let work = pending?.work
+        pending = nil
+        work?()
     }
 }

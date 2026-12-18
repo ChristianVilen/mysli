@@ -330,17 +330,68 @@ final class WordReviewController {
         switch question.kind {
         case .person, .company, .product: return false
         // Without a dictionary for the language, nothing is ordinary, so the answer keeps its ✓.
-        case .term, .other: return isOrdinary(question.heard) ?? false
+        case .term, .other:
+            return OrdinaryWords.withMeeting(meeting) {
+                isOrdinary(question.heard) ?? false
+            }
         }
     }
 }
 
 enum OrdinaryWords {
-    /// True when every word of the lower-cased phrase is spelled right in the language of the meeting
-    /// locale. Nil when automatic language is selected or this Mac has no spelling dictionary for it.
-    static func dictionaryCheck(language: @escaping () -> MeetingLanguage) -> @MainActor (String) -> Bool? {
+    @MainActor
+    private static var activeTranscript: (() -> String?)?
+
+    private static let localesByAutomaticName: [String: Locale] = {
+        var map: [String: Locale] = [:]
+        for code in WhisperKitTranscriber.supportedLanguageCodes {
+            let name = WhisperLanguages.displayName(for: code).lowercased()
+            let localeID = code == "jw" ? "jv" : code
+            let locale = code == "en" ? MeetingLanguage.defaultLocale : Locale(identifier: localeID)
+            map[name] = locale
+        }
+        return map
+    }()
+
+    @MainActor
+    static func withTranscript<Result>(_ transcript: @autoclosure @escaping () -> String?,
+                                       _ work: () -> Result) -> Result {
+        let previous = activeTranscript
+        var cached: String??
+        activeTranscript = {
+            if let cached { return cached }
+            let loaded = transcript()
+            cached = loaded
+            return loaded
+        }
+        defer { activeTranscript = previous }
+        return work()
+    }
+
+    @MainActor
+    static func withMeeting<Result>(_ meeting: MeetingFolder?, _ work: () -> Result) -> Result {
+        withTranscript(meeting.flatMap { (try? $0.read(.transcript)) ?? (try? $0.read(.heardTranscript)) }, work)
+    }
+
+    /// Resolves the dictionary locale for `language`, parsing `"Transcript by <Transcriber> in <Language>, chosen by Automatic."`
+    /// from `transcript` when `language == .automatic` (falling back to `en-US` when English was chosen).
+    static func resolvedLocale(for language: MeetingLanguage, transcript: String? = nil) -> Locale? {
+        switch language {
+        case .locale(let locale):
+            return locale
+        case .automatic:
+            guard let transcript, let name = automaticLanguageName(in: transcript) else { return nil }
+            return localesByAutomaticName[name.lowercased()]
+        }
+    }
+
+    /// True when every word of the lower-cased phrase is spelled right in the language of the meeting.
+    /// Nil when the meeting language is unknown or this Mac has no spelling dictionary for it.
+    static func dictionaryCheck(language: @escaping () -> MeetingLanguage,
+                                transcript: (@MainActor () -> String?)? = nil) -> @MainActor (String) -> Bool? {
         { phrase in
-            guard let locale = language().locale else { return nil }
+            let sourceTranscript = transcript?() ?? activeTranscript?()
+            guard let locale = resolvedLocale(for: language(), transcript: sourceTranscript) else { return nil }
             let checker = NSSpellChecker.shared
             guard let dictionary = dictionary(for: locale, among: checker.availableLanguages) else { return nil }
             let misspelled = checker.checkSpelling(of: phrase.lowercased(), startingAt: 0, language: dictionary, wrap: false,
@@ -349,10 +400,30 @@ enum OrdinaryWords {
         }
     }
 
-    /// "en_US" for en-US when this Mac has it, else "en".
+    private static func automaticLanguageName(in transcript: String) -> String? {
+        let normalized = transcript.replacingOccurrences(of: "\r\n", with: "\n")
+        let headerSection: Substring
+        if let legend = Transcript.speakerLegend(in: normalized) {
+            headerSection = normalized[..<legend.legend.startIndex]
+        } else {
+            headerSection = normalized[...]
+        }
+        for line in headerSection.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let match = trimmed.wholeMatch(of: /Transcript by .+ in ([^,\n]+), chosen by Automatic\.(?: Tried first:)?/) {
+                return String(match.1).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return nil
+    }
+
+    /// "en_US" for en-US when this Mac has it, else "en", else a regional dictionary matching a bare language code.
     private static func dictionary(for locale: Locale, among available: [String]) -> String? {
         guard let language = locale.language.languageCode?.identifier else { return nil }
         let regional = locale.region.map { "\(language)_\($0.identifier)" }
-        return [regional, language].compactMap { $0 }.first { available.contains($0) }
+        if let exact = [regional, language].compactMap({ $0 }).first(where: { available.contains($0) }) {
+            return exact
+        }
+        return available.first { $0.hasPrefix("\(language)_") || $0.hasPrefix("\(language)-") }
     }
 }

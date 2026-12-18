@@ -1,6 +1,6 @@
 import EventKit
 
-struct CalendarEventFields {
+struct CalendarEventFields: Sendable {
     var calendar: String
     var item: String
     var originalOccurrence: Date?
@@ -65,13 +65,68 @@ enum VideoMeetingLink {
     }
 }
 
+/// Runs EventKit store queries on one serial actor off the main actor.
+actor EventKitStoreReader {
+    private let requestAccessOverride: (@Sendable () async throws -> Bool)?
+    private let eventsOverride: (@Sendable (Date, Date) throws -> [CalendarEventFields])?
+    private let itemOverride: (@Sendable (String) -> CalendarEventFields?)?
+    private var store: EKEventStore?
+
+    init() {
+        requestAccessOverride = nil
+        eventsOverride = nil
+        itemOverride = nil
+    }
+
+    init(requestAccess: @escaping @Sendable () async throws -> Bool = { true },
+         events: @escaping @Sendable (Date, Date) throws -> [CalendarEventFields],
+         item: @escaping @Sendable (String) -> CalendarEventFields?) {
+        requestAccessOverride = requestAccess
+        eventsOverride = events
+        itemOverride = item
+    }
+
+    private func eventStore() -> EKEventStore {
+        if let store { return store }
+        let created = EKEventStore()
+        store = created
+        return created
+    }
+
+    func requestAccess() async throws -> Bool {
+        if let requestAccessOverride { return try await requestAccessOverride() }
+        let store = eventStore()
+        return try await withCheckedThrowingContinuation { continuation in
+            store.requestFullAccessToEvents { granted, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume(returning: granted)
+                }
+            }
+        }
+    }
+
+    func events(from: Date, to: Date) throws -> [CalendarEventFields] {
+        if let eventsOverride { return try eventsOverride(from, to) }
+        let store = eventStore()
+        let predicate = store.predicateForEvents(withStart: from, end: to, calendars: nil)
+        return store.events(matching: predicate).compactMap(CalendarEventFields.init)
+    }
+
+    func item(_ identifier: String) -> CalendarEventFields? {
+        if let itemOverride { return itemOverride(identifier) }
+        return (eventStore().calendarItem(withIdentifier: identifier) as? EKEvent).flatMap(CalendarEventFields.init)
+    }
+}
+
 @MainActor
 final class EventKitCalendarSource: CalendarEventSource {
     struct Calls {
         var authorization: () -> EKAuthorizationStatus
         var requestAccess: () async throws -> Bool
-        var events: (Date, Date) throws -> [CalendarEventFields]
-        var item: (String) -> CalendarEventFields?
+        var events: (Date, Date) async throws -> [CalendarEventFields]
+        var item: (String) async -> CalendarEventFields?
     }
     private let calls: Calls
     private struct Alias: Hashable {
@@ -86,12 +141,18 @@ final class EventKitCalendarSource: CalendarEventSource {
     init(calls: Calls) { self.calls = calls }
 
     convenience init() {
-        let store = EKEventStore()
-        self.init(calls: Calls(authorization: { EKEventStore.authorizationStatus(for: .event) },
-            requestAccess: { try await store.requestFullAccessToEvents() }, events: { from, to in
-                store.events(matching: store.predicateForEvents(withStart: from, end: to, calendars: nil))
-                    .compactMap(CalendarEventFields.init)
-            }, item: { (store.calendarItem(withIdentifier: $0) as? EKEvent).flatMap(CalendarEventFields.init) }))
+        self.init(reader: EventKitStoreReader(),
+                  authorization: { EKEventStore.authorizationStatus(for: .event) })
+    }
+
+    convenience init(reader: EventKitStoreReader,
+                     authorization: @escaping () -> EKAuthorizationStatus = { EKEventStore.authorizationStatus(for: .event) }) {
+        self.init(calls: Calls(
+            authorization: authorization,
+            requestAccess: { try await reader.requestAccess() },
+            events: { from, to in try await reader.events(from: from, to: to) },
+            item: { id in await reader.item(id) }
+        ))
     }
 
     var authorization: CalendarAccess {
@@ -108,44 +169,51 @@ final class EventKitCalendarSource: CalendarEventSource {
     }
     func occurrences(from: Date, to: Date) async throws -> [CalendarOccurrence] {
         guard authorization == .full else { throw ReadFailure.accessRequired }
-        return normalize(try calls.events(from, to))
+        return await normalize(try await calls.events(from, to))
     }
     func occurrence(id: CalendarOccurrence.ID) async throws -> CalendarOccurrence? {
         guard authorization == .full else { throw ReadFailure.accessRequired }
         let previous = observed[id]
-        if id.originalOccurrence == nil, let item = calls.item(previous?.item ?? id.item),
+        if id.originalOccurrence == nil, let item = await calls.item(previous?.item ?? id.item),
            item.occurrence.id == (previous?.occurrence.id ?? id) {
-            return normalize([item], establishAliases: false).first { $0.id == id }
+            return (await normalize([item], establishAliases: false)).first { $0.id == id }
         }
         let dates = [previous?.start, id.originalOccurrence].compactMap { $0 }
         guard !dates.isEmpty else { return nil }
         var fields: [CalendarOccurrence.ID: CalendarEventFields] = [:]
         for date in Set(dates) {
-            for event in try calls.events(date.addingTimeInterval(-86_400), date.addingTimeInterval(86_400)) {
+            for event in try await calls.events(date.addingTimeInterval(-86_400), date.addingTimeInterval(86_400)) {
                 fields[event.occurrence.id] = event
             }
         }
-        return normalize(Array(fields.values), establishAliases: false).first { $0.id == id }
+        return (await normalize(Array(fields.values), establishAliases: false)).first { $0.id == id }
     }
 
-    private func normalize(_ events: [CalendarEventFields], establishAliases: Bool = true) -> [CalendarOccurrence] {
+    private func normalize(_ events: [CalendarEventFields], establishAliases: Bool = true) async -> [CalendarOccurrence] {
         if observed.count > 4096 { observed.removeAll(); aliases.removeAll() }
         let groups = Dictionary(grouping: events, by: alias)
         for (key, values) in groups where values.count > 1 {
             if let key { reject(key) }
         }
-        return events.compactMap { event in
+        var normalized: [CalendarOccurrence] = []
+        normalized.reserveCapacity(events.count)
+        for event in events {
             guard !event.calendar.isEmpty, !event.item.isEmpty,
-                  !event.recurring || event.originalOccurrence != nil else { return nil }
+                  !event.recurring || event.originalOccurrence != nil else { continue }
             let raw = event.occurrence
             var id = raw.id
             if let key = alias(event), !ambiguous.contains(key), groups[key]?.count == 1 {
                 if let canonical = aliases[key], let old = observed[canonical] {
                     let previousItem = old.occurrence.id
-                    if previousItem != raw.id,
-                       let stillPresent = calls.item(old.item),
-                       stillPresent.calendar == old.calendar && stillPresent.item == old.item {
-                        reject(key)
+                    if previousItem != raw.id {
+                        let stillPresent = await calls.item(old.item)
+                        if ambiguous.contains(key) {
+                            // Another read rejected this alias while awaiting item lookup.
+                        } else if let stillPresent, stillPresent.calendar == old.calendar && stillPresent.item == old.item {
+                            reject(key)
+                        } else {
+                            id = canonical
+                        }
                     } else {
                         id = canonical
                     }
@@ -154,10 +222,11 @@ final class EventKitCalendarSource: CalendarEventSource {
                 }
             }
             observed[id] = event
-            return CalendarOccurrence(id: id, title: raw.title, start: raw.start, end: raw.end,
-                                      allDay: raw.allDay, cancelled: raw.cancelled, declined: raw.declined,
-                                      free: raw.free, videoLink: raw.videoLink)
+            normalized.append(CalendarOccurrence(id: id, title: raw.title, start: raw.start, end: raw.end,
+                                                 allDay: raw.allDay, cancelled: raw.cancelled, declined: raw.declined,
+                                                 free: raw.free, videoLink: raw.videoLink))
         }
+        return normalized
     }
 
     private func reject(_ key: Alias) {

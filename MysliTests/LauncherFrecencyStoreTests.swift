@@ -314,7 +314,7 @@ final class LauncherFrecencyStoreTests: XCTestCase {
         XCTAssertEqual(withPrefix, base, accuracy: 1e-9)
     }
 
-    // MARK: - Regression Tests (B5, B2, C8)
+    // MARK: - Decay and Eviction
 
     func testSiblingPicksDoNotDoubleDecayUntouchedPrefixEntries() {
         let store = makeStore()

@@ -1,4 +1,5 @@
 import XCTest
+import os
 @testable import Mysli
 
 final class ProcessCommandRunnerTests: XCTestCase {
@@ -34,9 +35,11 @@ final class ProcessCommandRunnerTests: XCTestCase {
     }
 
     func testAChildThatRunsTooLongIsStopped() async throws {
+        let runner = ProcessCommandRunner(killGrace: .milliseconds(20))
         let started = Date()
 
-        let result = try await shell("sleep 10", timeout: .milliseconds(50))
+        let result = try await runner.run(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "sleep 10"],
+                                          input: nil, searchPath: searchPath, timeout: .milliseconds(50))
 
         XCTAssertEqual(result.termination, .timedOut)
         XCTAssertLessThan(Date().timeIntervalSince(started), 5)
@@ -52,6 +55,44 @@ final class ProcessCommandRunnerTests: XCTestCase {
 
         XCTAssertEqual(result.termination, .timedOut)
         XCTAssertLessThan(Date().timeIntervalSince(started), 4)
+    }
+
+    /// A SIGKILL after the group is gone could reach a new process that got the same group ID.
+    func testThePendingKillIsCancelledWhenTheChildEndsAtTerminate() async throws {
+        let graceCancelled = expectation(description: "the grace period before SIGKILL was cancelled")
+        let runner = ProcessCommandRunner(killGrace: .seconds(60), sleep: { grace in
+            do { try await Task.sleep(for: grace) } catch {
+                graceCancelled.fulfill()
+                throw error
+            }
+        })
+
+        let result = try await runner.run(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "exec sleep 10"],
+                                          input: nil, searchPath: searchPath, timeout: .milliseconds(20))
+
+        XCTAssertEqual(result.termination, .timedOut)
+        await fulfillment(of: [graceCancelled], timeout: 2)
+    }
+
+    func testWithoutAGracePeriodAChildThatIgnoresTerminateIsKilledAtOnce() async throws {
+        let waited = OSAllocatedUnfairLock(initialState: false)
+        let runner = ProcessCommandRunner(killGrace: .zero, sleep: { _ in waited.withLock { $0 = true } })
+
+        let result = try await runner.run(executable: URL(fileURLWithPath: "/bin/sh"),
+                                          arguments: ["-c", "trap '' TERM; exec sleep 8"], input: nil,
+                                          searchPath: searchPath, timeout: .milliseconds(20))
+
+        XCTAssertEqual(result.termination, .timedOut)
+        XCTAssertFalse(waited.withLock { $0 })
+    }
+
+    /// stdin, stdout, and stderr, then the working folder and the run folder.
+    func testOnlyTheOwnerCanOpenTheRunFolderAndItsFiles() async throws {
+        let result = try await runner.run(executable: URL(fileURLWithPath: "/bin/sh"),
+                                          arguments: ["-c", "stat -f %Lp; stat -f %Lp 0<&1; stat -f %Lp 0<&2; stat -f %Lp . .."],
+                                          input: "Transcript", searchPath: searchPath, timeout: .seconds(10))
+
+        XCTAssertEqual(result, CommandResult(termination: .exited(0), stdout: "600\n600\n600\n700\n700\n", stderr: ""))
     }
 
     func testTheChildReadsTheInputOnStdinOrGetsEndOfFile() async throws {

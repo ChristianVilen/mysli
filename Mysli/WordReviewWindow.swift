@@ -92,7 +92,6 @@ final class WordReviewWindowController: NSWindowController, NSWindowDelegate, NS
         let window = ReviewWindow(contentRect: NSRect(x: 0, y: 0, width: Self.contentWidth, height: 300),
                                   styleMask: [.titled, .closable], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
-        window.level = .floating
         window.title = WordReviewCopy.windowTitle
 
         super.init(window: window)

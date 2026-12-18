@@ -26,17 +26,8 @@ extension MeetingControlsPanel {
         static let headerHeight: CGFloat = 30
         static let gripHeight: CGFloat = 12
         static let rowInset: CGFloat = 14
-        static let speakerColumn: CGFloat = 40
-        static let columnGap: CGFloat = 8
-        static let rowTopGap: CGFloat = 8
-        static let continuationTopGap: CGFloat = 2
-        static let rowBottomGap: CGFloat = 2
-        static let speakerHeight: CGFloat = 15
-        static let rowTimeHeight: CGFloat = 13
-        static let pauseRowHeight: CGFloat = 34
         static let messageInset: CGFloat = 22
         static let returnToLiveBottom: CGFloat = 10
-        static var transcriptTextWidth: CGFloat { openWidth - 2 * rowInset - speakerColumn - columnGap }
 
         static let textSize: CGFloat = 13
         static let fadeDuration: TimeInterval = 0.15
@@ -51,8 +42,7 @@ extension MeetingControlsPanel {
         /// The pill under Reduce Transparency, the Return to live button, and the drawer.
         static let solid = dynamic(light: NSColor(srgbRed: 0.96, green: 0.96, blue: 0.96, alpha: 1),
                                    dark: NSColor(srgbRed: 0.16, green: 0.16, blue: 0.18, alpha: 1))
-        /// The transcript and the notes are content, not controls, so they do not sit on glass.
-        /// Even 5 % of a busy desktop behind them shows as ghost text.
+        /// Solid background used by the drawer under Reduce Transparency and by notes views.
         static let drawer = solid
         static let button = dynamic(light: NSColor.black.withAlphaComponent(0.06), dark: NSColor.white.withAlphaComponent(0.09))
         static let buttonPressed = dynamic(light: NSColor.black.withAlphaComponent(0.16),

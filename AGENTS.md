@@ -59,6 +59,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 - An API summary tool runs only when the user selected it. Automatic never uses an API key, an API tool never tries a different tool, and a CLI tool never sends an HTTP request (decided by the user, 2026-12-02).
 - On 2026-12-03 the user ran the Claude API with a real key (the key check and dictation polish, then the rest of the Claude paths) and reported that it works. Nobody has seen the server-side fallback answer, and nobody has run the Gemini API client against the real service. For those, fake transports prove the request and reply handling only. Run a real request only with a key that the user gives for that purpose.
 - Search Menu Items may call `AXPress` only on an enabled menu item of the frontmost app's menu bar, captured when the launcher opens, and only after the user picks that item. It never caches menus to disk or logs menu titles (decided by the user, 2026-12-16).
+- Launcher never opens `~/Desktop`, `~/Documents`, or `~/Downloads` until the user clicks Allow for Files and Folders, because opening them shows a macOS prompt (decided by the user, 2026-12-16). Tests never touch those folders.
 
 ## Logging and privacy
 
@@ -82,7 +83,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 
 ## Meeting processing
 
-- The stage of a meeting comes only from the files that exist. Never store it. Write every meeting text file atomically, because an existing file counts as a finished step. `meeting.json`, `notes.md`, `.notes.lock`, attachments, the heard copy, the early transcripts, and the review files never change the stage.
+- The stage of a meeting comes only from the files that exist. Never store it. Write every meeting text file atomically, because an existing file counts as a finished step. `meeting.json`, `notes.md`, `.notes.lock`, `.lock`, `.room-labels-started`, `action-items.json`, attachments, the heard copy, the early transcripts, and the review files never change the stage.
 - Each meeting folder has one writer at a time. The recorder holds `MeetingFolder.lock()` while it records or pauses, and the processor holds it for each run. A locked folder is skipped.
 - Processing, Retry, Update Notes, and Update summary run one at a time in the queue of `MeetingNotesController`. A quit is never a failure, and nothing is written after a cancellation.
 - These parameters have no default value, so that no caller can forget them: the summary engines of a job, the key store and the HTTP transport of `Summarizer`, the `shellPaths` of `Summarizer`, the `launch` closure of `DictationPolisher`, `roomLabeller`, `knownWords`, `wordsToCheck`, `isOrdinary`, and the `teams` argument of `Transcript.markdown`. Forgotten summary engines would send a transcript to a provider that the user turned off.

@@ -6,6 +6,7 @@ final class DictationController {
         var capture: (any DictationCapture)?
         var task: Task<Void, Never>?
         var timers: [() -> Void] = []
+        var pasting = false
 
         init(capture: (any DictationCapture)? = nil) { self.capture = capture }
         func cancel() {
@@ -412,6 +413,11 @@ final class DictationController {
 
     private func deliver(_ text: PasteText, work: Work, ready: Ready, notice: DictationPresentation?) async {
         guard owns(work) else { return }
+        if !work.pasting {
+            work.pasting = true
+            updateCancellable()
+            guard owns(work) else { return }
+        }
         do {
             try await paster.paste(text)
             guard owns(work) else { return }
@@ -434,6 +440,7 @@ final class DictationController {
         default: return
         }
         let work = Work()
+        work.pasting = true
         state = .ready(ready, .transcribing(work))
         work.task = Task { [weak self] in
             await self?.deliver(lastDictation.selectedText, work: work, ready: ready, notice: nil)
@@ -543,16 +550,21 @@ final class DictationController {
         }
     }
 
-    private func publish() {
+    private func updateCancellable() {
         let cancellable: Bool
         if case .ready(_, let phase) = state {
             switch phase {
-            case .listening, .transcribing, .polishing: cancellable = true
+            case .listening: cancellable = true
+            case .transcribing(let work), .polishing(let work): cancellable = !work.pasting
             default: cancellable = false
             }
         } else { cancellable = false }
         do { try keys.setCancellable(cancellable) }
         catch { receive(.unavailable) }
+    }
+
+    private func publish() {
+        updateCancellable()
         onChange?()
     }
 }

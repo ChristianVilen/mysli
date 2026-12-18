@@ -25,7 +25,7 @@ enum LauncherFrecencyKind: String, Codable, CaseIterable, Sendable {
 ///
 /// Updates in-memory state synchronously and dispatches atomic disk persistence onto a private
 /// serial queue so `@MainActor` picks never block on filesystem I/O. Never writes on init or read.
-final class LauncherFrecencyStore: @unchecked Sendable {
+final class LauncherFrecencyStore: Sendable {
     static let fileName = "launcher-history.json"
     static let maxEntriesPerPrefix = 5
     static let halfLifeSeconds: TimeInterval = 14 * 24 * 60 * 60

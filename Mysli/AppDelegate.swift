@@ -1,4 +1,5 @@
 import Cocoa
+import os
 import UserNotifications
 
 @MainActor
@@ -28,7 +29,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         thumbnailDuration: { [settings] in settings.thumbnailDuration }
     )
     private lazy var thumbnailStack = ThumbnailStackManager(store: imageStore)
-    private var editorWindow: EditorWindow?
+    private var editorWindows: [EditorWindow] = []
+    private let activeRecordingMeeting = OSAllocatedUnfairLock<MeetingFolder?>(initialState: nil)
     private lazy var keepAwake = KeepAwakeController(keepDisplayAwake: settings.keepDisplayAwake,
                                                      rekku: RekkuAwakeMonitor())
     private var windowTilingIfLoaded: WindowTilingController?
@@ -41,9 +43,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let clipboardHistory = ClipboardHistoryController()
     private lazy var clipboardPanel = ClipboardPanel(controller: clipboardHistory)
     private lazy var launcherAppIndex = LauncherAppIndex()
-    private lazy var launcherFileIndex = LauncherFileIndex(excludedFolder: settings.meetingsFolder)
+    private let protectedFoldersAllowed = OSAllocatedUnfairLock(initialState: false)
+    private lazy var launcherFileIndex = LauncherFileIndex(
+        excludedFolder: settings.meetingsFolder,
+        allowsProtectedFolders: { [protectedFoldersAllowed] in protectedFoldersAllowed.withLock { $0 } }
+    )
+    private var launcherFileIndexStarted = false
     private lazy var launcherFrecency = LauncherFrecencyStore()
     private lazy var launcherEmojiIndex = LauncherEmojiIndex()
+    private lazy var launcherContentLoader = SystemFileContentLoader(excludedFolder: settings.meetingsFolder)
     private var launcherController: LauncherController?
     private var launcherPanel: LauncherPanel?
     private lazy var knownWords = KnownWordsFile(url: { [settings] in settings.knownWordsFile })
@@ -167,7 +175,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var updateRelaunch = UpdateRelaunchGate(activity: { [unowned self] in
         UpdateRelaunchGate.Activity(recorder: meetingRecorder.phase, dictation: dictation.presentation,
                                     pasteRestoreOwed: dictationPasteboard.isBusy,
-                                    meetingNotesBusy: meetingNotes.isBusy)
+                                    meetingNotesBusy: meetingNotes.isBusy,
+                                    hasUnsavedTypedNotes: meetingNotes.hasUnsavedTypedNotes,
+                                    editorOpen: !editorWindows.isEmpty)
     })
     private lazy var updates: AppUpdating = SparkleUpdater.start(relaunchGate: updateRelaunch) ?? UpdatesOff()
     private lazy var permissionActions = PermissionActions(
@@ -177,7 +187,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         calendar: { [weak self] in Task { await self?.permissions.requestCalendar() } },
         notifications: { [weak self] in Task { await self?.permissions.requestNotifications() } },
         keyboardSettings: { [weak self] in self?.permissions.openSettings(.keyboardShortcuts) },
-        inputMonitoring: { [weak self] in self?.requestDictationAccess() })
+        inputMonitoring: { [weak self] in self?.requestDictationAccess() },
+        filesAndFolders: { [weak self] in
+            Task { @MainActor in
+                await self?.permissions.requestFilesAndFolders()
+                if self?.permissions.filesAndFolders == .granted, self?.launcherFileIndexStarted == true {
+                    self?.launcherFileIndex.resyncProtectedFolders()
+                }
+            }
+        })
     private lazy var settingsWindow = SettingsWindowController(settings: settings, apiKeys: apiKeys, shellPaths: .shared,
         onboarding: onboarding, permissionActions: permissionActions, microphones: microphones,
         meetingLanguages: AppleLiveTranscriber(), speechModels: speechModels, updates: updates)
@@ -195,6 +213,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         },
         requestNotificationAccess: {
             (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])) == true
+        },
+        filesAndFoldersAccess: { [settings] in
+            PermissionsManager.systemFilesAndFoldersAccess(requested: { settings.launcherProtectedFoldersRequested })
+        },
+        requestFilesAndFoldersAccess: { [settings] in
+            await PermissionsManager.systemRequestFilesAndFoldersAccess(markRequested: {
+                settings.launcherProtectedFoldersRequested = true
+            })
         })
     // False until setupPermissions() reads the grants. Hotkey setup calls updateStatus() before that,
     // and grants that were not read yet must not show warnings or open screenshot setup.
@@ -210,7 +236,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             alert.messageText = "Some meeting notes are not saved"
             alert.informativeText = "Keep editing to retry the save or copy your draft. Quit without saving discards the unsaved text."
             if meetingRecorder.phase.isCapturing {
-                alert.informativeText += " The recording also stops, and processing resumes when Mysli opens again."
+                alert.informativeText += " The recording also stops, and processing resumes when \(appName) opens again."
             }
             alert.addButton(withTitle: "Keep editing")
             alert.addButton(withTitle: "Quit without saving")
@@ -222,7 +248,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         guard meetingRecorder.phase.isCapturing else { return finishTermination() }
         let alert = NSAlert()
         alert.messageText = "Stop Recording and Quit?"
-        alert.informativeText = "Mysli is recording a meeting. If you quit, the recording stops, and Mysli makes the notes the next time it opens."
+        alert.informativeText = "\(appName) is recording a meeting. If you quit, the recording stops, and \(appName) makes the notes the next time it opens."
         alert.addButton(withTitle: "Quit")
         alert.addButton(withTitle: "Cancel")
         NSApp.activate()
@@ -248,12 +274,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             dictation.shutdown()
             dictationPanel.close()
             hotkeyManager.stop()
+            windowTilingIfLoaded?.stopObserving()
             keepAwake.deactivate()
             keepAwake.stopObserving()
             clipboardHistory.disable()
-            if settings.launcherEnabled {
+            if settings.launcherEnabled || launcherController != nil {
                 launcherAppIndex.stop()
                 launcherFileIndex.stop()
+                launcherFrecency.flush()
             }
             launcherPanel?.close()
             calendarReminderStartup?.cancel()
@@ -355,7 +383,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func applyToolEffect(_ tool: MysliTool, enabled: Bool) {
         switch tool {
-        case .screenshots: hotkeyManager.screenshotsEnabled = enabled
+        case .screenshots:
+            hotkeyManager.screenshotsEnabled = enabled
+            if !enabled { thumbnailStack.closeAll() }
         case .windows:
             hotkeyManager.tilingEnabled = enabled
             if !enabled { windowTilingIfLoaded?.stopObserving() }
@@ -398,6 +428,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func permissionsChanged() {
+        let protectedAllowed = permissions.filesAndFolders == .granted
+        let protectedChanged = protectedFoldersAllowed.withLock { current -> Bool in
+            guard current != protectedAllowed else { return false }
+            current = protectedAllowed
+            return true
+        }
+        if protectedChanged, launcherFileIndexStarted {
+            launcherFileIndex.resyncProtectedFolders()
+        }
         dictationSetup.refresh()
         updateStatus()
         settingsWindow.renderPermissions(permissions.snapshot)
@@ -438,6 +477,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.dictationPolishLauncher.toolChanged()
         }
         settingsWindow.onDictationKeyboardSettings = { [weak self] in self?.permissions.openSettings(.keyboard) }
+        ShellToolPaths.shared.addObserver { [weak self] in
+            guard let self, settings.dictationEnabled else { return }
+            dictationPolisher.retryIfNeeded()
+        }
     }
 
     private func requestDictationAccess() {
@@ -496,12 +539,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             self.meetingNotes.meetingsFolderChanged()
             self.meetingViewer?.refresh()
-            if self.settings.launcherEnabled {
+            if self.settings.launcherEnabled || self.launcherController != nil {
                 self.launcherFileIndex.updateExcludedFolder(self.settings.meetingsFolder)
+                self.launcherContentLoader.updateExcludedFolder(self.settings.meetingsFolder)
             }
         }
         settingsWindow.onActionItemsViewChanged = { [weak self] in
             self?.meetingViewer?.refresh()
+        }
+        settingsWindow.onLiveTranslationTargetChanged = { [weak self] target in
+            guard let self, self.settings.meetingsEnabled else { return }
+            self.meetingControlsPanel.setLiveTranslationTarget(target)
         }
         settingsWindow.onShortcutsChanged = { [weak self] in
             guard let self else { return }
@@ -530,7 +578,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         guard updates.isAvailable else {
             let alert = NSAlert()
             alert.messageText = "Updates are off in this build"
-            alert.informativeText = "Mysli \(updates.version)"
+            alert.informativeText = "\(appName) \(updates.version)"
             alert.addButton(withTitle: "OK")
             NSApp.activate()
             alert.runModal()
@@ -571,17 +619,30 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func enableLauncher() {
         launcherAppIndex.start()
-        launcherFileIndex.updateExcludedFolder(settings.meetingsFolder)
-        launcherFileIndex.start()
+        if launcherFileIndexStarted {
+            launcherFileIndex.updateExcludedFolder(settings.meetingsFolder)
+        }
     }
 
     private func disableLauncher() {
         launcherPanel?.dismiss()
+        launcherPanel = nil
+        launcherController = nil
         launcherAppIndex.stop()
-        launcherFileIndex.stop()
+        if launcherFileIndexStarted {
+            launcherFileIndex.stop()
+            launcherFileIndexStarted = false
+        }
     }
 
     private func ensureLauncherPanel() -> LauncherPanel {
+        if !launcherFileIndexStarted {
+            launcherFileIndexStarted = true
+            let allowed = permissions.filesAndFolders == .granted
+            protectedFoldersAllowed.withLock { $0 = allowed }
+            launcherFileIndex.updateExcludedFolder(settings.meetingsFolder)
+            launcherFileIndex.start()
+        }
         if let existing = launcherPanel { return existing }
         let controller = launcherController ?? makeLauncherController()
         launcherController = controller
@@ -600,6 +661,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             appIndex: launcherAppIndex,
             mysliState: { [weak self] in self?.currentLauncherMysliState() ?? LauncherMysliState() },
             appName: appName,
+            meetingSource: LauncherMeetingSource(recording: { [activeRecordingMeeting] in
+                activeRecordingMeeting.withLock { $0 }
+            }),
             meetingsFolder: { [settings] in settings.meetingsFolder },
             frecencyStore: launcherFrecency,
             actions: .live(
@@ -609,9 +673,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             emojiIndex: launcherEmojiIndex,
             emojiInserter: emojiInserter,
             emojiSkinTone: { [settings] in settings.launcherEmojiSkinTone },
+            protectedFoldersAccess: { [permissions] in permissions.filesAndFolders },
+            requestProtectedFolders: { [weak self] in self?.permissionActions.filesAndFolders() },
             fileIndex: launcherFileIndex,
             thumbnailLoader: SystemFileThumbnailLoader(),
-            contentLoader: SystemFileContentLoader()
+            contentLoader: launcherContentLoader
         )
     }
 
@@ -736,8 +802,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.notesHosting.activeMeetingChanged()
             self?.meetingViewer?.refresh()
             let canAttach = self?.meetingRecorder.phase.isCapturing ?? false
+            let activeMeeting = self?.meetingRecorder.activeMeeting
+            self?.activeRecordingMeeting.withLock { $0 = activeMeeting }
             self?.thumbnailStack.setCanAttachToMeeting(canAttach)
-            self?.editorWindow?.canAttachToMeeting = canAttach
+            for editor in self?.editorWindows ?? [] {
+                editor.canAttachToMeeting = canAttach
+            }
         }
         meetingRecorder.onShowPermissions = { [weak self] in self?.settingsWindow.show(.permissions) }
         meetingNotes.onCheckWords = { [weak self] in self?.wordReviewWindow.show($0) }
@@ -799,8 +869,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func openEditor(result: CaptureResult, from sourceFrame: NSRect? = nil) {
-        NSApp.activate(ignoringOtherApps: true)
-
         let editor = EditorWindow(
             image: result.image,
             fileURL: result.fileURL,
@@ -809,16 +877,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             canAttachToMeeting: meetingRecorder.phase.isCapturing,
             onAttachToMeeting: { [weak self] image in
                 guard let self else { return false }
-                return try self.meetingNotes.attachScreenshotToActiveMeeting(image)
+                let attached = try self.meetingNotes.attachScreenshotToActiveMeeting(image)
+                if attached { self.meetingControlsPanel.noteAttached() }
+                return attached
             }
         )
-        editorWindow = editor
+        editorWindows.append(editor)
 
-        // Release the image when this editor closes, without clearing a newer editor.
+        // Release the image when this editor closes without disturbing other open editors.
         // Capture `editor` weakly to avoid a cycle through its stored closure.
         editor.onClose = { [weak self, weak editor] in
-            if let editor, self?.editorWindow === editor {
-                self?.editorWindow = nil
+            if let editor {
+                self?.editorWindows.removeAll { $0 === editor }
             }
             MemoryReclaim.schedule()
         }
@@ -839,7 +909,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             if attached { meetingControlsPanel.noteAttached() }
             return attached
         } catch {
-            Log.meeting.error("Could not attach screenshot to meeting (code \((error as NSError).code)): \(error.localizedDescription)")
+            Log.meeting.error("Could not attach screenshot to meeting: \(ErrorTag(error), privacy: .public)")
             let alert = NSAlert()
             alert.messageText = "Could Not Attach Screenshot"
             alert.informativeText = MeetingTypedNotesSession.imageProblemMessage(error)
@@ -874,7 +944,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             dictationListening: dictation.isListening
         )
         let description = StatusItemDescription(appName: appName, phase: phase, dictationListening: dictation.isListening,
-                                                warning: warning)
+                                                warning: warning, keepAwakeActive: keepAwake.isActive)
         statusItem.button?.setAccessibilityLabel(description.accessibilityLabel)
         statusItem.button?.toolTip = description.toolTip
         scheduleScreenshotSetup()

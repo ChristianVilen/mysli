@@ -643,4 +643,40 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertFalse(f.recorder.captures[1].cancelled)
         f.controller.shutdown()
     }
+
+    func testEscapeCancellationEndsWhenPasteBeginsAndStaysOffDuringPasteLastAgain() async {
+        let f = DictationFixture()
+        let polishGate = DictationTestGate<DictationPolishResult>()
+        let pasteGate = DictationTestGate<Void>()
+        f.polisher.gate = polishGate
+        f.paste.gate = pasteGate
+        await f.enable()
+        XCTAssertFalse(f.keys.cancellable)
+
+        f.controller.receive(.pressed)
+        XCTAssertTrue(f.keys.cancellable)
+        f.clock.now += 0.3
+        f.controller.receive(.released)
+        await polishGate.waitUntilEntered()
+        XCTAssertTrue(f.keys.cancellable)
+
+        polishGate.resume(.polished(PasteText("polished")!))
+        await pasteGate.waitUntilEntered()
+        XCTAssertFalse(f.keys.cancellable, "Escape interception must stop once paste starts")
+
+        pasteGate.resume(())
+        await f.waitFor(.pasted)
+        XCTAssertFalse(f.keys.cancellable)
+
+        let replayGate = DictationTestGate<Void>()
+        f.paste.gate = replayGate
+        f.controller.pasteLastAgain()
+        XCTAssertFalse(f.keys.cancellable, "Replay must not register Escape cancellation")
+        await replayGate.waitUntilEntered()
+        XCTAssertFalse(f.keys.cancellable)
+        replayGate.resume(())
+        await f.waitFor(.pasted)
+        XCTAssertEqual(f.paste.texts.map(\.value), ["polished", "polished"])
+        f.controller.shutdown()
+    }
 }

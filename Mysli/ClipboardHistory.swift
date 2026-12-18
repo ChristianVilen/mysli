@@ -6,18 +6,13 @@ import Foundation
 struct ClipboardHistory {
     static let maxItems = 100
 
-    /// Total budget for image bytes summed across all items. Text always
-    /// costs 0 (see `ClipboardItem.byteCost`), so only images ever push the
-    /// sum toward this ceiling.
+    /// Total byte budget summed across all stored items (images and text).
     static let maxImageBytes = 100_000_000
 
     /// A single item's payload must not exceed this to be accepted at all.
-    /// In practice this only ever limits images, since text's `byteCost` is
-    /// always 0 here — the pasteboard reader (Task 3) is responsible for
-    /// capping text size before it becomes a `ClipboardItem`. Must stay
-    /// below `maxImageBytes`: `add` assumes a single accepted item can never
-    /// alone exceed the image budget, so evicting one oldest image at a time
-    /// is always enough to fall back under it.
+    /// Must stay below `maxImageBytes`: `add` assumes a single accepted item can never
+    /// alone exceed the byte budget, so evicting one oldest item at a time is always
+    /// enough to fall back under it.
     static let maxItemBytes = 50_000_000
 
     private let maxImageBytes: Int
@@ -43,9 +38,8 @@ struct ClipboardHistory {
     /// An item whose `byteCost` exceeds `maxItemBytes`
     /// is refused outright and the history is left unchanged. After
     /// inserting, the oldest item is evicted if the count now exceeds the
-    /// item cap, and the oldest *image* items are evicted, one at a time,
-    /// while the total image-byte budget is still exceeded — text items are
-    /// never evicted by the byte budget, no matter how old they are.
+    /// item cap, and the oldest items with positive `byteCost` are evicted,
+    /// one at a time, while the total byte budget is still exceeded.
     mutating func add(_ item: ClipboardItem) {
         if case .text(let plain, _, _) = item.kind,
            plain.rangeOfCharacter(from: .whitespacesAndNewlines.inverted) == nil {
@@ -63,9 +57,7 @@ struct ClipboardHistory {
         }
 
         while totalImageBytes > maxImageBytes {
-            // items is newest-first, so the *last* index with byteCost > 0
-            // is the oldest image in the list. Text items (byteCost == 0)
-            // are skipped no matter their age.
+            // items is newest-first, so the last index with byteCost > 0 is the oldest budgeted item.
             guard let oldestImageIndex = items.lastIndex(where: { $0.byteCost > 0 }) else { break }
             items.remove(at: oldestImageIndex)
         }

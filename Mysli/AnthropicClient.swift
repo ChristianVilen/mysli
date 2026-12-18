@@ -60,7 +60,7 @@ struct AnthropicClient: Sendable {
         guard let reply = try? JSONDecoder().decode(Reply.self, from: data) else { throw LLMError.unreadableReply }
         switch reply.stop_reason {
         case "refusal": throw LLMError.refused
-        case "max_tokens": throw LLMError.truncated
+        case "max_tokens", "model_context_window_exceeded": throw LLMError.truncated
         default: return reply.content.filter { $0.type == "text" }.compactMap(\.text).joined()
         }
     }

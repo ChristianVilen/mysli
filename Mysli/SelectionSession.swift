@@ -81,18 +81,39 @@ final class SelectionSession {
     }
 }
 
-/// Production adapter at the OverlayPresenting seam: real OverlayWindows,
-/// app activation, cursor teardown. The only place the selection feature
-/// touches NSScreen — each layout entry is matched back to its live screen
-/// by frame; entries whose screen has vanished since the layout snapshot
-/// get no overlay.
+/// Production adapter for `OverlayPresenting`. Matches each layout entry back
+/// to its live `NSScreen` by frame, skips screens that vanished since the
+/// snapshot, activates the app, and manages the cursor stack.
 @MainActor
 final class OverlayPresenter: OverlayPresenting {
     private let windowListProvider: WindowListProvider
-    private var overlayWindows: [OverlayWindow] = []
+    private let makeOverlay: @MainActor (ScreenGeometry) -> OverlayWindow?
+    private let activateApp: @MainActor () -> Void
+    private let orderOverlay: @MainActor (_ overlay: OverlayWindow, _ isKey: Bool) -> Void
+    private(set) var overlayWindows: [OverlayWindow] = []
 
-    init(windowListProvider: WindowListProvider) {
+    init(windowListProvider: WindowListProvider,
+         makeOverlay: @escaping @MainActor (ScreenGeometry) -> OverlayWindow? = OverlayPresenter.makeSystemOverlay,
+         activateApp: @escaping @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) },
+         orderOverlay: @escaping @MainActor (_ overlay: OverlayWindow, _ isKey: Bool) -> Void = OverlayPresenter.orderSystemOverlay) {
         self.windowListProvider = windowListProvider
+        self.makeOverlay = makeOverlay
+        self.activateApp = activateApp
+        self.orderOverlay = orderOverlay
+    }
+
+    private static func makeSystemOverlay(for geometry: ScreenGeometry) -> OverlayWindow? {
+        guard let screen = NSScreen.screens.first(where: { $0.frame == geometry.frame }) else { return nil }
+        return OverlayWindow(screen: screen)
+    }
+
+    private static func orderSystemOverlay(_ overlay: OverlayWindow, isKey: Bool) {
+        if isKey {
+            overlay.makeKeyAndOrderFront(nil)
+            overlay.makeFirstResponder(overlay.selectionView)
+        } else {
+            overlay.orderFront(nil)
+        }
     }
 
     func present(on layout: [ScreenGeometry], keyScreen: ScreenGeometry?, handler: @escaping (OverlayEvent) -> Void) -> Bool {
@@ -101,12 +122,10 @@ final class OverlayPresenter: OverlayPresenting {
         // entries on multi-display layouts.
         NSCursor.crosshair.push()
 
-        let screens = NSScreen.screens
         var keyOverlay: OverlayWindow?
 
         for geometry in layout {
-            guard let screen = screens.first(where: { $0.frame == geometry.frame }) else { continue }
-            let overlay = OverlayWindow(screen: screen)
+            guard let overlay = makeOverlay(geometry) else { continue }
             overlay.selectionView.windowListProvider = windowListProvider
             overlay.selectionView.onSelection = { rect in
                 handler(.rectSelected(rect, screen: geometry))
@@ -125,15 +144,12 @@ final class OverlayPresenter: OverlayPresenting {
 
         guard !overlayWindows.isEmpty else { return false }
 
-        NSApp.activate(ignoringOtherApps: true)
+        SelectionView.synchronize(overlayWindows.map(\.selectionView), windowListProvider: windowListProvider)
+        activateApp()
 
+        let target = keyOverlay ?? overlayWindows.first
         for overlay in overlayWindows {
-            if overlay === keyOverlay {
-                overlay.makeKeyAndOrderFront(nil)
-                overlay.makeFirstResponder(overlay.selectionView)
-            } else {
-                overlay.orderFront(nil)
-            }
+            orderOverlay(overlay, overlay === target)
         }
         return true
     }

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct CommandResult: Equatable {
     enum Termination: Equatable {
@@ -17,11 +18,15 @@ protocol CommandRunning {
              timeout: Duration) async throws -> CommandResult
 }
 
-final class ProcessCommandRunner: CommandRunning {
+final class ProcessCommandRunner: CommandRunning, Sendable {
     private let killGrace: Duration
+    private let sleep: @Sendable (Duration) async throws -> Void
 
-    init(killGrace: Duration = .seconds(5)) {
+    /// `sleep` waits out the grace period before SIGKILL.
+    init(killGrace: Duration = .seconds(5),
+         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.killGrace = killGrace
+        self.sleep = sleep
     }
 
     @concurrent
@@ -30,9 +35,11 @@ final class ProcessCommandRunner: CommandRunning {
         let fileManager = FileManager.default
         let runFolder = fileManager.temporaryDirectory
             .appendingPathComponent("mysli-summary-\(UUID().uuidString)", isDirectory: true)
-        let emptyWorkingDirectory = runFolder.appendingPathComponent("work", isDirectory: true)
-        try fileManager.createDirectory(at: emptyWorkingDirectory, withIntermediateDirectories: true)
+        let ownerOnly: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        try fileManager.createDirectory(at: runFolder, withIntermediateDirectories: false, attributes: ownerOnly)
         defer { try? fileManager.removeItem(at: runFolder) }
+        let emptyWorkingDirectory = runFolder.appendingPathComponent("work", isDirectory: true)
+        try fileManager.createDirectory(at: emptyWorkingDirectory, withIntermediateDirectories: false, attributes: ownerOnly)
 
         let process = Process()
         process.executableURL = executable
@@ -42,13 +49,14 @@ final class ProcessCommandRunner: CommandRunning {
         // child runs. The same holds for stdin in the other direction.
         let stdinFile = try input.map { text in
             let file = try UnnamedFile(in: runFolder, name: "stdin")
+            defer { try? file.writing.close() }
             try file.writing.write(contentsOf: Data(text.utf8))
             return file
         }
         let stdoutFile = try UnnamedFile(in: runFolder, name: "stdout")
         let stderrFile = try UnnamedFile(in: runFolder, name: "stderr")
         defer {
-            stdinFile?.close()
+            try? stdinFile?.reading.close()
             stdoutFile.close()
             stderrFile.close()
         }
@@ -65,17 +73,22 @@ final class ProcessCommandRunner: CommandRunning {
 
         try Task.checkCancellation()
         try process.run()
+        let pid = process.processIdentifier
+        let pendingKill = PendingKill()
         let timer = Task {
             do { try await Task.sleep(for: timeout) } catch { return false }
-            stop(process)
+            stop(process, pendingKill: pendingKill)
             return true
         }
         await withTaskCancellationHandler {
             for await _ in exits {}
         } onCancel: {
-            stop(process)
+            stop(process, pendingKill: pendingKill)
         }
         timer.cancel()
+        // A SIGKILL is still owed only to commands left in the group. With none left, the group ID is free,
+        // and a new process can get it before the grace period ends.
+        pendingKill.childEnded(groupIsEmpty: kill(-pid, 0) != 0)
         try Task.checkCancellation()
 
         let termination: CommandResult.Termination = await timer.value ? .timedOut : .exited(process.terminationStatus)
@@ -88,24 +101,55 @@ final class ProcessCommandRunner: CommandRunning {
     /// process group: a command that a login shell or a CLI started stays alive when only its parent gets
     /// the signal. Measured on 2026-12-08: `Process` makes its child the leader of a new group, and the
     /// commands of a shell without a terminal stay in that group.
-    private func stop(_ process: Process) {
+    private func stop(_ process: Process, pendingKill: PendingKill) {
         guard process.isRunning else { return }
         let pid = process.processIdentifier
         guard getpgid(pid) == pid else {
             process.terminate()
-            let grace = killGrace
-            Task {
-                try? await Task.sleep(for: grace)
+            pendingKill.schedule(after: killGrace, sleep: sleep) {
                 if process.isRunning { kill(pid, SIGKILL) }
             }
             return
         }
         kill(-pid, SIGTERM)
-        let grace = killGrace
-        Task {
-            try? await Task.sleep(for: grace)
+        pendingKill.schedule(after: killGrace, sleep: sleep) {
             // Not only while the leader runs: the leader can end at SIGTERM and leave a child that ignores it.
             kill(-pid, SIGKILL)
+        }
+    }
+}
+
+/// The SIGKILL that follows SIGTERM after the grace period, for one run.
+private final class PendingKill: Sendable {
+    private struct State {
+        var task: Task<Void, Never>?
+        var childEnded = false
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    /// Sends at once when `grace` is zero. Schedules nothing after the child ended or when a kill is pending.
+    func schedule(after grace: Duration, sleep: @escaping @Sendable (Duration) async throws -> Void,
+                  send: @escaping @Sendable () -> Void) {
+        guard grace > .zero else {
+            send()
+            return
+        }
+        state.withLock { state in
+            guard !state.childEnded, state.task == nil else { return }
+            state.task = Task {
+                do { try await sleep(grace) } catch { return }
+                guard !Task.isCancelled else { return }
+                send()
+            }
+        }
+    }
+
+    /// Cancels the pending kill when no process is left to get it.
+    func childEnded(groupIsEmpty: Bool) {
+        state.withLock { state in
+            state.childEnded = true
+            if groupIsEmpty { state.task?.cancel() }
         }
     }
 }
@@ -117,12 +161,20 @@ private struct UnnamedFile {
     let reading: FileHandle
     let writing: FileHandle
 
+    /// Only the owner can open the file during the moment it has a name.
     init(in folder: URL, name: String) throws {
-        let url = folder.appendingPathComponent(name)
-        FileManager.default.createFile(atPath: url.path, contents: nil)
-        defer { unlink(url.path) }
-        writing = try FileHandle(forWritingTo: url)
-        reading = try FileHandle(forReadingFrom: url)
+        let path = folder.appendingPathComponent(name).path
+        let writingDescriptor = Darwin.open(path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard writingDescriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { unlink(path) }
+        let readingDescriptor = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard readingDescriptor >= 0 else {
+            let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+            Darwin.close(writingDescriptor)
+            throw POSIXError(code)
+        }
+        writing = FileHandle(fileDescriptor: writingDescriptor, closeOnDealloc: true)
+        reading = FileHandle(fileDescriptor: readingDescriptor, closeOnDealloc: true)
     }
 
     func close() {

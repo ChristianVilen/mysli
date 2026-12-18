@@ -8,9 +8,12 @@ final class UpdateRelaunchGate {
         /// A cancelled dictation can still owe the clipboard restore of its paste.
         var pasteRestoreOwed = false
         var meetingNotesBusy = false
+        var hasUnsavedTypedNotes = false
+        var editorOpen = false
 
         var isIdle: Bool {
-            guard recorder == .idle, !pasteRestoreOwed, !meetingNotesBusy else { return false }
+            guard recorder == .idle, !pasteRestoreOwed, !meetingNotesBusy,
+                  !hasUnsavedTypedNotes, !editorOpen else { return false }
             switch dictation {
             case .listening, .transcribing, .polishing: return false
             case .disabled, .loading, .downloadingModel, .preparingModel, .idle, .pasted, .noSpeech, .microphoneSwitched, .unpolished,
@@ -42,8 +45,8 @@ final class UpdateRelaunchGate {
         return true
     }
 
-    // A timer and not change callbacks, because the end of meeting processing and the end of a
-    // clipboard restore send no signal.
+    // Polls on a short timer until all active recording, dictation, clipboard restore,
+    // note-editing, and processing work settles.
     private func scheduleCheck() {
         schedule(checkInterval) { [weak self] in self?.check() }
     }

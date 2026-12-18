@@ -154,6 +154,56 @@ final class APIKeysTests: XCTestCase {
         XCTAssertEqual(keys.keyState(for: .google), .missing)
         XCTAssertEqual(changes, 1)
     }
+
+    func testCachedKeyNeverRetriesAnUnreadableStore() async {
+        store.failReads(of: [.anthropic])
+        await keys.load()
+        store.failReads(of: [])
+
+        XCTAssertNil(keys.cachedKey(for: .anthropic))
+        XCTAssertNil(keys.cachedKey(for: .google))
+        XCTAssertEqual(store.reads, [.anthropic: 1, .google: 1])
+    }
+
+    func testABackgroundReadThatSucceedsClearsUnreadableAndUpdatesSaved() async throws {
+        store.failReads(of: [.anthropic, .google])
+        await keys.load()
+        XCTAssertEqual(keys.unreadable, [.anthropic, .google])
+        XCTAssertEqual(keys.saved, [])
+        XCTAssertEqual(changes, 1)
+
+        store.failReads(of: [])
+        let observed = DictationTestGate<Void>()
+        var remaining = 2
+        keys.addObserver {
+            remaining -= 1
+            if remaining == 0 { observed.resume(()) }
+        }
+        let keyStore = keys.store
+        let anthropicKey = try await Task.detached { try keyStore.key(for: .anthropic) }.value
+        let googleKey = try await Task.detached { try keyStore.key(for: .google) }.value
+        await observed.value()
+
+        XCTAssertEqual(anthropicKey, "sk-saved")
+        XCTAssertNil(googleKey)
+        XCTAssertEqual(keys.unreadable, [])
+        XCTAssertEqual(keys.saved, [.anthropic])
+        XCTAssertEqual(keys.cachedKey(for: .anthropic), "sk-saved")
+        XCTAssertEqual(changes, 3)
+        XCTAssertEqual(store.reads, [.anthropic: 2, .google: 2])
+    }
+
+    func testTrimmedKeyStripsInteriorLineBreaksAndControlCharacters() async throws {
+        XCTAssertEqual(trimmedKey(" sk-ant-abc\r\ndef \n"), "sk-ant-abcdef")
+        XCTAssertEqual(trimmedKey("AIza-\t123\u{0007}456\u{007F}"), "AIza-123456")
+        XCTAssertNil(trimmedKey(" \r\n\t\u{001B} "))
+
+        await keys.load()
+        let result = await keys.save("sk-line1\r\nline2\u{001B}", for: .anthropic)
+        XCTAssertEqual(result, .works)
+        XCTAssertEqual(keys.cachedKey(for: .anthropic), "sk-line1line2")
+        XCTAssertEqual(try keys.store.key(for: .anthropic), "sk-line1line2")
+    }
 }
 
 final class CachedAPIKeyStoreTests: XCTestCase {
@@ -191,9 +241,16 @@ final class CachedAPIKeyStoreTests: XCTestCase {
         let cached = CachedAPIKeyStore(wrapped)
         wrapped.failReads(of: [.anthropic])
 
+        XCTAssertNil(cached.cachedKey(for: .anthropic))
+        XCTAssertEqual(wrapped.reads, [:])
         XCTAssertThrowsError(try cached.key(for: .anthropic))
+        XCTAssertNil(cached.cachedKey(for: .anthropic))
+        XCTAssertEqual(wrapped.reads, [.anthropic: 1])
         wrapped.failReads(of: [])
+        XCTAssertNil(cached.cachedKey(for: .anthropic))
+        XCTAssertEqual(wrapped.reads, [.anthropic: 1])
         XCTAssertEqual(try cached.key(for: .anthropic), "sk-saved")
+        XCTAssertEqual(cached.cachedKey(for: .anthropic), "sk-saved")
         XCTAssertEqual(wrapped.reads, [.anthropic: 2])
     }
 }

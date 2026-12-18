@@ -30,9 +30,8 @@ final class LogTests: XCTestCase {
 
     func testEveryCategoryUsesTheAppSubsystem() {
         XCTAssertEqual(Log.subsystem, "io.github.christianvilen.mysli")
-        XCTAssertEqual([Log.app, Log.capture, Log.tiling, Log.hotkeys, Log.permissions, Log.keepAwake,
-                        Log.clipboard, Log.meeting, Log.teams].map(\.category),
+        XCTAssertEqual(Log.categories,
                        ["app", "capture", "tiling", "hotkeys", "permissions", "keepAwake", "clipboard", "meeting",
-                        "teams"])
+                        "teams", "dictation", "launcher", "updates"])
     }
 }

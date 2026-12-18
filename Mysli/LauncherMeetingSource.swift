@@ -53,7 +53,7 @@ struct LauncherMeetingSource: Sendable {
 
         var aliases: [String] = []
         var seen: Set<String> = [row.title.lowercased()]
-        for candidate in [row.meeting.name, dateText, "meeting"] where !candidate.isEmpty {
+        for candidate in [row.meeting.name, dateText] where !candidate.isEmpty {
             let key = candidate.lowercased()
             if seen.insert(key).inserted {
                 aliases.append(candidate)

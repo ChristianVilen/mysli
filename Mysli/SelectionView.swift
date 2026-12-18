@@ -6,16 +6,43 @@ class SelectionView: NSView {
     var onSelection: ((CGRect) -> Void)?
     var onWindowSelection: ((WindowInfo) -> Void)?
     var onCancel: (() -> Void)?
+    var onToggleMode: (() -> Void)?
+    var onPointerMoved: (() -> Void)?
     var windowListProvider: WindowListProvider = CGWindowListProvider()
     var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
 
     private(set) var mode: Mode = .selection
     private var origin: NSPoint = .zero
-    private var selectionRect: NSRect = .zero
+    private(set) var selectionRect: NSRect = .zero
     private var isDragging = false
     private var windows: [WindowInfo] = []
-    private var highlightedWindow: WindowInfo?
+    private(set) var highlightedWindow: WindowInfo?
     private var trackingArea: NSTrackingArea?
+
+    /// Keeps mode, cursor stack, and window highlights in sync across every
+    /// screen's overlay in a multi-display selection session.
+    static func synchronize(_ views: [SelectionView], windowListProvider: WindowListProvider) {
+        struct WeakView { weak var value: SelectionView? }
+        let peers = views.map { WeakView(value: $0) }
+
+        for view in views {
+            view.onToggleMode = { [weak view] in
+                guard let view else { return }
+                let nextMode: Mode = view.mode == .selection ? .windowCapture : .selection
+                let windows = nextMode == .windowCapture ? windowListProvider.windowsOnScreen() : []
+                NSCursor.pop()
+                (nextMode == .windowCapture ? Self.cameraCursor : .crosshair).push()
+                for peer in peers {
+                    peer.value?.applyMode(nextMode, windows: windows)
+                }
+            }
+            view.onPointerMoved = {
+                for peer in peers {
+                    peer.value?.refreshWindowHighlight()
+                }
+            }
+        }
+    }
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -29,27 +56,34 @@ class SelectionView: NSView {
         if event.keyCode == 53 { // Escape
             onCancel?()
         } else if event.keyCode == 49 { // Space
-            toggleMode()
+            if let onToggleMode {
+                onToggleMode()
+            } else {
+                toggleMode()
+            }
         }
     }
 
     private func toggleMode() {
-        if mode == .selection {
-            mode = .windowCapture
+        let nextMode: Mode = mode == .selection ? .windowCapture : .selection
+        let nextWindows = nextMode == .windowCapture ? windowListProvider.windowsOnScreen() : []
+        NSCursor.pop()
+        (nextMode == .windowCapture ? Self.cameraCursor : .crosshair).push()
+        applyMode(nextMode, windows: nextWindows)
+    }
+
+    func applyMode(_ newMode: Mode, windows: [WindowInfo]) {
+        mode = newMode
+        if newMode == .windowCapture {
             isDragging = false
             selectionRect = .zero
-            windows = windowListProvider.windowsOnScreen()
-            highlightWindowUnderPointer()
+            self.windows = windows
+            refreshWindowHighlight()
             setupTrackingArea()
-            NSCursor.pop()
-            Self.cameraCursor.push()
         } else {
-            mode = .selection
             highlightedWindow = nil
-            windows = []
+            self.windows = []
             removeTrackingArea()
-            NSCursor.pop()
-            NSCursor.crosshair.push()
         }
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
@@ -72,14 +106,14 @@ class SelectionView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         guard mode == .selection else { return }
-        origin = convert(event.locationInWindow, from: nil)
+        origin = clamp(convert(event.locationInWindow, from: nil))
         selectionRect = .zero
         isDragging = true
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard mode == .selection else { return }
-        let current = convert(event.locationInWindow, from: nil)
+        guard mode == .selection, isDragging else { return }
+        let current = clamp(convert(event.locationInWindow, from: nil))
         selectionRect = NSRect(
             x: min(origin.x, current.x),
             y: min(origin.y, current.y),
@@ -93,7 +127,7 @@ class SelectionView: NSView {
         if mode == .windowCapture {
             // The pointer may not have moved since the mode switch, or since
             // the last mouseMoved, so look again.
-            highlightWindowUnderPointer()
+            refreshWindowHighlight()
             if let win = highlightedWindow {
                 onWindowSelection?(win)
             } else {
@@ -115,13 +149,25 @@ class SelectionView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         guard mode == .windowCapture else { return }
-        highlightWindowUnderPointer()
+        if let onPointerMoved {
+            onPointerMoved()
+        } else {
+            refreshWindowHighlight()
+        }
     }
 
-    private func highlightWindowUnderPointer() {
+    func refreshWindowHighlight() {
+        guard mode == .windowCapture else { return }
         let screenPoint = pointerLocation()
         highlightedWindow = windows.first { $0.frame.contains(screenPoint) }
         needsDisplay = true
+    }
+
+    private func clamp(_ point: NSPoint) -> NSPoint {
+        NSPoint(
+            x: min(max(point.x, bounds.minX), bounds.maxX),
+            y: min(max(point.y, bounds.minY), bounds.maxY)
+        )
     }
 
     // MARK: - Drawing
@@ -155,11 +201,12 @@ class SelectionView: NSView {
     }
 
     private func drawWindowHighlight() {
-        guard let win = highlightedWindow, let screen = window?.screen else { return }
+        guard let win = highlightedWindow,
+              let screenOrigin = window?.screen?.frame.origin ?? window?.frame.origin else { return }
         // Convert NS screen coords to view coords
         let viewRect = NSRect(
-            x: win.frame.origin.x - screen.frame.origin.x,
-            y: win.frame.origin.y - screen.frame.origin.y,
+            x: win.frame.origin.x - screenOrigin.x,
+            y: win.frame.origin.y - screenOrigin.y,
             width: win.frame.width,
             height: win.frame.height
         )

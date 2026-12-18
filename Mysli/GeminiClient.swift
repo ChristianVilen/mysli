@@ -61,12 +61,14 @@ struct GeminiClient: Sendable {
         return request
     }
 
-    /// Google answers 400, not 401, to a key that does not exist.
+    /// Google answers 400, not 401, to a key that does not exist or has expired.
     private static func failure(status: Int, body: Data) -> LLMError {
         let text = String(decoding: body, as: UTF8.self)
         switch status {
         case 401, 403: return .invalidKey
-        case 400 where text.contains("API_KEY_INVALID") || text.contains("API key not valid"): return .invalidKey
+        case 400 where text.contains("API_KEY_INVALID") || text.contains("API key not valid")
+            || text.contains("API_KEY_EXPIRED") || text.contains("API key expired"):
+            return .invalidKey
         case 429: return .rateLimited
         case 500...599: return .unavailable(status: status)
         default: return .rejected(status: status, message: LLMError.providerMessage(in: body))

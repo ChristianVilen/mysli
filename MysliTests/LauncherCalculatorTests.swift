@@ -139,12 +139,14 @@ final class LauncherCalculatorTests: XCTestCase {
         XCTAssertEqual(calc.evaluate("12,5 * 2")?.copyValue, "25")
         XCTAssertEqual(calc.evaluate("0,1 + 0,2")?.copyValue, "0.3")
         XCTAssertEqual(calc.evaluate("0.1 + 0.2")?.copyValue, "0.3")
+        XCTAssertEqual(calc.evaluate("1000000000000.1 + 0.2")?.copyValue, "1000000000000.3")
+        XCTAssertEqual(calc.evaluate("10000000000000.1 + 0.2")?.copyValue, "10000000000000.3")
     }
 
     func testSmallNumberScientificThresholdAndUnicodeMinus() throws {
         let calc = makeCalculator()
 
-        // B3: values in [1e-9, 1e-8) must switch to scientific notation rather than rounding down to "0"
+        // Values in [1e-9, 1e-8) switch to scientific notation rather than rounding down to "0".
         let oneByteInGB = try XCTUnwrap(calc.evaluate("1 B in GB"))
         XCTAssertNotEqual(oneByteInGB.formattedValue, "0 GB")
         XCTAssertEqual(oneByteInGB.copyValue, "1e-09")
@@ -156,7 +158,7 @@ final class LauncherCalculatorTests: XCTestCase {
 
         XCTAssertEqual(calc.evaluate("1 / 100000000")?.copyValue, "0.00000001")
 
-        // C7: Unicode minus "−" in base conversions and scientific exponents
+        // Unicode minus "−" in base conversions and scientific exponents.
         XCTAssertEqual(calc.evaluate("−0xff")?.formattedValue, "-255")
         XCTAssertEqual(calc.evaluate("−255 in hex")?.formattedValue, "-0xFF")
         XCTAssertEqual(calc.evaluate("−42 in bin")?.formattedValue, "-0b101010")
@@ -389,6 +391,30 @@ final class LauncherCalculatorTests: XCTestCase {
         let timeInLondonSummer = try XCTUnwrap(summerCalc.evaluate("time in London"))
         XCTAssertEqual(timeInLondonSummer.copyValue, "13:00")
         XCTAssertEqual(timeInLondonSummer.formattedValue, "13:00 \(londonSummerAbbr)")
+    }
+
+    func testTimezoneShorthandsLocalHereAndDSTSpringForwardGap() throws {
+        let winterCalc = makeCalculator()
+        XCTAssertEqual(winterCalc.evaluate("9:00 pt in et")?.copyValue, "12:00")
+        XCTAssertEqual(winterCalc.evaluate("14:00 ct in mt")?.copyValue, "13:00")
+        XCTAssertEqual(winterCalc.evaluate("time in pt")?.copyValue, "04:00")
+        XCTAssertEqual(winterCalc.evaluate("12:00 UTC in local")?.copyValue, "14:00")
+        XCTAssertEqual(winterCalc.evaluate("12:00 UTC to here")?.copyValue, "14:00")
+        XCTAssertEqual(winterCalc.evaluate("14:00 local in UTC")?.copyValue, "12:00")
+        XCTAssertEqual(winterCalc.evaluate("14:00 here in London")?.copyValue, "12:00")
+        XCTAssertEqual(winterCalc.evaluate("now in here")?.copyValue, "14:00")
+
+        let utcCal = LauncherCalculator.gregorianCalendar(in: .gmt)
+        let summerDate = try XCTUnwrap(utcCal.date(from: DateComponents(year: 2026, month: 7, day: 15, hour: 12, minute: 0, second: 0)))
+        let summerCalc = makeCalculator(now: summerDate)
+        XCTAssertEqual(summerCalc.evaluate("time in pt")?.copyValue, "05:00")
+        XCTAssertEqual(summerCalc.evaluate("time in et")?.copyValue, "08:00")
+
+        // US DST spring-forward Sunday (2026-03-08): 02:30 does not exist in America/New_York or America/Los_Angeles.
+        let springForwardDate = try XCTUnwrap(utcCal.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 15, minute: 0, second: 0)))
+        let springCalc = makeCalculator(now: springForwardDate)
+        XCTAssertEqual(springCalc.evaluate("02:30 et in utc")?.copyValue, "07:30")
+        XCTAssertEqual(springCalc.evaluate("2:30am pt in utc")?.copyValue, "10:30")
     }
 
     // MARK: - Date Math

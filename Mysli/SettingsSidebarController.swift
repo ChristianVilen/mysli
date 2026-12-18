@@ -277,7 +277,7 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
         icon.setAccessibilityElement(false)
         icon.widthAnchor.constraint(equalToConstant: brandIconSize).isActive = true
         icon.heightAnchor.constraint(equalToConstant: brandIconSize).isActive = true
-        let name = SettingsLayout.label("Mysli", size: 15)
+        let name = SettingsLayout.label(Bundle.main.appName, size: 15)
         name.font = .systemFont(ofSize: 15, weight: .semibold)
         let words = SettingsLayout.stack(spacing: 2)
         SettingsLayout.add(name, to: words)

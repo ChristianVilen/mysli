@@ -7,7 +7,8 @@ final class OrdinaryWindowActivationTests: XCTestCase {
     private var activations = 0
     private var sut: OrdinaryWindowActivation!
 
-    override func setUp() async throws {
+    override func setUp() {
+        super.setUp()
         sut = .fake(setPolicy: { [unowned self] in policies.append($0) }, activateApp: { [unowned self] in activations += 1 })
     }
 

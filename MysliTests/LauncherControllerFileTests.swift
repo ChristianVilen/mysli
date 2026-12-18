@@ -906,4 +906,109 @@ final class LauncherControllerFileTests: XCTestCase {
         XCTAssertTrue(panel.control(panel.searchField, textView: editor, doCommandBy: #selector(NSResponder.moveDown(_:))))
         XCTAssertEqual(controller.actionMenuSelectionIndex, 1)
     }
+
+    func testContentLoaderBlocksSymlinkEscapesIntoExcludedMeetingsFolder() async throws {
+        let meetingsDir = tempDir.appendingPathComponent("meetings", isDirectory: true)
+        let sessionDir = meetingsDir.appendingPathComponent("2026-12-16", isDirectory: true)
+        try FileManager.default.createDirectory(at: sessionDir, withIntermediateDirectories: true)
+        let secretSummary = sessionDir.appendingPathComponent("summary.md")
+        try "# Confidential summary".write(to: secretSummary, atomically: true, encoding: .utf8)
+        let secretPDF = sessionDir.appendingPathComponent("deck.pdf")
+        try Data("pdf".utf8).write(to: secretPDF)
+
+        let publicDir = tempDir.appendingPathComponent("public", isDirectory: true)
+        try FileManager.default.createDirectory(at: publicDir, withIntermediateDirectories: true)
+        let fileSymlink = publicDir.appendingPathComponent("leak.md")
+        try FileManager.default.createSymbolicLink(at: fileSymlink, withDestinationURL: secretSummary)
+        let dirSymlink = publicDir.appendingPathComponent("leak-dir")
+        try FileManager.default.createSymbolicLink(at: dirSymlink, withDestinationURL: sessionDir)
+
+        let loader = SystemFileContentLoader(excludedFolder: meetingsDir, isDatalessOnDisk: { _ in false })
+
+        let leakFileMeta = LauncherFileMetadata(
+            url: fileSymlink,
+            name: "leak.md",
+            parentPath: publicDir.path,
+            isDirectory: false,
+            isDataless: false,
+            size: 24,
+            modifiedAt: Date()
+        )
+        let inlineLeak = await withCheckedContinuation { continuation in
+            _ = loader.loadContent(for: leakFileMeta, scope: .inline) { continuation.resume(returning: $0) }
+        }
+        XCTAssertEqual(inlineLeak, .unavailable)
+
+        let expandedPDFViaSymlinkDir = LauncherFileMetadata(
+            url: dirSymlink.appendingPathComponent("deck.pdf"),
+            name: "deck.pdf",
+            parentPath: dirSymlink.path,
+            isDirectory: false,
+            isDataless: false,
+            size: 3,
+            modifiedAt: Date()
+        )
+        let expandedLeak = await withCheckedContinuation { continuation in
+            _ = loader.loadContent(for: expandedPDFViaSymlinkDir, scope: .expanded) { continuation.resume(returning: $0) }
+        }
+        XCTAssertEqual(expandedLeak, .unavailable)
+
+        let leakFolderMeta = LauncherFileMetadata(
+            url: dirSymlink,
+            name: "leak-dir",
+            parentPath: publicDir.path,
+            isDirectory: true,
+            isDataless: false,
+            size: 0,
+            modifiedAt: Date()
+        )
+        let folderLeak = await withCheckedContinuation { continuation in
+            _ = loader.loadContent(for: leakFolderMeta, scope: .inline) { continuation.resume(returning: $0) }
+        }
+        XCTAssertEqual(folderLeak, .unavailable)
+    }
+
+    func testContentLoaderQuickLookReturnsDatalessWhenPackageContainsDatalessInnerEntry() async throws {
+        let evictedPkg = tempDir.appendingPathComponent("Roadmap.key", isDirectory: true)
+        let evictedDataDir = evictedPkg.appendingPathComponent("Data", isDirectory: true)
+        try FileManager.default.createDirectory(at: evictedDataDir, withIntermediateDirectories: true)
+        try Data("index".utf8).write(to: evictedPkg.appendingPathComponent("Index.zip"))
+        try Data("video".utf8).write(to: evictedDataDir.appendingPathComponent("demo.mov"))
+
+        let localPkg = tempDir.appendingPathComponent("Notes.pages", isDirectory: true)
+        try FileManager.default.createDirectory(at: localPkg, withIntermediateDirectories: true)
+        try Data("index".utf8).write(to: localPkg.appendingPathComponent("Index.zip"))
+
+        let loader = SystemFileContentLoader(isDatalessOnDisk: { url in
+            url.lastPathComponent == "demo.mov"
+        })
+
+        let evictedMeta = LauncherFileMetadata(
+            url: evictedPkg,
+            name: "Roadmap.key",
+            parentPath: tempDir.path,
+            isDirectory: true,
+            isDataless: false,
+            size: 0,
+            modifiedAt: Date()
+        )
+        let evictedResult = await withCheckedContinuation { continuation in
+            _ = loader.loadContent(for: evictedMeta, scope: .expanded) { continuation.resume(returning: $0) }
+        }
+        XCTAssertEqual(evictedResult, .dataless)
+
+        let localMeta = LauncherFileMetadata(
+            url: localPkg,
+            name: "Notes.pages",
+            parentPath: tempDir.path,
+            isDirectory: true,
+            isDataless: false,
+            size: 0,
+            modifiedAt: Date()
+        )
+        let localResult = await withCheckedContinuation { continuation in
+            _ = loader.loadContent(for: localMeta, scope: .expanded) { continuation.resume(returning: $0) }
+        }
+        XCTAssertEqual(localResult, .quickLookReady(localPkg, dimensions: nil))
+    }
 }

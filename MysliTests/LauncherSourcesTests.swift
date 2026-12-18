@@ -524,6 +524,61 @@ final class LauncherSourcesTests: XCTestCase {
         }
         XCTAssertEqual(items[0].primaryAction, .openMeeting(folderURL: second.url))
         XCTAssertTrue(items[0].subtitle.hasPrefix("Recording · Today"))
+        for item in items {
+            XCTAssertFalse(item.searchAliases.contains { $0.caseInsensitiveCompare("meeting") == .orderedSame })
+        }
+    }
+
+    func testGenericMeetQueryMatchesMeetingActionsWithoutExposingTitledMeetings() throws {
+        let root = try makeTemporaryDirectory()
+        let first = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 8, 9, 0))
+        try first.saveDisplayTitle("Q4 Compensation Review")
+        try first.write("# Summary", to: .summary)
+
+        let second = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 8, 10, 30))
+        try second.saveDisplayTitle("Confidential Board Sync")
+        try second.write("# Summary", to: .summary)
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let source = LauncherMeetingSource(
+            now: { localDate(2026, 12, 8, 15, 0) },
+            calendar: calendar,
+            locale: Locale(identifier: "en_GB")
+        )
+        let meetingEntries = source.items(in: root).map(LauncherRanker.IndexedEntry.init)
+        let mysliEntries = LauncherMysliActions.items(
+            for: LauncherMysliState(enabledTools: [.meetings], meetingState: .idle),
+            appName: "Mysli"
+        ).map(LauncherRanker.IndexedEntry.init)
+
+        for query in ["meet", "meeting"] {
+            let rows = LauncherRanker.searchRows(
+                for: query,
+                apps: [],
+                mysli: mysliEntries,
+                systemSettings: [],
+                meetings: meetingEntries,
+                appName: "Mysli",
+                frecencyBoost: { _, _ in 0 }
+            )
+            let matchedItems = rows.compactMap { $0.matchedItem?.item }
+            XCTAssertFalse(matchedItems.contains { $0.category == .meeting })
+            XCTAssertTrue(matchedItems.contains { $0.primaryAction == .runMysliAction(.startMeetingRecording) })
+            XCTAssertTrue(matchedItems.contains { $0.primaryAction == .runMysliAction(.openMeetings) })
+        }
+
+        // Specific title words still match the target meeting directly.
+        let specificRows = LauncherRanker.searchRows(
+            for: "compensation",
+            apps: [],
+            mysli: mysliEntries,
+            systemSettings: [],
+            meetings: meetingEntries,
+            appName: "Mysli",
+            frecencyBoost: { _, _ in 0 }
+        )
+        XCTAssertEqual(specificRows.compactMap { $0.matchedItem?.item.title }, ["Q4 Compensation Review"])
     }
 
     func testLauncherItemStructurallyForbidsEmptySuggestionsForMeetings() {

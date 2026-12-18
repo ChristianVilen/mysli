@@ -54,12 +54,12 @@ struct PermissionGuide {
         return required.permissions.first { snapshot.status(for: $0) == .missing }
     }
 
-    /// Mysli opens the microphone, calendar, and notifications panes only after the user refused the
-    /// macOS prompt. Mysli is already in those panes, so they have no list to drop into.
+    /// Mysli opens the microphone, calendar, files and folders, and notifications panes only after the user
+    /// refused the macOS prompt. Mysli is already in those panes, so they have no list to drop into.
     private static func instruction(for permission: MysliPermission) -> Instruction {
         switch permission {
         case .accessibility, .screenRecording, .inputMonitoring: .dragIntoList
-        case .microphone, .calendar: .switchOn
+        case .microphone, .calendar, .filesAndFolders: .switchOn
         case .notifications: .notifications
         }
     }

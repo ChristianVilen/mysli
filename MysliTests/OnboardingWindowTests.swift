@@ -1,3 +1,4 @@
+import Carbon
 import XCTest
 @testable import Mysli
 
@@ -238,6 +239,40 @@ final class OnboardingWindowTests: XCTestCase {
         XCTAssertTrue(aiStep.dictationModelGroup.isHidden)
         XCTAssertTrue(aiStep.dictationCLIGroup.isHidden)
         XCTAssertEqual(settings.dictationPolishTool, .localOnly)
+    }
+
+    func testAIStepShowsASavedPolishToolThatDiffersFromTheSummaryToolWithoutWriting() throws {
+        settings.summaryTool = .claudeAPI
+        settings.dictationPolishTool = .localOnly
+        let (_, aiStep) = try openAIStep(tools: [.meetings, .dictation])
+        XCTAssertFalse(aiStep.dictationSection.isHidden)
+        XCTAssertEqual(aiStep.dictationOptionButtons[.localOnly]?.state, .on)
+        XCTAssertFalse(aiStep.controls.contains { $0 === aiStep.summaryDictationModel })
+        XCTAssertEqual(settings.dictationPolishTool, .localOnly)
+
+        try XCTUnwrap(aiStep.summaryOptionButtons[.claudeAPI]).performClick(nil)
+        XCTAssertEqual(settings.dictationPolishTool, .claudeAPI)
+        XCTAssertTrue(aiStep.dictationSection.isHidden)
+        XCTAssertTrue(aiStep.controls.contains { $0 === aiStep.summaryDictationModel })
+    }
+
+    func testDictationKeyDetailNamesTheAlternativeShortcutInEffect() throws {
+        controller = makeController(model)
+        controller.show()
+        let view = try XCTUnwrap(controller.onboardingView)
+        try XCTUnwrap(view.toolButtons[.dictation]).performClick(nil)
+        XCTAssertEqual(view.dictationKeyDetail.stringValue,
+                       "Hold this key to dictate. Fn needs Input Monitoring. Control + Option + D does not.")
+
+        XCTAssertNil(settings.setKeyCombination(KeyCombination(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(controlKey | optionKey)),
+                                                for: .dictation))
+        view.showSavedSettings()
+        XCTAssertEqual(view.dictationKeyDetail.stringValue,
+                       "Hold this key to dictate. Fn needs Input Monitoring. Control + Option + K does not.")
+
+        settings.unbindShortcut(.dictation)
+        view.showSavedSettings()
+        XCTAssertEqual(view.dictationKeyDetail.stringValue, "Hold this key to dictate. Fn needs Input Monitoring.")
     }
 
     func testAIStepInDictationOnlyModeAndSwitchingToolsOnBack() throws {

@@ -72,12 +72,37 @@ final class AnthropicClientTests: XCTestCase {
     }
 
     func testARefusedOrCutOffReplyFailsEvenWithText() async {
-        for (stopReason, expected) in [("refusal", LLMError.refused), ("max_tokens", .truncated)] {
+        for (stopReason, expected) in [
+            ("refusal", LLMError.refused),
+            ("max_tokens", .truncated),
+            ("model_context_window_exceeded", .truncated),
+        ] {
             transport.reply(status: 200, json: #"{"content":[{"type":"text","text":"Half of the notes"}],"stop_reason":"\#(stopReason)"}"#)
 
             let error = await failure()
 
             XCTAssertEqual(error as? LLMError, expected, stopReason)
+        }
+    }
+
+    func testSystemAndThinkingModesEncodeOnlyWhenProvided() async throws {
+        let cases: [(AnthropicRequest.Thinking?, NSDictionary?)] = [
+            (.disabled, ["type": "disabled"]),
+            (.betweenTools, ["type": "between_tools"]),
+            (nil, nil),
+        ]
+        for (thinking, expectedThinking) in cases {
+            let req = AnthropicRequest(model: .haiku, system: "Clean only.", prompt: "hello",
+                                       maxTokens: 4096, effort: .low, thinking: thinking, timeout: .seconds(15))
+            _ = try await client.send(req, key: "sk-test")
+
+            let sent = try XCTUnwrap(transport.requests.last)
+            XCTAssertEqual(sent.timeoutInterval, 15)
+            let body = try jsonObject(sent.httpBody)
+            XCTAssertEqual(body["system"] as? String, "Clean only.")
+            XCTAssertEqual(body["max_tokens"] as? Int, 4096)
+            XCTAssertEqual(body["output_config"] as? NSDictionary, ["effort": "low"])
+            XCTAssertEqual(body["thinking"] as? NSDictionary, expectedThinking)
         }
     }
 

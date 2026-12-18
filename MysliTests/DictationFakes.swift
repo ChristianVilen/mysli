@@ -4,10 +4,14 @@ import XCTest
 @MainActor
 final class DictationTestGate<Value> {
     private var continuation: CheckedContinuation<Value, Never>?
+    private var buffered: [Value] = []
     private var entered: (() -> Void)?
 
     func value() async -> Value {
-        await withCheckedContinuation { continuation in
+        if !buffered.isEmpty {
+            return buffered.removeFirst()
+        }
+        return await withCheckedContinuation { continuation in
             self.continuation = continuation
             entered?()
             entered = nil
@@ -22,9 +26,12 @@ final class DictationTestGate<Value> {
     }
 
     func resume(_ value: Value) {
-        let pending = continuation
-        continuation = nil
-        pending?.resume(returning: value)
+        if let pending = continuation {
+            continuation = nil
+            pending.resume(returning: value)
+        } else {
+            buffered.append(value)
+        }
     }
 }
 

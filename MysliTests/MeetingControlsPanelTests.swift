@@ -54,7 +54,7 @@ final class MeetingControlsPanelTests: XCTestCase {
     private var recorder: MeetingRecorder!
     private var sut: MeetingControlsPanel!
 
-    override func setUp() async throws {
+    override func setUpWithError() throws {
         root = try makeTemporaryDirectory().appendingPathComponent("Meetings", isDirectory: true)
         capture = FakeMeetingAudioCapture()
         liveTranscriber = FakeLiveTranscriber()
@@ -86,7 +86,7 @@ final class MeetingControlsPanelTests: XCTestCase {
         sut.bindRecorder()
     }
 
-    override func tearDown() async throws {
+    override func tearDown() {
         sut.close()
         recorder.shutDown()
         defaults.removePersistentDomain(forName: Self.suite)
@@ -697,5 +697,37 @@ final class MeetingControlsPanelTests: XCTestCase {
 
         XCTAssertEqual(whisperDrivenStarts, 0)
         XCTAssertEqual(appleDrivenStarts, 1)
+    }
+
+    func testDrawerAbovePlacesNotesGripAtTopEdgeAndHidesDuplicateDrawerGripInSplitMode() async throws {
+        settings.meetingControlsTopRight = CGPoint(x: 1424, y: 80)
+        await startMeeting()
+        let meeting = try XCTUnwrap(recorder.activeMeeting)
+        let session = try MeetingTypedNotesSession(meeting: meeting)
+        let notesView = MeetingTypedNotesView(session: session, requestUpdate: {})
+
+        sut.openTranscript()
+        sut.attachNotes(notesView)
+        let rootView = try XCTUnwrap(sut.contentView)
+        rootView.layoutSubtreeIfNeeded()
+
+        let drawer = try XCTUnwrap(allViews.compactMap { $0 as? MeetingTranscriptDrawer }.first)
+        let drawerInternalGrip = try XCTUnwrap(drawer.subviews.compactMap { $0 as? MeetingDrawerGrip }.first)
+        let notesGrip = try XCTUnwrap(allViews.compactMap { $0 as? MeetingDrawerGrip }
+            .first { $0.accessibilityLabel() == "Resize meeting notes" })
+        let splitDivider = try XCTUnwrap(allViews.compactMap { $0 as? MeetingDrawerGrip }
+            .first { $0.accessibilityLabel() == "Resize transcript and notes split" })
+
+        XCTAssertEqual(drawer.frame.minY, pillHeight, accuracy: 0.5)
+        XCTAssertEqual(splitDivider.frame.minY, drawer.frame.maxY, accuracy: 0.5)
+        XCTAssertEqual(notesView.frame.minY, splitDivider.frame.maxY, accuracy: 0.5)
+        XCTAssertEqual(notesGrip.frame.maxY, rootView.bounds.height, accuracy: 0.5)
+        XCTAssertFalse(splitDivider.isHidden)
+        XCTAssertTrue(drawerInternalGrip.isHidden)
+
+        try XCTUnwrap(button("Write meeting notes")).performClick(nil)
+        rootView.layoutSubtreeIfNeeded()
+        XCTAssertTrue(splitDivider.isHidden)
+        XCTAssertFalse(drawerInternalGrip.isHidden)
     }
 }

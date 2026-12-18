@@ -104,7 +104,7 @@ final class ShellToolPaths: @unchecked Sendable {
                                           arguments: ["-ilc", Self.command(for: clis)], input: nil,
                                           searchPath: SummaryCLI.systemDirectories, timeout: timeout)
         } catch {
-            Log.app.error("Mysli could not start the login shell: \(error.localizedDescription)")
+            Log.app.error("Mysli could not start the login shell (\(ErrorTag(error))): \(error.localizedDescription)")
             return [:]
         }
         guard result.termination != .timedOut else {

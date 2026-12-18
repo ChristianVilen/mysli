@@ -285,6 +285,13 @@ final class TeamsAccessibilityTests: XCTestCase {
             tree.nodes[2]!.metadata.visible = false
             XCTAssertEqual(TeamsAccessibility(reader: tree).snapshot().result, .unnamed(.noMeetingWindow))
         }
+        for identifier in ["hangup-button", "call-hangup"] {
+            let localized = FakeTeamsAX.meeting()
+            localized.nodes[2]!.metadata.identifier = identifier
+            localized.nodes[2]!.label = "Poistu"
+            XCTAssertEqual(TeamsAccessibility(reader: localized).snapshot().result.speaker?.value, "Ada Lovelace", identifier)
+            XCTAssertFalse(localized.labelReads.contains(2), identifier)
+        }
         let tree = FakeTeamsAX.meeting()
         tree.nodes[1]!.metadata.identifier = ""
         tree.nodes[1]!.label = "Calling controls"
@@ -484,8 +491,16 @@ final class TeamsAccessibilityTests: XCTestCase {
         var time = 0.0
         slow.onRead = { time += 0.03 }
         XCTAssertEqual(TeamsAccessibility(reader: slow, now: { time }).snapshot().result, .unnamed(.deadline))
-        XCTAssertTrue(slow.timeouts.allSatisfy { $0 > 0 && $0 <= 0.05 })
+        XCTAssertEqual(slow.timeouts.first, TeamsScanLimit.deadline)
+        XCTAssertTrue(slow.timeouts.allSatisfy { $0 >= 0.001 && $0 <= TeamsScanLimit.deadline })
         XCTAssertLessThan(slow.timeouts.last!, 0.05)
+
+        let multiCall = FakeTeamsAX.meeting()
+        var stepTime = 0.0
+        multiCall.onRead = { stepTime += 0.015 }
+        XCTAssertEqual(TeamsAccessibility(reader: multiCall, now: { stepTime }).snapshot().result.speaker?.value, "Ada Lovelace")
+        XCTAssertGreaterThan(multiCall.timeouts.first!, 0.05)
+        XCTAssertTrue(zip(multiCall.timeouts, multiCall.timeouts.dropFirst()).allSatisfy { $0 > $1 })
     }
 
     func testANodeThatAppearsTwiceInOneWindowIsUnexpectedData() {

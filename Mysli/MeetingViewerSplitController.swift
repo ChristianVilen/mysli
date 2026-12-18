@@ -186,8 +186,11 @@ final class MeetingViewerSplitController: NSSplitViewController {
         do {
             try MeetingActionItemStateStore.setDone(done, for: item)
             sidebar.actionItemsView.applyToggle(meeting: item.meeting, key: item.key, isDone: done)
+            if detail.meeting == item.meeting {
+                detail.reload()
+            }
         } catch {
-            Log.meeting.error("Could not save action item state (code \((error as NSError).code))")
+            Log.meeting.error("Could not save action item state: \(ErrorTag(error), privacy: .public)")
         }
     }
 }

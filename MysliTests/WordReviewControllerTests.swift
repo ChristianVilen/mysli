@@ -514,13 +514,61 @@ final class WordReviewControllerTests: XCTestCase {
         }
         let isOrdinary = OrdinaryWords.dictionaryCheck(language: { .default })
 
-        for word in ["my key", "compass", "convio", "ida"] {
-            print("OrdinaryWords en-US: \(word) -> \(String(describing: isOrdinary(word)))")
-        }
         XCTAssertEqual(isOrdinary("my key"), true)
         XCTAssertEqual(isOrdinary("My Key"), true, "lower-cased first")
         XCTAssertEqual(isOrdinary("convio"), false)
         XCTAssertEqual(isOrdinary("my convio"), false, "every word must be spelled right")
         XCTAssertNil(OrdinaryWords.dictionaryCheck(language: { .automatic })("my key"))
+
+        let automaticEnglish = """
+        # Meeting on 2026-10-23 at 09:00
+
+        Duration: 00:01:00
+
+        Transcript by Whisper large-v3-v20240930_turbo in English, chosen by Automatic.
+
+        "Me" is the microphone of the Mac that recorded the meeting. It hears the person who recorded the meeting and anyone in the same room. "Them" is everyone else on the call.
+
+        **[00:00:01] Them:** Then my key will send them.
+        """
+        let automaticCheck = OrdinaryWords.dictionaryCheck(language: { .automatic }, transcript: { automaticEnglish })
+        XCTAssertEqual(automaticCheck("my key"), true)
+        XCTAssertEqual(automaticCheck("convio"), false)
+    }
+
+    func testAutomaticEnglishMeetingSuppressesCheckMarkForOrdinaryTermInWordReview() throws {
+        guard NSSpellChecker.shared.availableLanguages.contains(where: { $0 == "en" || $0.hasPrefix("en_") }) else {
+            throw XCTSkip("This Mac has no English spelling dictionary.")
+        }
+        var term = myKey
+        term.kind = "term"
+        let meeting = try reviewedMeeting(at: localDate(2026, 10, 23, 9, 0), asking: [term])
+        try meeting.write("""
+        # \(meeting.title)
+
+        Duration: 00:01:00
+
+        Transcript by Whisper in English, chosen by Automatic.
+
+        **[00:00:01] Them:** Then my key will send them.
+        """, to: .transcript)
+
+        let controller = WordReviewController(
+            root: { [unowned self] in root },
+            knownWords: KnownWordsFile(url: { [unowned self] in listURL }, lockURL: lockURL,
+                                       now: { localDate(2026, 10, 28, 10, 0) }),
+            scanReviews: WordReview.atOnce,
+            isOrdinary: OrdinaryWords.dictionaryCheck(language: { .automatic }),
+            requestUpdate: { [unowned self] in requested.append($0) },
+            viewMeeting: { _ in })
+        controller.show(meeting)
+        guard case .question(let page)? = controller.screen?.page else {
+            return XCTFail("Expected open question page")
+        }
+        XCTAssertTrue(page.isOrdinary)
+
+        controller.save(rightWord: "Maikki", forQuestion: page.key)
+        XCTAssertEqual(list?.hasSuffix("- my key → **Maikki** (provisional: ordinary words, so only the summary checks it; added 2026-10-28)\n"),
+                       true, list ?? "no list")
     }
 }

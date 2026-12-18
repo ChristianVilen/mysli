@@ -1,8 +1,8 @@
 import Cocoa
 
-class EditorWindow: NSPanel, NSWindowDelegate {
+final class EditorWindow: NSWindow, NSWindowDelegate {
     /// Smaller images are centered in a window of this width, so the toolbar
-    /// (tools 12–196, colors 206–298, Undo 312–346, trash 352–386, Done 406–478)
+    /// (tools 12-196, colors 206-298, Undo 312-346, trash 352-386, Done 406-478)
     /// keeps a clear space before Done.
     static let minimumContentWidth: CGFloat = 490
     /// Minimum width when Attach to Meeting is visible beside Done.
@@ -20,6 +20,13 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         return max(minimumContentWidthWithAttach, needed)
     }
 
+    static func centeredOrigin(for size: NSSize, in visibleFrame: CGRect) -> NSPoint {
+        let x = (visibleFrame.midX - size.width / 2).rounded()
+        let centeredY = (visibleFrame.midY - size.height / 2).rounded()
+        let y = min(max(centeredY, visibleFrame.minY), visibleFrame.maxY - size.height)
+        return NSPoint(x: x, y: y)
+    }
+
     var onClose: (() -> Void)?
     var canAttachToMeeting: Bool {
         didSet { updateAttachButtonLayout() }
@@ -28,6 +35,9 @@ class EditorWindow: NSPanel, NSWindowDelegate {
     private(set) var attachButton: NSButton
     private let cropOverlay: CropOverlayView
     private let liveText: any EditorLiveText
+    private let screens: Screens
+    private let activation: OrdinaryWindowActivation
+    private let sourcePointScale: CGSize
     private let toolControl: NSSegmentedControl
     private let colorButtons: [AnnotationColor: ColorSwatchButton]
     private let undoButton: NSButton
@@ -40,6 +50,7 @@ class EditorWindow: NSPanel, NSWindowDelegate {
     private let showSaveFailure: @MainActor (NSWindow, Error) -> Void
     private let showAttachFailure: @MainActor (NSWindow, Error) -> Void
     private let showSavedConfirmation: @MainActor (NSRect, CGRect?) -> Void
+    private var didClose = false
 
     static let openScaleKey = "screenshot.editorOpenScale"
 
@@ -86,13 +97,21 @@ class EditorWindow: NSPanel, NSWindowDelegate {
 
     init(image: NSImage, fileURL: URL, store: ImageStoring, screens: Screens = SystemScreens(),
          liveText: any EditorLiveText,
+         activation: OrdinaryWindowActivation = .shared,
          canAttachToMeeting: Bool = false,
          onAttachToMeeting: (@MainActor (NSImage) throws -> Bool)? = nil,
          showSaveFailure: @escaping @MainActor (NSWindow, Error) -> Void = EditorWindow.showSaveFailureSheet,
          showAttachFailure: @escaping @MainActor (NSWindow, Error) -> Void = EditorWindow.showAttachFailureSheet,
          showSavedConfirmation: @escaping @MainActor (NSRect, CGRect?) -> Void = { SavedConfirmationBadge.show(centeredIn: $0, visibleFrame: $1) }) {
-        drawingView = DrawingView(image: image)
+        let drawingView = DrawingView(image: image)
+        self.drawingView = drawingView
+        let pixelSize = drawingView.imagePixelSize
+        let scaleX = image.size.width > 0 && pixelSize.width > 0 ? pixelSize.width / image.size.width : 1
+        let scaleY = image.size.height > 0 && pixelSize.height > 0 ? pixelSize.height / image.size.height : 1
+        self.sourcePointScale = CGSize(width: scaleX > 0 ? scaleX : 1, height: scaleY > 0 ? scaleY : 1)
         self.liveText = liveText
+        self.screens = screens
+        self.activation = activation
         self.canAttachToMeeting = canAttachToMeeting
         self.fileURL = fileURL
         self.store = store
@@ -104,7 +123,7 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         // Size to fit image, capped at 80% of screen (uncapped without screens)
         var w = image.size.width
         var h = image.size.height
-        if let visible = screens.mainOrPrimary?.visibleFrame {
+        if let visible = screens.mainOrPrimary?.visibleFrame, image.size.width > 0, image.size.height > 0 {
             let maxW = visible.width * 0.8
             let maxH = visible.height * 0.8
             let aspect = image.size.width / image.size.height
@@ -204,7 +223,11 @@ class EditorWindow: NSPanel, NSWindowDelegate {
 
         contentView = container
         liveText.attach(to: drawingView, image: image)
-        center()
+        if let visible = screens.mainOrPrimary?.visibleFrame {
+            setFrameOrigin(Self.centeredOrigin(for: frame.size, in: visible))
+        } else {
+            center()
+        }
     }
 
     private func configureToolbar() {
@@ -281,17 +304,47 @@ class EditorWindow: NSPanel, NSWindowDelegate {
     }
 
     override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem.action == Selector(("undo:")) {
+        if menuItem.action == #selector(undo(_:)) {
             return drawingView.canUndo
         }
         return super.validateMenuItem(menuItem)
     }
 
+    /// `EditorWindow` places and clamps itself against the injected `Screens` seam rather than ambient `NSScreen`.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+
+    private func screen(for rect: NSRect) -> ScreenGeometry? {
+        if let index = ScreenCoordinates.bestScreenIndex(for: rect, screenFrames: screens.all.map(\.frame)) {
+            return screens.all[index]
+        }
+        return ScreenGeometry.under(CGPoint(x: rect.midX, y: rect.midY), in: screens.all)
+    }
+
+    private func compositedImage() -> NSImage {
+        let composited = drawingView.compositeImage(croppedTo: cropRect)
+        guard sourcePointScale.width != 1 || sourcePointScale.height != 1,
+              let cgImage = composited.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return composited
+        }
+        let pointSize = NSSize(
+            width: CGFloat(cgImage.width) / sourcePointScale.width,
+            height: CGFloat(cgImage.height) / sourcePointScale.height
+        )
+        return NSImage(cgImage: cgImage, size: pointSize)
+    }
+
     func present(from sourceFrame: NSRect? = nil, reducedMotion: Bool = Motion.isReduced) {
+        didClose = false
+        if let sourceFrame, let targetScreen = screen(for: sourceFrame) {
+            setFrameOrigin(Self.centeredOrigin(for: frame.size, in: targetScreen.visibleFrame))
+        }
         let targetFrame = frame
 
         if reducedMotion {
             alphaValue = 0
+            activation.open(self)
             makeKeyAndOrderFront(nil)
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = ScreenshotMotion.editorOpenReducedDuration
@@ -305,6 +358,7 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         let startFrame = NSRect(origin: startOrigin, size: targetFrame.size)
         setFrame(startFrame, display: false)
         alphaValue = 0
+        activation.open(self)
         makeKeyAndOrderFront(nil)
 
         NSAnimationContext.runAnimationGroup { ctx in
@@ -328,22 +382,32 @@ class EditorWindow: NSPanel, NSWindowDelegate {
 
     @objc func doneTapped() {
         do {
-            try store.saveAnnotated(image: drawingView.compositeImage(croppedTo: cropRect), to: fileURL)
+            try store.saveAnnotated(image: compositedImage(), to: fileURL)
         } catch {
             Log.capture.error("Edited screenshot not saved (code \((error as NSError).code)): \(error.localizedDescription)")
             showSaveFailure(self, error)
             return
         }
         let anchorFrame = frame
-        let visibleFrame = screen?.visibleFrame
+        let visibleFrame = screen(for: anchorFrame)?.visibleFrame ?? screen?.visibleFrame
         close()
         showSavedConfirmation(anchorFrame, visibleFrame)
     }
 
     @objc func attachToMeetingTapped() {
         guard canAttachToMeeting, let onAttachToMeeting else { return }
+        let composite = compositedImage()
+        if drawingView.canUndo || cropOverlay.cropRect != nil {
+            do {
+                try store.saveAnnotated(image: composite, to: fileURL)
+            } catch {
+                Log.capture.error("Edited screenshot not saved (code \((error as NSError).code)): \(error.localizedDescription)")
+                showSaveFailure(self, error)
+                return
+            }
+        }
         do {
-            guard try onAttachToMeeting(drawingView.compositeImage(croppedTo: cropRect)) else { return }
+            guard try onAttachToMeeting(composite) else { return }
         } catch {
             Log.meeting.error("Edited screenshot not attached to meeting (code \((error as NSError).code)): \(error.localizedDescription)")
             showAttachFailure(self, error)
@@ -378,11 +442,22 @@ class EditorWindow: NSPanel, NSWindowDelegate {
         close()
     }
 
+    override func close() {
+        super.close()
+        finishClose()
+    }
+
     func windowWillClose(_ notification: Notification) {
+        finishClose()
+    }
+
+    /// Runs once whether the window closes from Done, Attach to Meeting, Delete,
+    /// Escape, the title-bar close button, or a programmatic `close()`.
+    private func finishClose() {
+        guard !didClose else { return }
+        didClose = true
         liveText.stop()
-        // Fires for Done/Delete, the title-bar close button, and Escape —
-        // the single place the owner drops its reference so the window
-        // (and its full-resolution image) can deallocate.
+        activation.close(self)
         onClose?()
     }
 }

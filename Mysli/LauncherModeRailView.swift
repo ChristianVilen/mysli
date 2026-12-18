@@ -2,7 +2,7 @@ import Cocoa
 
 /// Direction B quick-mode rail sitting between the floating search capsule and morphing drawer.
 ///
-/// Renders selectable mode pills (`All`, `Menu`, `Emoji & Symbols`) on the left and a subtle `Tab` hint
+/// Renders selectable mode pills (`All`, `Files`, `Menu`, `Emoji & Symbols`) on the left and a subtle `Tab` hint
 /// on the right inside a compact Liquid Glass pill surface so the rail stays legible over any backdrop.
 @MainActor
 final class LauncherModeRailView: NSView {

@@ -267,7 +267,9 @@ final class PermissionGuideControllerTests: XCTestCase {
         settings: @escaping @MainActor () -> SystemSettingsWindow.State,
         focused: @escaping @MainActor () -> Bool,
         onScheduled: @escaping (@escaping @MainActor () -> Void) -> Void = { _ in },
-        onFrameTick: @escaping (@escaping @MainActor () -> Void) -> Void = { _ in }
+        onFrameTick: @escaping (@escaping @MainActor () -> Void) -> Void = { _ in },
+        onWake: @escaping (@escaping @MainActor () -> Void) -> Void = { _ in },
+        onFrameTickStop: @escaping () -> Void = {}
     ) -> PermissionGuideController {
         let permissions = PermissionsManager(
             isAccessibilityTrusted: { false },
@@ -289,6 +291,16 @@ final class PermissionGuideControllerTests: XCTestCase {
             frameTicks: { tick in
                 var stopped = false
                 onFrameTick { if !stopped { tick() } }
+                return {
+                    if !stopped {
+                        stopped = true
+                        onFrameTickStop()
+                    }
+                }
+            },
+            observeWake: { wake in
+                var stopped = false
+                onWake { if !stopped { wake() } }
                 return { stopped = true }
             }
         )
@@ -297,10 +309,14 @@ final class PermissionGuideControllerTests: XCTestCase {
     func testPanelHidesWhenSystemSettingsLosesFocusAndReappearsWhenItRegainsFocus() {
         var focused = true
         var tick: (@MainActor () -> Void)?
+        var wake: (@MainActor () -> Void)?
+        var frameTickStops = 0
         let sut = makeController(
             settings: { [settingsFrame] in .onScreen(settingsFrame) },
             focused: { focused },
-            onFrameTick: { tick = $0 }
+            onFrameTick: { tick = $0 },
+            onWake: { wake = $0 },
+            onFrameTickStop: { frameTickStops += 1 }
         )
         defer { sut.close() }
 
@@ -312,9 +328,10 @@ final class PermissionGuideControllerTests: XCTestCase {
         tick?()
         XCTAssertTrue(sut.isOpen)
         XCTAssertFalse(sut.isPanelVisible)
+        XCTAssertEqual(frameTickStops, 1, "frame ticks pause while the panel is hidden")
 
         focused = true
-        tick?()
+        wake?()
         XCTAssertTrue(sut.isOpen)
         XCTAssertTrue(sut.isPanelVisible)
         XCTAssertEqual(sut.placedBeside, settingsFrame)

@@ -566,6 +566,47 @@ final class HotkeyManagerTests: XCTestCase {
         XCTAssertFalse(reset.isCustomized)
         XCTAssertNil(defaults.object(forKey: "customShortcuts"))
     }
+
+    func testTransientSystemLookupFailurePreservesActiveRegistrationsAndBlocksNewOnes() {
+        let system = FakeHotkeySystem()
+        let manager = HotkeyManager(registrar: CarbonHotkeyRegistrar(api: system.api))
+        manager.tilingEnabled = false
+        defer { manager.stop() }
+        var actions: [HotkeyAction] = []
+        manager.onAction = { actions.append($0) }
+
+        manager.start()
+        XCTAssertEqual(system.reservedShortcuts, [.captureFullScreen, .captureArea])
+
+        system.lookupFailure = OSStatus(memFullErr)
+        manager.clipboardHistoryEnabled = true
+        XCTAssertEqual(system.reservedShortcuts, [.captureFullScreen, .captureArea],
+                       "already-active shortcuts stay registered during a transient lookup failure")
+        system.press(.captureArea)
+        XCTAssertEqual(actions, [.captureArea])
+
+        system.lookupFailure = nil
+        manager.refresh()
+        XCTAssertEqual(system.reservedShortcuts, [.captureFullScreen, .captureArea, .clipboardHistory])
+    }
+
+    func testSuspendingHotkeysNotifiesDictationAvailabilityChange() {
+        let system = FakeHotkeySystem()
+        let manager = HotkeyManager(registrar: CarbonHotkeyRegistrar(api: system.api))
+        manager.screenshotsEnabled = false
+        manager.tilingEnabled = false
+        manager.dictationEnabled = true
+        var changes = 0
+        manager.onDictationAvailabilityChange = { changes += 1 }
+        manager.start()
+        defer { manager.stop() }
+
+        changes = 0
+        manager.isSuspended = true
+        XCTAssertEqual(changes, 1)
+        manager.isSuspended = false
+        XCTAssertEqual(changes, 2)
+    }
 }
 
 @MainActor

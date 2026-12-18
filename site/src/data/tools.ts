@@ -57,7 +57,7 @@ export const tools: Tool[] = [
 			["⌃", "⌥", "↓"],
 			["⌃", "⌥", "↩"],
 		],
-		limit: "A small set of fixed layouts and shortcuts.",
+		limit: "A small set of fixed layouts. You can change the shortcuts in Settings.",
 		color: "#7699b9",
 	},
 	{

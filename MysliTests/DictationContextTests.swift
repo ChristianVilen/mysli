@@ -61,19 +61,30 @@ final class DictationContextTests: XCTestCase {
         XCTAssertEqual(DictationContext.precedingText(in: node), String(repeating: "a", count: 499))
         XCTAssertEqual(node.ranges.map(\.location), [200])
         XCTAssertEqual(node.ranges.map(\.length), [500])
-        for protection in [true, nil] as [Bool?] {
+
+        // Standard NSTextView/NSTextField and Electron editors omit subrole and AXContainsProtectedContent.
+        node.subrole = nil
+        node.protected = nil
+        node.ranges = []
+        XCTAssertEqual(DictationContext.precedingText(in: node), String(repeating: "a", count: 499))
+        XCTAssertEqual(node.ranges.count, 1)
+
+        node.protected = true
+        node.ranges = []
+        node.selectionReads = 0
+        XCTAssertNil(DictationContext.precedingText(in: node))
+        XCTAssertTrue(node.ranges.isEmpty)
+        XCTAssertEqual(node.selectionReads, 0)
+
+        for protection in [false, nil] as [Bool?] {
             node.protected = protection
+            node.subrole = "AXSecureTextField"
             node.ranges = []
             node.selectionReads = 0
             XCTAssertNil(DictationContext.precedingText(in: node))
             XCTAssertTrue(node.ranges.isEmpty)
             XCTAssertEqual(node.selectionReads, 0)
         }
-        node.protected = false
-        node.subrole = "AXSecureTextField"
-        XCTAssertNil(DictationContext.precedingText(in: node))
-        XCTAssertTrue(node.ranges.isEmpty)
-        XCTAssertEqual(node.selectionReads, 0)
     }
 
     func testMalformedRangesAndUnicode() {

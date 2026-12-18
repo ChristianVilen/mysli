@@ -44,25 +44,48 @@ extension FileManager: FileManaging {
     }
 }
 
-class SystemClipboard: ClipboardManaging {
-    var changeCount: Int { NSPasteboard.general.changeCount }
+final class SystemClipboard: ClipboardManaging {
+    private let pasteboard: NSPasteboard
 
-    var pngData: Data? { NSPasteboard.general.data(forType: .png) }
+    init(pasteboard: NSPasteboard = .general) {
+        self.pasteboard = pasteboard
+    }
 
-    /// `clearContents()` returns the change count of this write; the
-    /// `setData` calls after it do not raise the count.
+    var changeCount: Int {
+        onMainThread { pasteboard.changeCount }
+    }
+
+    var pngData: Data? {
+        onMainThread { pasteboard.data(forType: .png) }
+    }
+
+    /// Writes `.png` and optional `.tiff` together through one `NSPasteboardItem`
+    /// on the main thread, so `@MainActor` pasteboard polling never sees a
+    /// cleared or half-written pasteboard from a background store.
     func copyImage(tiffData: Data?, pngData: Data) -> Int {
-        let pb = NSPasteboard.general
-        let changeCount = pb.clearContents()
-        if let tiffData {
-            pb.setData(tiffData, forType: .tiff)
+        onMainThread {
+            let item = NSPasteboardItem()
+            if let tiffData {
+                item.setData(tiffData, forType: .tiff)
+            }
+            item.setData(pngData, forType: .png)
+            let changeCount = pasteboard.clearContents()
+            pasteboard.writeObjects([item])
+            return changeCount
         }
-        pb.setData(pngData, forType: .png)
-        return changeCount
     }
 
     func clearClipboard() {
-        NSPasteboard.general.clearContents()
+        onMainThread {
+            _ = pasteboard.clearContents()
+        }
+    }
+
+    private func onMainThread<T>(_ work: () -> T) -> T {
+        if Thread.isMainThread {
+            return work()
+        }
+        return DispatchQueue.main.sync(execute: work)
     }
 }
 
@@ -87,9 +110,16 @@ enum MemoryReclaim {
 /// Test seam for modules that persist or remove stored screenshots.
 protocol ImageStoring {
     func store(cgImage: CGImage) throws -> CaptureResult
+    func store(cgImage: CGImage, pointScale: CGFloat) throws -> CaptureResult
     func storeCombined(top: NSImage, bottom: NSImage) throws -> CaptureResult?
     func saveAnnotated(image: NSImage, to url: URL) throws
     func delete(at url: URL)
+}
+
+extension ImageStoring {
+    func store(cgImage: CGImage, pointScale: CGFloat) throws -> CaptureResult {
+        try store(cgImage: cgImage)
+    }
 }
 
 /// Thrown by a save that has no PNG to write, so nothing reached the
@@ -155,7 +185,11 @@ final class ImageStore: ImageStoring {
     /// autorelease pool so the long-lived NSImage never caches an
     /// uncompressed TIFF rep.
     func store(cgImage: CGImage) throws -> CaptureResult {
-        try store(cgImage: cgImage, fileName: generateFileName(for: now()))
+        try store(cgImage: cgImage, pointScale: 1)
+    }
+
+    func store(cgImage: CGImage, pointScale: CGFloat) throws -> CaptureResult {
+        try store(cgImage: cgImage, pointScale: pointScale, fileName: generateFileName(for: now()))
     }
 
     /// Stack two captures vertically, composited in a CGBitmapContext at the
@@ -185,7 +219,9 @@ final class ImageStore: ImageStoring {
         context.draw(topCG, in: CGRect(x: 0, y: bottomCG.height, width: topCG.width, height: topCG.height))
 
         guard let combined = context.makeImage() else { return nil }
-        return try store(cgImage: combined, fileName: generateCombinedFileName(for: now()))
+        let scale = max(Self.pointScale(of: top, cgImage: topCG),
+                        Self.pointScale(of: bottom, cgImage: bottomCG))
+        return try store(cgImage: combined, pointScale: scale, fileName: generateCombinedFileName(for: now()))
     }
 
     func saveAnnotated(image: NSImage, to url: URL) throws {
@@ -193,7 +229,10 @@ final class ImageStore: ImageStoring {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             throw NoImageData()
         }
-        _ = try writeAndCopy(cgImage: cgImage) { png in
+        let pointSize = image.size.width > 0 && image.size.height > 0
+            ? image.size
+            : NSSize(width: cgImage.width, height: cgImage.height)
+        _ = try writeAndCopy(cgImage: cgImage, pointSize: pointSize) { png in
             try fileManager.writeImageData(png, to: url)
             return url
         }
@@ -245,10 +284,43 @@ final class ImageStore: ImageStoring {
 
     // MARK: - Private
 
-    private func store(cgImage: CGImage, fileName: String) throws -> CaptureResult {
+    private static let dateFormatterLock = NSLock()
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.dateFormat = "yyyy-MM-dd'_at_'HH-mm-ss"
+        return formatter
+    }()
+
+    static var fileNameFormatterLocale: Locale {
+        dateFormatterLock.withLock { dateFormatter.locale }
+    }
+
+    static func dateString(for date: Date, timeZone: TimeZone = .current) -> String {
+        dateFormatterLock.withLock {
+            dateFormatter.timeZone = timeZone
+            return dateFormatter.string(from: date)
+        }
+    }
+
+    private static func pointScale(of image: NSImage, cgImage: CGImage) -> CGFloat {
+        guard image.size.width > 0, cgImage.width > 0 else { return 1 }
+        let scale = CGFloat(cgImage.width) / image.size.width
+        return scale > 0 ? scale : 1
+    }
+
+    private static func pointSize(for cgImage: CGImage, pointScale: CGFloat) -> NSSize {
+        let scale = pointScale > 0 ? pointScale : 1
+        return NSSize(width: CGFloat(cgImage.width) / scale,
+                      height: CGFloat(cgImage.height) / scale)
+    }
+
+    private func store(cgImage: CGImage, pointScale: CGFloat, fileName: String) throws -> CaptureResult {
         defer { MemoryReclaim.schedule() }
-        let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
-        let fileURL = try writeAndCopy(cgImage: cgImage) { try writeNewFile($0, named: fileName) }
+        let pointSize = Self.pointSize(for: cgImage, pointScale: pointScale)
+        let image = NSImage(cgImage: cgImage, size: pointSize)
+        let fileURL = try writeAndCopy(cgImage: cgImage, pointSize: pointSize) { try writeNewFile($0, named: fileName) }
         return CaptureResult(image: image, fileURL: fileURL)
     }
 
@@ -274,20 +346,20 @@ final class ImageStore: ImageStoring {
         }
     }
 
-    /// Encodes a CGImage to PNG exactly once, writes those bytes with
-    /// `write`, which returns the file's URL, and copies them (plus an
-    /// optional TIFF rep) to the clipboard. A failed write still copies, so
-    /// the image is not lost, and then throws. Only a written file gets the
-    /// content hash recorded against its URL and becomes `lastCopy`. Two
-    /// independent NSBitmapImageRep PNG encodings of the same CGImage are
-    /// not guaranteed byte-identical, and the hash that matters is the one
-    /// for the bytes the clipboard received — the poller reads those back
-    /// into clipboard history — so disk and clipboard must share one
-    /// encoding rather than each making their own. Only the clipboard copy
-    /// and the state updates run inside `lock`.
-    private func writeAndCopy(cgImage: CGImage, write: (Data) throws -> URL) throws -> URL {
+    /// Encodes a CGImage to PNG once, writes those bytes with `write`, which
+    /// returns the file's URL, and copies them (plus an optional TIFF rep) to
+    /// the clipboard. A failed write still copies, so the image is not lost,
+    /// and then throws. Only a written file gets the content hash recorded
+    /// against its URL and becomes `lastCopy`. Two independent
+    /// NSBitmapImageRep PNG encodings of the same CGImage are not guaranteed
+    /// byte-identical, and the hash that matters is the one for the bytes the
+    /// clipboard received, so disk and clipboard share one encoding. Entering
+    /// the main thread before acquiring `lock` matches `delete(at:)` and avoids
+    /// lock-order inversion with `DispatchQueue.main.sync`.
+    private func writeAndCopy(cgImage: CGImage, pointSize: NSSize, write: (Data) throws -> URL) throws -> URL {
         try autoreleasepool {
             let bitmap = NSBitmapImageRep(cgImage: cgImage)
+            bitmap.size = pointSize
             guard let png = bitmap.representation(using: .png, properties: [:]) else {
                 throw NoImageData()
             }
@@ -298,20 +370,29 @@ final class ImageStore: ImageStoring {
             do {
                 url = try write(png)
             } catch {
-                lock.withLock { _ = clipboard.copyImage(tiffData: tiff, pngData: png) }
+                onMainThread {
+                    lock.withLock { _ = clipboard.copyImage(tiffData: tiff, pngData: png) }
+                }
                 throw error
             }
-            lock.withLock {
-                contentHashes[url, default: []].insert(hash)
-                lastCopy = (url, clipboard.copyImage(tiffData: tiff, pngData: png))
+            onMainThread {
+                lock.withLock {
+                    contentHashes[url, default: []].insert(hash)
+                    lastCopy = (url, clipboard.copyImage(tiffData: tiff, pngData: png))
+                }
             }
             return url
         }
     }
 
+    private func onMainThread<T>(_ work: () -> T) -> T {
+        if Thread.isMainThread {
+            return work()
+        }
+        return DispatchQueue.main.sync(execute: work)
+    }
+
     private func dateString(for date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd'_at_'HH-mm-ss"
-        return formatter.string(from: date)
+        Self.dateString(for: date)
     }
 }

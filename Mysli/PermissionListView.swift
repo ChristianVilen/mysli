@@ -8,6 +8,7 @@ struct PermissionActions {
     let notifications: () -> Void
     let keyboardSettings: () -> Void
     var inputMonitoring: () -> Void = {}
+    var filesAndFolders: () -> Void = {}
 
     static let inert = Self(accessibility: {}, screenRecording: {}, microphone: {}, calendar: {}, notifications: {}, keyboardSettings: {})
 }
@@ -123,6 +124,7 @@ final class PermissionListView: NSView {
             case .calendar: actions.calendar
             case .notifications: actions.notifications
             case .inputMonitoring: actions.inputMonitoring
+            case .filesAndFolders: actions.filesAndFolders
             }
             return (permission, PermissionRowView(title: permission.title, explanation: permission.explanation, grant: grant))
         }

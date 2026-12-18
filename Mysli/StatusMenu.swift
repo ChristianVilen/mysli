@@ -36,10 +36,11 @@ struct StatusItemDescription {
     let accessibilityLabel: String
     let toolTip: String
 
-    init(appName: String, phase: RecorderPhase, dictationListening: Bool, warning: StatusWarning) {
-        let spoken = [phase.statusDescription, dictationListening ? "dictation listening" : nil].compactMap { $0 }
+    init(appName: String, phase: RecorderPhase, dictationListening: Bool, warning: StatusWarning, keepAwakeActive: Bool = false) {
+        let spoken = [keepAwakeActive ? "keep awake" : nil, phase.statusDescription,
+                      dictationListening ? "dictation listening" : nil].compactMap { $0 }
             + warning.names
-        let shown = [phase.statusDescription].compactMap { $0 } + warning.names
+        let shown = [keepAwakeActive ? "keep awake" : nil, phase.statusDescription].compactMap { $0 } + warning.names
         accessibilityLabel = ([appName] + spoken).joined(separator: ", ")
         toolTip = shown.isEmpty ? appName : appName + ": " + shown.joined(separator: ", ")
     }
@@ -100,7 +101,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     /// the berry in `MenuBarIcon.svg`, so keep the berry inside the mark's rectangle.
     func icon(keepAwakeActive: Bool, recording: RecordingMark?, warning: StatusWarning, dictationListening: Bool = false) -> NSImage {
         guard let base = NSImage(named: "MenuBarIcon") else {
-            return NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "Mysli") ?? NSImage()
+            return NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: Bundle.main.appName) ?? NSImage()
         }
         let size = NSSize(width: 18, height: 18)
 
@@ -235,7 +236,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             hotkeyWarningItems.append(settings)
         }
         if health.issues.contains(where: { $0.failure != .systemConflict }) {
-            addLine("Mysli will retry automatically", indented: true)
+            addLine("\(Bundle.main.appName) will retry automatically", indented: true)
         }
         guard !hotkeyWarningItems.isEmpty else { return }
         hotkeyWarningItems.append(.separator())
@@ -253,9 +254,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     func applicationMenu() -> NSMenu {
         let redo = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
         redo.keyEquivalentModifierMask = [.command, .shift]
+        let appName = Bundle.main.appName
         let menus: [(title: String, items: [NSMenuItem])] = [
-            ("Mysli", [settingsItem(), .separator(),
-                       NSMenuItem(title: "Quit Mysli", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")]),
+            (appName, [settingsItem(), .separator(),
+                       NSMenuItem(title: "Quit \(appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")]),
             ("File", [NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")]),
             ("Edit", [NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z"), redo, .separator(),
                       NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"),
@@ -305,7 +307,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: "Quit Mysli", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "Quit \(Bundle.main.appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quitItem)
 
         menu.delegate = self

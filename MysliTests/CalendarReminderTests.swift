@@ -5,6 +5,8 @@ import XCTest
 final class CalendarReminderTests: XCTestCase {
     private var defaults: UserDefaults!
     private var suite: String!
+    private var storageDirectory: URL!
+    private var receiptsURL: URL!
     private var settings: Settings!
     private var source: CalendarSourceFake!
     private var notices: CalendarNoticesFake!
@@ -13,9 +15,11 @@ final class CalendarReminderTests: XCTestCase {
     private var sut: CalendarReminderController!
     private var time = Date(timeIntervalSince1970: 10_000)
 
-    override func setUp() {
+    override func setUpWithError() throws {
         suite = "CalendarReminderTests.\(UUID())"
         defaults = UserDefaults(suiteName: suite)!
+        storageDirectory = try makeTemporaryDirectory()
+        receiptsURL = storageDirectory.appendingPathComponent("calendar-reminder-receipts.json")
         settings = Settings(defaults: defaults)
         source = CalendarSourceFake()
         notices = CalendarNoticesFake()
@@ -27,12 +31,14 @@ final class CalendarReminderTests: XCTestCase {
     override func tearDown() {
         sut.shutDown()
         defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: storageDirectory)
     }
 
     private func makeController() -> CalendarReminderController {
         CalendarReminderController(source: source, notifications: notices, recorder: recorder,
                                    driver: driver, settings: settings,
-                                   store: CalendarReminderStore(defaults: defaults), now: { self.time })
+                                   store: CalendarReminderStore(fileURL: receiptsURL, legacyDefaults: defaults),
+                                   now: { self.time })
     }
 
     private func event(_ item: String = "one", start: TimeInterval = 0, end: TimeInterval = 600,
@@ -263,7 +269,8 @@ final class CalendarReminderTests: XCTestCase {
     func testDeletionCancellationDeclineAndReadFailureSuppressEndWithoutStopping() async {
         for mode in 0..<4 {
             sut.shutDown()
-            defaults.removeObject(forKey: "calendarRecordingReminderReceipts")
+            try? FileManager.default.removeItem(at: receiptsURL)
+            defaults.removeObject(forKey: CalendarReminderStore.legacyKey)
             recorder.activeSessionID = nil
             source.read = nil
             source.events = [event("event\(mode)")]
@@ -405,7 +412,8 @@ final class CalendarReminderTests: XCTestCase {
         let center = CalendarCenterFake()
         let adapter = CalendarReminderNotifications(calls: center.calls)
         sut = CalendarReminderController(source: source, notifications: adapter, recorder: recorder,
-            driver: driver, settings: settings, store: CalendarReminderStore(defaults: defaults), now: { self.time })
+            driver: driver, settings: settings,
+            store: CalendarReminderStore(fileURL: receiptsURL, legacyDefaults: defaults), now: { self.time })
         var release: CheckedContinuation<Void, Never>?
         center.addWait = { await withCheckedContinuation { release = $0 } }
         let enabling = Task { await self.sut.setEnabled(true) }
@@ -523,15 +531,63 @@ final class CalendarReminderTests: XCTestCase {
         XCTAssertEqual(recorder.titles, ["Planning"])
     }
 
-    func testReceiptStorageIsBoundedExpiresAndContainsNoTitles() {
-        let store = CalendarReminderStore(defaults: defaults)
+    func testReceiptStorageIsBoundedExpiresAndContainsNoTitles() throws {
+        let store = CalendarReminderStore(fileURL: receiptsURL, legacyDefaults: defaults)
         let events = (0..<2_049).map { event("item\($0)", end: TimeInterval($0 + 1)) }
         store.consume(events, at: time)
         XCTAssertEqual(store.consumed(at: time).count, 2_048)
         XCTAssertFalse(store.consumed(at: time).contains(event("item0").id))
-        let data = defaults.data(forKey: "calendarRecordingReminderReceipts")!
+        XCTAssertNil(defaults.object(forKey: CalendarReminderStore.legacyKey))
+        let data = try Data(contentsOf: receiptsURL)
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("Planning"))
         XCTAssertTrue(store.consumed(at: time.addingTimeInterval(7 * 86_400 + 2_049)).isEmpty)
+    }
+
+    func testReceiptStoreReadsLegacyDefaultsOnlyBeforeFileExistsAndNeverWritesDefaults() throws {
+        struct LegacyReceipt: Codable {
+            let id: CalendarOccurrence.ID
+            let end: Date
+        }
+        let legacyEvent = event("legacy", end: 600)
+        let legacyData = try JSONEncoder().encode([LegacyReceipt(id: legacyEvent.id, end: legacyEvent.end)])
+        defaults.set(legacyData, forKey: CalendarReminderStore.legacyKey)
+
+        let store = CalendarReminderStore(fileURL: receiptsURL, legacyDefaults: defaults)
+        XCTAssertEqual(store.consumed(at: time), [legacyEvent.id])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: receiptsURL.path))
+
+        let newEvent = event("new", end: 900)
+        store.consume([newEvent], at: time)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: receiptsURL.path))
+        XCTAssertEqual(defaults.data(forKey: CalendarReminderStore.legacyKey), legacyData)
+
+        let ignoredEvent = event("ignored", end: 1_200)
+        defaults.set(try JSONEncoder().encode([LegacyReceipt(id: ignoredEvent.id, end: ignoredEvent.end)]),
+                     forKey: CalendarReminderStore.legacyKey)
+        let reloaded = CalendarReminderStore(fileURL: receiptsURL, legacyDefaults: defaults)
+        XCTAssertEqual(reloaded.consumed(at: time), [legacyEvent.id, newEvent.id])
+    }
+
+    func testReceiptStoreSkipsRedundantDiskWriteWhenPrunedReceiptsAreUnchanged() throws {
+        let store = CalendarReminderStore(fileURL: receiptsURL)
+        let current = event("same", end: 600)
+        store.consume([current], at: time)
+        let firstInode = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: receiptsURL.path)[.systemFileNumber] as? NSNumber)
+
+        store.consume([current], at: time.addingTimeInterval(60))
+        let secondInode = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: receiptsURL.path)[.systemFileNumber] as? NSNumber)
+        XCTAssertEqual(secondInode, firstInode)
+
+        let reloaded = CalendarReminderStore(fileURL: receiptsURL)
+        reloaded.consume([current], at: time.addingTimeInterval(120))
+        let thirdInode = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: receiptsURL.path)[.systemFileNumber] as? NSNumber)
+        XCTAssertEqual(thirdInode, firstInode)
+
+        var moved = current
+        moved.end = current.end.addingTimeInterval(300)
+        reloaded.consume([moved], at: time.addingTimeInterval(120))
+        let fourthInode = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: receiptsURL.path)[.systemFileNumber] as? NSNumber)
+        XCTAssertNotEqual(fourthInode, firstInode)
     }
 
     func testTitleOnlyEditInvalidatesEndActionWithoutAnotherEndBanner() async {

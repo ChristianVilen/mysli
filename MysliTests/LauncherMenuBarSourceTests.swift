@@ -1,3 +1,4 @@
+import ApplicationServices
 import Carbon.HIToolbox
 import os
 import XCTest
@@ -297,16 +298,22 @@ final class LauncherMenuBarSourceTests: XCTestCase {
             title: "File",
             children: [FakeAXMenuNode(role: "AXMenu", children: [leaf])]
         )
-        let root = FakeAXMenuNode(role: "AXMenuBar", children: [makeAppleMenu(), fileTop])
+        let root = FakeAXMenuNode(
+            role: "AXMenuBar",
+            children: [makeAppleMenu(), fileTop],
+            onRead: { withUnsafeCurrentTask { $0?.cancel() } }
+        )
         let source = LauncherMenuBarSource(accessibility: FakeMenuBarAccessibility(isTrusted: true, root: root))
 
         let task = Task { await source.loadMenuBar(for: sampleApp) }
-        task.cancel()
         let result = await task.value
 
         guard case .unavailable = result else {
             return XCTFail("Expected .unavailable when cancelled, got \(result)")
         }
+        XCTAssertEqual(root.readCount, 1)
+        XCTAssertEqual(fileTop.readCount, 0)
+        XCTAssertEqual(leaf.readCount, 0)
     }
 
     // MARK: - Shortcut Formatter
@@ -484,6 +491,54 @@ final class LauncherMenuBarSourceTests: XCTestCase {
         XCTAssertEqual(saveLeaf.pressCount, 0)
         XCTAssertEqual(printLeaf.pressCount, 1)
         XCTAssertEqual(printLeaf.lastPressTimeout, 0.35)
+    }
+
+    func testSystemAXMenuNodePressVerifiesEnabledAndFrontmostPIDBeforePerformingAction() {
+        let element = AXUIElementCreateApplication(4242)
+        let currentFrontPID = OSAllocatedUnfairLock<pid_t?>(initialState: 4242)
+        let isEnabled = OSAllocatedUnfairLock(initialState: true)
+        let pressCalls = OSAllocatedUnfairLock(initialState: 0)
+        let switchFrontDuringEnabledCheck = OSAllocatedUnfairLock(initialState: false)
+
+        let hooks = SystemAXMenuNode.PressHooks(
+            frontmostPID: { currentFrontPID.withLock { $0 } },
+            elementPID: { el in
+                var pid: pid_t = 0
+                return AXUIElementGetPid(el, &pid) == .success ? pid : nil
+            },
+            setTimeout: { _, timeout in timeout > 0 },
+            isElementEnabled: { _ in
+                if switchFrontDuringEnabledCheck.withLock({ $0 }) {
+                    currentFrontPID.withLock { $0 = 9999 }
+                }
+                return isEnabled.withLock { $0 }
+            },
+            performPress: { _ in
+                pressCalls.withLock { $0 += 1 }
+                return true
+            }
+        )
+        let node = SystemAXMenuNode(element: element, capturedPID: 4242, hooks: hooks)
+
+        XCTAssertTrue(node.press(timeout: 0.5))
+        XCTAssertEqual(pressCalls.withLock { $0 }, 1)
+
+        // Disabled menu item must never receive AXPress.
+        isEnabled.withLock { $0 = false }
+        XCTAssertFalse(node.press(timeout: 0.5))
+        XCTAssertEqual(pressCalls.withLock { $0 }, 1)
+
+        // Frontmost app changing before press must block AXPress.
+        isEnabled.withLock { $0 = true }
+        currentFrontPID.withLock { $0 = 7777 }
+        XCTAssertFalse(node.press(timeout: 0.5))
+        XCTAssertEqual(pressCalls.withLock { $0 }, 1)
+
+        // Frontmost app changing while reading kAXEnabledAttribute must also block AXPress.
+        currentFrontPID.withLock { $0 = 4242 }
+        switchFrontDuringEnabledCheck.withLock { $0 = true }
+        XCTAssertFalse(node.press(timeout: 0.5))
+        XCTAssertEqual(pressCalls.withLock { $0 }, 1)
     }
 
     // MARK: - Search Index

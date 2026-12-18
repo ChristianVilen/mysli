@@ -7,24 +7,24 @@ final class ClipboardHistoryControllerTests: XCTestCase {
 
     private var pasteboard: FakePasteboard!
     private var keystrokeSender: FakeKeystrokeSender!
+    private var pollTimer: FakePollTimer!
     private var controller: ClipboardHistoryController!
 
     override func setUp() {
         super.setUp()
         pasteboard = FakePasteboard()
         keystrokeSender = FakeKeystrokeSender()
+        pollTimer = FakePollTimer()
         controller = ClipboardHistoryController(
             reader: pasteboard,
             writer: pasteboard,
             keystrokes: keystrokeSender,
-            delay: { $0() }
+            delay: { $0() },
+            startPollTimer: pollTimer.start
         )
     }
 
     override func tearDown() {
-        // enable() starts a real, repeating RunLoop timer; without this a
-        // test that enabled the controller keeps polling for the rest of
-        // the run.
         controller.disable()
         super.tearDown()
     }
@@ -174,7 +174,8 @@ final class ClipboardHistoryControllerTests: XCTestCase {
             reader: preloaded,
             writer: preloaded,
             keystrokes: keystrokeSender,
-            delay: { $0() }
+            delay: { $0() },
+            startPollTimer: { _ in {} }
         )
 
         freshController.enable()
@@ -185,6 +186,22 @@ final class ClipboardHistoryControllerTests: XCTestCase {
     }
 
     // MARK: - Enable / disable
+
+    func testEnableStartsInjectedPollTimerAndDisableCancelsIt() {
+        XCTAssertFalse(pollTimer.isRunning)
+
+        controller.enable()
+        XCTAssertTrue(pollTimer.isRunning)
+        XCTAssertEqual(pollTimer.startCount, 1)
+
+        copyToPasteboard(text("ticked"))
+        pollTimer.fire()
+        XCTAssertEqual(controller.visibleItems.map(\.previewLabel), ["ticked"])
+
+        controller.disable()
+        XCTAssertFalse(pollTimer.isRunning)
+        XCTAssertEqual(pollTimer.cancelCount, 1)
+    }
 
     func testDisableStopsPollingAndClearsHistory() {
         controller.enable()
@@ -330,6 +347,56 @@ final class ClipboardHistoryControllerTests: XCTestCase {
         XCTAssertEqual(controller.selectionIndex, 0, "the stale saved index (2) must clamp to the last valid row")
     }
 
+    func testDelayedMarkerWhileChooserIsOpenExitsChooserAndBlocksRepaste() {
+        controller.enable()
+        let secret = text("hunter2", rtf: Data([0x01]))
+        copyToPasteboard(secret)
+        controller.pollNow()
+        controller.enterPressed()
+        XCTAssertEqual(controller.mode, .chooser(item: secret))
+
+        var listChanges = 0
+        controller.onListChanged = { listChanges += 1 }
+
+        // Writer adds its concealed marker right after the content under the same changeCount.
+        pasteboard.hasOptOutMarker = true
+        controller.pollNow()
+
+        XCTAssertEqual(controller.mode, .list)
+        XCTAssertTrue(controller.visibleItems.isEmpty)
+        XCTAssertNil(controller.selectedItem)
+        XCTAssertEqual(listChanges, 1)
+
+        // Pressing Return after removal must neither write nor re-add the concealed item.
+        controller.enterPressed()
+        XCTAssertTrue(pasteboard.writes.isEmpty)
+        XCTAssertFalse(controller.hasHistory)
+    }
+
+    func testRemovingChosenItemRestoresClampedListSelection() {
+        controller.enable()
+        let chosen = text("chosen", rtf: Data([0x01]))
+        copyToPasteboard(chosen)
+        controller.pollNow()
+        let middle = text("middle")
+        copyToPasteboard(middle)
+        controller.pollNow()
+        let newest = text("newest")
+        copyToPasteboard(newest)
+        controller.pollNow()
+        // Newest first: [newest, middle, chosen]. Select index 2 ("chosen") and open chooser.
+        controller.selectRow(2)
+        controller.enterPressed()
+        XCTAssertEqual(controller.mode, .chooser(item: chosen))
+
+        controller.removeItem(hash: chosen.contentHash)
+
+        XCTAssertEqual(controller.mode, .list)
+        XCTAssertEqual(controller.visibleItems.map(\.previewLabel), ["newest", "middle"])
+        XCTAssertEqual(controller.selectionIndex, 1)
+        XCTAssertEqual(controller.selectedItem?.contentHash, middle.contentHash)
+    }
+
     func testEscInListFiresPanelShouldClose() {
         var closed = false
         var willPaste = false
@@ -353,7 +420,8 @@ final class ClipboardHistoryControllerTests: XCTestCase {
             delay: { work in
                 events.append("delay")
                 capturedWork = work
-            }
+            },
+            startPollTimer: { _ in {} }
         )
         localController.onWillPaste = { events.append("willPaste") }
         localController.onPanelShouldClose = { events.append("close") }
@@ -641,5 +709,29 @@ private extension ClipboardPanelMode {
     var isChooser: Bool {
         if case .chooser = self { return true }
         return false
+    }
+}
+
+@MainActor
+private final class FakePollTimer {
+    private(set) var startCount = 0
+    private(set) var cancelCount = 0
+    private var activeTick: (id: Int, work: @MainActor () -> Void)?
+
+    var isRunning: Bool { activeTick != nil }
+
+    func start(_ tick: @escaping @MainActor () -> Void) -> () -> Void {
+        startCount += 1
+        let id = startCount
+        activeTick = (id, tick)
+        return { [weak self] in
+            guard let self, self.activeTick?.id == id else { return }
+            self.activeTick = nil
+            self.cancelCount += 1
+        }
+    }
+
+    func fire() {
+        activeTick?.work()
     }
 }
