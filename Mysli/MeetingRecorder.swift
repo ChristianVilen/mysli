@@ -65,6 +65,11 @@ final class MeetingRecorder {
             case .active(let meeting): return meeting.state.clock.isPaused ? .paused : .recording
             }
         }
+
+        var isControlsHidden: Bool {
+            guard case .active(let meeting) = self else { return false }
+            return meeting.state.isHidden
+        }
     }
 
     private enum EndNotice {
@@ -81,11 +86,20 @@ final class MeetingRecorder {
     /// Dropped at Stop, interruption, or quit to release the folder lock and all live state.
     private struct ActiveMeeting {
         struct State: Equatable {
+            enum Sharing: Equatable {
+                case none
+                case hiding
+                case shownByUser
+            }
+
             /// The only clock that changes. `handle` gets a copy after each change.
             var clock: RecordingClock
             var live = LiveTranscript()
             var liveEngine: LiveEngine?
-            var isHidden = false
+            var isUserHidden = false
+            var sharing: Sharing = .none
+
+            var isHidden: Bool { isUserHidden || sharing == .hiding }
         }
 
         let session: Session
@@ -159,6 +173,7 @@ final class MeetingRecorder {
     var onControlsRequest: (@MainActor (MeetingControlsRequest) -> Void)?
 
     var phase: RecorderPhase { state.phase }
+    var isControlsHidden: Bool { state.isControlsHidden }
     var activeMeeting: MeetingFolder? {
         guard case .active(let meeting) = state else { return nil }
         return meeting.folder
@@ -518,15 +533,32 @@ final class MeetingRecorder {
     /// The panel's Hide while recording, or its Close on a notice.
     func dismissControls() {
         switch state {
-        case .active: updateActive { $0.isHidden = true }
+        case .active:
+            updateActive {
+                $0.isUserHidden = true
+                if $0.sharing == .shownByUser { $0.sharing = .hiding }
+            }
         case .idle(_?): state = .idle(notice: nil)
         case .idle(nil), .starting: break
         }
     }
 
     func showControls() {
-        updateActive { $0.isHidden = false }
+        updateActive {
+            $0.isUserHidden = false
+            if $0.sharing == .hiding { $0.sharing = .shownByUser }
+        }
         if controls != nil { onControlsRequest?(.focus) }
+    }
+
+    func setScreenSharing(_ active: Bool) {
+        updateActive {
+            if active {
+                if $0.sharing == .none { $0.sharing = .hiding }
+            } else {
+                $0.sharing = .none
+            }
+        }
     }
 
     func restoreDefaultPosition() {

@@ -136,10 +136,11 @@ Mysli records a call, transcribes it on your Mac, and asks an AI tool for a summ
 
 Choose **Start Recording Meeting** in the menu. Mysli records your microphone and the sound that your Mac plays, so any call app works. While a meeting is recording, Mysli prevents your Mac from idle sleep without changing your display sleep schedule or Keep Awake; normal idle sleep resumes when you pause or stop. If the recording cannot start, an alert gives the reason.
 
-A small panel floats near the top-right corner of the screen. It has the recorded time and buttons for Pause, Stop, notes, and the live transcript. Pause and Stop leave the keyboard with your call app.
+A small panel floats near the top-right corner of the screen. It has the recorded time and buttons for Pause, Stop, notes, the live transcript, and Hide. Pause and Stop leave the keyboard with your call app.
 
 - Drag the panel to move it. **Restore Default Position** in the menu puts it back.
-- **Hide panel** hides it while the recording continues. **Show Meeting Controls** in the menu shows it again.
+- **Hide panel** on the compact pill or in the transcript drawer, or **Hide Meeting Controls** in the menu or Launcher, hides the panel while the recording continues. **Show Meeting Controls** in the menu or Launcher shows it again.
+- **Hide controls while sharing screen** on **Settings → Meetings** starts on. While a meeting is recording or paused, Mysli checks on-screen presenter windows once a second (Teams, Zoom, Slack, browsers sharing a screen, and macOS Screen Sharing) and hides the panel when sharing starts, then restores it after sharing stops. Choosing **Show Meeting Controls** during a presentation keeps the panel visible for the rest of that share. Hiding the panel yourself keeps it hidden after sharing stops.
 - The menu bar icon shows a red dot while Mysli records and two white bars while the recording is paused.
 - The menu shows **Microphone** and **Mac audio** level meters while it is open. An empty meter means silence, no incoming audio, or a paused recording.
 

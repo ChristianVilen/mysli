@@ -18,6 +18,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     let keepScreenOn = NSSwitch()
     let calendarReminders = NSSwitch()
     let teamsSpeakerNames = NSSwitch()
+    let autoHidePillWhenSharing = NSSwitch()
     let actionItemsView = NSSwitch()
     let calendarReminderTime = CalendarReminderTimePopUp()
     let calendarReminderEvents = NSPopUpButton()
@@ -112,6 +113,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     var onKeepScreenOnChanged: ((Bool) -> Void)?
     var onPermissionsVisibilityChanged: ((Bool) -> Void)?
     var onMeetingsFolderChanged: ((URL) -> Void)?
+    var onAutoHidePillWhenSharingChanged: (() -> Void)?
     var onActionItemsViewChanged: (() -> Void)?
     var onLiveTranslationTargetChanged: ((Locale.Language?) -> Void)?
     var onMeetingLanguageChanged: (() -> Void)?
@@ -371,7 +373,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         for (tool, toggle) in toolSwitches { toggle.state = enabledTools.contains(tool) ? .on : .off }
         for (toggle, isOn) in [(launchAtLogin, settings.launchAtLogin), (dictationNearbyText, settings.dictationNearbyText),
                                (keepScreenOn, settings.keepDisplayAwake), (calendarReminders, settings.calendarRecordingRemindersEnabled),
-                               (teamsSpeakerNames, settings.teamsSpeakerNamesEnabled), (actionItemsView, settings.actionItemsViewEnabled)] {
+                               (teamsSpeakerNames, settings.teamsSpeakerNamesEnabled),
+                               (autoHidePillWhenSharing, settings.autoHidePillWhenSharing),
+                               (actionItemsView, settings.actionItemsViewEnabled)] {
             toggle.state = isOn ? .on : .off
         }
         dictationKey.setCarbonTitle(settings.dictationCarbonTitle)
@@ -422,6 +426,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         for (control, action) in [
             (launchAtLogin, #selector(loginChanged)), (keepScreenOn, #selector(keepScreenOnChanged)),
             (calendarReminders, #selector(calendarChanged)), (teamsSpeakerNames, #selector(teamsChanged)),
+            (autoHidePillWhenSharing, #selector(autoHidePillChanged)),
             (actionItemsView, #selector(actionItemsViewChanged)),
             (calendarReminderEvents, #selector(calendarReminderEventsChanged)),
             (chooseMeetingsFolder, #selector(folderClicked)), (chooseBackground, #selector(contextClicked)),
@@ -443,6 +448,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             (dictationNearbyText, "Send text near the cursor"), (dictationKeyboard, "Open Keyboard Settings for Fn"),
             (dictationMicrophone, "Dictation microphone"), (keepScreenOn, "Keep screen on"),
             (calendarReminders, "Calendar recording reminders"), (teamsSpeakerNames, "Teams speaker names"),
+            (autoHidePillWhenSharing, "Hide controls while sharing screen"),
             (actionItemsView, "Action Items view"), (calendarReminderEvents, "Remind for"),
             (summaryStyle, "Summary style"), (summaryLanguage, "Summary language"), (liveTranslation, "Live translation"),
             (chooseMeetingsFolder, "Choose meetings folder"), (chooseBackground, "Choose background file"),
@@ -477,7 +483,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             return view
         }
         func pathRow(_ page: SettingsPage, _ title: String, path: NSTextField, buttons: [NSButton], keywords: [String]) -> SettingsLazy<NSView> {
-            row(page, title, value: path, control: NSStackView(views: buttons), focus: buttons.first, keywords: keywords)
+            let stack = NSStackView(views: buttons)
+            stack.spacing = 8
+            let view = SettingsLazy { SettingsLayout.row(title, value: path, control: stack) }
+            destinations.append(.init(item: .init(page: page, title: title, detail: "", keywords: keywords)) {
+                .init(view: view.value, control: buttons.first ?? stack)
+            })
+            return view
         }
         loginError.textColor = .systemRed
         loginError.isHidden = true
@@ -533,6 +545,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                            control: meetingLanguage, keywords: ["meeting locale transcription speech whisper english automatic detect"])
         let teams = row(.meetings, "Teams speaker names", detail: "Final remote lines can show Teams names during recording and in the saved transcript. Applies from the next recording.",
                         control: teamsSpeakerNames, keywords: ["people participants identify recognition"])
+        let hideWhileSharing = row(.meetings, "Hide controls while sharing screen",
+                                   detail: "Best-effort detection hides the floating controls while presenting and restores them when sharing stops.",
+                                   control: autoHidePillWhenSharing,
+                                   keywords: ["screen share presenting pill floating panel auto hide"])
         let reminders = row(.meetings, "Calendar reminders", detail: "Calendar events offer recording reminders. \(Bundle.main.appName) never starts or stops recording automatically.",
                             control: calendarReminders, keywords: ["schedule notifications alerts"])
         let remindMe = row(.meetings, "Remind me", control: calendarReminderTime, keywords: ["calendar reminder time minutes before start"])
@@ -551,7 +567,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         destinations += pages.registerToolPage(.meetings) { [unowned self] in [
             SettingsLayout.sectionTitle("Recording"),
             SettingsLayout.group([meetings.value, folder.value, SettingsLayout.column([language.value, meetingLanguage.noteLabel]), teams.value,
-                                  translation.value]),
+                                  translation.value, hideWhileSharing.value]),
             SettingsLayout.sectionTitle("Calendar reminders"),
             SettingsLayout.group([SettingsLayout.column([reminders.value, calendarStatus]), remindMe.value, remindFor.value]),
             SettingsLayout.sectionTitle("Summary"),
@@ -697,9 +713,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         case .clipboard: [clipboardHistory]
         case .windows: [windowTiling]
         case .keepAwake: [keepAwakeEnabled, keepScreenOn]
-        case .meetings: [meetingsEnabled, chooseMeetingsFolder, meetingLanguage, teamsSpeakerNames, liveTranslation, calendarReminders,
-                         calendarReminderTime, calendarReminderEvents, summaryStyle, summaryLanguage, chooseBackground, clearBackground,
-                         changeSummaryTool, actionItemsView]
+        case .meetings: [meetingsEnabled, chooseMeetingsFolder, meetingLanguage, teamsSpeakerNames, liveTranslation, autoHidePillWhenSharing,
+                         calendarReminders, calendarReminderTime, calendarReminderEvents, summaryStyle, summaryLanguage, chooseBackground,
+                         clearBackground, changeSummaryTool, actionItemsView]
         case .dictation: [dictationEnabled, changePolishTool, dictationKey, dictationLanguage, dictationMicrophone, dictationNearbyText, dictationKeyboard]
         case .launcher: launcherPage.controls
         case .ai: aiPage.controls + speechModelRow.controls
@@ -819,6 +835,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
 
     @objc private func teamsChanged() { settings.teamsSpeakerNamesEnabled = teamsSpeakerNames.state == .on }
+
+    @objc private func autoHidePillChanged() {
+        settings.autoHidePillWhenSharing = autoHidePillWhenSharing.state == .on
+        onAutoHidePillWhenSharingChanged?()
+    }
 
     @objc private func actionItemsViewChanged() {
         settings.actionItemsViewEnabled = actionItemsView.state == .on

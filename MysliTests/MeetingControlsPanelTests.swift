@@ -243,11 +243,63 @@ final class MeetingControlsPanelTests: XCTestCase {
         XCTAssertTrue(sut.isVisible)
         XCTAssertEqual(button("Pause recording")?.isEnabled, false)
         XCTAssertEqual(button("Stop recording")?.isEnabled, false)
+        XCTAssertEqual(button("Hide panel")?.isEnabled, false)
+        XCTAssertEqual(sut.frame.width, MeetingControlsPanel.Layout.startingWidth)
 
         microphone = .granted
         prompt?.resume(returning: true)
         await start.value
         XCTAssertEqual(button("Pause recording")?.isEnabled, true)
+        XCTAssertEqual(button("Hide panel")?.isEnabled, true)
+        XCTAssertEqual(sut.frame.width, MeetingControlsPanel.Layout.recordingWidth)
+    }
+
+    func testCompactPillHideButtonHidesWithoutOpeningDrawerAndFitsAllLabelsWithoutTruncation() async throws {
+        func assertPillLabelsFit() throws {
+            let root = try XCTUnwrap(sut.contentView)
+            root.layoutSubtreeIfNeeded()
+            let labels = allViews.compactMap { $0 as? NSTextField }
+                .filter { !$0.isHiddenOrHasHiddenAncestor && !$0.stringValue.isEmpty }
+            XCTAssertFalse(labels.isEmpty)
+            for label in labels {
+                XCTAssertGreaterThanOrEqual(label.frame.width + 0.5, label.intrinsicContentSize.width,
+                                            "Truncated pill label: \(label.stringValue)")
+            }
+        }
+
+        microphone = .notDetermined
+        var prompt: CheckedContinuation<Bool, Never>?
+        answerMicrophonePrompt = { await withCheckedContinuation { prompt = $0 } }
+        let start = Task { await recorder.toggleRecording() }
+        await waitUntil { prompt != nil }
+        try assertPillLabelsFit()
+
+        microphone = .granted
+        prompt?.resume(returning: true)
+        await start.value
+        hostTime = hostTime + 245 // 4:05
+        recorder.onControlsChange?()
+        XCTAssertFalse(transcriptIsShown)
+        XCTAssertEqual(sut.frame.width, 292)
+        try assertPillLabelsFit()
+
+        recorder.pause()
+        XCTAssertEqual(sut.frame.width, 360)
+        try assertPillLabelsFit()
+
+        // Multi-hour timers also fit without truncating "Paused".
+        recorder.resume()
+        hostTime = hostTime + 45_296
+        recorder.pause()
+        XCTAssertGreaterThanOrEqual(sut.frame.width, 360)
+        try assertPillLabelsFit()
+
+        let compactHide = try XCTUnwrap(button("Hide panel"))
+        XCTAssertEqual(compactHide.title, "")
+        XCTAssertEqual(compactHide.frame.size, NSSize(width: 28, height: 28))
+        compactHide.performClick(nil)
+        XCTAssertFalse(sut.isVisible)
+        XCTAssertEqual(recorder.phase, .paused)
     }
 
     func testTheNoticesHaveACloseButtonThatClosesThePanel() async throws {

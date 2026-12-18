@@ -145,6 +145,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var notesHosting = MeetingNotesHosting(panel: meetingControlsPanel, recorder: meetingRecorder,
                                                         notes: meetingNotes,
                                                         showInViewer: { [weak self] in self?.viewMeeting($0, pane: .notes) })
+    private lazy var screenShareObserver: any ScreenShareObserving = ScreenShareObserver(
+        isCapturing: { [unowned self] in meetingRecorder.phase.isCapturing },
+        isEnabled: { [settings] in settings.autoHidePillWhenSharing },
+        onSharingChanged: { [weak self] in self?.meetingRecorder.setScreenSharing($0) }
+    )
     /// Made at the first user action that shows a meeting, so a refresh never makes the window.
     private var meetingViewer: MeetingViewerWindowController?
     private(set) var calendarReminders: CalendarReminderController?
@@ -287,6 +292,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             calendarReminderStartup?.cancel()
             calendarReminders?.shutDown()
             SystemNotifier.shared.onCalendarReminder = nil
+            screenShareObserver.stop()
             meetingNotes.shutDown()
         }
         if !logFiles.flush(timeout: 2) {
@@ -551,6 +557,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, self.settings.meetingsEnabled else { return }
             self.meetingControlsPanel.setLiveTranslationTarget(target)
         }
+        settingsWindow.onAutoHidePillWhenSharingChanged = { [weak self] in
+            self?.screenShareObserver.reconcile()
+        }
         settingsWindow.onShortcutsChanged = { [weak self] in
             guard let self else { return }
             hotkeyManager.refresh()
@@ -686,6 +695,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return LauncherMysliState(
             enabledTools: settings.enabledTools,
             meetingState: MeetingRecordingState(phase: meetingRecorder.phase),
+            meetingControlsHidden: meetingRecorder.isControlsHidden,
             keepAwakeActive: keepAwakeLabel != nil,
             keepAwakeLabel: keepAwakeLabel,
             hasLastDictation: dictation.canPasteLast
@@ -724,6 +734,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             meetingRecorder.stopRecording()
         case .writeMeetingNotes:
             meetingNotes.openCurrentTypedNotes()
+        case .hideMeetingControls:
+            meetingRecorder.dismissControls()
+        case .showMeetingControls:
+            meetingRecorder.showControls()
         case .openMeetings:
             showMeetings()
         case .keepAwake30m, .keepAwake1h, .keepAwake2h, .keepAwake4h, .keepAwakeIndefinitely:
@@ -808,6 +822,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             for editor in self?.editorWindows ?? [] {
                 editor.canAttachToMeeting = canAttach
             }
+            self?.screenShareObserver.reconcile()
         }
         meetingRecorder.onShowPermissions = { [weak self] in self?.settingsWindow.show(.permissions) }
         meetingNotes.onCheckWords = { [weak self] in self?.wordReviewWindow.show($0) }
@@ -819,6 +834,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         meetingControlsPanel.onSnapScreenshot = { [weak self] in self?.snapScreenshotToActiveMeeting() }
         meetingControlsPanel.bindRecorder()
         wordReviewWindow.bindController()
+        screenShareObserver.reconcile()
     }
 
     /// Only call from a user action: a click on a notification, a button, or a menu item.

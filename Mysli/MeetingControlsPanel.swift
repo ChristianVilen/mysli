@@ -63,11 +63,14 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private let mark = MeetingStatusMark()
     private let timeLabel = NSTextField.makeLabel(size: 13, weight: .semibold, digits: true)
     private let wordLabel = NSTextField.makeLabel(size: 13, weight: .semibold)
+    private let statusStack = NSStackView()
+    private let buttonsStack = NSStackView()
     private lazy var pauseButton = MeetingPanelButton(target: self, action: #selector(pauseClicked))
     private lazy var stopButton = MeetingPanelButton(target: self, action: #selector(stopClicked))
     private lazy var closeButton = MeetingPanelButton(target: self, action: #selector(closeClicked))
     private lazy var transcriptButton = MeetingPanelButton(target: self, action: #selector(transcriptClicked))
     private lazy var notesButton = MeetingPanelButton(target: self, action: #selector(notesClicked))
+    private lazy var hideButton = MeetingPanelButton(target: self, action: #selector(hideClicked))
     private let buttonSeparator = MeetingPanelFill(color: .separatorColor, rounded: .none)
     private let noteLabel = NSTextField.makeWrappingLabel(size: 12, color: .secondaryLabelColor)
     private let drawer: MeetingTranscriptDrawer
@@ -387,12 +390,13 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         timeLabel.textColor = isPaused ? .secondaryLabelColor : .labelColor
         wordLabel.show(MeetingPanelCopy.word(for: status))
 
-        for view in [pauseButton, stopButton, notesButton, transcriptButton, buttonSeparator] { view.isHidden = !isRecorder }
+        for view in [pauseButton, stopButton, notesButton, transcriptButton, hideButton, buttonSeparator] { view.isHidden = !isRecorder }
         closeButton.isHidden = isRecorder
         pauseButton.isEnabled = !isStarting
         stopButton.isEnabled = !isStarting
         transcriptButton.isEnabled = !isStarting
         notesButton.isEnabled = !isStarting
+        hideButton.isEnabled = !isStarting
         pauseButton.configure(symbol: isPaused ? Self.symbol("circle.fill", size: 9, color: .systemRed)
                                                : Self.symbol("pause.fill", size: 12, color: .labelColor),
                               copy: MeetingPanelCopy.pauseButton(isPaused: isPaused))
@@ -419,18 +423,26 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     }
 
     private func pillSize(for shape: Shape) -> CGSize {
-        guard !shape.isOpen else {
-            return CGSize(width: shape.content.showsNotes ? notesWidth : Layout.openWidth, height: Layout.pillHeight)
+        let baseWidth: CGFloat
+        if shape.isOpen {
+            baseWidth = shape.content.showsNotes ? notesWidth : Layout.openWidth
+        } else {
+            switch shape.status {
+            case .starting: baseWidth = Layout.startingWidth
+            case .recording: baseWidth = Layout.recordingWidth
+            case .paused: baseWidth = Layout.pausedWidth
+            case .saved, .interrupted:
+                let width = Layout.noticeWidth - Layout.noteLeading - Layout.noteTrailing
+                let note = noteLabel.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude))
+                return CGSize(width: Layout.noticeWidth, height: Layout.noteTop + ceil(note.height) + Layout.noteBottom)
+            }
         }
-        switch shape.status {
-        case .starting: return CGSize(width: Layout.startingWidth, height: Layout.pillHeight)
-        case .recording: return CGSize(width: Layout.recordingWidth, height: Layout.pillHeight)
-        case .paused: return CGSize(width: Layout.pausedWidth, height: Layout.pillHeight)
-        case .saved, .interrupted:
-            let width = Layout.noticeWidth - Layout.noteLeading - Layout.noteTrailing
-            let note = noteLabel.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude))
-            return CGSize(width: Layout.noticeWidth, height: Layout.noteTop + ceil(note.height) + Layout.noteBottom)
-        }
+        return CGSize(width: max(baseWidth, minimumCompactWidth()), height: Layout.pillHeight)
+    }
+
+    private func minimumCompactWidth() -> CGFloat {
+        ceil(Layout.pillLeading + statusStack.fittingSize.width + Layout.buttonSpacing
+             + buttonsStack.fittingSize.width + Layout.pillTrailing)
     }
 
     private func drawerHeight(for shape: Shape) -> CGFloat {
@@ -520,6 +532,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
     @objc private func pauseClicked() { recorder.togglePause() }
     @objc private func stopClicked() { recorder.stopRecording() }
+    @objc private func hideClicked() { recorder.dismissControls() }
     @objc private func closeClicked() {
         if notesView != nil { onCloseNotes?() }
         recorder.dismissControls()
@@ -569,6 +582,9 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
             copy: MeetingPanelCopy.Button(title: title,
                                           label: MeetingPanelCopy.notesButton.label,
                                           tooltip: MeetingPanelCopy.notesButton.tooltip))
+        if isVisible, let drawnShape, !drawnShape.isOpen {
+            relayout(drawnShape, animated: false)
+        }
     }
 
     private func splitBegan() {
@@ -683,34 +699,40 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         spinner.isDisplayedWhenStopped = true
         spinner.setAccessibilityElement(false)
         wordLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let status = NSStackView(views: [spinner, mark, timeLabel, wordLabel])
-        status.orientation = .horizontal
-        status.spacing = Layout.statusSpacing
-        status.detachesHiddenViews = true
-        status.translatesAutoresizingMaskIntoConstraints = false
+        for view in [spinner, mark, timeLabel, wordLabel] { statusStack.addArrangedSubview(view) }
+        statusStack.orientation = .horizontal
+        statusStack.alignment = .centerY
+        statusStack.spacing = Layout.statusSpacing
+        statusStack.detachesHiddenViews = true
+        statusStack.translatesAutoresizingMaskIntoConstraints = false
 
         stopButton.configure(symbol: Self.symbol("stop.fill", size: 11, color: .systemRed), copy: MeetingPanelCopy.stopButton)
         closeButton.configure(symbol: Self.symbol("xmark", size: 11, color: .labelColor), copy: MeetingPanelCopy.closeButton)
         notesButton.configure(symbol: Self.symbol("square.and.pencil", size: 13, color: .labelColor),
                               copy: MeetingPanelCopy.notesButton)
+        hideButton.configure(symbol: Self.symbol("eye.slash", size: 11, color: .labelColor),
+                             copy: MeetingPanelCopy.pillHideButton)
         buttonSeparator.translatesAutoresizingMaskIntoConstraints = false
-        let buttons = NSStackView(views: [pauseButton, stopButton, closeButton, buttonSeparator, notesButton, transcriptButton])
-        buttons.orientation = .horizontal
-        buttons.spacing = Layout.buttonSpacing
-        buttons.detachesHiddenViews = true
-        buttons.translatesAutoresizingMaskIntoConstraints = false
+        for view in [pauseButton, stopButton, closeButton, buttonSeparator, notesButton, transcriptButton, hideButton] {
+            buttonsStack.addArrangedSubview(view)
+        }
+        buttonsStack.orientation = .horizontal
+        buttonsStack.alignment = .centerY
+        buttonsStack.spacing = Layout.buttonSpacing
+        buttonsStack.detachesHiddenViews = true
+        buttonsStack.translatesAutoresizingMaskIntoConstraints = false
 
         noteLabel.translatesAutoresizingMaskIntoConstraints = false
         noteLabel.preferredMaxLayoutWidth = Layout.noticeWidth - Layout.noteLeading - Layout.noteTrailing
         noteLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        for view in [status, buttons, noteLabel] { pill.addSubview(view) }
+        for view in [statusStack, buttonsStack, noteLabel] { pill.addSubview(view) }
         NSLayoutConstraint.activate([
-            status.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: Layout.pillLeading),
-            status.centerYAnchor.constraint(equalTo: pill.topAnchor, constant: Layout.pillHeight / 2),
-            status.trailingAnchor.constraint(lessThanOrEqualTo: buttons.leadingAnchor, constant: -Layout.buttonSpacing),
-            buttons.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -Layout.pillTrailing),
-            buttons.centerYAnchor.constraint(equalTo: pill.topAnchor, constant: Layout.pillHeight / 2),
+            statusStack.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: Layout.pillLeading),
+            statusStack.centerYAnchor.constraint(equalTo: pill.topAnchor, constant: Layout.pillHeight / 2),
+            statusStack.trailingAnchor.constraint(lessThanOrEqualTo: buttonsStack.leadingAnchor, constant: -Layout.buttonSpacing),
+            buttonsStack.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -Layout.pillTrailing),
+            buttonsStack.centerYAnchor.constraint(equalTo: pill.topAnchor, constant: Layout.pillHeight / 2),
             buttonSeparator.widthAnchor.constraint(equalToConstant: 0.5),
             buttonSeparator.heightAnchor.constraint(equalToConstant: 18),
             noteLabel.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: Layout.noteLeading),

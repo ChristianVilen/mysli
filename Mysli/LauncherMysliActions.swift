@@ -7,6 +7,8 @@ enum LauncherMysliActionID: String, Sendable, Equatable, Hashable, CaseIterable 
     case resumeMeetingRecording
     case stopMeetingRecording
     case writeMeetingNotes
+    case hideMeetingControls
+    case showMeetingControls
     case openMeetings
 
     // Keep Awake
@@ -83,6 +85,7 @@ enum MeetingRecordingState: String, Sendable, Equatable {
 struct LauncherMysliState: Sendable, Equatable {
     let enabledTools: Set<MysliTool>
     let meetingState: MeetingRecordingState
+    let meetingControlsHidden: Bool
     let keepAwakeActive: Bool
     let keepAwakeLabel: String?
     let hasLastDictation: Bool
@@ -90,12 +93,14 @@ struct LauncherMysliState: Sendable, Equatable {
     init(
         enabledTools: Set<MysliTool> = MysliTool.defaultSelection,
         meetingState: MeetingRecordingState = .idle,
+        meetingControlsHidden: Bool = false,
         keepAwakeActive: Bool = false,
         keepAwakeLabel: String? = nil,
         hasLastDictation: Bool = false
     ) {
         self.enabledTools = enabledTools
         self.meetingState = meetingState
+        self.meetingControlsHidden = meetingControlsHidden
         self.keepAwakeActive = keepAwakeActive
         self.keepAwakeLabel = keepAwakeLabel
         self.hasLastDictation = hasLastDictation
@@ -111,7 +116,7 @@ enum LauncherMysliActions {
         var result: [LauncherItem] = []
 
         if state.enabledTools.contains(.meetings) {
-            result.append(contentsOf: meetingItems(for: state.meetingState))
+            result.append(contentsOf: meetingItems(for: state.meetingState, controlsHidden: state.meetingControlsHidden))
         }
 
         if state.enabledTools.contains(.keepAwake) {
@@ -150,7 +155,7 @@ enum LauncherMysliActions {
         return result
     }
 
-    private static func meetingItems(for state: MeetingRecordingState) -> [LauncherItem] {
+    private static func meetingItems(for state: MeetingRecordingState, controlsHidden: Bool) -> [LauncherItem] {
         var items: [LauncherItem] = []
         switch state {
         case .idle:
@@ -185,6 +190,7 @@ enum LauncherMysliActions {
                 symbolName: "square.and.pencil",
                 aliases: ["notes", "typed notes", "meeting notes"]
             ))
+            items.append(controlsActionItem(hidden: controlsHidden, subtitle: "Meetings · Recording"))
         case .paused:
             items.append(actionItem(
                 .resumeMeetingRecording,
@@ -207,6 +213,7 @@ enum LauncherMysliActions {
                 symbolName: "square.and.pencil",
                 aliases: ["notes", "typed notes", "meeting notes"]
             ))
+            items.append(controlsActionItem(hidden: controlsHidden, subtitle: "Meetings · Paused"))
         }
 
         items.append(actionItem(
@@ -217,6 +224,25 @@ enum LauncherMysliActions {
             aliases: ["meetings", "meeting notes", "transcripts", "summaries", "recordings"]
         ))
         return items
+    }
+
+    private static func controlsActionItem(hidden: Bool, subtitle: String) -> LauncherItem {
+        if hidden {
+            return actionItem(
+                .showMeetingControls,
+                title: "Show Meeting Controls",
+                subtitle: subtitle,
+                symbolName: "eye",
+                aliases: ["show controls", "show pill", "meeting controls", "show panel"]
+            )
+        }
+        return actionItem(
+            .hideMeetingControls,
+            title: "Hide Meeting Controls",
+            subtitle: subtitle,
+            symbolName: "eye.slash",
+            aliases: ["hide controls", "hide pill", "meeting controls", "hide panel"]
+        )
     }
 
     private static func keepAwakeItems(active: Bool, label: String?) -> [LauncherItem] {

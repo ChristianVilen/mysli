@@ -302,6 +302,11 @@ final class Settings {
         set { defaults.set(newValue, forKey: "teamsSpeakerNamesEnabled") }
     }
 
+    var autoHidePillWhenSharing: Bool {
+        get { defaults.object(forKey: "autoHidePillWhenSharing") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "autoHidePillWhenSharing") }
+    }
+
     var actionItemsViewEnabled: Bool {
         get { defaults.bool(forKey: "actionItemsViewEnabled") }
         set { defaults.set(newValue, forKey: "actionItemsViewEnabled") }

@@ -2,15 +2,15 @@
 import AppKit
 import SwiftUI
 
-#Preview("Meeting controls · Starting", traits: .fixedLayout(width: 270, height: 42)) {
+#Preview("Meeting controls · Starting", traits: .fixedLayout(width: 304, height: 42)) {
     MeetingPreviews.controls(.starting)
 }
 
-#Preview("Meeting controls · Recording", traits: .fixedLayout(width: 258, height: 42)) {
+#Preview("Meeting controls · Recording", traits: .fixedLayout(width: 292, height: 42)) {
     MeetingPreviews.controls(.recording, recordedTime: 784)
 }
 
-#Preview("Meeting controls · Paused", traits: .fixedLayout(width: 326, height: 42)) {
+#Preview("Meeting controls · Paused", traits: .fixedLayout(width: 360, height: 42)) {
     MeetingPreviews.controls(.paused, recordedTime: 784, reduceTransparency: true)
 }
 

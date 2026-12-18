@@ -672,6 +672,60 @@ final class MeetingRecorderTests: XCTestCase {
         XCTAssertFalse(sleepPreventer.isPreventing)
         XCTAssertEqual(sleepPreventer.beginCount, 0)
     }
+
+    func testScreenSharingAutoHidesAndRestoresWhileManualHideAndOverrideBehaveIndependently() async {
+        var requests: [MeetingControlsRequest] = []
+        sut.onControlsRequest = { requests.append($0) }
+
+        await sut.toggleRecording()
+        XCTAssertNotNil(sut.controls)
+        XCTAssertFalse(sut.isControlsHidden)
+
+        // Screen sharing auto-hides, then restores automatically when sharing stops.
+        sut.setScreenSharing(true)
+        XCTAssertNil(sut.controls)
+        XCTAssertTrue(sut.isControlsHidden)
+
+        sut.setScreenSharing(false)
+        XCTAssertNotNil(sut.controls)
+        XCTAssertFalse(sut.isControlsHidden)
+
+        // Show Meeting Controls during active screen sharing keeps controls visible for the rest of that share.
+        sut.setScreenSharing(true)
+        XCTAssertNil(sut.controls)
+        sut.showControls()
+        XCTAssertNotNil(sut.controls)
+        XCTAssertFalse(sut.isControlsHidden)
+        XCTAssertEqual(requests, [.focus])
+
+        // Ending that share resets sharingOverride so the next share auto-hides again.
+        sut.setScreenSharing(false)
+        XCTAssertNotNil(sut.controls)
+        sut.setScreenSharing(true)
+        XCTAssertNil(sut.controls)
+
+        // Manual hide during an override clears the override and stays hidden after screen sharing ends.
+        sut.showControls()
+        XCTAssertNotNil(sut.controls)
+        sut.dismissControls()
+        XCTAssertNil(sut.controls)
+        sut.setScreenSharing(false)
+        XCTAssertNil(sut.controls)
+        XCTAssertTrue(sut.isControlsHidden)
+
+        // Manual hide begun before screen sharing also stays hidden after screen sharing ends.
+        sut.setScreenSharing(true)
+        XCTAssertNil(sut.controls)
+        sut.setScreenSharing(false)
+        XCTAssertNil(sut.controls)
+
+        // Next recording resets visibility state cleanly.
+        sut.stopRecording()
+        noticeCloses.last?()
+        await sut.toggleRecording()
+        XCTAssertNotNil(sut.controls)
+        XCTAssertFalse(sut.isControlsHidden)
+    }
 }
 
 private final class DelayedCapture: FakeMeetingAudioCapture {

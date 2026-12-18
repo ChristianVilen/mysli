@@ -60,6 +60,10 @@ enum MeetingPanelCopy {
         title: "Hide", label: "Hide panel",
         tooltip: "Recording continues. Choose Show Meeting Controls in the Mysli menu to bring the panel back.")
 
+    static let pillHideButton = Button(
+        title: nil, label: "Hide panel",
+        tooltip: hideButton.tooltip)
+
     static let transcriptTitle = "Live transcript"
     static let draftNote = "Draft until you stop"
     static let draftTooltip = "Rough text while you record. Mysli writes the full transcript after you stop."

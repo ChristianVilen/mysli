@@ -175,6 +175,16 @@ final class SettingsTests: XCTestCase {
         XCTAssertFalse(Settings(defaults: defaults, loginItem: loginItem).keepDisplayAwake)
     }
 
+    func testAutoHidePillWhenSharingDefaultsToTrueWithoutWritingAndRoundTrips() {
+        XCTAssertTrue(sut.autoHidePillWhenSharing)
+        XCTAssertNil(defaults.object(forKey: "autoHidePillWhenSharing"))
+        sut.autoHidePillWhenSharing = false
+        XCTAssertEqual(defaults.object(forKey: "autoHidePillWhenSharing") as? Bool, false)
+        XCTAssertFalse(Settings(defaults: defaults, loginItem: loginItem).autoHidePillWhenSharing)
+        sut.autoHidePillWhenSharing = true
+        XCTAssertTrue(Settings(defaults: defaults, loginItem: loginItem).autoHidePillWhenSharing)
+    }
+
     func testContextSetterSavesThePathAndNilRemovesTheKey() {
         sut.meetingContextFile = URL(fileURLWithPath: "/Users/example/background.md")
         XCTAssertEqual(defaults.string(forKey: "meetingContextFile"), "/Users/example/background.md")

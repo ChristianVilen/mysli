@@ -4,9 +4,9 @@ extension MeetingControlsPanel {
     enum Layout {
         static let cornerRadius: CGFloat = 18
         static let pillHeight: CGFloat = 42
-        static let recordingWidth: CGFloat = 258
-        static let startingWidth: CGFloat = 270
-        static let pausedWidth: CGFloat = 326
+        static let recordingWidth: CGFloat = 292
+        static let startingWidth: CGFloat = 304
+        static let pausedWidth: CGFloat = 360
         static let noticeWidth: CGFloat = 300
         /// The pill and the drawer while the drawer is open.
         static let openWidth: CGFloat = 380
@@ -109,6 +109,8 @@ final class MeetingPanelButton: NSButton {
         imageHugsTitle = true
         title = ""
         translatesAutoresizingMaskIntoConstraints = false
+        setContentHuggingPriority(.required, for: .vertical)
+        setContentCompressionResistancePriority(.required, for: .vertical)
         if floats {
             let shadow = NSShadow()
             shadow.shadowBlurRadius = 10
@@ -135,6 +137,8 @@ final class MeetingPanelButton: NSButton {
         toolTip = copy.tooltip
         invalidateIntrinsicContentSize()
     }
+
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
 
     override var intrinsicContentSize: NSSize {
         let side = MeetingControlsPanel.Layout.buttonSize

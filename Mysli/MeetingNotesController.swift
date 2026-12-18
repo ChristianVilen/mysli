@@ -103,7 +103,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         meterItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         recordItem = NSMenuItem(title: "", action: #selector(recordClicked), keyEquivalent: "")
         pauseItem = NSMenuItem(title: "", action: #selector(pauseClicked), keyEquivalent: "")
-        showControlsItem = NSMenuItem(title: "Show Meeting Controls", action: #selector(showControlsClicked), keyEquivalent: "")
+        showControlsItem = NSMenuItem(title: "Show Meeting Controls", action: #selector(toggleControlsClicked), keyEquivalent: "")
         restorePositionItem = NSMenuItem(title: "Restore Default Position", action: #selector(restorePositionClicked),
                                          keyEquivalent: "")
         progressItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -166,7 +166,10 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        menuItem !== recordItem || recorder.phase != .starting
+        if menuItem === showControlsItem {
+            menuItem.title = recorder.isControlsHidden ? "Show Meeting Controls" : "Hide Meeting Controls"
+        }
+        return menuItem !== recordItem || recorder.phase != .starting
     }
 
     /// Takes only folders that Mysli named. Processing rewrites the transcript,
@@ -204,8 +207,8 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         recorder.togglePause()
     }
 
-    @objc private func showControlsClicked() {
-        recorder.showControls()
+    @objc private func toggleControlsClicked() {
+        recorder.isControlsHidden ? recorder.showControls() : recorder.dismissControls()
     }
 
     @objc private func restorePositionClicked() {
@@ -600,6 +603,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         recordItem.title = phase.isCapturing ? "Stop Recording Meeting" : "Start Recording Meeting"
         writeNotesItem.isHidden = !phase.isCapturing
         pauseItem.title = phase == .paused ? "Resume Recording" : "Pause Recording"
+        showControlsItem.title = recorder.isControlsHidden ? "Show Meeting Controls" : "Hide Meeting Controls"
         for item in [pauseItem, showControlsItem, restorePositionItem, meterItem] { item.isHidden = !phase.isCapturing }
         reconcileMeterTimer()
         progressItem.isHidden = current == nil

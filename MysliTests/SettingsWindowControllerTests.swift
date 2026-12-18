@@ -198,8 +198,16 @@ final class SettingsWindowControllerTests: XCTestCase {
 
     func testChooseCancelClearAndFolderCallback() {
         var folders: [URL] = []
+        var autoHideChanges = 0
         sut.onMeetingsFolderChanged = { folders.append($0) }
+        sut.onAutoHidePillWhenSharingChanged = { autoHideChanges += 1 }
         sut.show()
+        XCTAssertEqual(sut.autoHidePillWhenSharing.state, .on)
+
+        sut.autoHidePillWhenSharing.performClick(nil)
+        XCTAssertFalse(settings.autoHidePillWhenSharing)
+        XCTAssertEqual(autoHideChanges, 1)
+
         picked = URL(fileURLWithPath: "/Users/example/Notes")
         sut.chooseMeetingsFolder.performClick(nil)
         XCTAssertEqual(settings.meetingsFolder.path, "/Users/example/Notes")
@@ -632,7 +640,8 @@ final class SettingsWindowControllerTests: XCTestCase {
             case .windows: [sut.windowTiling] + shortcuts(.windows) + guides(.windows)
             case .keepAwake: [sut.keepAwakeEnabled, sut.keepScreenOn] + guides(.keepAwake)
             case .meetings: [sut.meetingsEnabled, sut.chooseMeetingsFolder, sut.meetingLanguage, sut.teamsSpeakerNames,
-                             sut.liveTranslation, sut.calendarReminders, sut.calendarReminderTime, sut.calendarReminderEvents,
+                             sut.liveTranslation, sut.autoHidePillWhenSharing,
+                             sut.calendarReminders, sut.calendarReminderTime, sut.calendarReminderEvents,
                              sut.summaryStyle, sut.summaryLanguage, sut.chooseBackground, sut.clearBackground, sut.changeSummaryTool,
                              sut.actionItemsView] + guides(.meetings)
             case .permissions: sut.permissionsPage.controls + guides(.permissions)

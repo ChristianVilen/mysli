@@ -332,6 +332,23 @@ final class LauncherSourcesTests: XCTestCase {
             .pauseMeetingRecording,
             .stopMeetingRecording,
             .writeMeetingNotes,
+            .hideMeetingControls,
+            .openMeetings,
+            .openSettings,
+            .openPermissions,
+            .openLogs,
+        ])
+
+        let recordingHidden = actionIDs(for: LauncherMysliState(
+            enabledTools: [.meetings],
+            meetingState: .recording,
+            meetingControlsHidden: true
+        ))
+        XCTAssertEqual(recordingHidden, [
+            .pauseMeetingRecording,
+            .stopMeetingRecording,
+            .writeMeetingNotes,
+            .showMeetingControls,
             .openMeetings,
             .openSettings,
             .openPermissions,
@@ -343,6 +360,23 @@ final class LauncherSourcesTests: XCTestCase {
             .resumeMeetingRecording,
             .stopMeetingRecording,
             .writeMeetingNotes,
+            .hideMeetingControls,
+            .openMeetings,
+            .openSettings,
+            .openPermissions,
+            .openLogs,
+        ])
+
+        let pausedHidden = actionIDs(for: LauncherMysliState(
+            enabledTools: [.meetings],
+            meetingState: .paused,
+            meetingControlsHidden: true
+        ))
+        XCTAssertEqual(pausedHidden, [
+            .resumeMeetingRecording,
+            .stopMeetingRecording,
+            .writeMeetingNotes,
+            .showMeetingControls,
             .openMeetings,
             .openSettings,
             .openPermissions,

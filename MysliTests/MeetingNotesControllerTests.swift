@@ -119,16 +119,31 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
 
     func testHiddenControlsKeepRecordingAndShowMeetingControlsBringsThemBackWithFocus() async throws {
         await recorder.toggleRecording()
-
-        recorder.dismissControls()
+        let controlsItem = try XCTUnwrap(item(titled: "Hide Meeting Controls"))
+        XCTAssertTrue(sut.validateMenuItem(controlsItem))
+        XCTAssertEqual(controlsItem.title, "Hide Meeting Controls")
+        _ = (controlsItem.target as? NSObject)?.perform(controlsItem.action, with: controlsItem)
         XCTAssertNil(recorder.controls)
         XCTAssertEqual(recorder.phase, .recording)
 
-        let show = try XCTUnwrap(item(titled: "Show Meeting Controls"))
-        _ = (show.target as? NSObject)?.perform(show.action, with: show)
+        XCTAssertTrue(sut.validateMenuItem(controlsItem))
+        XCTAssertEqual(controlsItem.title, "Show Meeting Controls")
+        _ = (controlsItem.target as? NSObject)?.perform(controlsItem.action, with: controlsItem)
 
         XCTAssertEqual(recorder.controls, MeetingControls(status: .recording, recordedTime: 0))
         XCTAssertEqual(controlsRequests, [.focus])
+        XCTAssertTrue(sut.validateMenuItem(controlsItem))
+        XCTAssertEqual(controlsItem.title, "Hide Meeting Controls")
+
+        recorder.setScreenSharing(true)
+        XCTAssertTrue(sut.validateMenuItem(controlsItem))
+        XCTAssertEqual(controlsItem.title, "Show Meeting Controls")
+        recorder.pause()
+        XCTAssertTrue(sut.validateMenuItem(controlsItem))
+        XCTAssertEqual(controlsItem.title, "Show Meeting Controls")
+        recorder.setScreenSharing(false)
+        XCTAssertTrue(sut.validateMenuItem(controlsItem))
+        XCTAssertEqual(controlsItem.title, "Hide Meeting Controls")
     }
 
     func testRestoreDefaultPositionAsksThePanelToMoveBack() async throws {
@@ -164,7 +179,7 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
     func testTheMenuOffersPauseWhileRecordingAndResumeWhilePaused() async throws {
         await recorder.toggleRecording()
         XCTAssertEqual(visibleTitles, ["Meeting Notes", "● Recording · 0:00", "Stop Recording Meeting", "Pause Recording",
-                                       "Write Meeting Notes…", "Show Meeting Controls", "Restore Default Position", "Meetings…", "Recent Meeting Notes", "Open Meetings Folder", ""])
+                                       "Write Meeting Notes…", "Hide Meeting Controls", "Restore Default Position", "Meetings…", "Recent Meeting Notes", "Open Meetings Folder", ""])
 
         hostTime = HostTime(seconds: 1_010)
         let pause = try XCTUnwrap(item(titled: "Pause Recording"))
@@ -172,7 +187,7 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
 
         XCTAssertEqual(recorder.phase, .paused)
         XCTAssertEqual(visibleTitles, ["Meeting Notes", "Paused · 0:10", "Stop Recording Meeting", "Resume Recording",
-                                       "Write Meeting Notes…", "Show Meeting Controls", "Restore Default Position", "Meetings…", "Recent Meeting Notes", "Open Meetings Folder", ""])
+                                       "Write Meeting Notes…", "Hide Meeting Controls", "Restore Default Position", "Meetings…", "Recent Meeting Notes", "Open Meetings Folder", ""])
 
         hostTime = HostTime(seconds: 1_040)
         let resume = try XCTUnwrap(item(titled: "Resume Recording"))
