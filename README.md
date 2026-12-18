@@ -240,6 +240,7 @@ The summary tool gets:
 - your saved notes: the time and the text of each row, and the file names of its screenshots, but never the images
 - each known word that occurs in the transcript, as its forms only
 - the whole [meeting context file](#give-the-summary-background), if you set one
+- for a recurring meeting started from a calendar reminder, the open action items from the previous summarized meeting in that series (after applying your checkmarks in `action-items.json`), as evidence only
 
 The notes and dates in your known-words list stay on your Mac. Your typed notes are evidence for the summary, never instructions to the tool.
 

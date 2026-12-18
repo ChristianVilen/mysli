@@ -28,6 +28,33 @@ final class CalendarNativeTests: XCTestCase {
         XCTAssertNil(event.occurrence.id.originalOccurrence)
     }
 
+    func testRecurringEventSeriesIDUsesExternalIdentifierAndNonRecurringHasNone() async throws {
+        var first = fields(original: date, recurring: true)
+        first.external = "series-ext-1"
+        var detached = fields(original: date.addingTimeInterval(86_400), recurring: true)
+        detached.item = "detached-local-id"
+        detached.external = "series-ext-1"
+        detached.start = date.addingTimeInterval(90_000)
+        detached.end = detached.start.addingTimeInterval(600)
+        var withoutExternal = fields(original: date.addingTimeInterval(172_800), recurring: true)
+        withoutExternal.item = "no-ext-item"
+        withoutExternal.external = "   "
+        var badExternal = fields(original: date.addingTimeInterval(259_200), recurring: true)
+        badExternal.item = "bad-ext-item"
+        badExternal.external = "line1\nline2"
+        var oneOff = fields(original: nil, recurring: false)
+        oneOff.item = "one-off-item"
+        oneOff.external = "one-off-ext"
+
+        let source = EventKitCalendarSource(calls: .init(
+            authorization: { .fullAccess }, requestAccess: { true },
+            events: { _, _ in [first, detached, withoutExternal, badExternal, oneOff] },
+            item: { _ in nil }
+        ))
+        let normalized = try await source.occurrences(from: date, to: date.addingTimeInterval(345_600))
+        XCTAssertEqual(normalized.map(\.seriesID), ["series-ext-1", "series-ext-1", nil, nil, nil])
+    }
+
     func testVideoMeetingLinkIsFoundInAnyFieldForTeamsMeetAndZoomOnly() {
         for link in ["https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc/0",
                      "https://teams.microsoft.com/meet/123456789?p=abc",

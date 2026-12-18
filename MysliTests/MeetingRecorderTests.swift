@@ -70,6 +70,21 @@ final class MeetingRecorderTests: XCTestCase {
         XCTAssertEqual(sut.phase, .recording)
     }
 
+    func testStartRecordingSavesSeriesIDOnlyWhenProvided() async throws {
+        let session = await sut.startRecording(title: "Weekly sync", seriesID: "series-ext-1")
+        XCTAssertNotNil(session)
+        let recurringFolder = try XCTUnwrap(sut.activeMeeting)
+        XCTAssertEqual(recurringFolder.title, "Weekly sync")
+        XCTAssertEqual(recurringFolder.seriesID, "series-ext-1")
+        sut.stopRecording()
+
+        let manual = await sut.startRecording()
+        XCTAssertNotNil(manual)
+        let manualFolder = try XCTUnwrap(sut.activeMeeting)
+        XCTAssertNil(manualFolder.seriesID)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: manualFolder.url.appendingPathComponent("meeting.json").path))
+    }
+
     private var root: URL!
     private var microphone = MicrophoneAccess.granted
     private var answerMicrophonePrompt: () async -> Bool = { false }

@@ -70,6 +70,96 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
                        "**[00:00:01] Them:** Let's ship on Friday\n\n**[00:00:04] Me:** Sounds good\n")
     }
 
+    func testRecurringMeetingSummaryAndUpdateSummaryCarryOverPreviousOpenItemsWithoutModifyingPreviousFolder() async throws {
+        let root = try makeTemporaryDirectory()
+        let previous = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 8, 10, 0))
+        try previous.saveMetadata(title: "Weekly sync", seriesID: "series-weekly")
+        let previousSummary = """
+        # Weekly sync
+
+        ## Action items
+        - [ ] Mira: Send the checklist.
+        - [ ] Jon: Book the room.
+        """
+        try previous.write(previousSummary, to: .summary)
+        let parsed = MeetingActionItems.parse(markdown: previousSummary, meeting: previous,
+                                              meetingTitle: "Weekly sync", meetingStart: localDate(2026, 12, 8, 10, 0))
+        let jonItem = try XCTUnwrap(parsed.first { $0.owner == "Jon" })
+        let miraItem = try XCTUnwrap(parsed.first { $0.owner == "Mira" })
+        try MeetingActionItemStateStore.setDone(true, for: jonItem)
+
+        let current = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 15, 10, 0))
+        try current.saveMetadata(title: "Weekly sync", seriesID: "series-weekly")
+        for track in MeetingTrack.allCases {
+            FileManager.default.createFile(atPath: current.audioURL(track).path, contents: Data())
+        }
+
+        // Hold a lock on the previous folder to prove summarization never locks or writes to it.
+        let previousLock = try previous.lock()
+        defer { previousLock.release() }
+        let previousFilesBefore = try FileManager.default.contentsOfDirectory(atPath: previous.url.path).sorted()
+        let previousSummaryBefore = try previous.read(.summary)
+
+        let processor = makeProcessor()
+        let outcome = await process(current, with: processor)
+        XCTAssertEqual(outcome, .done(summary: current.url(for: .summary)))
+
+        let firstPrompt = try XCTUnwrap(runner.calls.last?.arguments.last)
+        XCTAssertTrue(firstPrompt.contains("<previous-action-items>\n- Mira: Send the checklist.\n</previous-action-items>"))
+        XCTAssertFalse(firstPrompt.contains("Book the room."))
+        XCTAssertEqual(try previous.read(.summary), previousSummaryBefore)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: previous.url.path).sorted(), previousFilesBefore)
+
+        // Marking the last item done in the previous meeting makes Update summary send the plain prompt.
+        try MeetingActionItemStateStore.setDone(true, for: miraItem)
+        let updated = await processor.updateSummary(current, engines: .automatic)
+        XCTAssertEqual(updated, .updated(summary: current.url(for: .summary)))
+
+        let updatedPrompt = try XCTUnwrap(runner.calls.last?.arguments.last)
+        XCTAssertFalse(updatedPrompt.contains("<previous-action-items>"))
+        XCTAssertEqual(updatedPrompt, SummaryPrompt.make(
+            transcript: "**[00:00:01] Them:** Let's ship on Friday\n\n**[00:00:04] Me:** Sounds good\n",
+            knownWords: .none))
+    }
+
+    func testOpenItemCarriesAcrossThreeMeetingsInSeries() async throws {
+        let root = try makeTemporaryDirectory()
+        let meeting1 = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 1, 10, 0))
+        try meeting1.saveMetadata(title: "Weekly sync", seriesID: "series-chain")
+        try meeting1.write("# Weekly sync\n\n## Action items\n- [ ] Anna: Send the offer\n", to: .summary)
+
+        let meeting2 = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 8, 10, 0))
+        try meeting2.saveMetadata(title: "Weekly sync", seriesID: "series-chain")
+        for track in MeetingTrack.allCases {
+            FileManager.default.createFile(atPath: meeting2.audioURL(track).path, contents: Data())
+        }
+        runner.results["agy"] = .reply("""
+        ## Summary
+        Still waiting on the offer.
+
+        ## Previous action items
+        - Anna: Send the offer — Still open
+        """)
+
+        let processor = makeProcessor()
+        let secondOutcome = await process(meeting2, with: processor)
+        XCTAssertEqual(secondOutcome, .done(summary: meeting2.url(for: .summary)))
+        let secondPrompt = try XCTUnwrap(runner.calls.last?.arguments.last)
+        XCTAssertTrue(secondPrompt.contains("<previous-action-items>\n- Anna: Send the offer\n</previous-action-items>"))
+
+        let meeting3 = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 15, 10, 0))
+        try meeting3.saveMetadata(title: "Weekly sync", seriesID: "series-chain")
+        for track in MeetingTrack.allCases {
+            FileManager.default.createFile(atPath: meeting3.audioURL(track).path, contents: Data())
+        }
+        runner.results["agy"] = .reply(defaultNotes)
+
+        let thirdOutcome = await process(meeting3, with: processor)
+        XCTAssertEqual(thirdOutcome, .done(summary: meeting3.url(for: .summary)))
+        let thirdPrompt = try XCTUnwrap(runner.calls.last?.arguments.last)
+        XCTAssertTrue(thirdPrompt.contains("<previous-action-items>\n- Anna: Send the offer\n</previous-action-items>"))
+    }
+
     func testFirstRunWritesTranscriptAndSummaryAndKeepsTheAudio() async throws {
         let meeting = try makeMeeting()
 

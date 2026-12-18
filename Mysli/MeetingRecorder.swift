@@ -81,6 +81,7 @@ final class MeetingRecorder {
     private struct Session {
         let id: UUID
         let title: String?
+        let seriesID: String?
     }
 
     /// Dropped at Stop, interruption, or quit to release the folder lock and all live state.
@@ -345,9 +346,10 @@ final class MeetingRecorder {
         }
     }
 
-    func startRecording(title: String? = nil) async -> UUID? {
+    func startRecording(title: String? = nil, seriesID: String? = nil) async -> UUID? {
         guard case .idle = state else { return nil }
-        let session = Session(id: UUID(), title: title.flatMap(MeetingTitle.normalized))
+        let session = Session(id: UUID(), title: title.flatMap(MeetingTitle.normalized),
+                              seriesID: seriesID.flatMap(MeetingFolder.normalizedSeriesID))
         let namesEnabled = teamsSpeakerNamesEnabled()
         state = .starting(session, folder: nil)
         notifier.requestPermission()
@@ -367,7 +369,7 @@ final class MeetingRecorder {
             state = .starting(session, folder: meeting)
             do {
                 let lock = try meeting.lock()
-                if let title = session.title { try meeting.saveDisplayTitle(title) }
+                try meeting.saveMetadata(title: session.title, seriesID: session.seriesID)
                 // Read the origin just before starting capture to align both tracks and click times.
                 let clock = RecordingClock(origin: hostNow())
                 let handle: ActiveRecording

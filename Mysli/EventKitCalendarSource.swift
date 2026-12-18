@@ -17,10 +17,14 @@ struct CalendarEventFields: Sendable {
     var videoLink = false
 
     var occurrence: CalendarOccurrence {
-        CalendarOccurrence(id: .init(calendar: calendar, item: item,
-                                    originalOccurrence: recurring ? originalOccurrence : nil),
-                           title: title, start: start, end: end, allDay: allDay,
-                           cancelled: cancelled, declined: declined, free: free, videoLink: videoLink)
+        // EKCalendarItem.calendarItemExternalIdentifier stays the same across all occurrences of a
+        // recurring series (and passes through to calendarItemIdentifier for local calendars).
+        let seriesID = recurring ? external.flatMap(MeetingFolder.normalizedSeriesID) : nil
+        return CalendarOccurrence(id: .init(calendar: calendar, item: item,
+                                            originalOccurrence: recurring ? originalOccurrence : nil),
+                                  title: title, start: start, end: end, allDay: allDay,
+                                  cancelled: cancelled, declined: declined, free: free,
+                                  videoLink: videoLink, seriesID: seriesID)
     }
 
     init(calendar: String, item: String, originalOccurrence: Date? = nil, recurring: Bool = false,
@@ -224,7 +228,7 @@ final class EventKitCalendarSource: CalendarEventSource {
             observed[id] = event
             normalized.append(CalendarOccurrence(id: id, title: raw.title, start: raw.start, end: raw.end,
                                                  allDay: raw.allDay, cancelled: raw.cancelled, declined: raw.declined,
-                                                 free: raw.free, videoLink: raw.videoLink))
+                                                 free: raw.free, videoLink: raw.videoLink, seriesID: raw.seriesID))
         }
         return normalized
     }

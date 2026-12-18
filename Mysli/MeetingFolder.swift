@@ -150,22 +150,67 @@ struct MeetingFolder: Hashable {
 
     private struct Metadata: Codable {
         let version: Int
-        let title: String
+        let title: String?
+        let seriesID: String?
     }
 
     func saveDisplayTitle(_ title: String) throws {
-        guard let title = MeetingTitle.normalized(title) else { return }
-        try JSONEncoder().encode(Metadata(version: 1, title: title))
+        try saveMetadata(title: title, seriesID: nil)
+    }
+
+    func saveMetadata(title: String?, seriesID: String?) throws {
+        let normalizedTitle = title.flatMap(MeetingTitle.normalized)
+        let normalizedSeries = seriesID.flatMap(Self.normalizedSeriesID)
+        guard normalizedTitle != nil || normalizedSeries != nil else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try encoder.encode(Metadata(version: 1, title: normalizedTitle, seriesID: normalizedSeries))
             .write(to: url.appendingPathComponent("meeting.json"), options: .atomic)
     }
 
+    private func readMetadata() -> Metadata? {
+        guard case .loaded(let text) = RegularTextFile.read(url.appendingPathComponent("meeting.json"), maxBytes: 16_384),
+              let metadata = try? JSONDecoder().decode(Metadata.self, from: Data(text.utf8)),
+              metadata.version == 1 else {
+            return nil
+        }
+        return metadata
+    }
+
     private var displayTitle: String? {
-        guard let handle = try? FileHandle(forReadingFrom: url.appendingPathComponent("meeting.json")) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: 16_385), data.count <= 16_384,
-              let metadata = try? JSONDecoder().decode(Metadata.self, from: data), metadata.version == 1,
-              let title = MeetingTitle.normalized(metadata.title), title == metadata.title else { return nil }
+        guard let raw = readMetadata()?.title,
+              let title = MeetingTitle.normalized(raw), title == raw else { return nil }
         return title
+    }
+
+    var seriesID: String? {
+        guard let raw = readMetadata()?.seriesID,
+              let normalized = Self.normalizedSeriesID(raw), normalized == raw else { return nil }
+        return normalized
+    }
+
+    static func normalizedSeriesID(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 1_024,
+              trimmed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
+            return nil
+        }
+        return trimmed
+    }
+
+    /// The newest earlier summarized folder in the same meetings folder with the same calendar series ID.
+    func previousInSeries() -> MeetingFolder? {
+        guard let seriesID,
+              let currentStart = StartName(name, calendar: Self.nameCalendar) else { return nil }
+        let candidates: [(folder: MeetingFolder, start: StartName)] = Self.all(in: url.deletingLastPathComponent())
+            .compactMap { folder, stage in
+                guard stage == .done,
+                      let start = StartName(folder.name, calendar: Self.nameCalendar),
+                      start < currentStart else { return nil }
+                return (folder, start)
+            }
+            .sorted { $0.start > $1.start }
+        return candidates.first { $0.folder.seriesID == seriesID }?.folder
     }
 
     static func folderName(startingAt date: Date) -> String {
@@ -177,10 +222,14 @@ struct MeetingFolder: Hashable {
 
     /// The start in a folder name as `folderName(startingAt:)` writes it, such as "2026-12-08_10-30",
     /// with the "-2" that `create` adds for a second meeting in the same minute.
-    struct StartName {
+    struct StartName: Equatable, Comparable {
         let start: Date
         /// 1 for the first meeting of the minute, 2 for the next one, and so on.
         let number: Int
+
+        static func < (lhs: StartName, rhs: StartName) -> Bool {
+            lhs.start != rhs.start ? lhs.start < rhs.start : lhs.number < rhs.number
+        }
 
         init?(_ name: String, calendar: Calendar) {
             guard let match = name.wholeMatch(of: #/(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})(?:-(\d+))?/#) else { return nil }
