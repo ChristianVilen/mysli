@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import Mysli
 
@@ -246,6 +247,61 @@ final class DictationKeyInputTests: XCTestCase {
         XCTAssertNil(source.receive)
         stale(.flagsChanged(keyCode: 63, fn: true))
         XCTAssertEqual(events, [.pressed])
+    }
+
+    func testLogsStartFailureReadyLostAndRateLimitedInterruptions() throws {
+        let recorded = OSAllocatedUnfairLock(initialState: [(LogLevel, String)]())
+        let log = Log(category: "dictation", output: LogOutput(unified: { line in
+            recorded.withLock { $0.append((line.level, line.message)) }
+        }))
+        var clock: TimeInterval = 100
+        let source = FakeFnSource()
+        source.isAvailable = false
+        let keys = SystemDictationKeyInput(manager: HotkeyManager(), source: source, mode: .fn, log: log, now: { clock })
+
+        XCTAssertThrowsError(try keys.start { _ in })
+        var lines = recorded.withLock { $0 }
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines[0].0, .error)
+        XCTAssertEqual(lines[0].1, "Dictation key input failed: mode=fn, reason=permission")
+
+        source.isAvailable = true
+        try keys.start { _ in }
+        lines = recorded.withLock { $0 }
+        XCTAssertEqual(lines.last?.0, .notice)
+        XCTAssertEqual(lines.last?.1, "Dictation key input ready: mode=fn")
+
+        // First interruption logs immediately.
+        source.send(.interrupted(fnHeld: false))
+        lines = recorded.withLock { $0 }
+        XCTAssertEqual(lines.count, 3)
+        XCTAssertEqual(lines[2].0, .notice)
+        XCTAssertEqual(lines[2].1, "Fn event tap interrupted: fnHeld=false")
+
+        // Rapid burst emits one error at count=10 and suppresses the rest inside the 10 s window.
+        for _ in 0..<19 {
+            clock += 0.05
+            source.send(.interrupted(fnHeld: true))
+        }
+        lines = recorded.withLock { $0 }
+        XCTAssertEqual(lines.count, 4)
+        XCTAssertEqual(lines[3].0, .error)
+        XCTAssertEqual(lines[3].1, "Fn event tap interrupted repeatedly: count=10, fnHeld=true")
+
+        // After the rate-limit interval passes, the next interruption emits the summary count.
+        clock += 12
+        source.send(.interrupted(fnHeld: false))
+        lines = recorded.withLock { $0 }
+        XCTAssertEqual(lines.count, 5)
+        XCTAssertEqual(lines[4].0, .notice)
+        XCTAssertEqual(lines[4].1, "Fn event tap interrupted: fnHeld=false, repeated=20 in 13 s")
+
+        // Tap invalidation logs loss with mode and reason.
+        source.send(.lost)
+        lines = recorded.withLock { $0 }
+        XCTAssertEqual(lines.count, 6)
+        XCTAssertEqual(lines[5].0, .error)
+        XCTAssertEqual(lines[5].1, "Dictation key input lost: mode=fn, reason=source")
     }
 }
 

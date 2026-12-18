@@ -1,8 +1,21 @@
 import Cocoa
 import Carbon.HIToolbox
 
-enum DictationKeyMode: String, CaseIterable { case fn, carbon }
-enum DictationKeyFailure: Error, Equatable { case permission, source, carbon }
+enum DictationKeyMode: String, CaseIterable, PublicLogValue {
+    case fn, carbon
+    var description: String { rawValue }
+}
+
+enum DictationKeyFailure: Error, Equatable, PublicLogValue {
+    case permission, source, carbon
+    var description: String {
+        switch self {
+        case .permission: return "permission"
+        case .source: return "source"
+        case .carbon: return "carbon"
+        }
+    }
+}
 
 enum FnKeyEvent: Equatable {
     case flagsChanged(keyCode: UInt16, fn: Bool, hasOtherModifiers: Bool = false)
@@ -22,8 +35,13 @@ protocol FnEventSource: AnyObject {
 @MainActor
 final class SystemDictationKeyInput: DictationKeyInput {
     private enum FnHold { case up, down, cancelled }
+    private static let interruptLogInterval: TimeInterval = 10
+    private static let interruptBurstThreshold = 10
+
     private let manager: HotkeyManager
     private let source: any FnEventSource
+    private let log: Log
+    private let now: () -> TimeInterval
     private var receive: (@MainActor (DictationKeyEvent) -> Void)?
     private var generation = UUID()
     private var hold = FnHold.up
@@ -32,13 +50,20 @@ final class SystemDictationKeyInput: DictationKeyInput {
     private(set) var mode: DictationKeyMode
     private(set) var failure: DictationKeyFailure?
     private var retainedIssues: [HotkeyRegistrationIssue] = []
+    private var lastInterruptLogAt: TimeInterval?
+    private var suppressedInterrupts = 0
+    private var burstLoggedInWindow = false
     var onAvailabilityChange: (() -> Void)?
 
     init(manager: HotkeyManager, source: any FnEventSource = PassiveFnEventSource(),
-         mode: DictationKeyMode = .fn) {
+         mode: DictationKeyMode = .fn,
+         log: Log = .dictation,
+         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.manager = manager
         self.source = source
         self.mode = mode
+        self.log = log
+        self.now = now
     }
 
     isolated deinit { stop() }
@@ -97,10 +122,14 @@ final class SystemDictationKeyInput: DictationKeyInput {
         } catch {
             retainedIssues = manager.issues.filter { $0.shortcut == .dictation || $0.shortcut == .dictationEscape }
             stop()
-            failure = error as? DictationKeyFailure
+            let keyFailure = error as? DictationKeyFailure
+            failure = keyFailure
+            let reason = keyFailure?.description ?? ErrorTag(error).description
+            log.error("Dictation key input failed: mode=\(mode), reason=\(reason, privacy: .public)")
             onAvailabilityChange?()
             throw error
         }
+        log.notice("Dictation key input ready: mode=\(mode)")
         onAvailabilityChange?()
     }
 
@@ -138,6 +167,9 @@ final class SystemDictationKeyInput: DictationKeyInput {
         generation = UUID()
         hold = .up
         cancellable = false
+        lastInterruptLogAt = nil
+        suppressedInterrupts = 0
+        burstLoggedInWindow = false
         source.stop()
         manager.onDictation = nil
         manager.onDictationAvailabilityChange = nil
@@ -150,7 +182,9 @@ final class SystemDictationKeyInput: DictationKeyInput {
         let callback = receive
         receive = nil
         stop()
-        failure = mode == .fn ? .source : .carbon
+        let keyFailure: DictationKeyFailure = mode == .fn ? .source : .carbon
+        failure = keyFailure
+        log.error("Dictation key input lost: mode=\(mode), reason=\(keyFailure)")
         callback?(.unavailable)
         onAvailabilityChange?()
     }
@@ -159,6 +193,7 @@ final class SystemDictationKeyInput: DictationKeyInput {
         switch event {
         case .lost: fail()
         case .interrupted(let fnHeld):
+            recordInterruption(fnHeld: fnHeld)
             let wasDown = hold == .down
             hold = fnHeld ? .cancelled : .up
             if wasDown { receive?(.cancelled) }
@@ -190,6 +225,35 @@ final class SystemDictationKeyInput: DictationKeyInput {
     private func cancelHold() {
         hold = .cancelled
         receive?(.cancelled)
+    }
+
+    private func recordInterruption(fnHeld: Bool) {
+        let current = now()
+        if let lastLog = lastInterruptLogAt {
+            let elapsed = current - lastLog
+            if elapsed >= Self.interruptLogInterval {
+                let count = suppressedInterrupts + 1
+                suppressedInterrupts = 0
+                burstLoggedInWindow = false
+                lastInterruptLogAt = current
+                if count > 1 {
+                    log.notice("Fn event tap interrupted: fnHeld=\(fnHeld), repeated=\(count) in \(Int(elapsed.rounded())) s")
+                } else {
+                    log.notice("Fn event tap interrupted: fnHeld=\(fnHeld)")
+                }
+            } else {
+                suppressedInterrupts += 1
+                if !burstLoggedInWindow, suppressedInterrupts + 1 >= Self.interruptBurstThreshold {
+                    burstLoggedInWindow = true
+                    log.error("Fn event tap interrupted repeatedly: count=\(suppressedInterrupts + 1), fnHeld=\(fnHeld)")
+                }
+            }
+        } else {
+            lastInterruptLogAt = current
+            suppressedInterrupts = 0
+            burstLoggedInWindow = false
+            log.notice("Fn event tap interrupted: fnHeld=\(fnHeld)")
+        }
     }
 }
 

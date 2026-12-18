@@ -111,6 +111,7 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
     private let writers: [MeetingTrack: AudioTrackWriter]
     private let feeds: [MeetingTrack: LiveAudioFeed]
     private let echoCanceller = MeetingEchoCanceller()
+    private let log: Log
     /// The latest clock from the controller. Both outputs stamp buffers on the host clock
     /// (measured), so one clock cuts both tracks on one timeline. The queue copies it once
     /// per buffer and never changes it.
@@ -135,7 +136,10 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
         }
     }
 
-    init(meeting: MeetingFolder, clock: RecordingClock, onInterrupted: @escaping @MainActor (String) -> Void) throws {
+    init(meeting: MeetingFolder, clock: RecordingClock,
+         log: Log = .meeting,
+         onInterrupted: @escaping @MainActor (String) -> Void) throws {
+        self.log = log
         self.onInterrupted = onInterrupted
         var writers: [MeetingTrack: AudioTrackWriter] = [:]
         for track in MeetingTrack.allCases {
@@ -252,7 +256,10 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
         do {
             try publishCleanedMicrophone(echoCanceller.flush(), updateMeter: false)
         } catch {
-            Log.meeting.error("Failed to flush microphone echo canceller on close: \(error.localizedDescription)")
+            log.error("Failed to flush microphone echo canceller on close: \(ErrorTag(error), privacy: .public)")
+        }
+        if !startedTracks.isEmpty || echoCanceller.stats.processedFrames > 0 {
+            log.notice(echoCanceller.stats.logLine)
         }
         echoCanceller.reset()
         for writer in writers.values { writer.close() }

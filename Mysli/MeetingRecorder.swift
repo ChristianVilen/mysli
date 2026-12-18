@@ -141,6 +141,7 @@ final class MeetingRecorder {
     private let displayTickInterval: TimeInterval
     /// Nil: the recording gets no early transcript.
     private let earlyTranscript: (@MainActor (MeetingFolder, MeetingLanguage) -> EarlyTranscriptWorker)?
+    private let log: Log
 
     private static let sleepAssertionReason = "Mysli Meeting Recording"
 
@@ -246,7 +247,7 @@ final class MeetingRecorder {
             return true
         }
         if changed {
-            Log.meeting.notice("Live language pin changed: \(next ?? "auto", privacy: .public)")
+            log.notice("Live language pin changed: \(next ?? "auto", privacy: .public)")
             onControlsChange?()
         }
     }
@@ -300,7 +301,8 @@ final class MeetingRecorder {
          hostNow: @escaping () -> HostTime = HostTime.now,
          closeSavedNoticeLater: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = MeetingRecorder.afterSixSeconds,
          displayTickInterval: TimeInterval = 1,
-         earlyTranscript: (@MainActor (MeetingFolder, MeetingLanguage) -> EarlyTranscriptWorker)? = nil) {
+         earlyTranscript: (@MainActor (MeetingFolder, MeetingLanguage) -> EarlyTranscriptWorker)? = nil,
+         log: Log = .meeting) {
         self.permissions = permissions
         self.root = root
         self.language = language
@@ -317,6 +319,7 @@ final class MeetingRecorder {
         self.closeSavedNoticeLater = closeSavedNoticeLater
         self.displayTickInterval = displayTickInterval
         self.earlyTranscript = earlyTranscript
+        self.log = log
     }
 
     isolated deinit {
@@ -448,7 +451,7 @@ final class MeetingRecorder {
                                                   isAutomaticLiveLanguage: isAutoLive,
                                                   liveLanguageOverride: liveOverride, speakers: speakers, early: early,
                                                   state: activeState))
-                    Log.meeting.notice("Meeting recording started: language=\(meetingLanguage.rawValue, privacy: .public), live=\(liveLabel, privacy: .public)")
+                    log.notice("Meeting recording started: language=\(meetingLanguage.rawValue, privacy: .public), live=\(liveLabel, privacy: .public)")
                     return session.id
                 }
             } catch {
@@ -484,7 +487,7 @@ final class MeetingRecorder {
         // Not `meeting`: it holds the folder lock, which processing needs now.
         let folder = meeting.folder
         state = .idle(notice: .saved(folder))
-        Log.meeting.notice("Meeting recording stopped: recorded=\(Int(recordedSeconds)) s")
+        log.notice("Meeting recording stopped: recorded=\(Int(recordedSeconds)) s")
         meeting.handle.stop()
         closeSavedNoticeLater { [weak self] in self?.closeNotice(ifSavedFor: folder) }
         onEnded?(RecordedMeeting(folder: folder, speakers: speakers))
@@ -568,7 +571,28 @@ final class MeetingRecorder {
     /// The live task can already hold an update when Stop cancels it, and apply it once a
     /// later meeting is active. The folder check drops it.
     private func applyLive(_ update: LiveUpdate, to meeting: MeetingFolder) {
-        updateActive(of: meeting) { $0.live.apply(update, now: hostNow(), clock: $0.clock) }
+        var transition: (status: LiveTranscript.Status, engine: LiveEngine?)?
+        updateActive(of: meeting) { state in
+            let previous = state.live.status
+            state.live.apply(update, now: hostNow(), clock: state.clock)
+            if state.live.status != previous {
+                transition = (state.live.status, state.liveEngine)
+            }
+        }
+        guard let transition else { return }
+        switch transition.status {
+        case .live:
+            let engine = transition.engine?.rawValue ?? "unknown"
+            log.notice("Live transcript ready: engine=\(engine, privacy: .public)")
+        case .unavailable:
+            let engine = transition.engine?.rawValue ?? "none"
+            log.notice("Live transcript unavailable: engine=\(engine, privacy: .public)")
+        case .failed:
+            let engine = transition.engine?.rawValue ?? "unknown"
+            log.error("Live transcript failed: engine=\(engine, privacy: .public)")
+        case .preparing:
+            break
+        }
     }
 
     private func setLiveEngine(_ engine: LiveEngine, for meeting: MeetingFolder) {
@@ -597,7 +621,7 @@ final class MeetingRecorder {
     private func endRecording(_ meeting: MeetingFolder, interruptedBecause reason: String,
                               recordedSeconds: TimeInterval = 0,
                               speakers: TeamsSpeakerEvidence = .empty) {
-        Log.meeting.notice("Meeting recording stopped (interrupted): recorded=\(Int(recordedSeconds)) s")
+        log.notice("Meeting recording stopped (interrupted): recorded=\(Int(recordedSeconds)) s")
         state = .idle(notice: .interrupted(reason: reason))
         notifier.post(title: "Recording Stopped", body: MeetingPanelCopy.interruptedNote(reason), onClick: nil)
         onEnded?(RecordedMeeting(folder: meeting, speakers: speakers))

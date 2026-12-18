@@ -8,6 +8,54 @@ struct CleanedAudioChunk: Equatable {
     var samples: [Int16]
 }
 
+/// Cumulative privacy-safe diagnostics for one recording's echo cancellation pass.
+struct EchoCancellationStats: Equatable, Sendable {
+    let processedFrames: Int
+    let activeFrames: Int
+    let bypassFrames: Int
+    let lookaheadFallbacks: Int
+    let passthroughChunks: Int
+    let delayShifts: Int
+    let maxAbsCoarseDelaySamples: Int
+    let activeInputEnergy: Double
+    let activeOutputEnergy: Double
+
+    var processedSeconds: Double {
+        Double(processedFrames * MeetingEchoCanceller.frameSize) / Double(MeetingEchoCanceller.sampleRate)
+    }
+
+    var activeSeconds: Double {
+        Double(activeFrames * MeetingEchoCanceller.frameSize) / Double(MeetingEchoCanceller.sampleRate)
+    }
+
+    var bypassSeconds: Double {
+        Double(bypassFrames * MeetingEchoCanceller.frameSize) / Double(MeetingEchoCanceller.sampleRate)
+    }
+
+    var stateLabel: String {
+        if processedFrames == 0 { return "inactive" }
+        return activeFrames > 0 ? "active" : "bypass"
+    }
+
+    /// Net attenuation (dB, positive means reduction) across active AEC frames, or nil when inactive/silent.
+    var activeAttenuationDB: Double? {
+        guard activeFrames > 0, activeInputEnergy > 0 else { return nil }
+        return 10.0 * log10(activeInputEnergy / max(activeOutputEnergy, 1.0))
+    }
+
+    var maxCoarseDelayMilliseconds: Int {
+        Int((Double(maxAbsCoarseDelaySamples) * 1000.0 / Double(MeetingEchoCanceller.sampleRate)).rounded())
+    }
+
+    var logLine: LogMessage {
+        let processed = String(format: "%.1f", processedSeconds)
+        let active = String(format: "%.1f", activeSeconds)
+        let bypass = String(format: "%.1f", bypassSeconds)
+        let attenuation = activeAttenuationDB.map { String(format: "%.1f dB", $0) } ?? "n/a"
+        return "Echo cancellation at Stop: state=\(stateLabel, privacy: .public), processed=\(processed, privacy: .public) s, active=\(active, privacy: .public) s, bypass=\(bypass, privacy: .public) s, attenuation=\(attenuation, privacy: .public), maxDelay=\(maxCoarseDelayMilliseconds) ms, delayShifts=\(delayShifts), fallbacks=\(lookaheadFallbacks + passthroughChunks)"
+    }
+}
+
 /// Coordinates stream alignment, coarse acoustic delay estimation, and SpeexDSP echo cancellation
 /// for one meeting recording on `ScreenCaptureRecording.queue`.
 ///
@@ -64,7 +112,28 @@ final class MeetingEchoCanceller {
     private(set) var lastEstimatedDelaySamples: Int?
     private(set) var lastDelayConfidence: Float = 0
 
+    private var lookaheadFallbacks = 0
+    private var passthroughChunks = 0
+    private var delayShifts = 0
+    private var maxAbsCoarseDelaySamples = 0
+
     var isBypassing: Bool { speex.isBypassing }
+
+    var stats: EchoCancellationStats {
+        let active = speex.activeFrames
+        let bypass = speex.bypassFrames
+        return EchoCancellationStats(
+            processedFrames: active + bypass,
+            activeFrames: active,
+            bypassFrames: bypass,
+            lookaheadFallbacks: lookaheadFallbacks,
+            passthroughChunks: passthroughChunks,
+            delayShifts: delayShifts,
+            maxAbsCoarseDelaySamples: maxAbsCoarseDelaySamples,
+            activeInputEnergy: speex.activeInputEnergy,
+            activeOutputEnergy: speex.activeOutputEnergy
+        )
+    }
 
     private var pendingMicCount: Int { pendingMic.count - pendingMicHead }
     private var pendingMicEndSample: Int64 { pendingMicStartSample + Int64(pendingMicCount) }
@@ -101,6 +170,7 @@ final class MeetingEchoCanceller {
         var output: [CleanedAudioChunk] = []
         if let currentRun = activeRun {
             if run < currentRun {
+                passthroughChunks += 1
                 return [CleanedAudioChunk(startSample: startSample, samples: Array(samples))]
             }
             if run > currentRun {
@@ -203,6 +273,7 @@ final class MeetingEchoCanceller {
             let lookaheadLimit = Self.maxLookaheadSamples + max(0, -coarseDelaySamples)
             let lookaheadExceeded = pendingMicCount > lookaheadLimit
             guard referenceReady || lookaheadExceeded else { break }
+            if !referenceReady { lookaheadFallbacks += 1 }
 
             let emitted = processNextMicFrame()
             output.append(contentsOf: emitted)
@@ -334,6 +405,8 @@ final class MeetingEchoCanceller {
         }
         speex.resetAdaptiveFilter()
         coarseDelaySamples = newDelay
+        delayShifts += 1
+        maxAbsCoarseDelaySamples = max(maxAbsCoarseDelaySamples, abs(newDelay))
     }
 
     private func compactPendingMicIfNeeded() {

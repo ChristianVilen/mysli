@@ -27,6 +27,14 @@ test-one filter:
 check-rules:
     scripts/check-rules.sh
 
+# Live health snapshot for running Mysli or Mysli RC (supports --rc, --release, --sample)
+diagnose *args:
+    scripts/diagnose.sh {{args}}
+
+# Quantitative read-only report for a meeting folder (defaults to latest meeting)
+inspect-meeting *args:
+    scripts/inspect-meeting.py {{args}}
+
 # Render opt-in UI snapshots, e.g. `just snapshots panel /tmp/panel` (or `scripts/snapshots.sh --list`)
 snapshots surface out:
     scripts/snapshots.sh {{surface}} {{out}}

@@ -41,6 +41,11 @@ final class SpeexEchoCanceller {
     private var aecScratch = [Int16](repeating: 0, count: frameSize)
     private var flushScratch = [Int16](repeating: 0, count: frameSize)
 
+    private(set) var activeFrames = 0
+    private(set) var bypassFrames = 0
+    private(set) var activeInputEnergy: Double = 0
+    private(set) var activeOutputEnergy: Double = 0
+
     var isBypassing: Bool { !isPreprocessingActive }
 
     init() {
@@ -75,11 +80,14 @@ final class SpeexEchoCanceller {
 
         if !isPreprocessingActive {
             if referenceIsSilent {
+                bypassFrames += 1
                 emitted.append(EchoCancelledFrame(startSample: startSample, samples: Array(mic)))
                 return emitted
             }
             isPreprocessingActive = true
             silentReferenceFrames = 0
+            activeFrames += 1
+            activeInputEnergy += Self.energy(of: mic)
             runLinearAEC(mic: mic, reference: reference)
             // First preprocess call primes inbuf/outbuf; its output is the empty prior overlap.
             _ = aecScratch.withUnsafeMutableBufferPointer { buf in
@@ -98,6 +106,7 @@ final class SpeexEchoCanceller {
                 if let flushed = flush() {
                     emitted.append(flushed)
                 }
+                bypassFrames += 1
                 emitted.append(EchoCancelledFrame(startSample: startSample, samples: Array(mic)))
                 return emitted
             }
@@ -105,11 +114,14 @@ final class SpeexEchoCanceller {
             silentReferenceFrames = 0
         }
 
+        activeFrames += 1
+        activeInputEnergy += Self.energy(of: mic)
         runLinearAEC(mic: mic, reference: reference)
         _ = aecScratch.withUnsafeMutableBufferPointer { buf in
             speex_preprocess_run(preprocessState, buf.baseAddress!)
         }
         if let pending = pendingFramePosition {
+            activeOutputEnergy += Self.energy(of: aecScratch[...])
             emitted.append(EchoCancelledFrame(startSample: pending, samples: aecScratch))
         }
         pendingFramePosition = startSample
@@ -126,6 +138,7 @@ final class SpeexEchoCanceller {
             speex_preprocess_run(preprocessState, buf.baseAddress!)
         }
         let result = EchoCancelledFrame(startSample: pending, samples: flushScratch)
+        activeOutputEnergy += Self.energy(of: flushScratch[...])
         resetPreprocessState()
         return result
     }
@@ -177,6 +190,15 @@ final class SpeexEchoCanceller {
             if abs(Int32(sample)) > limit { return false }
         }
         return true
+    }
+
+    private static func energy(of samples: ArraySlice<Int16>) -> Double {
+        var sum = 0.0
+        for sample in samples {
+            let value = Double(sample)
+            sum += value * value
+        }
+        return sum
     }
 
     private static func makeEchoState() -> OpaquePointer {

@@ -504,6 +504,47 @@ final class MeetingEchoCancellationTests: XCTestCase {
         XCTAssertGreaterThan(erle, 15.0, "600 ms Bluetooth echo should align and cancel (got \(String(format: "%.1f", erle)) dB)")
     }
 
+    func testStatsTrackBypassActiveAttenuationAndFallbacksForStopLog() {
+        // Silent reference stays in bit-exact bypass with no attenuation figure.
+        let bypassSamples = Self.sampleRate / 2 // 0.5 s = 50 frames
+        let silentSystem = [Int16](repeating: 0, count: bypassSamples)
+        let micSpeech = makeSpeechLikeSignal(count: bypassSamples, seed: 707, amplitude: 9_000, fundamentalHz: 170)
+        let bypassCanceller = MeetingEchoCanceller()
+        _ = runStreaming(canceller: bypassCanceller, system: silentSystem, mic: micSpeech)
+        let bypassStats = bypassCanceller.stats
+        XCTAssertEqual(bypassStats.stateLabel, "bypass")
+        XCTAssertEqual(bypassStats.processedFrames, 50)
+        XCTAssertEqual(bypassStats.activeFrames, 0)
+        XCTAssertEqual(bypassStats.bypassFrames, 50)
+        XCTAssertNil(bypassStats.activeAttenuationDB)
+        XCTAssertEqual(
+            bypassStats.logLine.text,
+            "Echo cancellation at Stop: state=bypass, processed=0.5 s, active=0.0 s, bypass=0.5 s, attenuation=n/a, maxDelay=0 ms, delayShifts=0, fallbacks=0"
+        )
+
+        // Active echo path reports positive attenuation and counts stale-run passthrough fallbacks.
+        let activeSamples = 2 * Self.sampleRate // 2.0 s = 200 frames
+        let system = makeSpeechLikeSignal(count: activeSamples, seed: 808, amplitude: 14_000, fundamentalHz: 155)
+        let micEcho = convolveEcho(system, taps: [(delay: 960, gain: 0.45), (delay: 1_280, gain: 0.18)])
+        let activeCanceller = MeetingEchoCanceller()
+        _ = runStreaming(canceller: activeCanceller, system: system, mic: micEcho)
+        // Simulate a stale-run chunk arriving after run 1 starts.
+        _ = activeCanceller.feedSystem([Int16](repeating: 0, count: 160), at: Int64(activeSamples), run: 1)
+        _ = activeCanceller.feedMicrophone([Int16](repeating: 0, count: 160), at: 0, run: 0)
+
+        let activeStats = activeCanceller.stats
+        XCTAssertEqual(activeStats.stateLabel, "active")
+        XCTAssertEqual(activeStats.processedFrames, 200)
+        XCTAssertGreaterThan(activeStats.activeFrames, 150)
+        XCTAssertEqual(activeStats.passthroughChunks, 1)
+        XCTAssertGreaterThan(activeStats.activeAttenuationDB ?? 0, 5.0)
+        let line = activeStats.logLine.text
+        XCTAssertTrue(line.contains("state=active"), line)
+        XCTAssertTrue(line.contains("processed=2.0 s"), line)
+        XCTAssertTrue(line.contains("dB"), line)
+        XCTAssertTrue(line.contains("fallbacks=1"), line)
+    }
+
     // MARK: - Deterministic synthetic signals & metrics
 
     private func runStreaming(canceller: MeetingEchoCanceller, system: [Int16], mic: [Int16]) -> [Int16] {

@@ -726,6 +726,47 @@ final class MeetingRecorderTests: XCTestCase {
         XCTAssertNotNil(sut.controls)
         XCTAssertFalse(sut.isControlsHidden)
     }
+
+    func testLogsLiveTranscriptReadinessUnavailableAndFailureWithoutLeakingText() async {
+        let recorded = OSAllocatedUnfairLock(initialState: [(LogLevel, String)]())
+        let log = Log(category: "meeting", output: LogOutput(unified: { line in
+            recorded.withLock { $0.append((line.level, line.message)) }
+        }))
+        let recorder = MeetingRecorder(
+            permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+                                            microphoneAccess: { .granted }),
+            root: { self.root }, capture: capture, liveTranscriber: liveTranscriber,
+            notifier: FakeNotifier(), sleepPreventer: sleepPreventer,
+            now: { localDate(2026, 10, 23, 14, 2) },
+            hostNow: { self.hostTime },
+            closeSavedNoticeLater: { self.noticeCloses.append($0) },
+            log: log)
+        defer { recorder.shutDown() }
+
+        await recorder.toggleRecording()
+        liveTranscriber.send(.started)
+        await waitUntil { recorder.livePreview?.status == .live }
+        liveTranscriber.send(.failed("secret error text"))
+        await waitUntil {
+            if case .failed = recorder.livePreview?.status { return true }
+            return false
+        }
+        recorder.stopRecording()
+
+        await recorder.toggleRecording()
+        liveTranscriber.send(.unavailable("secret unavailable text"))
+        await waitUntil {
+            if case .unavailable = recorder.livePreview?.status { return true }
+            return false
+        }
+        recorder.stopRecording()
+
+        let entries = recorded.withLock { $0 }
+        XCTAssertTrue(entries.contains { $0.0 == .notice && $0.1 == "Live transcript ready: engine=apple" })
+        XCTAssertTrue(entries.contains { $0.0 == .error && $0.1 == "Live transcript failed: engine=apple" })
+        XCTAssertTrue(entries.contains { $0.0 == .notice && $0.1 == "Live transcript unavailable: engine=apple" })
+        XCTAssertFalse(entries.contains { $0.1.contains("secret") })
+    }
 }
 
 private final class DelayedCapture: FakeMeetingAudioCapture {
