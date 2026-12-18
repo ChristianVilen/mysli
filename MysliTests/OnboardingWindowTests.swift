@@ -307,6 +307,23 @@ final class OnboardingWindowTests: XCTestCase {
         XCTAssertFalse(aiStep.summarySection.isHidden)
     }
 
+    func testAIStepOffersAppleOnDeviceOnlyWhenAvailable() throws {
+        let (_, unavailableStep) = try openAIStep(tools: [.dictation])
+        XCTAssertNil(unavailableStep.dictationOptionButtons[.appleOnDevice])
+
+        let keys = APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in })
+        let availableStep = OnboardingAIStep(settings: settings, apiKeys: keys, shellPaths: .inert,
+                                             speechModels: FixedSpeechModels(), selectedTools: [.dictation],
+                                             onDeviceAvailable: true, openURL: { _ in })
+        let button = try XCTUnwrap(availableStep.dictationOptionButtons[.appleOnDevice])
+        XCTAssertTrue(availableStep.controls.contains { $0 === button })
+        button.performClick(nil)
+        XCTAssertEqual(settings.dictationPolishTool, .appleOnDevice)
+        XCTAssertTrue(availableStep.dictationAPIKeys.isHidden)
+        XCTAssertTrue(availableStep.dictationModelGroup.isHidden)
+        XCTAssertTrue(availableStep.dictationCLIGroup.isHidden)
+    }
+
     /// TEST_RUNNER_MYSLI_ONBOARDING_SNAPSHOTS=<folder> xcodebuild -project Mysli.xcodeproj -scheme Mysli test -only-testing:MysliTests/OnboardingWindowTests/testPictures
     func testPictures() throws {
         guard let path = ProcessInfo.processInfo.environment["MYSLI_ONBOARDING_SNAPSHOTS"] else {

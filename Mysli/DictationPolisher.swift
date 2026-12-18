@@ -220,6 +220,10 @@ extension DictationPolishFailure: Error {
             self = Self(error, provider: .anthropic)
             return
         }
+        if let error = error as? OnDevicePolishError {
+            self = Self(error)
+            return
+        }
         switch error as? DictationClaudeFailure {
         case .notInstalled?: self = .notInstalled
         case .notLoggedIn?: self = .notLoggedIn
@@ -227,6 +231,16 @@ extension DictationPolishFailure: Error {
         case .ended?: self = .ended
         case .malformed?: self = .unreadable
         case .limit?: self = .tooLong
+        }
+    }
+
+    init(_ error: OnDevicePolishError) {
+        switch error {
+        case .unavailable: self = .notReady
+        case .contextWindowExceeded: self = .tooLong
+        case .unsupportedLanguage: self = .onDeviceUnsupportedLanguage
+        case .refused: self = .onDeviceRefused
+        case .failed: self = .onDeviceFailed
         }
     }
 

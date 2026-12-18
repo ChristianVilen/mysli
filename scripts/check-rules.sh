@@ -33,6 +33,7 @@ check_imports "WhisperKit" "Mysli/WhisperKitTranscriber\.swift|Mysli/SpeakerKitR
 check_imports "SpeakerKit" "Mysli/WhisperKitTranscriber\.swift|Mysli/SpeakerKitRoomLabeller\.swift|MysliTests/WhisperKitTranscriberTests\.swift|MysliTests/SpeakerKitRoomLabellerTests\.swift"
 check_imports "Sparkle" "Mysli/SparkleUpdater\.swift"
 check_imports "CSpeexDSP" "Mysli/SpeexEchoCanceller\.swift"
+check_imports "FoundationModels" "Mysli/AppleOnDevicePolisher\.swift"
 
 if hits=$(grep -nE 'DEVELOPMENT_TEAM|CODE_SIGN_IDENTITY|ENABLE_HARDENED_RUNTIME' Mysli.xcodeproj/project.pbxproj 2>/dev/null); then
     echo "Signing/Hardened Runtime settings belong in scripts/build-release.sh, not project.pbxproj:"

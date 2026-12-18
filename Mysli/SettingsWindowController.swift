@@ -96,7 +96,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         return page
     }
     private lazy var ai = SettingsLazy { [unowned self] in
-        let page = AISettingsView(settings: settings, apiKeys: apiKeys, shellPaths: shellPaths, openURL: openURL)
+        let page = AISettingsView(settings: settings, apiKeys: apiKeys, shellPaths: shellPaths,
+                                  onDeviceAvailable: onDeviceAvailable, openURL: openURL)
         page.onChange = { [weak self] in self?.showAIChoices() }
         page.onPolishToolChanged = { [weak self] in self?.onDictationPolishToolChanged?() }
         return page
@@ -113,6 +114,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     var helpPage: SettingsHelpView { help.value }
     private let apiKeys: APIKeys
     private let shellPaths: ShellToolPaths
+    private let onDeviceAvailable: @MainActor () -> Bool
     private var displayObserver: NSObjectProtocol?
     var onToolChanged: ((MysliTool, Bool) -> Void)?
     var onKeepScreenOnChanged: ((Bool) -> Void)?
@@ -141,6 +143,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
          microphones: any DictationMicrophoneListing = FixedMicrophones(),
          meetingLanguages: any MeetingLanguageListing = FixedMeetingLanguages(),
          speechModels: any SpeechModelDownloading = FixedSpeechModels(),
+         onDeviceAvailable: @escaping @MainActor () -> Bool = { false },
          updates: AppUpdating = UpdatesOff(),
          openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
          repeatingCheck: @escaping OnboardingView.RepeatingCheck = OnboardingView.everySecond,
@@ -160,6 +163,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         updatesSection = SettingsUpdatesView(updates: updates)
         self.apiKeys = apiKeys
         self.shellPaths = shellPaths
+        self.onDeviceAvailable = onDeviceAvailable
         self.backgroundGenerator = backgroundGenerator
         meetingLanguage = MeetingLanguagePopUp(settings: settings, languages: meetingLanguages)
         dictationLanguage = DictationLanguagePopUp(settings: settings)
@@ -245,7 +249,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                                         dictationPolishToolChanged: { [weak self] in self?.onDictationPolishToolChanged?() })
         let view = OnboardingView(model: onboarding, settings: settings, actions: actions, permissionActions: permissionActions,
                                   apiKeys: apiKeys, shellPaths: shellPaths, meetingLanguages: meetingLanguages,
-                                  speechModels: speechModels, openURL: openURL, repeatingCheck: repeatingCheck)
+                                  speechModels: speechModels, onDeviceAvailable: onDeviceAvailable,
+                                  openURL: openURL, repeatingCheck: repeatingCheck)
         view.onChange = { [weak self] in self?.onboardingChanged() }
         onboardingView = view
     }
@@ -423,7 +428,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         let keyRejected: (LLMProvider) -> Bool = { [apiKeys] in apiKeys.keyState(for: $0) == .rejected }
         summaryToolMissing.show(MissingToolNote.summary(for: settings.summaryTool, hasKey: hasKey, shellPaths: shellPaths))
         dictationToolMissing.show(MissingToolNote.dictation(for: settings.dictationPolishToolInEffect(keys: apiKeys),
-                                                            hasKey: hasKey, keyRejected: keyRejected, shellPaths: shellPaths))
+                                                            hasKey: hasKey, keyRejected: keyRejected, shellPaths: shellPaths,
+                                                            onDeviceAvailable: onDeviceAvailable()))
         SettingsLayout.setValue(AISettingsView.summaryToolInWords(settings), on: summaryToolInWords)
         SettingsLayout.setValue(AISettingsView.polishToolInWords(settings, keys: apiKeys), on: polishToolInWords)
         sidebar.refreshSearchResultsIfAvailabilityChanged()

@@ -6,6 +6,7 @@ final class DictationMenuSection: NSObject, MenuSection, NSMenuItemValidation {
     private let settings: Settings
     private let microphones: any DictationMicrophoneListing
     private let keyState: @MainActor (LLMProvider) -> APIKeyState
+    private let onDeviceAvailable: @MainActor () -> Bool
     private let onMicrophoneChanged: () -> Void
     let replay = NSMenuItem(title: "Paste last dictation again", action: nil, keyEquivalent: "")
     let microphone = NSMenuItem(title: "Microphone", action: nil, keyEquivalent: "")
@@ -14,11 +15,14 @@ final class DictationMenuSection: NSObject, MenuSection, NSMenuItemValidation {
 
     /// `keyState` must not read the Keychain, because the menu opens on the main thread.
     init(controller: DictationController, settings: Settings, microphones: any DictationMicrophoneListing,
-         keyState: @escaping @MainActor (LLMProvider) -> APIKeyState, onMicrophoneChanged: @escaping () -> Void) {
+         keyState: @escaping @MainActor (LLMProvider) -> APIKeyState,
+         onDeviceAvailable: @escaping @MainActor () -> Bool = { false },
+         onMicrophoneChanged: @escaping () -> Void) {
         self.controller = controller
         self.settings = settings
         self.microphones = microphones
         self.keyState = keyState
+        self.onDeviceAvailable = onDeviceAvailable
         self.onMicrophoneChanged = onMicrophoneChanged
     }
 
@@ -56,7 +60,9 @@ final class DictationMenuSection: NSObject, MenuSection, NSMenuItemValidation {
         let tool = DictationPolishTool.inEffect(chosen: settings.dictationPolishTool,
                                                 hasAnthropicKey: keyState(.anthropic) != .missing)
         let lines: [String]
-        if let provider = tool.provider {
+        switch tool {
+        case .claudeAPI, .geminiAPI:
+            let provider = tool.provider!
             lines = switch keyState(provider) {
             case .saved: []
             case .rejected: ["⚠️ \(provider.title) did not accept the API key",
@@ -64,9 +70,15 @@ final class DictationMenuSection: NSObject, MenuSection, NSMenuItemValidation {
             case .missing: ["⚠️ No \(provider.title) key saved",
                             "Text is pasted without polish"]
             }
-        } else if tool == .claudeCode, SummaryCLI.claude.installedPath() == nil {
-            lines = ["⚠️ \(SummaryCLI.claude.productName) is not installed", "Text is pasted without polish"]
-        } else {
+        case .claudeCode:
+            lines = SummaryCLI.claude.installedPath() == nil
+                ? ["⚠️ \(SummaryCLI.claude.productName) is not installed", "Text is pasted without polish"]
+                : []
+        case .appleOnDevice:
+            lines = onDeviceAvailable()
+                ? []
+                : ["⚠️ \(tool.title) is not available", "Text is pasted without polish"]
+        case .localOnly:
             lines = []
         }
         for (item, line) in zip(polishWarning, lines) { item.title = line }

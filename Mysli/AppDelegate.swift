@@ -63,11 +63,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var dictationPasteboard = DictationPasteboard(schedule: { DictationTimer.schedule($0, $1) },
         adoptOwnWrite: { [clipboardHistory] in clipboardHistory.adoptOwnWrite($0) })
     private lazy var microphones = CoreAudioMicrophones()
+    private let onDevicePolisher = AppleOnDevicePolisher()
     private lazy var dictationPolishLauncher = DictationPolishLauncher(
         keys: apiKeys, transport: httpTransport,
         chosenTool: { [settings] in settings.dictationPolishTool },
         anthropicModel: { [settings] in settings.dictationAnthropicModel },
         geminiModel: { [settings] in settings.dictationGeminiModel },
+        onDevicePolisher: onDevicePolisher,
         launchProcess: { try await DictationClaudeProcess.launch() })
     private lazy var dictationPolisher: DictationPolisher = {
         let polisher = DictationPolisher(
@@ -176,6 +178,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         EnabledMenuSection(meetingNotes, isEnabled: { [settings] in settings.meetingsEnabled }),
         EnabledMenuSection(DictationMenuSection(controller: dictation, settings: settings, microphones: microphones,
                                                 keyState: { [apiKeys] in apiKeys.keyState(for: $0) },
+                                                onDeviceAvailable: { [onDevicePolisher] in onDevicePolisher.isAvailable },
                                                 onMicrophoneChanged: { [weak self] in self?.settingsWindow.refresh() }),
                            isEnabled: { [settings] in settings.dictationEnabled })
     ])
@@ -209,7 +212,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var settingsWindow = SettingsWindowController(settings: settings, apiKeys: apiKeys, shellPaths: .shared,
         backgroundGenerator: backgroundGenerator,
         onboarding: onboarding, permissionActions: permissionActions, microphones: microphones,
-        meetingLanguages: AppleLiveTranscriber(), speechModels: speechModels, updates: updates)
+        meetingLanguages: AppleLiveTranscriber(), speechModels: speechModels,
+        onDeviceAvailable: { [onDevicePolisher] in onDevicePolisher.isAvailable }, updates: updates)
     private lazy var permissionGuide = PermissionGuideController(
         permissions: permissions, actions: permissionActions,
         required: { [unowned self] in onboarding.currentRequiredPermissions },
