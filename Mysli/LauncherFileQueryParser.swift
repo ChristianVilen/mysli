@@ -8,8 +8,6 @@ struct LauncherFileKindFilter: Equatable, Sendable {
         self.extensions = extensions
         self.matchFolders = matchFolders
     }
-
-    var isEmpty: Bool { extensions.isEmpty && !matchFolders }
 }
 
 struct LauncherFileDateRange: Equatable, Sendable {
@@ -88,11 +86,18 @@ struct LauncherFileQueryParser: Sendable {
     }
 
     func parse(_ rawQuery: String) -> LauncherParsedFileQuery? {
+        Self.parse(rawQuery, now: now, calendar: calendar)
+    }
+
+    static func parse(
+        _ rawQuery: String,
+        now: () -> Date,
+        calendar: Calendar
+    ) -> LauncherParsedFileQuery? {
         let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.contains("/"), !trimmed.hasPrefix("~") else { return nil }
 
         let tokens = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !tokens.isEmpty else { return nil }
 
         var extensions: Set<String> = []
         var matchFolders = false
@@ -136,7 +141,7 @@ struct LauncherFileQueryParser: Sendable {
         let kind: LauncherFileKindFilter? = (extensions.isEmpty && !matchFolders)
             ? nil
             : LauncherFileKindFilter(extensions: extensions, matchFolders: matchFolders)
-        let modifiedRange = datePhrase.flatMap { dateRange(for: $0) }
+        let modifiedRange = datePhrase.flatMap { Self.dateRange(for: $0, now: now, calendar: calendar) }
 
         guard kind != nil || modifiedRange != nil else { return nil }
 
@@ -187,7 +192,17 @@ struct LauncherFileQueryParser: Sendable {
         }
     }
 
-    private func dateRange(for phrase: DatePhrase) -> LauncherFileDateRange? {
+    private static func startOfWeek(containing dayStart: Date, calendar: Calendar) -> Date? {
+        let weekday = calendar.component(.weekday, from: dayStart)
+        let daysSinceStart = (weekday - calendar.firstWeekday + 7) % 7
+        return calendar.date(byAdding: .day, value: -daysSinceStart, to: dayStart)
+    }
+
+    private static func dateRange(
+        for phrase: DatePhrase,
+        now: () -> Date,
+        calendar: Calendar
+    ) -> LauncherFileDateRange? {
         let reference = now()
         let todayStart = calendar.startOfDay(for: reference)
 
@@ -199,15 +214,11 @@ struct LauncherFileQueryParser: Sendable {
             guard let start = calendar.date(byAdding: .day, value: -1, to: todayStart) else { return nil }
             return LauncherFileDateRange(start: start, end: todayStart)
         case .thisWeek:
-            let weekday = calendar.component(.weekday, from: todayStart)
-            let daysSinceStart = (weekday - calendar.firstWeekday + 7) % 7
-            guard let weekStart = calendar.date(byAdding: .day, value: -daysSinceStart, to: todayStart),
+            guard let weekStart = startOfWeek(containing: todayStart, calendar: calendar),
                   let weekEnd = calendar.date(byAdding: .day, value: 7, to: weekStart) else { return nil }
             return LauncherFileDateRange(start: weekStart, end: weekEnd)
         case .lastWeek:
-            let weekday = calendar.component(.weekday, from: todayStart)
-            let daysSinceStart = (weekday - calendar.firstWeekday + 7) % 7
-            guard let thisWeekStart = calendar.date(byAdding: .day, value: -daysSinceStart, to: todayStart),
+            guard let thisWeekStart = startOfWeek(containing: todayStart, calendar: calendar),
                   let lastWeekStart = calendar.date(byAdding: .day, value: -7, to: thisWeekStart) else { return nil }
             return LauncherFileDateRange(start: lastWeekStart, end: thisWeekStart)
         case .thisMonth:

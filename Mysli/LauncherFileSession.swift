@@ -64,7 +64,7 @@ final class LauncherFileSession {
         thumbnailLoader: any LauncherFileThumbnailLoading = InertFileThumbnailLoader(),
         contentLoader: any LauncherFileContentLoading = InertFileContentLoader(),
         now: @escaping () -> Date = Date.init,
-        calendar: Calendar = .current
+        calendar: Calendar = .autoupdatingCurrent
     ) {
         self.fileIndex = fileIndex
         self.thumbnailLoader = thumbnailLoader
@@ -131,8 +131,7 @@ final class LauncherFileSession {
             return
         }
 
-        let currentNow = now()
-        let parsed = LauncherFileQueryParser(now: { currentNow }, calendar: calendar).parse(trimmedQuery)
+        let parsed = LauncherFileQueryParser.parse(trimmedQuery, now: now, calendar: calendar)
         let searchQuery = LauncherFileSearchQuery(raw: trimmedQuery, parsed: parsed)
 
         searchTask = Task { @MainActor [weak self] in
@@ -181,20 +180,11 @@ final class LauncherFileSession {
     // MARK: - Row Builders
 
     func rootFileRows(frecencyBoost: (String, String) -> Double, query: String) -> [LauncherRow] {
-        guard !currentMatches.isEmpty else { return [] }
-        let items = currentMatches.prefix(Self.maxRootFileResults).enumerated().map { offset, match -> (Int, LauncherMatchedItem) in
-            let item = Self.makeFileItem(from: match.file)
-            let boost = frecencyBoost(item.id, query)
-            return (offset, LauncherMatchedItem(
-                item: item,
-                matchedUTF16Ranges: match.matchedUTF16Ranges,
-                score: Double(match.score) + boost
-            ))
-        }.sorted { lhs, rhs in
-            if lhs.1.score != rhs.1.score { return lhs.1.score > rhs.1.score }
-            return lhs.0 < rhs.0
-        }.map(\.1)
-        return [.sectionHeader("Files")] + items.map(LauncherRow.item)
+        rankedFileRows(
+            from: currentMatches.prefix(Self.maxRootFileResults),
+            query: query,
+            frecencyBoost: frecencyBoost
+        )
     }
 
     func filesModeRows(trimmedQuery: String, frecencyBoost: (String, String) -> Double) -> [LauncherRow] {
@@ -210,10 +200,22 @@ final class LauncherFileSession {
             return [.sectionHeader("Recent Files")] + items.map(LauncherRow.item)
         }
 
-        guard !currentMatches.isEmpty else { return [] }
-        let items = currentMatches.enumerated().map { offset, match -> (Int, LauncherMatchedItem) in
+        return rankedFileRows(
+            from: currentMatches[...],
+            query: trimmedQuery,
+            frecencyBoost: frecencyBoost
+        )
+    }
+
+    private func rankedFileRows(
+        from matches: ArraySlice<LauncherFileMatch>,
+        query: String,
+        frecencyBoost: (String, String) -> Double
+    ) -> [LauncherRow] {
+        guard !matches.isEmpty else { return [] }
+        let items = matches.enumerated().map { offset, match -> (Int, LauncherMatchedItem) in
             let item = Self.makeFileItem(from: match.file)
-            let boost = frecencyBoost(item.id, trimmedQuery)
+            let boost = frecencyBoost(item.id, query)
             return (offset, LauncherMatchedItem(
                 item: item,
                 matchedUTF16Ranges: match.matchedUTF16Ranges,
