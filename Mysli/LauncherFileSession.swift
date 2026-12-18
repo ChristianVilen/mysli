@@ -54,6 +54,7 @@ final class LauncherFileSession {
 
     private(set) var indexState: LauncherFileIndexState = .idle
     private(set) var currentMatches: [LauncherFileMatch] = []
+    private var currentMatchesHaveStructuredQuery = false
     private(set) var recentFiles: [LauncherFileMetadata] = []
     private(set) var previewModel: LauncherFilePreviewModel?
     private(set) var isExpandedPreviewOpen = false
@@ -83,6 +84,7 @@ final class LauncherFileSession {
 
     func clearMatchesForNewQuery() {
         currentMatches = []
+        currentMatchesHaveStructuredQuery = false
     }
 
     func clearRecentFiles() {
@@ -100,12 +102,14 @@ final class LauncherFileSession {
 
         guard mode == .all || mode == .files else {
             currentMatches = []
+            currentMatchesHaveStructuredQuery = false
             recentFiles = []
             return
         }
 
         if mode == .all && trimmedQuery.isEmpty {
             currentMatches = []
+            currentMatchesHaveStructuredQuery = false
             return
         }
 
@@ -125,6 +129,7 @@ final class LauncherFileSession {
                 self.isSearching = false
                 self.indexState = loadedState
                 self.currentMatches = []
+                self.currentMatchesHaveStructuredQuery = false
                 self.recentFiles = loadedRecents.map { self.applyingDiscoveredDataless($0) }
                 onUpdate()
             }
@@ -142,6 +147,7 @@ final class LauncherFileSession {
             self.searchTask = nil
             self.isSearching = false
             self.indexState = loadedState
+            self.currentMatchesHaveStructuredQuery = parsed != nil
             self.currentMatches = loadedMatches.map { match in
                 LauncherFileMatch(
                     file: self.applyingDiscoveredDataless(match.file),
@@ -165,6 +171,7 @@ final class LauncherFileSession {
         cancelInlinePreviewLoads()
         cancelExpandedPreviewLoad()
         currentMatches = []
+        currentMatchesHaveStructuredQuery = false
         recentFiles = []
         discoveredDatalessPaths.removeAll()
         previewedFilePath = nil
@@ -213,6 +220,7 @@ final class LauncherFileSession {
         frecencyBoost: (String, String) -> Double
     ) -> [LauncherRow] {
         guard !matches.isEmpty else { return [] }
+        let preserveIndexOrder = currentMatchesHaveStructuredQuery
         let items = matches.enumerated().map { offset, match -> (Int, LauncherMatchedItem) in
             let item = Self.makeFileItem(from: match.file)
             let boost = frecencyBoost(item.id, query)
@@ -223,7 +231,8 @@ final class LauncherFileSession {
             ))
         }.sorted { lhs, rhs in
             if lhs.1.score != rhs.1.score { return lhs.1.score > rhs.1.score }
-            return lhs.0 < rhs.0
+            if preserveIndexOrder { return lhs.0 < rhs.0 }
+            return LauncherRanker.tieBreak(lhs.1.item, rhs.1.item)
         }.map(\.1)
         return [.sectionHeader("Files")] + items.map(LauncherRow.item)
     }

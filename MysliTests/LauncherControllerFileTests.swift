@@ -1061,4 +1061,75 @@ final class LauncherControllerFileTests: XCTestCase {
         let plain = try XCTUnwrap(fileIndex.searchRequests.last)
         XCTAssertEqual(plain, .literal("launcher"))
     }
+
+    func testPlainQueriesUseLauncherRankerTieBreakWhileStructuredQueriesPreserveIndexOrder() async {
+        let zebraPlain = LauncherFileMetadata(
+            url: URL(fileURLWithPath: "/Users/test/work/zebra-report.txt"),
+            name: "zebra-report.txt",
+            parentPath: "~/work",
+            isDirectory: false,
+            isDataless: false,
+            size: 100,
+            modifiedAt: LauncherFileFixtures.modifiedDate
+        )
+        let alphaPlain = LauncherFileMetadata(
+            url: URL(fileURLWithPath: "/Users/test/work/alpha-report.txt"),
+            name: "alpha-report.txt",
+            parentPath: "~/work",
+            isDirectory: false,
+            isDataless: false,
+            size: 100,
+            modifiedAt: LauncherFileFixtures.modifiedDate.addingTimeInterval(-3600)
+        )
+        fileIndex.setResults([
+            LauncherFileMatch(file: zebraPlain, score: 200, matchedUTF16Ranges: []),
+            LauncherFileMatch(file: alphaPlain, score: 200, matchedUTF16Ranges: []),
+        ], forQuery: "report")
+
+        let zebraPDF = LauncherFileMetadata(
+            url: URL(fileURLWithPath: "/Users/test/work/zebra.pdf"),
+            name: "zebra.pdf",
+            parentPath: "~/work",
+            isDirectory: false,
+            isDataless: false,
+            size: 100,
+            modifiedAt: LauncherFileFixtures.modifiedDate
+        )
+        let alphaPDF = LauncherFileMetadata(
+            url: URL(fileURLWithPath: "/Users/test/work/alpha.pdf"),
+            name: "alpha.pdf",
+            parentPath: "~/work",
+            isDirectory: false,
+            isDataless: false,
+            size: 100,
+            modifiedAt: LauncherFileFixtures.modifiedDate.addingTimeInterval(-3600)
+        )
+        fileIndex.setResults([
+            LauncherFileMatch(file: zebraPDF, score: 0, matchedUTF16Ranges: []),
+            LauncherFileMatch(file: alphaPDF, score: 0, matchedUTF16Ranges: []),
+        ], forQuery: "pdf last week")
+
+        let controller = makeController()
+
+        // Plain query in Files mode: equal scores break with LauncherRanker.tieBreak (alphabetical).
+        controller.prepareForPresentation(initialMode: .files)
+        controller.setQuery("report")
+        await settleAsyncTasks { controller.visibleItems.count == 2 }
+        XCTAssertEqual(controller.visibleItems.map(\.title), ["alpha-report.txt", "zebra-report.txt"])
+
+        // Plain query in All mode: equal scores also break with LauncherRanker.tieBreak.
+        controller.prepareForPresentation(initialMode: .all)
+        controller.setQuery("report")
+        await settleAsyncTasks {
+            controller.visibleItems.filter { $0.category == .file }.count == 2
+        }
+        let rootPlainTitles = controller.visibleItems.filter { $0.category == .file }.map(\.title)
+        XCTAssertEqual(rootPlainTitles, ["alpha-report.txt", "zebra-report.txt"])
+
+        // Structured query in Files mode: equal scores preserve index recency order.
+        controller.prepareForPresentation(initialMode: .files)
+        controller.setQuery("pdf last week")
+        await settleAsyncTasks { controller.visibleItems.count == 2 }
+        XCTAssertEqual(controller.visibleItems.map(\.title), ["zebra.pdf", "alpha.pdf"])
+    }
 }

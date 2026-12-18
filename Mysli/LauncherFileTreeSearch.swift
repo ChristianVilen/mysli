@@ -7,6 +7,7 @@ extension LauncherFileTree {
         let ranges: [NSRange]
         let modTime: Int64
         let rawLen: UInt16
+        let matchedAllTokensInName: Bool
 
         func ranksBefore(_ other: RankedNode) -> Bool {
             if score != other.score { return score > other.score }
@@ -174,8 +175,10 @@ extension LauncherFileTree {
                     parentScore += s / 2
                 }
             }
-            guard let leafQuery else { return (parentScore, []) }
-            return LauncherFuzzyMatcher.match(query: leafQuery, candidate: LauncherTextFolding.fold(rawName(of: idx))).map { ($0.score + parentScore, $0.matchedUTF16Ranges) }
+            guard let leafQuery else { return (parentScore, [], false) }
+            return LauncherFuzzyMatcher.match(query: leafQuery, candidate: LauncherTextFolding.fold(rawName(of: idx))).map {
+                ($0.score + parentScore, $0.matchedUTF16Ranges, parentQueries.isEmpty)
+            }
         }
     }
 
@@ -187,7 +190,7 @@ extension LauncherFileTree {
                 filter.matches(n, rawArena: rawSpan) ? 0 : nil
             }
             return shortlist.map { item in
-                RankedNode(index: item.0, score: 0, ranges: [], modTime: item.2, rawLen: nodes[Int(item.0)].rawLen)
+                RankedNode(index: item.0, score: 0, ranges: [], modTime: item.2, rawLen: nodes[Int(item.0)].rawLen, matchedAllTokensInName: false)
             }
         }
         return searchTokenizedRanked(
@@ -237,12 +240,13 @@ extension LauncherFileTree {
         return refineRanked(shortlist, limit: limit, nowSeconds: nowSeconds) { idx in
             let foldedName = LauncherTextFolding.fold(rawName(of: idx))
             var foldedRel: FoldedText?
-            var total = 0, ranges: [NSRange] = []
+            var total = 0, ranges: [NSRange] = [], allInName = true
             for t in tokens {
                 if let nm = LauncherFuzzyMatcher.match(query: t, candidate: foldedName) {
                     total += nm.score
                     ranges.append(contentsOf: nm.matchedUTF16Ranges)
                 } else {
+                    allInName = false
                     let rel = foldedRel ?? LauncherTextFolding.fold(path(of: idx, includeRoot: false))
                     foldedRel = rel
                     guard let ps = LauncherFuzzyMatcher.scoreOnly(query: t, candidate: rel) else { return nil }
@@ -252,8 +256,9 @@ extension LauncherFileTree {
             if tokens.count >= 2, let full = LauncherFuzzyMatcher.match(query: tokenized.fullQuery, candidate: foldedName) {
                 total = max(total, full.score + 20)
                 ranges = full.matchedUTF16Ranges
+                allInName = true
             }
-            return (total, Self.mergeRanges(ranges))
+            return (total, Self.mergeRanges(ranges), allInName)
         }
     }
 
@@ -266,10 +271,36 @@ extension LauncherFileTree {
         guard !structured.isEmpty else { return literal }
         guard !literal.isEmpty else { return structured }
 
+        let structuredIndices = Set(structured.map(\.index))
+        // For keyworded structured queries, keep path-only literal matches below structured matches
+        // because summing scores over all raw query tokens would otherwise outrank a keyword match.
+        let pathLiteralShift: Int
+        if hasKeywords,
+           let minStructuredScore = structured.map(\.score).min(),
+           let maxPathLiteralScore = literal
+               .filter({ !structuredIndices.contains($0.index) && !$0.matchedAllTokensInName })
+               .map(\.score)
+               .max(),
+           maxPathLiteralScore >= minStructuredScore {
+            pathLiteralShift = maxPathLiteralScore - minStructuredScore + 10
+        } else {
+            pathLiteralShift = 0
+        }
+
         var byIndex: [Int32: (node: RankedNode, isLiteral: Bool)] = [:]
         byIndex.reserveCapacity(literal.count + structured.count)
         for item in literal {
-            byIndex[item.index] = (item, true)
+            let adjusted = (!structuredIndices.contains(item.index) && !item.matchedAllTokensInName && pathLiteralShift > 0)
+                ? RankedNode(
+                    index: item.index,
+                    score: item.score - pathLiteralShift,
+                    ranges: item.ranges,
+                    modTime: item.modTime,
+                    rawLen: item.rawLen,
+                    matchedAllTokensInName: false
+                )
+                : item
+            byIndex[item.index] = (adjusted, true)
         }
 
         // Keep filter-only matches strictly below every literal match so files that matched
@@ -285,7 +316,8 @@ extension LauncherFileTree {
                         score: mergedScore,
                         ranges: mergedRanges,
                         modTime: item.modTime,
-                        rawLen: item.rawLen
+                        rawLen: item.rawLen,
+                        matchedAllTokensInName: existing.node.matchedAllTokensInName || item.matchedAllTokensInName
                     ),
                     true
                 )
@@ -296,7 +328,8 @@ extension LauncherFileTree {
                         score: hasKeywords ? item.score : filterOnlyScore,
                         ranges: item.ranges,
                         modTime: item.modTime,
-                        rawLen: item.rawLen
+                        rawLen: item.rawLen,
+                        matchedAllTokensInName: item.matchedAllTokensInName
                     ),
                     false
                 )
@@ -325,12 +358,12 @@ extension LauncherFileTree {
         return list
     }
 
-    private func refineRanked(_ shortlist: [(Int32, Int, Int64)], limit: Int, nowSeconds: Int64, evaluate: (Int32) -> (Int, [NSRange])?) -> [RankedNode] {
+    private func refineRanked(_ shortlist: [(Int32, Int, Int64)], limit: Int, nowSeconds: Int64, evaluate: (Int32) -> (Int, [NSRange], Bool)?) -> [RankedNode] {
         shortlist.compactMap { item -> RankedNode? in
-            guard let (score, ranges) = evaluate(item.0) else { return nil }
+            guard let (score, ranges, allInName) = evaluate(item.0) else { return nil }
             let n = nodes[Int(item.0)], age = n.hasModTime ? nowSeconds - n.modTime : Int64.max
             let nudge = !n.hasModTime ? 0 : (age < 0 ? 1 : (age <= 86_400 ? 3 : (age <= 604_800 ? 2 : (age <= 2_592_000 ? 1 : 0))))
-            return RankedNode(index: item.0, score: score + nudge, ranges: ranges, modTime: item.2, rawLen: n.rawLen)
+            return RankedNode(index: item.0, score: score + nudge, ranges: ranges, modTime: item.2, rawLen: n.rawLen, matchedAllTokensInName: allInName)
         }.sorted { $0.ranksBefore($1) }.prefix(limit).map { $0 }
     }
 
