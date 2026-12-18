@@ -122,6 +122,44 @@ final class MeetingProcessorTests: MeetingProcessorTestCase {
             knownWords: .none))
     }
 
+    func testOpenItemCarriesAcrossThreeMeetingsInSeries() async throws {
+        let root = try makeTemporaryDirectory()
+        let meeting1 = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 1, 10, 0))
+        try meeting1.saveMetadata(title: "Weekly sync", seriesID: "series-chain")
+        try meeting1.write("# Weekly sync\n\n## Action items\n- [ ] Anna: Send the offer\n", to: .summary)
+
+        let meeting2 = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 8, 10, 0))
+        try meeting2.saveMetadata(title: "Weekly sync", seriesID: "series-chain")
+        for track in MeetingTrack.allCases {
+            FileManager.default.createFile(atPath: meeting2.audioURL(track).path, contents: Data())
+        }
+        runner.results["agy"] = .reply("""
+        ## Summary
+        Still waiting on the offer.
+
+        ## Previous action items
+        - Anna: Send the offer — Still open
+        """)
+
+        let processor = makeProcessor()
+        let secondOutcome = await process(meeting2, with: processor)
+        XCTAssertEqual(secondOutcome, .done(summary: meeting2.url(for: .summary)))
+        let secondPrompt = try XCTUnwrap(runner.calls.last?.arguments.last)
+        XCTAssertTrue(secondPrompt.contains("<previous-action-items>\n- Anna: Send the offer\n</previous-action-items>"))
+
+        let meeting3 = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 15, 10, 0))
+        try meeting3.saveMetadata(title: "Weekly sync", seriesID: "series-chain")
+        for track in MeetingTrack.allCases {
+            FileManager.default.createFile(atPath: meeting3.audioURL(track).path, contents: Data())
+        }
+        runner.results["agy"] = .reply(defaultNotes)
+
+        let thirdOutcome = await process(meeting3, with: processor)
+        XCTAssertEqual(thirdOutcome, .done(summary: meeting3.url(for: .summary)))
+        let thirdPrompt = try XCTUnwrap(runner.calls.last?.arguments.last)
+        XCTAssertTrue(thirdPrompt.contains("<previous-action-items>\n- Anna: Send the offer\n</previous-action-items>"))
+    }
+
     func testFirstRunWritesTranscriptAndSummaryAndKeepsTheAudio() async throws {
         let meeting = try makeMeeting()
 

@@ -2,6 +2,22 @@ import Foundation
 
 /// One open action item carried over from the previous meeting in a recurring series.
 struct CarriedOverActionItem: Equatable, Sendable {
+    enum Status: String, Equatable, Sendable {
+        case done = "Done"
+        case stillOpen = "Still open"
+        case notMentioned = "Not mentioned"
+
+        var carriesForward: Bool {
+            switch self {
+            case .done: false
+            case .stillOpen, .notMentioned: true
+            }
+        }
+    }
+
+    static let sectionHeading = "Previous action items"
+    static let statusSeparator = " — "
+
     let owner: String?
     let task: String
 }
@@ -168,29 +184,43 @@ enum MeetingActionItems {
 
     static let maximumSummaryBytes = 128 * 1024
 
-    /// Reads open action items from `meeting`'s `summary.md` with `action-items.json` overrides applied.
+    /// Reads open action items from `meeting`'s `summary.md`: open checkboxes (with `action-items.json`
+    /// overrides applied) plus "Still open" / "Not mentioned" lines in `## Previous action items`, deduplicated.
     static func openItems(in meeting: MeetingFolder) -> [CarriedOverActionItem] {
         guard case .loaded(let markdown) = RegularTextFile.read(meeting.url(for: .summary),
                                                                 maxBytes: maximumSummaryBytes),
               !markdown.utf8.contains(0) else { return [] }
         let overrides = MeetingActionItemStateStore.readOverrides(for: meeting)
-        return parse(markdown: markdown, meeting: meeting, meetingTitle: "", meetingStart: nil, overrides: overrides)
+        let blocks = SummaryPage(markdown: markdown).blocks
+        let checklistItems = parse(blocks: blocks, meeting: meeting, meetingTitle: "",
+                                   meetingStart: nil, overrides: overrides)
+        var seenKeys = Set(checklistItems.map { itemKey(owner: $0.owner, task: $0.task, occurrence: 0) })
+        var result = checklistItems
             .filter { !$0.isDone }
             .map { CarriedOverActionItem(owner: $0.owner, task: $0.task) }
+        for item in carriedStatusItems(in: blocks) {
+            let key = itemKey(owner: item.owner, task: item.task, occurrence: 0)
+            if seenKeys.insert(key).inserted {
+                result.append(item)
+            }
+        }
+        return result
     }
 
     /// Parses all checklist action items from `summary.md` markdown and applies any local overrides.
     static func parse(markdown: String, meeting: MeetingFolder, meetingTitle: String, meetingStart: Date?,
                       overrides: [String: Bool] = [:]) -> [MeetingActionItem] {
-        let page = SummaryPage(markdown: markdown)
+        parse(blocks: SummaryPage(markdown: markdown).blocks, meeting: meeting, meetingTitle: meetingTitle,
+              meetingStart: meetingStart, overrides: overrides)
+    }
+
+    private static func parse(blocks: [SummaryPage.Block], meeting: MeetingFolder, meetingTitle: String,
+                              meetingStart: Date?, overrides: [String: Bool]) -> [MeetingActionItem] {
         var occurrences: [String: Int] = [:]
         var items: [MeetingActionItem] = []
-        for block in page.blocks {
+        for block in blocks {
             guard case .action(let done, let rawOwner, let rawTask) = block else { continue }
-            let cleanOwner = rawOwner.map(SummaryPage.stripInlineMarkdown)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let owner = (cleanOwner?.isEmpty == false) ? cleanOwner : nil
-            let task = SummaryPage.stripInlineMarkdown(rawTask).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !task.isEmpty else { continue }
+            guard let (owner, task) = cleanOwnerAndTask(owner: rawOwner, task: rawTask) else { continue }
             let signature = "\(normalizePlainText(owner ?? ""))\n\(normalizePlainText(task))"
             let occurrence = occurrences[signature, default: 0]
             occurrences[signature] = occurrence + 1
@@ -208,6 +238,52 @@ enum MeetingActionItems {
             ))
         }
         return items
+    }
+
+    private static func carriedStatusItems(in blocks: [SummaryPage.Block]) -> [CarriedOverActionItem] {
+        let targetHeading = CarriedOverActionItem.sectionHeading.lowercased()
+        var inPreviousSection = false
+        var items: [CarriedOverActionItem] = []
+        for block in blocks {
+            switch block {
+            case .heading(let title):
+                let normalized = SummaryPage.stripInlineMarkdown(title)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased()
+                inPreviousSection = normalized == targetHeading
+            case .bullet(let text, level: 0) where inPreviousSection:
+                if let item = parseCarriedStatusLine(text) {
+                    items.append(item)
+                }
+            case .paragraph, .bullet, .action:
+                break
+            }
+        }
+        return items
+    }
+
+    private static func parseCarriedStatusLine(_ text: String) -> CarriedOverActionItem? {
+        guard text.prefixMatch(of: /\d{1,9}[.)][ \t]+/) == nil,
+              let separator = text.range(of: CarriedOverActionItem.statusSeparator, options: .backwards) else {
+            return nil
+        }
+        let rawStatus = SummaryPage.stripInlineMarkdown(String(text[separator.upperBound...]))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let status = CarriedOverActionItem.Status(rawValue: rawStatus), status.carriesForward else {
+            return nil
+        }
+        let body = String(text[..<separator.lowerBound]).trimmingCharacters(in: .whitespaces)
+        let parsed = SummaryPage.parseOwnerAndTask(body)
+        guard let (owner, task) = cleanOwnerAndTask(owner: parsed.owner, task: parsed.task) else { return nil }
+        return CarriedOverActionItem(owner: owner, task: task)
+    }
+
+    private static func cleanOwnerAndTask(owner rawOwner: String?, task rawTask: String) -> (owner: String?, task: String)? {
+        let cleanOwner = rawOwner.map(SummaryPage.stripInlineMarkdown)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let owner = (cleanOwner?.isEmpty == false) ? cleanOwner : nil
+        let task = SummaryPage.stripInlineMarkdown(rawTask).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !task.isEmpty else { return nil }
+        return (owner, task)
     }
 
     /// Returns `blocks` with any saved `action-items.json` completion overrides applied to `.action` blocks.

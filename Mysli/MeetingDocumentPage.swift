@@ -82,7 +82,7 @@ struct SummaryPage: Equatable {
     /// A long text or a link before the colon is part of the task, not an owner.
     private static let longestOwner = 40
 
-    private static func action(_ text: String, done: Bool) -> Block {
+    static func parseOwnerAndTask(_ text: String) -> (owner: String?, task: String) {
         let parts: (owner: Substring, task: Substring)?
         if let bold = text.wholeMatch(of: /\*\*([^*]+?)(?::\*\*|\*\*:)[ \t]+(.+)/) {
             parts = (bold.1, bold.2)
@@ -94,10 +94,15 @@ struct SummaryPage: Equatable {
         if let parts {
             let owner = parts.owner.trimmingCharacters(in: .whitespaces)
             if !owner.isEmpty, owner.count <= longestOwner, owner.range(of: "http", options: .caseInsensitive) == nil {
-                return .action(done: done, owner: owner, task: parts.task.trimmingCharacters(in: .whitespaces))
+                return (owner, parts.task.trimmingCharacters(in: .whitespaces))
             }
         }
-        return .action(done: done, owner: nil, task: text)
+        return (nil, text)
+    }
+
+    private static func action(_ text: String, done: Bool) -> Block {
+        let parsed = parseOwnerAndTask(text)
+        return .action(done: done, owner: parsed.owner, task: parsed.task)
     }
 
     /// Removes inline Markdown delimiters so plain-text search, action items, previews, and rendered text align.

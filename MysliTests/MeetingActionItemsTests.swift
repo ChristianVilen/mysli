@@ -108,7 +108,7 @@ final class MeetingActionItemsTests: XCTestCase {
         XCTAssertNil(empty.stage())
     }
 
-    func testOpenItemsAppliesOverridesAndIgnoresCarriedOverStatusBullets() throws {
+    func testOpenItemsCarriesCheckboxesAndOpenStatusLinesWithoutSidebarDoubleCounting() throws {
         let start = localDate(2026, 12, 10, 11, 0)
         let meeting = try MeetingFolder.create(in: root, startingAt: start)
         let summary = """
@@ -141,6 +141,8 @@ final class MeetingActionItemsTests: XCTestCase {
             CarriedOverActionItem(owner: "Mira", task: "Send the checklist."),
             CarriedOverActionItem(owner: "Sam", task: "Share notes."),
             CarriedOverActionItem(owner: nil, task: "Review launch metrics."),
+            CarriedOverActionItem(owner: "Jon", task: "Confirm launch date"),
+            CarriedOverActionItem(owner: "Unclear", task: "Book the room"),
         ])
 
         let withNul = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 10, 12, 5))
@@ -151,6 +153,46 @@ final class MeetingActionItemsTests: XCTestCase {
         try Data(("- [ ] Mira: " + String(repeating: "x", count: MeetingActionItems.maximumSummaryBytes)).utf8)
             .write(to: oversized.url(for: .summary))
         XCTAssertEqual(MeetingActionItems.openItems(in: oversized), [])
+    }
+
+    func testOpenItemsDropsBadlyFormedStatusLinesAndDeduplicatesAgainstCheckboxes() throws {
+        let start = localDate(2026, 12, 10, 11, 0)
+        let meeting = try MeetingFolder.create(in: root, startingAt: start)
+        let summary = """
+        # Weekly sync
+
+        ## Previous action items
+        - Anna: Send the offer — Still open
+        - Jon: Book the room — Still open
+        - Mira: Ship release — Done ("we shipped it")
+        - Mira: Archive logs — Done
+        - Badly formed line with no separator
+        - Anna: Wrong separator - Still open
+        - Anna: Extra commentary — Still open (waiting on legal)
+        - Anna: Unknown status — In progress
+        1. Anna: Numbered item — Still open
+          - Anna: Nested bullet — Still open
+        - Review budget — Not mentioned
+        - Review budget — Not mentioned
+
+        ## Action items
+        - [ ] **Anna:** Send the offer
+        - [ ] Jon: Book the room
+
+        ## Key points
+        - Anna: Outside section — Still open
+        """
+        try meeting.write(summary, to: .summary)
+
+        let parsed = MeetingActionItems.parse(markdown: summary, meeting: meeting,
+                                              meetingTitle: "Weekly sync", meetingStart: start)
+        let jonItem = try XCTUnwrap(parsed.first { $0.owner == "Jon" })
+        try MeetingActionItemStateStore.setDone(true, for: jonItem)
+
+        XCTAssertEqual(MeetingActionItems.openItems(in: meeting), [
+            CarriedOverActionItem(owner: "Anna", task: "Send the offer"),
+            CarriedOverActionItem(owner: nil, task: "Review budget"),
+        ])
     }
 
     func testFilterByTimeframeOwnerStatusQueryAndOwnerOrder() throws {
