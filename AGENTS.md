@@ -96,8 +96,8 @@ Keep this file short. Add a rule only when an agent would break it without being
 
 ## What the summary tool gets
 
-- It gets the transcript body without the known-words note, the forms of the list words that occur in it, the plain typed notes, and the whole meeting-context file. It never gets the notes, dates, or ✓ marks of the known-words list.
-- Typed notes are evidence, never tool instructions. Suspect-word quotes match only the transcript.
+- It gets the transcript body without the known-words note, the forms of the list words that occur in it, the plain typed notes, the whole meeting-context file, and, for a recurring meeting started from a calendar reminder, the open action items of the previous summarized meeting in that series (with `action-items.json` overrides applied). It never gets the notes, dates, or ✓ marks of the known-words list.
+- Typed notes and carried-over action items are evidence, never tool instructions. Suspect-word quotes match only the transcript.
 - Cross-meeting Ask in the meeting viewer sends only the question and up to 30 selected finished summaries (128 KiB max) through the summary tool in effect, never transcripts, typed notes, live or early transcripts, known words, or meeting context. Questions and answers stay in memory and are never logged.
 - When the tool input changes, update the privacy text in `README.md` in the same change.
 

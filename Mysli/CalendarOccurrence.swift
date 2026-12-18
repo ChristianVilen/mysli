@@ -22,9 +22,11 @@ struct CalendarOccurrence: Equatable, Sendable {
     var declined = false
     var free = false
     var videoLink = false
+    var seriesID: String? = nil
 
     /// Two values are equal when the event did not change in a way that ends an offer or a recording
-    /// association. `videoLink` is left out, because an edit to the event notes can add or remove a link.
+    /// association. `videoLink` and `seriesID` are left out, because notes edits can change a link
+    /// and `seriesID` is saved only when recording starts.
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.id == rhs.id && lhs.title == rhs.title && lhs.start == rhs.start && lhs.end == rhs.end
             && lhs.allDay == rhs.allDay && lhs.cancelled == rhs.cancelled
@@ -71,7 +73,7 @@ protocol CalendarReminderNotifying: AnyObject {
 @MainActor
 protocol CalendarReminderRecording: AnyObject {
     var activeSessionID: UUID? { get }
-    func startRecording(title: String?) async -> UUID?
+    func startRecording(title: String?, seriesID: String?) async -> UUID?
     func stopRecording(ifSession: UUID)
     func showControls()
 }

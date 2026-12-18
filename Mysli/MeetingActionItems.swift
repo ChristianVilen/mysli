@@ -1,5 +1,11 @@
 import Foundation
 
+/// One open action item carried over from the previous meeting in a recurring series.
+struct CarriedOverActionItem: Equatable, Sendable {
+    let owner: String?
+    let task: String
+}
+
 /// One action item parsed from a meeting's `summary.md`.
 struct MeetingActionItem: Equatable, Hashable, Sendable {
     let meeting: MeetingFolder
@@ -158,6 +164,15 @@ enum MeetingActionItems {
     private static func itemKey(normalizedBase: String, occurrence: Int) -> String {
         let payload = occurrence == 0 ? normalizedBase : "\(normalizedBase)\n#\(occurrence)"
         return ContentHash.of(utf8: payload)
+    }
+
+    /// Reads open action items from `meeting`'s `summary.md` with `action-items.json` overrides applied.
+    static func openItems(in meeting: MeetingFolder) -> [CarriedOverActionItem] {
+        guard let markdown = try? meeting.read(.summary) else { return [] }
+        let overrides = MeetingActionItemStateStore.readOverrides(for: meeting)
+        return parse(markdown: markdown, meeting: meeting, meetingTitle: "", meetingStart: nil, overrides: overrides)
+            .filter { !$0.isDone }
+            .map { CarriedOverActionItem(owner: $0.owner, task: $0.task) }
     }
 
     /// Parses all checklist action items from `summary.md` markdown and applies any local overrides.

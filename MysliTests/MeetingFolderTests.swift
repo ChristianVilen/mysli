@@ -52,6 +52,71 @@ final class MeetingFolderTests: XCTestCase {
         }
     }
 
+    func testSeriesMetadataReadsOldAndNewFormatsWithoutChangingStage() throws {
+        let root = try makeTemporaryDirectory()
+        let legacy = try MeetingFolder.create(in: root, startingAt: localDate(2026, 10, 23, 14, 2))
+        try Data(#"{"version":1,"title":"Weekly sync"}"#.utf8)
+            .write(to: legacy.url.appendingPathComponent("meeting.json"))
+        XCTAssertEqual(legacy.title, "Weekly sync")
+        XCTAssertNil(legacy.seriesID)
+        XCTAssertNil(legacy.stage())
+
+        let recurring = try MeetingFolder.create(in: root, startingAt: localDate(2026, 10, 30, 14, 2))
+        try recurring.saveMetadata(title: "Weekly sync", seriesID: "ext-uid-42@example.com")
+        let restored = MeetingFolder(url: recurring.url)
+        XCTAssertEqual(restored.title, "Weekly sync")
+        XCTAssertEqual(restored.seriesID, "ext-uid-42@example.com")
+        XCTAssertNil(restored.stage())
+
+        let metadataURL = recurring.url.appendingPathComponent("meeting.json")
+        for badSeries in ["", "   ", "line1\nline2", String(repeating: "x", count: 1_025)] {
+            let json = "{\"version\":1,\"title\":\"Weekly sync\",\"seriesID\":\"\(badSeries.replacingOccurrences(of: "\n", with: "\\n"))\"}"
+            try Data(json.utf8).write(to: metadataURL)
+            XCTAssertEqual(restored.title, "Weekly sync")
+            XCTAssertNil(restored.seriesID, badSeries)
+        }
+        try Data(#"{"version":2,"title":"Weekly sync","seriesID":"ext-uid-42@example.com"}"#.utf8).write(to: metadataURL)
+        XCTAssertNil(restored.seriesID)
+    }
+
+    func testPreviousInSeriesPicksNewestEarlierSummarizedFolderWithSameSeriesID() throws {
+        let root = try makeTemporaryDirectory()
+        let oldest = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 1, 10, 0))
+        try oldest.saveMetadata(title: "Weekly sync", seriesID: "series-1")
+        try oldest.write("# Weekly sync\n\n## Summary\nOldest.\n", to: .summary)
+
+        let earlier1 = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 8, 10, 0))
+        try earlier1.saveMetadata(title: "Weekly sync", seriesID: "series-1")
+        try earlier1.write("# Weekly sync\n\n## Summary\nEarlier 1.\n", to: .summary)
+
+        let earlier2 = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 8, 10, 0))
+        try earlier2.saveMetadata(title: "Weekly sync", seriesID: "series-1")
+        try earlier2.write("# Weekly sync\n\n## Summary\nEarlier 2.\n", to: .summary)
+
+        let otherSeries = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 10, 10, 0))
+        try otherSeries.saveMetadata(title: "Weekly sync", seriesID: "series-2")
+        try otherSeries.write("# Weekly sync\n\n## Summary\nOther series.\n", to: .summary)
+
+        let sameTitleNoSeries = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 11, 10, 0))
+        try sameTitleNoSeries.saveDisplayTitle("Weekly sync")
+        try sameTitleNoSeries.write("# Weekly sync\n\n## Summary\nManual.\n", to: .summary)
+
+        let unsummarized = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 12, 10, 0))
+        try unsummarized.saveMetadata(title: "Weekly sync", seriesID: "series-1")
+        try unsummarized.write("Transcript only", to: .transcript)
+
+        let current = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 15, 10, 0))
+        try current.saveMetadata(title: "Weekly sync", seriesID: "series-1")
+
+        let later = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 22, 10, 0))
+        try later.saveMetadata(title: "Weekly sync", seriesID: "series-1")
+        try later.write("# Weekly sync\n\n## Summary\nLater.\n", to: .summary)
+
+        XCTAssertEqual(current.previousInSeries(), earlier2)
+        XCTAssertNil(oldest.previousInSeries())
+        XCTAssertNil(sameTitleNoSeries.previousInSeries())
+    }
+
     func testStageFollowsTheMostAdvancedFile() {
         let cases: [(MeetingFolderContents, MeetingStage?)] = [
             (MeetingFolderContents(hasSummary: true), .done),

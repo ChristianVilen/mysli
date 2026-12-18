@@ -417,10 +417,16 @@ struct MeetingProcessor {
         // The saved text, not `forTool`: the notes editor compares this snapshot with its own text.
         summaryInput(typedNotes.saved)
         let summaryStart = now()
-        let relevant = await offMainActor { list.relevant(to: content) }
+        let (relevant, previousActionItems) = await offMainActor {
+            let relevant = list.relevant(to: content)
+            let previousItems = meeting.previousInSeries().map { MeetingActionItems.openItems(in: $0) } ?? []
+            return (relevant, previousItems)
+        }
+        try Task.checkCancellation()
         let result = await summarizer.summarize(transcript: content, knownWords: relevant, engines: engines,
                                                 typedNotes: typedNotes.forTool, style: style,
-                                                summaryLanguage: summaryLanguage)
+                                                summaryLanguage: summaryLanguage,
+                                                previousActionItems: previousActionItems)
         Log.meeting.notice("Step time: summary tool answered after \(seconds(since: summaryStart)) s")
         if Task.isCancelled { return .cancelled }
         switch result {

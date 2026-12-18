@@ -368,7 +368,7 @@ final class CalendarReminderController {
                 // comparison leaves out.
                 guard action == .start, StartOfferRule(settings).wants(event), item.event.end > now(),
                       recorder.activeSessionID == nil else { return }
-                let session = await recorder.startRecording(title: item.event.displayTitle)
+                let session = await recorder.startRecording(title: item.event.displayTitle, seriesID: event.seriesID)
                 guard valid(stamp), await accessIsReady(stamp), let session,
                       recorder.activeSessionID == session else { return }
                 recordingLink = .validating(item.event, session: session)

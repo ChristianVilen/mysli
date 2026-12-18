@@ -108,6 +108,42 @@ final class MeetingActionItemsTests: XCTestCase {
         XCTAssertNil(empty.stage())
     }
 
+    func testOpenItemsAppliesOverridesAndIgnoresCarriedOverStatusBullets() throws {
+        let start = localDate(2026, 12, 10, 11, 0)
+        let meeting = try MeetingFolder.create(in: root, startingAt: start)
+        let summary = """
+        # Weekly sync
+
+        ## Previous action items
+        - Mira: Send the roadmap — Done ("I sent the roadmap yesterday")
+        - Jon: Confirm launch date — Still open
+        - Unclear: Book the room — Not mentioned
+
+        ## Action items
+        - [ ] **Mira:** Send the checklist.
+        - [ ] Jon: Book the room.
+        - [x] Alex: Update docs.
+        - [x] Sam: Share notes.
+        - [ ] Review launch metrics.
+        """
+        try meeting.write(summary, to: .summary)
+
+        let parsed = MeetingActionItems.parse(markdown: summary, meeting: meeting,
+                                              meetingTitle: "Weekly sync", meetingStart: start)
+        XCTAssertEqual(parsed.count, 5, "Status bullets under Previous action items must not count as action items")
+
+        let jonItem = try XCTUnwrap(parsed.first { $0.owner == "Jon" })
+        let samItem = try XCTUnwrap(parsed.first { $0.owner == "Sam" })
+        try MeetingActionItemStateStore.setDone(true, for: jonItem)
+        try MeetingActionItemStateStore.setDone(false, for: samItem)
+
+        XCTAssertEqual(MeetingActionItems.openItems(in: meeting), [
+            CarriedOverActionItem(owner: "Mira", task: "Send the checklist."),
+            CarriedOverActionItem(owner: "Sam", task: "Share notes."),
+            CarriedOverActionItem(owner: nil, task: "Review launch metrics."),
+        ])
+    }
+
     func testFilterByTimeframeOwnerStatusQueryAndOwnerOrder() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current

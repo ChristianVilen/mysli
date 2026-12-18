@@ -42,10 +42,25 @@ final class CalendarReminderTests: XCTestCase {
     }
 
     private func event(_ item: String = "one", start: TimeInterval = 0, end: TimeInterval = 600,
-                       original: Date? = nil) -> CalendarOccurrence {
+                       original: Date? = nil, seriesID: String? = nil) -> CalendarOccurrence {
         CalendarOccurrence(id: .init(calendar: "calendar", item: item, originalOccurrence: original),
                            title: "Planning", start: Date(timeIntervalSince1970: 10_000 + start),
-                           end: Date(timeIntervalSince1970: 10_000 + end))
+                           end: Date(timeIntervalSince1970: 10_000 + end), seriesID: seriesID)
+    }
+
+    func testReminderStartPassesSeriesIDForRecurringEventAndNilForOneOff() async {
+        source.events = [event("series", original: Date(timeIntervalSince1970: 10_000), seriesID: "series-ext-1")]
+        await sut.setEnabled(true)
+        await sut.handle(.start, token: notices.visible.first?.token ?? UUID())
+        XCTAssertEqual(recorder.seriesIDs, ["series-ext-1"])
+
+        recorder.activeSessionID = nil
+        sut.recorderDidChange()
+        source.events = [event("one-off", start: 60, end: 660, original: nil, seriesID: nil)]
+        time += 60
+        await sut.refresh()
+        await sut.handle(.start, token: notices.visible.first?.token ?? UUID())
+        XCTAssertEqual(recorder.seriesIDs, ["series-ext-1", nil])
     }
 
     func testMeetingsOffPreventsRemindersAtLaunchAndWhenRequested() async {
@@ -722,16 +737,18 @@ private final class CalendarNoticesFake: CalendarReminderNotifying {
 private final class CalendarRecorderFake: CalendarReminderRecording {
     var activeSessionID: UUID?
     var titles: [String] = []
+    var seriesIDs: [String?] = []
     var stops = 0
     var paused = false
     var controlsShown = 0
     func showControls() { controlsShown += 1 }
     var duringStart: (() async -> Void)?
-    func startRecording(title: String?) async -> UUID? {
+    func startRecording(title: String?, seriesID: String?) async -> UUID? {
         guard activeSessionID == nil else { return nil }
         let id = UUID()
         activeSessionID = id
         titles.append(title ?? "")
+        seriesIDs.append(seriesID)
         await duringStart?()
         return activeSessionID == id ? id : nil
     }
