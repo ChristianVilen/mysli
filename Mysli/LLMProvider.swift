@@ -90,6 +90,20 @@ enum LLMModel: Equatable, Sendable {
         case .google: .google(.flashLite)
         }
     }
+
+    static func backgroundChoices(for provider: LLMProvider) -> [LLMModel] {
+        switch provider {
+        case .anthropic: AnthropicModel.backgroundChoices.map(LLMModel.anthropic)
+        case .google: GeminiModel.backgroundChoices.map(LLMModel.google)
+        }
+    }
+
+    static func backgroundDefault(for provider: LLMProvider) -> LLMModel {
+        switch provider {
+        case .anthropic: .anthropic(.opus)
+        case .google: .google(.carbon)
+        }
+    }
 }
 
 enum AnthropicModel: String, CaseIterable, Sendable {
@@ -99,6 +113,7 @@ enum AnthropicModel: String, CaseIterable, Sendable {
     case fable = "claude-fable-5-2"
 
     static let dictationChoices: [AnthropicModel] = [.haiku, .sonnet]
+    static let backgroundChoices: [AnthropicModel] = [.opus, .fable, .sonnet]
 
     var title: String {
         switch self {
@@ -120,6 +135,7 @@ enum GeminiModel: String, CaseIterable, Sendable {
     case flashLite = "gemini-3.5-flash-lite"
 
     static let dictationChoices: [GeminiModel] = [.flashLite, .hydrogen]
+    static let backgroundChoices: [GeminiModel] = [.carbon, .argon, .hydrogen]
 
     var title: String {
         switch self {

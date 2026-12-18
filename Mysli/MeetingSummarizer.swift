@@ -52,6 +52,11 @@ enum SummaryLanguage: Equatable, Hashable, Sendable {
     }
 }
 
+enum SummaryTier: Equatable, Sendable {
+    case meeting
+    case background
+}
+
 /// The raw value is stored in Settings.
 enum SummaryStyle: String, CaseIterable, Equatable, Sendable {
     case automatic
@@ -179,7 +184,17 @@ enum SummaryTool: String, CaseIterable, Sendable {
     /// only CLIs: a transcript never goes to a provider that the user did not select.
     func engines(model: (LLMProvider) -> LLMModel) -> [SummaryEngine] {
         if let provider { return [.api(model(provider))] }
-        return clis.map(SummaryEngine.cli)
+        return clis.map { .cli($0) }
+    }
+
+    func backgroundEngines(model: (LLMProvider) -> LLMModel) -> [SummaryEngine] {
+        if let provider { return [.api(model(provider), tier: .background)] }
+        return clis.flatMap { cli -> [SummaryEngine] in
+            switch cli {
+            case .antigravity: [.cli(.antigravity, tier: .background), .cli(.antigravity, tier: .meeting)]
+            case .claude: [.cli(.claude, tier: .background)]
+            }
+        }
     }
 
     func isReady(hasKey: (LLMProvider) -> Bool, home: URL = FileManager.default.homeDirectoryForCurrentUser,
@@ -187,30 +202,50 @@ enum SummaryTool: String, CaseIterable, Sendable {
         if let provider { return hasKey(provider) }
         return clis.contains { $0.installedPath(home: home, isExecutable: isExecutable) != nil }
     }
+
+    var backgroundToolSummary: String {
+        switch self {
+        case .automatic:
+            let labels = clis.map { SummaryEngine.cli($0, tier: .background).backgroundTitle }
+            return "Automatic (\(labels.joined(separator: ", fallback ")))"
+        case .antigravity, .claude:
+            return SummaryEngine.cli(clis[0], tier: .background).backgroundTitle
+        case .claudeAPI, .geminiAPI:
+            return backgroundEngines(model: LLMModel.backgroundDefault)[0].backgroundTitle
+        }
+    }
 }
 
 enum SummaryEngine: Equatable, Sendable {
-    case cli(SummaryCLI)
-    case api(LLMModel)
+    case cli(SummaryCLI, tier: SummaryTier = .meeting)
+    case api(LLMModel, tier: SummaryTier = .meeting)
 
     /// Never meeting content, so a log can show it.
     var name: String {
         switch self {
-        case .cli(let cli): cli.rawValue
-        case .api(let model): model.provider.title
+        case .cli(let cli, _): cli.rawValue
+        case .api(let model, _): model.provider.title
         }
     }
 
     var title: String {
         switch self {
-        case .cli(let cli): cli.title
-        case .api(let model): model.provider.title
+        case .cli(let cli, _): cli.title
+        case .api(let model, _): model.provider.title
+        }
+    }
+
+    var backgroundTitle: String {
+        switch self {
+        case .cli(let cli, let tier): "\(cli.title) · \(cli.tierLabel(tier))"
+        case .api(let model, .background) where model.provider == .anthropic: "\(model.provider.title) (high effort)"
+        case .api(let model, _): model.provider.title
         }
     }
 
     var setUpHint: String {
         switch self {
-        case .cli(let cli): cli.setUpHint
+        case .cli(let cli, _): cli.setUpHint
         case .api: "Add one in \(SettingsPage.ai.settingsPath)."
         }
     }
@@ -296,10 +331,25 @@ enum SummaryCLI: String, CaseIterable {
     /// `--tools ""` turns every tool off, and `--strict-mcp-config` without
     /// `--mcp-config` loads no MCP server. Not `--bare`: it needs an API key and
     /// fails with a subscription login.
-    func invocation(prompt: String) -> (arguments: [String], input: String?) {
-        switch self {
-        case .antigravity: return (["--sandbox", "--disable-slash-commands", "-p", prompt], nil)
-        case .claude: return (["-p", "--model", "sonnet", "--effort", "medium", "--tools", "", "--no-session-persistence", "--strict-mcp-config"], prompt)
+    func tierLabel(_ tier: SummaryTier) -> String {
+        switch (self, tier) {
+        case (.antigravity, .meeting): "default model"
+        case (.antigravity, .background): "Gemini 4 Carbon (high effort)"
+        case (.claude, .meeting): "Sonnet (medium effort)"
+        case (.claude, .background): "Opus (high effort)"
+        }
+    }
+
+    func invocation(prompt: String, tier: SummaryTier) -> (arguments: [String], input: String?) {
+        switch (self, tier) {
+        case (.antigravity, .meeting):
+            return (["--sandbox", "--disable-slash-commands", "-p", prompt], nil)
+        case (.antigravity, .background):
+            return (["--sandbox", "--disable-slash-commands", "--model", "gemini-4-carbon", "--effort", "high", "-p", prompt], nil)
+        case (.claude, .meeting):
+            return (["-p", "--model", "sonnet", "--effort", "medium", "--tools", "", "--no-session-persistence", "--strict-mcp-config"], prompt)
+        case (.claude, .background):
+            return (["-p", "--model", "opus", "--effort", "high", "--tools", "", "--no-session-persistence", "--strict-mcp-config"], prompt)
         }
     }
 }
@@ -446,6 +496,11 @@ enum SummaryResult: Equatable {
     case cancelled
 }
 
+enum BackgroundSynthesisResult: Equatable, Sendable {
+    case written(markdown: String)
+    case failed([SummaryFailure])
+}
+
 struct Summarizer {
     private let runner: CommandRunning
     private let keys: APIKeyStoring
@@ -481,15 +536,51 @@ struct Summarizer {
                    summaryLanguage: SummaryLanguage = .matchTranscript) async -> SummaryResult {
         let prompt = SummaryPrompt.make(transcript: transcript, knownWords: knownWords, context: context?.read(),
                                         typedNotes: typedNotes, style: style, summaryLanguage: summaryLanguage)
+        switch await run(prompt: prompt, engines: engines, parse: { text -> SummaryReply? in
+            let reply = SummaryReply.parse(text)
+            return reply.notes.isEmpty ? nil : reply
+        }) {
+        case .written(let reply, let engine, let failures):
+            return .written(markdown: reply.notes, suspects: reply.suspects, by: engine, after: failures)
+        case .failed(let failures):
+            return .failed(failures)
+        case .cancelled:
+            return .cancelled
+        }
+    }
+
+    @concurrent
+    func synthesizeBackground(prompt: String, engines: [SummaryEngine],
+                              clean: @Sendable (String) -> String) async -> BackgroundSynthesisResult {
+        switch await run(prompt: prompt, engines: engines, parse: { text -> String? in
+            let cleaned = clean(text)
+            return cleaned.isEmpty ? nil : cleaned
+        }) {
+        case .written(let markdown, _, _):
+            return .written(markdown: markdown)
+        case .failed(let failures):
+            return .failed(failures)
+        case .cancelled:
+            return .failed([])
+        }
+    }
+
+    private enum RunOutcome<Value> {
+        case written(Value, by: SummaryEngine, after: [SummaryFailure])
+        case failed([SummaryFailure])
+        case cancelled
+    }
+
+    private func run<Value>(prompt: String, engines: [SummaryEngine],
+                            parse: @Sendable (String) -> Value?) async -> RunOutcome<Value> {
         var failures: [SummaryFailure] = []
         for engine in engines {
             if Task.isCancelled { return .cancelled }
             let reason: SummaryFailure.Reason
             switch await output(of: engine, prompt: prompt) {
             case .reply(let text):
-                let reply = SummaryReply.parse(text)
-                guard reply.notes.isEmpty else {
-                    return .written(markdown: reply.notes, suspects: reply.suspects, by: engine, after: failures)
+                if let parsed = parse(text) {
+                    return .written(parsed, by: engine, after: failures)
                 }
                 reason = .emptyOutput
             case .failed(let failure):
@@ -511,12 +602,12 @@ struct Summarizer {
 
     private func output(of engine: SummaryEngine, prompt: String) async -> Output {
         switch engine {
-        case .cli(let cli): await output(of: cli, prompt: prompt)
-        case .api(let model): await output(of: model, prompt: prompt)
+        case .cli(let cli, let tier): await output(of: cli, tier: tier, prompt: prompt)
+        case .api(let model, let tier): await output(of: model, tier: tier, prompt: prompt)
         }
     }
 
-    private func output(of cli: SummaryCLI, prompt: String) async -> Output {
+    private func output(of cli: SummaryCLI, tier: SummaryTier, prompt: String) async -> Output {
         if installedPath(of: cli) == nil {
             await shellPaths.lookUp()
             if Task.isCancelled { return .cancelled }
@@ -526,7 +617,7 @@ struct Summarizer {
         }
         let searchPath = SummaryCLI.searchPath(running: path, home: home)
         do {
-            let invocation = cli.invocation(prompt: prompt)
+            let invocation = cli.invocation(prompt: prompt, tier: tier)
             let result = try await runner.run(executable: URL(fileURLWithPath: path),
                                               arguments: invocation.arguments, input: invocation.input,
                                               searchPath: searchPath, timeout: timeout)
@@ -548,12 +639,13 @@ struct Summarizer {
         cli.installedPath(home: home, isExecutable: isExecutable, shellPath: shellPaths.path(for:))
     }
 
-    private func output(of model: LLMModel, prompt: String) async -> Output {
+    private func output(of model: LLMModel, tier: SummaryTier, prompt: String) async -> Output {
         let key: String?
         do { key = try keys.key(for: model.provider) } catch { return .failed(.couldNotLaunch(error.localizedDescription)) }
         guard let key else { return .failed(.noAPIKey) }
         do {
-            return .reply(try await clients.summary(prompt: prompt, model: model, key: key, timeout: timeout))
+            let effort: AnthropicRequest.Effort = tier == .background ? .high : .medium
+            return .reply(try await clients.summary(prompt: prompt, model: model, effort: effort, key: key, timeout: timeout))
         } catch LLMError.timedOut {
             return .failed(.timedOut)
         } catch let error as LLMError {
@@ -778,11 +870,13 @@ struct SummaryReply: Equatable {
 }
 
 enum SummaryDocument {
+    static let noSpeechBody = "No speech was detected, so there is no summary. The audio is in the meeting folder."
+
     static func markdown(title: String, body: String) -> String {
         "# \(MeetingTitle.heading(title))\n\n\(body.trimmingCharacters(in: .whitespacesAndNewlines))\n"
     }
 
     static func noSpeech(title: String) -> String {
-        "# \(MeetingTitle.heading(title))\n\nNo speech was detected, so there is no summary. The audio is in the meeting folder.\n"
+        "# \(MeetingTitle.heading(title))\n\n\(noSpeechBody)\n"
     }
 }

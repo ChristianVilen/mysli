@@ -18,10 +18,11 @@ struct LLMClients: Sendable {
         }
     }
 
-    func summary(prompt: String, model: LLMModel, key: String, timeout: Duration) async throws -> String {
+    func summary(prompt: String, model: LLMModel, effort: AnthropicRequest.Effort = .medium,
+                 key: String, timeout: Duration) async throws -> String {
         switch model {
         case .anthropic(let model):
-            let request = AnthropicRequest(model: model, prompt: prompt, maxTokens: 16_000, effort: .medium, timeout: timeout)
+            let request = AnthropicRequest(model: model, prompt: prompt, maxTokens: 16_000, effort: effort, timeout: timeout)
             return try await anthropic.send(request, key: key)
         case .google(let model):
             let request = GeminiRequest(model: model, prompt: prompt, maxOutputTokens: 16_000, timeout: timeout)

@@ -150,6 +150,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         isEnabled: { [settings] in settings.autoHidePillWhenSharing },
         onSharingChanged: { [weak self] in self?.meetingRecorder.setScreenSharing($0) }
     )
+    private lazy var backgroundGenerator = MeetingBackgroundGenerator(
+        keys: apiKeys.store,
+        transport: httpTransport,
+        shellPaths: .shared
+    )
     /// Made at the first user action that shows a meeting, so a refresh never makes the window.
     private var meetingViewer: MeetingViewerWindowController?
     private(set) var calendarReminders: CalendarReminderController?
@@ -202,6 +207,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         })
     private lazy var settingsWindow = SettingsWindowController(settings: settings, apiKeys: apiKeys, shellPaths: .shared,
+        backgroundGenerator: backgroundGenerator,
         onboarding: onboarding, permissionActions: permissionActions, microphones: microphones,
         meetingLanguages: AppleLiveTranscriber(), speechModels: speechModels, updates: updates)
     private lazy var permissionGuide = PermissionGuideController(

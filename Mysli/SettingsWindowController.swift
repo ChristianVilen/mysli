@@ -28,6 +28,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     let thumbnailDuration = NSPopUpButton()
     let meetingLanguage: MeetingLanguagePopUp
     let chooseMeetingsFolder = NSButton(title: "Choose…", target: nil, action: nil)
+    let createBackground = NSButton(title: "Create…", target: nil, action: nil)
+    let updateBackground = NSButton(title: "Update…", target: nil, action: nil)
+    let editBackground = NSButton(title: "Edit…", target: nil, action: nil)
     let chooseBackground = NSButton(title: "Choose…", target: nil, action: nil)
     let clearBackground = NSButton(title: "Clear", target: nil, action: nil)
     let restartSetup = NSButton(title: "Show Setup Again", target: nil, action: nil)
@@ -72,6 +75,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     private let settingsContent = NSSplitViewController()
     private let pageContainer = SettingsBackground()
     private(set) var onboardingView: OnboardingView?
+    private(set) var backgroundSheet: MeetingBackgroundSheetController?
+    private let backgroundGenerator: any MeetingBackgroundGenerating
     private let chooseFolder: Picker
     private let chooseContext: Picker
     private let present: @MainActor (NSWindow) -> Void
@@ -130,6 +135,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     init(settings: Settings,
          apiKeys: APIKeys,
          shellPaths: ShellToolPaths = .inert,
+         backgroundGenerator: any MeetingBackgroundGenerating = InertMeetingBackgroundGenerator(),
          onboarding: Onboarding? = nil,
          permissionActions: PermissionActions = .inert,
          microphones: any DictationMicrophoneListing = FixedMicrophones(),
@@ -154,6 +160,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         updatesSection = SettingsUpdatesView(updates: updates)
         self.apiKeys = apiKeys
         self.shellPaths = shellPaths
+        self.backgroundGenerator = backgroundGenerator
         meetingLanguage = MeetingLanguagePopUp(settings: settings, languages: meetingLanguages)
         dictationLanguage = DictationLanguagePopUp(settings: settings)
         self.chooseFolder = chooseFolder
@@ -400,7 +407,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         showAIChoices()
         SettingsLayout.setValue(settings.meetingsFolder.path, on: folderPath)
         SettingsLayout.setValue(settings.meetingContextFile?.path ?? "None", on: backgroundPath)
-        clearBackground.isEnabled = settings.meetingContextFile != nil
+        let hasBackground = settings.meetingContextFile != nil
+        createBackground.isHidden = hasBackground
+        updateBackground.isHidden = !hasBackground
+        editBackground.isHidden = !hasBackground
+        clearBackground.isEnabled = hasBackground
+        if selectedPage == .meetings { updateKeyViewLoop() }
         onboardingView?.showSavedSettings()
     }
 
@@ -429,7 +441,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             (autoHidePillWhenSharing, #selector(autoHidePillChanged)),
             (actionItemsView, #selector(actionItemsViewChanged)),
             (calendarReminderEvents, #selector(calendarReminderEventsChanged)),
-            (chooseMeetingsFolder, #selector(folderClicked)), (chooseBackground, #selector(contextClicked)),
+            (chooseMeetingsFolder, #selector(folderClicked)),
+            (createBackground, #selector(createBackgroundClicked)),
+            (updateBackground, #selector(updateBackgroundClicked)),
+            (editBackground, #selector(editBackgroundClicked)),
+            (chooseBackground, #selector(contextClicked)),
             (clearBackground, #selector(clearClicked)), (summaryStyle, #selector(summaryStyleChanged)),
             (summaryLanguage, #selector(summaryLanguageChanged)), (thumbnailDuration, #selector(durationChanged)),
             (liveTranslation, #selector(liveTranslationChanged)),
@@ -451,7 +467,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             (autoHidePillWhenSharing, "Hide controls while sharing screen"),
             (actionItemsView, "Action Items view"), (calendarReminderEvents, "Remind for"),
             (summaryStyle, "Summary style"), (summaryLanguage, "Summary language"), (liveTranslation, "Live translation"),
-            (chooseMeetingsFolder, "Choose meetings folder"), (chooseBackground, "Choose background file"),
+            (chooseMeetingsFolder, "Choose meetings folder"),
+            (createBackground, "Create background file"),
+            (updateBackground, "Update background file"),
+            (editBackground, "Edit background file"),
+            (chooseBackground, "Choose background file"),
             (clearBackground, "Clear background file"), (changeSummaryTool, "Open the AI page to change the summary tool"),
             (changePolishTool, "Open the AI page to change the polish tool"), (folderPath, "Meetings folder"),
             (backgroundPath, "Background file"), (summaryToolInWords, "Summary tool"), (polishToolInWords, "Polish tool")
@@ -484,10 +504,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         }
         func pathRow(_ page: SettingsPage, _ title: String, path: NSTextField, buttons: [NSButton], keywords: [String]) -> SettingsLazy<NSView> {
             let stack = NSStackView(views: buttons)
-            stack.spacing = 8
+            stack.spacing = 6
+            stack.detachesHiddenViews = true
             let view = SettingsLazy { SettingsLayout.row(title, value: path, control: stack) }
             destinations.append(.init(item: .init(page: page, title: title, detail: "", keywords: keywords)) {
-                .init(view: view.value, control: buttons.first ?? stack)
+                .init(view: view.value, control: buttons.first { !$0.isHidden } ?? buttons.first ?? stack)
             })
             return view
         }
@@ -558,8 +579,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                         control: summaryStyle, keywords: ["template format automatic adaptive standard brief slack 1:1 one on one talk notes"])
         let sumLang = row(.meetings, "Summary language", detail: "Match the transcript, or always write notes in one language (marking translated parts).",
                           control: summaryLanguage, keywords: ["summary notes language translate english finnish swedish multilingual"])
-        let background = pathRow(.meetings, "Background file", path: backgroundPath, buttons: [chooseBackground, clearBackground],
-                                 keywords: ["context summary information"])
+        let background = pathRow(.meetings, "Background file", path: backgroundPath,
+                                 buttons: [createBackground, updateBackground, editBackground, chooseBackground, clearBackground],
+                                 keywords: ["context summary information create generate edit"])
         let actionItems = row(.meetings, "Action Items view", detail: "Experimental. Show an Action Items view in the meeting viewer sidebar across recent summaries.",
                               control: actionItemsView, keywords: ["tasks", "follow-ups", "checklist", "todo", "to do", "owners", "experimental"])
         let translation = row(.meetings, "Live translation", detail: "Translate remote lines in the live transcript drawer on this Mac. The Translate menu in the drawer changes it too.",
@@ -706,6 +728,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         showFind(sender)
     }
 
+    var activeBackgroundButtons: [NSButton] {
+        settings.meetingContextFile == nil
+            ? [createBackground, chooseBackground, clearBackground]
+            : [updateBackground, editBackground, chooseBackground, clearBackground]
+    }
+
     private func updateKeyViewLoop() {
         let controls: [NSView] = switch selectedPage {
         case .general: [launchAtLogin, restartSetup] + updatesSection.controls
@@ -714,8 +742,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         case .windows: [windowTiling]
         case .keepAwake: [keepAwakeEnabled, keepScreenOn]
         case .meetings: [meetingsEnabled, chooseMeetingsFolder, meetingLanguage, teamsSpeakerNames, liveTranslation, autoHidePillWhenSharing,
-                         calendarReminders, calendarReminderTime, calendarReminderEvents, summaryStyle, summaryLanguage, chooseBackground,
-                         clearBackground, changeSummaryTool, actionItemsView]
+                         calendarReminders, calendarReminderTime, calendarReminderEvents,
+                         summaryStyle, summaryLanguage] + activeBackgroundButtons + [changeSummaryTool, actionItemsView]
         case .dictation: [dictationEnabled, changePolishTool, dictationKey, dictationLanguage, dictationMicrophone, dictationNearbyText, dictationKeyboard]
         case .launcher: launcherPage.controls
         case .ai: aiPage.controls + speechModelRow.controls
@@ -899,6 +927,40 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     @objc private func clearClicked() {
         settings.meetingContextFile = nil
         refresh()
+    }
+
+    @objc private func createBackgroundClicked() {
+        openBackgroundSheet(target: nil, focus: .instructions)
+    }
+
+    @objc private func updateBackgroundClicked() {
+        openBackgroundSheet(target: settings.meetingContextFile, focus: .instructions)
+    }
+
+    @objc private func editBackgroundClicked() {
+        openBackgroundSheet(target: settings.meetingContextFile, focus: .editor)
+    }
+
+    private func openBackgroundSheet(target: URL?, focus: MeetingBackgroundSheetController.InitialFocus) {
+        guard let parent = window, backgroundSheet == nil else { return }
+        let controller = MeetingBackgroundSheetController(
+            target: target,
+            focus: focus,
+            settings: settings,
+            apiKeys: apiKeys,
+            generator: backgroundGenerator,
+            savePicker: Self.saveContextPicker,
+            onSaved: { [weak self] in self?.refresh() },
+            onDismiss: { [weak self, weak parent] sheetWindow in
+                parent?.endSheet(sheetWindow)
+                self?.backgroundSheet = nil
+            }
+        )
+        backgroundSheet = controller
+        if let sheetWindow = controller.window {
+            parent.beginSheet(sheetWindow)
+            controller.focusInitialResponder()
+        }
     }
 }
 

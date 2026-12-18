@@ -10,6 +10,17 @@ extension SettingsWindowController {
         pick(window, current: current?.deletingLastPathComponent(), directory: false, completion: completion)
     }
 
+    static func saveContextPicker(_ window: NSWindow, _ directory: URL, _ defaultName: String,
+                                  _ completion: @escaping (URL?) -> Void) {
+        let panel = NSSavePanel()
+        panel.canCreateDirectories = true
+        panel.directoryURL = directory
+        panel.nameFieldStringValue = defaultName
+        panel.prompt = "Save & Use"
+        panel.title = "Save background file"
+        panel.beginSheetModal(for: window) { result in completion(result == .OK ? panel.url : nil) }
+    }
+
     private static func pick(_ window: NSWindow, current: URL?, directory: Bool, completion: @escaping (URL?) -> Void) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = directory

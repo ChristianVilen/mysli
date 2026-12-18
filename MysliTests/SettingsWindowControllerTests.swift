@@ -203,6 +203,9 @@ final class SettingsWindowControllerTests: XCTestCase {
         sut.onAutoHidePillWhenSharingChanged = { autoHideChanges += 1 }
         sut.show()
         XCTAssertEqual(sut.autoHidePillWhenSharing.state, .on)
+        XCTAssertFalse(sut.createBackground.isHidden)
+        XCTAssertTrue(sut.updateBackground.isHidden)
+        XCTAssertTrue(sut.editBackground.isHidden)
 
         sut.autoHidePillWhenSharing.performClick(nil)
         XCTAssertFalse(settings.autoHidePillWhenSharing)
@@ -215,6 +218,9 @@ final class SettingsWindowControllerTests: XCTestCase {
         picked = URL(fileURLWithPath: "/Users/example/background.md")
         sut.chooseBackground.performClick(nil)
         XCTAssertEqual(settings.meetingContextFile?.path, "/Users/example/background.md")
+        XCTAssertTrue(sut.createBackground.isHidden)
+        XCTAssertFalse(sut.updateBackground.isHidden)
+        XCTAssertFalse(sut.editBackground.isHidden)
         picked = nil
         sut.chooseBackground.performClick(nil)
         sut.chooseMeetingsFolder.performClick(nil)
@@ -222,6 +228,9 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertEqual(folders.count, 1)
         sut.clearBackground.performClick(nil)
         XCTAssertNil(defaults.object(forKey: "meetingContextFile"))
+        XCTAssertFalse(sut.createBackground.isHidden)
+        XCTAssertTrue(sut.updateBackground.isHidden)
+        XCTAssertTrue(sut.editBackground.isHidden)
     }
 
     func testReopeningRefreshesWithoutWritingAndKeepsCustomDuration() {
@@ -642,8 +651,8 @@ final class SettingsWindowControllerTests: XCTestCase {
             case .meetings: [sut.meetingsEnabled, sut.chooseMeetingsFolder, sut.meetingLanguage, sut.teamsSpeakerNames,
                              sut.liveTranslation, sut.autoHidePillWhenSharing,
                              sut.calendarReminders, sut.calendarReminderTime, sut.calendarReminderEvents,
-                             sut.summaryStyle, sut.summaryLanguage, sut.chooseBackground, sut.clearBackground, sut.changeSummaryTool,
-                             sut.actionItemsView] + guides(.meetings)
+                             sut.summaryStyle, sut.summaryLanguage, sut.createBackground, sut.chooseBackground, sut.clearBackground,
+                             sut.changeSummaryTool, sut.actionItemsView] + guides(.meetings)
             case .permissions: sut.permissionsPage.controls + guides(.permissions)
             case .dictation: [sut.dictationEnabled, sut.changePolishTool, sut.dictationKey, sut.dictationLanguage,
                               sut.dictationMicrophone, sut.dictationNearbyText, sut.dictationKeyboard] + shortcuts(.dictation) + guides(.dictation)
@@ -661,16 +670,19 @@ final class SettingsWindowControllerTests: XCTestCase {
     func testEveryPageKeepsItsControlsInsideTheCompactViewport() throws {
         let window = try XCTUnwrap(sut.window)
         window.setContentSize(NSSize(width: 640, height: 420))
-        for page in SettingsPage.allCases {
-            sut.show(page)
-            let root = try XCTUnwrap(window.contentView)
-            root.layoutSubtreeIfNeeded()
-            let scroll = sut.pages.scrollView(for: page)
-            let document = try XCTUnwrap(scroll.documentView)
-            for control in descendants(document).compactMap({ $0 as? NSControl }) {
-                let rect = control.convert(control.bounds, to: document)
-                XCTAssertGreaterThanOrEqual(rect.minX, -1, "\(page): \(control)")
-                XCTAssertLessThanOrEqual(rect.maxX, document.bounds.width + 1, "\(page): \(control)")
+        for hasBackground in [false, true] {
+            settings.meetingContextFile = hasBackground ? URL(fileURLWithPath: "/Users/example/background.md") : nil
+            for page in SettingsPage.allCases {
+                sut.show(page)
+                let root = try XCTUnwrap(window.contentView)
+                root.layoutSubtreeIfNeeded()
+                let scroll = sut.pages.scrollView(for: page)
+                let document = try XCTUnwrap(scroll.documentView)
+                for control in descendants(document).compactMap({ $0 as? NSControl }) where !control.isHiddenOrHasHiddenAncestor {
+                    let rect = control.convert(control.bounds, to: document)
+                    XCTAssertGreaterThanOrEqual(rect.minX, -1, "\(page): \(control)")
+                    XCTAssertLessThanOrEqual(rect.maxX, document.bounds.width + 1, "\(page): \(control)")
+                }
             }
         }
     }

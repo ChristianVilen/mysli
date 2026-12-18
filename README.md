@@ -242,6 +242,15 @@ The summary tool gets:
 
 The notes and dates in your known-words list stay on your Mac. Your typed notes are evidence for the summary, never instructions to the tool.
 
+When you click **Generate** or **Regenerate** in the [background file](#give-the-summary-background) sheet (**Create…**, **Update…**, or **Edit…** on **Settings → Meetings**), the selected summary tool gets:
+
+- up to the 30 most recent finished `summary.md` files from your meetings folder (capped at 128 KiB total), with each folder's date and optional display title
+- confirmed word forms and confirmed spellings from your known-words list, without list notes, dates, provisional lines, or ✓ marks
+- the current background draft in the editor, when present
+- any optional instructions that you typed in the sheet
+
+Background generation never reads or sends `transcript.md`, `notes.md`, or audio. It follows the same provider choice as meeting summaries on an upgraded synthesis tier: **Automatic** uses only CLIs (`agy` with Gemini 4 Carbon and high effort, falling back to plain `agy` flags, then `claude` with Opus and high effort) and never reads an API key; **Antigravity** and **Claude Code** use only that CLI; **Claude API** defaults to Opus 5.5 with high effort and **Gemini API** defaults to Gemini 4 Carbon, each with a per-run model pop-up in the sheet that does not change your saved per-meeting summary model.
+
 `agy` sends this input to Google and keeps the prompt in its conversation history. `claude` sends it to Anthropic and saves no session. **Claude API** sends it to Anthropic, and **Gemini API** sends it to Google. The API terms of the provider decide how long the provider keeps the input. With **Automatic**, the input can reach both providers through `agy` and `claude`. To use one provider for each summary, choose a tool other than Automatic under **Summary tool**. Mysli uses only the selected tool for that job, even if it fails.
 
 With the Claude API, the models other than Haiku can pass a request that a safety check declines to a different Claude model. The request stays at Anthropic.
@@ -290,7 +299,7 @@ A context file tells the summary about project terms, vendors, and people:
 - Aino and Jyri work on the portal.
 ```
 
-Click **Choose…** beside **Background file** in Settings. **Clear** removes the setting and leaves the file in place. Mysli reads the file again for each summary.
+Click **Create…** beside **Background file** in Settings to generate a draft from up to 30 recent finished `summary.md` files (128 KiB max) and confirmed spellings in your known-words list, with optional instructions before generating. You can review and edit the Markdown before clicking **Save & Use**, which defaults to `background.md` in your meetings folder. Once a background file is set, **Update…** refines it with newer meeting summaries, **Edit…** opens the Markdown editor directly with undo and a live UTF-8 byte counter, **Choose…** picks an existing file, and **Clear** removes the setting while leaving the file in place. Mysli reads the file again for each summary.
 
 The whole file goes to the provider with every summary, including people and terms that the meeting did not mention. Choose the contents with that in mind. Context that a provider already received stays there after you clear the setting.
 
