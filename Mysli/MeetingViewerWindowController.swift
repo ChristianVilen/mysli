@@ -28,6 +28,9 @@ struct MeetingViewerServices {
     var copy: (String) -> Void
     /// Whether the experimental cross-meeting Action Items sidebar view is enabled in Settings.
     var actionItemsEnabled: () -> Bool
+    /// Reads the summary tool in effect when a cross-meeting question starts.
+    var summaryEngines: @MainActor () async -> [SummaryEngine]
+    var asker: any MeetingAsking
 
     init(meetingsFolder: @escaping () -> URL,
          recordingMeeting: @escaping () -> MeetingFolder?,
@@ -48,7 +51,9 @@ struct MeetingViewerServices {
              NSPasteboard.general.clearContents()
              NSPasteboard.general.setString($0, forType: .string)
          },
-         actionItemsEnabled: @escaping () -> Bool = { false }) {
+         actionItemsEnabled: @escaping () -> Bool = { false },
+         summaryEngines: @escaping @MainActor () async -> [SummaryEngine] = { [] },
+         asker: any MeetingAsking = InertMeetingAsker()) {
         self.meetingsFolder = meetingsFolder
         self.recordingMeeting = recordingMeeting
         self.hasJob = hasJob
@@ -66,6 +71,8 @@ struct MeetingViewerServices {
         self.showInFinder = showInFinder
         self.copy = copy
         self.actionItemsEnabled = actionItemsEnabled
+        self.summaryEngines = summaryEngines
+        self.asker = asker
     }
 }
 
@@ -73,6 +80,7 @@ struct MeetingViewerServices {
 /// changes what it shows.
 @MainActor
 final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, WindowFinding, NSMenuItemValidation {
+    private static let askID = NSToolbarItem.Identifier("ask")
     private static let retryID = NSToolbarItem.Identifier("retry")
     private static let copySummaryID = NSToolbarItem.Identifier("copySummary")
     private static let checkWordsID = NSToolbarItem.Identifier("checkWords")
@@ -85,6 +93,9 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
     private let present: @MainActor (NSWindow) -> Void
     private var wasShown = false
 
+    private lazy var askItem = makeButton(Self.askID, label: "Ask", symbol: "sparkles",
+                                          toolTip: "Ask a question across past meeting summaries",
+                                          action: #selector(askClicked))
     private lazy var retryItem = makeButton(Self.retryID, label: "Retry", symbol: "arrow.clockwise", toolTip: "Retry",
                                             action: #selector(retryClicked))
     private lazy var copySummaryItem = makeButton(Self.copySummaryID, label: "Copy Summary", symbol: "doc.on.doc",
@@ -176,8 +187,8 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
     // MARK: Toolbar
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, Self.retryID, Self.copySummaryID, Self.checkWordsID,
-         Self.moreID]
+        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, Self.askID, Self.retryID, Self.copySummaryID,
+         Self.checkWordsID, Self.moreID]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -187,6 +198,7 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         switch itemIdentifier {
+        case Self.askID: return askItem
         case Self.retryID: return retryItem
         case Self.copySummaryID: return copySummaryItem
         case Self.checkWordsID: return checkWordsItem
@@ -275,6 +287,10 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
         let item = NSMenuItem(title: "Update Summary As", action: nil, keyEquivalent: "")
         item.submenu = submenu
         return item
+    }
+
+    @objc private func askClicked() {
+        content.toggleAsk()
     }
 
     @objc private func retryClicked() {

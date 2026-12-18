@@ -40,6 +40,10 @@ import SwiftUI
     MeetingViewerSample.libraryPreview(empty: true)
 }
 
+#Preview("Meeting library · Ask answered", traits: .fixedLayout(width: 1100, height: 650)) {
+    MeetingViewerSample.askPreview()
+}
+
 /// Sample meetings for the viewer's previews and pictures.
 @MainActor
 enum MeetingViewerSample {
@@ -141,6 +145,44 @@ enum MeetingViewerSample {
             content.view.frame = NSRect(x: 0, y: 0, width: 1100, height: 650)
             if let sample { content.show(sample.selected, pane: .transcript) } else { content.reload() }
             content.sidebar.filter(by: filter)
+            return content
+        } catch {
+            let label = NSTextField(wrappingLabelWithString: error.localizedDescription)
+            return AppKitPreview.host(label, size: NSSize(width: 360, height: 80))
+        }
+    }
+
+    static func sampleAskAnswer(meetings: [MeetingFolder]) -> MeetingAskAnswer {
+        let sources = meetings.enumerated().map { index, meeting in
+            MeetingAskSource(number: index + 1, meeting: meeting, title: meeting.title,
+                             start: meeting.start(calendar: .current))
+        }
+        return MeetingAskAnswer(
+            markdown: """
+            Version 2.4 moves to **Tuesday 16 December** so the new export format gets a full test round [1].
+
+            - **Old export format:** stays supported for one more version while users migrate [1].
+            - **Slow sync (>10,000 files):** deferred to version 2.5 rather than blocking 2.4 [1][2].
+            """,
+            sources: sources,
+            usedFallback: false,
+            checkedSummaryCount: max(sources.count, 5)
+        )
+    }
+
+    static func askPreview() -> NSViewController {
+        let folder = SampleFolder()
+        do {
+            let sample = try library(in: folder.url)
+            let content = libraryContent(root: folder.url, recording: sample.recording, keeping: folder)
+            content.view.frame = NSRect(x: 0, y: 0, width: 1100, height: 650)
+            content.show(sample.selected, pane: .transcript)
+            let rows = MeetingLibrary.load(from: folder.url, recording: sample.recording, calendar: .current)
+                .filter { $0.state == .done }
+            let cited = Array(rows.prefix(2).map(\.meeting))
+            content.showAsk()
+            content.detail.askView.setQuestion("What did we decide about version 2.4 and slow sync?")
+            content.detail.askView.showState(.answered(sampleAskAnswer(meetings: cited)))
             return content
         } catch {
             let label = NSTextField(wrappingLabelWithString: error.localizedDescription)

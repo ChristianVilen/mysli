@@ -501,6 +501,12 @@ enum BackgroundSynthesisResult: Equatable, Sendable {
     case failed([SummaryFailure])
 }
 
+enum MeetingAskRunResult<Answer: Equatable & Sendable>: Equatable, Sendable {
+    case answered(Answer, by: SummaryEngine)
+    case failed([SummaryFailure])
+    case cancelled
+}
+
 struct Summarizer {
     private let runner: CommandRunning
     private let keys: APIKeyStoring
@@ -562,6 +568,19 @@ struct Summarizer {
             return .failed(failures)
         case .cancelled:
             return .failed([])
+        }
+    }
+
+    @concurrent
+    func answerQuestion<Answer: Equatable & Sendable>(prompt: String, engines: [SummaryEngine],
+                                                      parse: @Sendable (String) -> Answer?) async -> MeetingAskRunResult<Answer> {
+        switch await run(prompt: prompt, engines: engines, parse: parse) {
+        case .written(let answer, let engine, _):
+            return .answered(answer, by: engine)
+        case .failed(let failures):
+            return .failed(failures)
+        case .cancelled:
+            return .cancelled
         }
     }
 

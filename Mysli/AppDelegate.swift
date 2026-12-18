@@ -155,6 +155,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         transport: httpTransport,
         shellPaths: .shared
     )
+    private lazy var meetingAsker = MeetingAsker(
+        keys: apiKeys.store,
+        transport: httpTransport,
+        shellPaths: .shared
+    )
     /// Made at the first user action that shows a meeting, so a refresh never makes the window.
     private var meetingViewer: MeetingViewerWindowController?
     private(set) var calendarReminders: CalendarReminderController?
@@ -874,7 +879,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             retry: { [weak self] in self?.meetingNotes.retry($0) },
             notesView: { [weak self] in try self?.notesHosting.notesView(for: $0) },
             leftNotes: { [weak self] in self?.notesHosting.viewerLeft($0) },
-            actionItemsEnabled: { [settings] in settings.actionItemsViewEnabled }))
+            actionItemsEnabled: { [settings] in settings.actionItemsViewEnabled },
+            summaryEngines: { [settings, apiKeys] in
+                let tool = settings.summaryTool
+                if tool.provider != nil {
+                    await apiKeys.retryUnreadable()
+                }
+                return tool.engines(model: settings.summaryModel(for:))
+            },
+            asker: meetingAsker))
     }
 
     private func openTypedNotes(_ meeting: MeetingFolder) {

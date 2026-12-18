@@ -188,6 +188,7 @@ You can also turn on **Action Items view** (experimental, off by default) on **S
 
 The toolbar has these actions:
 
+- **Ask** opens a question bar above the meeting to ask across past meeting summaries. Press Return or click **Ask** to send the question; nothing is sent while you type. The answer links to the source meetings that it used, and clicking a source opens that meeting. Closing the window cancels a running request, and the question and answer stay in memory.
 - **Retry** shows when a step of the meeting failed. The window shows the reason in place of the summary, and **Retry** tries that meeting again. It also shows for a waiting meeting that Mysli does not process, for example a meeting folder that you renamed.
 - **Copy Summary** puts the text of `summary.md` on the clipboard.
 - **Check Words** shows when the meeting has words to check, with their number. It opens the review window.
@@ -250,6 +251,13 @@ When you click **Generate** or **Regenerate** in the [background file](#give-the
 - any optional instructions that you typed in the sheet
 
 Background generation never reads or sends `transcript.md`, `notes.md`, or audio. It follows the same provider choice as meeting summaries on an upgraded synthesis tier: **Automatic** uses only CLIs (`agy` with Gemini 4 Carbon and high effort, falling back to plain `agy` flags, then `claude` with Opus and high effort) and never reads an API key; **Antigravity** and **Claude Code** use only that CLI; **Claude API** defaults to Opus 5.5 with high effort and **Gemini API** defaults to Gemini 4 Carbon, each with a per-run model pop-up in the sheet that does not change your saved per-meeting summary model.
+
+When you press Return or click **Ask** in the [meeting window](#read-a-meeting), the summary tool in effect gets:
+
+- your question
+- up to 30 finished `summary.md` files from your meetings folder (capped at 128 KiB total), picked locally by keyword match or newest first when nothing matches, with each meeting's date and title
+
+Ask never reads or sends transcripts, typed notes, live or early transcripts, the known-words list, the meeting context file, or audio. Questions and answers stay in memory and are never written to disk or logged.
 
 `agy` sends this input to Google and keeps the prompt in its conversation history. `claude` sends it to Anthropic and saves no session. **Claude API** sends it to Anthropic, and **Gemini API** sends it to Google. The API terms of the provider decide how long the provider keeps the input. With **Automatic**, the input can reach both providers through `agy` and `claude`. To use one provider for each summary, choose a tool other than Automatic under **Summary tool**. Mysli uses only the selected tool for that job, even if it fails.
 
