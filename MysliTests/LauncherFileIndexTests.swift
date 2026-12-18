@@ -88,13 +88,15 @@ final class LauncherFileIndexTests: XCTestCase {
 
     private func makeIndex(
         excludedFolder: URL? = nil,
-        watcher: FakeFileWatcher = FakeFileWatcher()
+        watcher: FakeFileWatcher = FakeFileWatcher(),
+        now: @escaping @Sendable () -> Date = { Date(timeIntervalSince1970: 1_765_900_000) }
     ) -> (LauncherFileIndex, FakeFileWatcher) {
         let index = LauncherFileIndex(
             roots: [tempDir],
             excludedFolder: excludedFolder ?? meetingsDir,
             watcher: watcher,
-            homeDirectory: tempDir
+            homeDirectory: tempDir,
+            now: now
         )
         return (index, watcher)
     }
@@ -802,5 +804,168 @@ final class LauncherFileIndexTests: XCTestCase {
         XCTAssertEqual(leafHits.map(\.file.name), ["leaf.txt"])
         let canaryAfterMustScan = await index.search(query: "canary.txt", limit: 10)
         XCTAssertTrue(canaryAfterMustScan.isEmpty, "Subdirectory MustScanSubDirs must not trigger a full recrawl")
+    }
+
+    // MARK: - 10. Structured Kind/Date Filtering & Literal Name Merge
+
+    func testStructuredKindAndDateFilteringAndLiteralMerge() async throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.firstWeekday = 2
+
+        func utcDate(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12) -> Date {
+            cal.date(from: DateComponents(
+                calendar: cal, timeZone: cal.timeZone, year: year, month: month, day: day, hour: hour
+            ))!
+        }
+
+        // Fixed now: Wednesday 2026-12-16 14:00 UTC.
+        // Last week: [2026-12-07 00:00, 2026-12-14 00:00)
+        let now = utcDate(2026, 12, 16, 14)
+        let lastWeekStart = utcDate(2026, 12, 7, 0)
+        let thisWeekStart = utcDate(2026, 12, 14, 0)
+        let lastWeekRange = LauncherFileDateRange(start: lastWeekStart, end: thisWeekStart)
+
+        try createFile("finance/invoice-acme.pdf", modifiedAt: utcDate(2026, 12, 10, 9))
+        try createFile("finance/INVOICE-UPPER.PDF", modifiedAt: utcDate(2026, 12, 11, 9))
+        try createFile("finance/invoice-old.pdf", modifiedAt: utcDate(2026, 11, 1, 9))
+        try createFile("finance/invoice-boundary-start.pdf", modifiedAt: lastWeekStart)
+        try createFile("finance/invoice-boundary-end.pdf", modifiedAt: thisWeekStart)
+        try createFile("finance/invoice-notes.txt", modifiedAt: utcDate(2026, 12, 10, 9))
+        try createFile("finance/pdf-invoice-notes.txt", modifiedAt: utcDate(2026, 10, 1, 9))
+        try createFile("docs/contract.pages/index.xml", modifiedAt: utcDate(2026, 12, 11, 9))
+        try FileManager.default.setAttributes(
+            [.modificationDate: utcDate(2026, 12, 11, 9)],
+            ofItemAtPath: tempDir.appendingPathComponent("docs/contract.pages").path
+        )
+        try createDir("projects/invoices")
+        try createDir("projects/not-a-file.pdf")
+        try createFile("notes/last week notes.txt", modifiedAt: utcDate(2026, 9, 1, 9))
+        for i in 1...6 {
+            try createFile("recent/item-\(i).png", modifiedAt: utcDate(2026, 12, 8 + (i % 5), 10 + i))
+        }
+
+        let (index, _) = makeIndex(now: { now })
+        index.start()
+        await index.waitForCurrentCrawl()
+        defer { index.stop() }
+
+        // 1. Combined kind + date + keyword ("pdf invoice last week")
+        let pdfInvoiceLastWeek = LauncherFileSearchQuery(
+            raw: "pdf invoice last week",
+            parsed: LauncherParsedFileQuery(
+                kind: LauncherFileKindFilter(extensions: ["pdf"]),
+                modifiedRange: lastWeekRange,
+                keywords: ["invoice"]
+            )
+        )
+        let combinedHits = await index.search(query: pdfInvoiceLastWeek, limit: 10)
+        XCTAssertEqual(
+            Set(combinedHits.map(\.file.name)),
+            ["invoice-acme.pdf", "INVOICE-UPPER.PDF", "invoice-boundary-start.pdf"]
+        )
+        XCTAssertFalse(combinedHits.contains { $0.file.name == "invoice-old.pdf" })
+        XCTAssertFalse(combinedHits.contains { $0.file.name == "invoice-boundary-end.pdf" })
+        XCTAssertFalse(combinedHits.contains { $0.file.name == "invoice-notes.txt" })
+        XCTAssertFalse(combinedHits.contains { $0.file.name == "not-a-file.pdf" })
+
+        // 2. Kind filter matches package documents (.pages) and excludes non-package folders
+        let docContract = LauncherFileSearchQuery(
+            raw: "document contract",
+            parsed: LauncherParsedFileQuery(
+                kind: LauncherFileKindFilter(extensions: ["pdf", "docx", "pages"]),
+                modifiedRange: nil,
+                keywords: ["contract"]
+            )
+        )
+        let packageDocHits = await index.search(query: docContract, limit: 10)
+        XCTAssertEqual(packageDocHits.map(\.file.name), ["contract.pages"])
+
+        // 3. Folder kind filter matches directories but excludes packages (.pages)
+        let folderOnly = LauncherFileSearchQuery(
+            raw: "folder",
+            parsed: LauncherParsedFileQuery(
+                kind: LauncherFileKindFilter(matchFolders: true),
+                modifiedRange: nil,
+                keywords: []
+            )
+        )
+        let folderHits = await index.search(query: folderOnly, limit: 20)
+        XCTAssertTrue(folderHits.contains { $0.file.name == "invoices" && $0.file.isDirectory })
+        XCTAssertFalse(folderHits.contains { $0.file.name == "contract.pages" })
+
+        // 4. Literal name match survives even when many structured matches exist and limit is small
+        let lastWeekQuery = LauncherFileSearchQuery(
+            raw: "last week",
+            parsed: LauncherParsedFileQuery(
+                kind: nil,
+                modifiedRange: lastWeekRange,
+                keywords: []
+            )
+        )
+        let lastWeekHits = await index.search(query: lastWeekQuery, limit: 5)
+        XCTAssertEqual(lastWeekHits.count, 5)
+        XCTAssertEqual(lastWeekHits.first?.file.name, "last week notes.txt")
+        let structuredDates = lastWeekHits.dropFirst().compactMap(\.file.modifiedAt)
+        XCTAssertEqual(structuredDates.count, 4)
+        XCTAssertTrue(structuredDates.allSatisfy { $0 >= lastWeekStart && $0 < thisWeekStart })
+        XCTAssertEqual(structuredDates, structuredDates.sorted(by: >))
+
+        // 5. Keyworded query merges literal matches (pdf-invoice-notes.txt) with structured PDFs
+        let pdfInvoice = LauncherFileSearchQuery(
+            raw: "pdf invoice",
+            parsed: LauncherParsedFileQuery(
+                kind: LauncherFileKindFilter(extensions: ["pdf"]),
+                modifiedRange: nil,
+                keywords: ["invoice"]
+            )
+        )
+        let mergedHits = await index.search(query: pdfInvoice, limit: 10)
+        XCTAssertTrue(mergedHits.contains { $0.file.name == "invoice-acme.pdf" })
+        XCTAssertTrue(mergedHits.contains { $0.file.name == "pdf-invoice-notes.txt" })
+        XCTAssertFalse(mergedHits.contains { $0.file.name == "invoice-notes.txt" })
+    }
+
+    func testStructuredKeywordMatchRanksAbovePathOnlyLiteralMatch() async throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        cal.firstWeekday = 2
+
+        func utcDate(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12) -> Date {
+            cal.date(from: DateComponents(
+                calendar: cal, timeZone: cal.timeZone, year: year, month: month, day: day, hour: hour
+            ))!
+        }
+
+        // Fixed now: Wednesday 2026-12-16 14:00 UTC. Last week: [2026-12-07, 2026-12-14).
+        let now = utcDate(2026, 12, 16, 14)
+        let lastWeekRange = LauncherFileDateRange(start: utcDate(2026, 12, 7, 0), end: utcDate(2026, 12, 14, 0))
+
+        try createFile("finance/invoice.pdf", modifiedAt: utcDate(2026, 12, 10, 9))
+        // Literal-only match: not a PDF and outside last week; "pdf", "last", "week" match only via folder path.
+        try createFile("pdf/last-week/invoice-notes.txt", modifiedAt: utcDate(2026, 9, 1, 9))
+
+        let (index, _) = makeIndex(now: { now })
+        index.start()
+        await index.waitForCurrentCrawl()
+        defer { index.stop() }
+
+        let query = LauncherFileSearchQuery(
+            raw: "pdf invoice last week",
+            parsed: LauncherParsedFileQuery(
+                kind: LauncherFileKindFilter(extensions: ["pdf"]),
+                modifiedRange: lastWeekRange,
+                keywords: ["invoice"]
+            )
+        )
+        let hits = await index.search(query: query, limit: 10)
+        XCTAssertEqual(hits.map(\.file.name), ["invoice.pdf", "invoice-notes.txt"])
+        XCTAssertGreaterThan(hits[0].score, hits[1].score)
+    }
+}
+
+private extension LauncherFileIndex {
+    func search(query: String, limit: Int) async -> [LauncherFileMatch] {
+        await search(query: .literal(query), limit: limit)
     }
 }

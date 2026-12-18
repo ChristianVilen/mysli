@@ -29,6 +29,8 @@ final class LauncherFileSession {
     private let fileIndex: any LauncherFileIndexing
     private let thumbnailLoader: any LauncherFileThumbnailLoading
     private let contentLoader: any LauncherFileContentLoading
+    private let now: () -> Date
+    private let calendar: Calendar
 
     private var searchTask: Task<Void, Never>?
     private var searchGeneration = 0
@@ -52,6 +54,7 @@ final class LauncherFileSession {
 
     private(set) var indexState: LauncherFileIndexState = .idle
     private(set) var currentMatches: [LauncherFileMatch] = []
+    private var currentMatchesHaveStructuredQuery = false
     private(set) var recentFiles: [LauncherFileMetadata] = []
     private(set) var previewModel: LauncherFilePreviewModel?
     private(set) var isExpandedPreviewOpen = false
@@ -60,11 +63,15 @@ final class LauncherFileSession {
     init(
         fileIndex: any LauncherFileIndexing = InertLauncherFileIndex(),
         thumbnailLoader: any LauncherFileThumbnailLoading = InertFileThumbnailLoader(),
-        contentLoader: any LauncherFileContentLoading = InertFileContentLoader()
+        contentLoader: any LauncherFileContentLoading = InertFileContentLoader(),
+        now: @escaping () -> Date = Date.init,
+        calendar: Calendar = .autoupdatingCurrent
     ) {
         self.fileIndex = fileIndex
         self.thumbnailLoader = thumbnailLoader
         self.contentLoader = contentLoader
+        self.now = now
+        self.calendar = calendar
     }
 
     isolated deinit {
@@ -77,6 +84,7 @@ final class LauncherFileSession {
 
     func clearMatchesForNewQuery() {
         currentMatches = []
+        currentMatchesHaveStructuredQuery = false
     }
 
     func clearRecentFiles() {
@@ -94,12 +102,14 @@ final class LauncherFileSession {
 
         guard mode == .all || mode == .files else {
             currentMatches = []
+            currentMatchesHaveStructuredQuery = false
             recentFiles = []
             return
         }
 
         if mode == .all && trimmedQuery.isEmpty {
             currentMatches = []
+            currentMatchesHaveStructuredQuery = false
             return
         }
 
@@ -119,20 +129,25 @@ final class LauncherFileSession {
                 self.isSearching = false
                 self.indexState = loadedState
                 self.currentMatches = []
+                self.currentMatchesHaveStructuredQuery = false
                 self.recentFiles = loadedRecents.map { self.applyingDiscoveredDataless($0) }
                 onUpdate()
             }
             return
         }
 
+        let parsed = LauncherFileQueryParser.parse(trimmedQuery, now: now, calendar: calendar)
+        let searchQuery = LauncherFileSearchQuery(raw: trimmedQuery, parsed: parsed)
+
         searchTask = Task { @MainActor [weak self] in
-            async let matches = index.search(query: trimmedQuery, limit: limit)
+            async let matches = index.search(query: searchQuery, limit: limit)
             async let currentState = index.state()
             let (loadedMatches, loadedState) = await (matches, currentState)
             guard let self, !Task.isCancelled, self.searchGeneration == generation else { return }
             self.searchTask = nil
             self.isSearching = false
             self.indexState = loadedState
+            self.currentMatchesHaveStructuredQuery = parsed != nil
             self.currentMatches = loadedMatches.map { match in
                 LauncherFileMatch(
                     file: self.applyingDiscoveredDataless(match.file),
@@ -156,6 +171,7 @@ final class LauncherFileSession {
         cancelInlinePreviewLoads()
         cancelExpandedPreviewLoad()
         currentMatches = []
+        currentMatchesHaveStructuredQuery = false
         recentFiles = []
         discoveredDatalessPaths.removeAll()
         previewedFilePath = nil
@@ -171,20 +187,11 @@ final class LauncherFileSession {
     // MARK: - Row Builders
 
     func rootFileRows(frecencyBoost: (String, String) -> Double, query: String) -> [LauncherRow] {
-        guard !currentMatches.isEmpty else { return [] }
-        let items = currentMatches.prefix(Self.maxRootFileResults).map { match -> LauncherMatchedItem in
-            let item = Self.makeFileItem(from: match.file)
-            let boost = frecencyBoost(item.id, query)
-            return LauncherMatchedItem(
-                item: item,
-                matchedUTF16Ranges: match.matchedUTF16Ranges,
-                score: Double(match.score) + boost
-            )
-        }.sorted { lhs, rhs in
-            if lhs.score != rhs.score { return lhs.score > rhs.score }
-            return LauncherRanker.tieBreak(lhs.item, rhs.item)
-        }
-        return [.sectionHeader("Files")] + items.map(LauncherRow.item)
+        rankedFileRows(
+            from: currentMatches.prefix(Self.maxRootFileResults),
+            query: query,
+            frecencyBoost: frecencyBoost
+        )
     }
 
     func filesModeRows(trimmedQuery: String, frecencyBoost: (String, String) -> Double) -> [LauncherRow] {
@@ -200,19 +207,33 @@ final class LauncherFileSession {
             return [.sectionHeader("Recent Files")] + items.map(LauncherRow.item)
         }
 
-        guard !currentMatches.isEmpty else { return [] }
-        let items = currentMatches.map { match -> LauncherMatchedItem in
+        return rankedFileRows(
+            from: currentMatches[...],
+            query: trimmedQuery,
+            frecencyBoost: frecencyBoost
+        )
+    }
+
+    private func rankedFileRows(
+        from matches: ArraySlice<LauncherFileMatch>,
+        query: String,
+        frecencyBoost: (String, String) -> Double
+    ) -> [LauncherRow] {
+        guard !matches.isEmpty else { return [] }
+        let preserveIndexOrder = currentMatchesHaveStructuredQuery
+        let items = matches.enumerated().map { offset, match -> (Int, LauncherMatchedItem) in
             let item = Self.makeFileItem(from: match.file)
-            let boost = frecencyBoost(item.id, trimmedQuery)
-            return LauncherMatchedItem(
+            let boost = frecencyBoost(item.id, query)
+            return (offset, LauncherMatchedItem(
                 item: item,
                 matchedUTF16Ranges: match.matchedUTF16Ranges,
                 score: Double(match.score) + boost
-            )
+            ))
         }.sorted { lhs, rhs in
-            if lhs.score != rhs.score { return lhs.score > rhs.score }
-            return LauncherRanker.tieBreak(lhs.item, rhs.item)
-        }
+            if lhs.1.score != rhs.1.score { return lhs.1.score > rhs.1.score }
+            if preserveIndexOrder { return lhs.0 < rhs.0 }
+            return LauncherRanker.tieBreak(lhs.1.item, rhs.1.item)
+        }.map(\.1)
         return [.sectionHeader("Files")] + items.map(LauncherRow.item)
     }
 
@@ -982,7 +1003,7 @@ final class InertLauncherFileIndex: LauncherFileIndexing {
     func start() {}
     func stop() {}
     func updateExcludedFolder(_ url: URL) {}
-    func search(query: String, limit: Int) async -> [LauncherFileMatch] { [] }
+    func search(query: LauncherFileSearchQuery, limit: Int) async -> [LauncherFileMatch] { [] }
     func recentFiles(frecencyPaths: [String], limit: Int) async -> [LauncherFileMetadata] { [] }
     func state() async -> LauncherFileIndexState { .ready(entryCount: 0) }
 }
