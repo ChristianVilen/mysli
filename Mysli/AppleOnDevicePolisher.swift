@@ -35,6 +35,9 @@ struct AppleOnDevicePolisher: OnDevicePolishing {
     }
 
     private static func classify(_ error: any Error) -> OnDevicePolishError {
+        // These two error types exist only in the macOS 27 SDK. CI and the release build use the
+        // macOS 26 SDK with an older compiler, so the block must not reach that compiler.
+        #if compiler(>=6.4)
         if #available(macOS 27.0, *) {
             if let error = error as? LanguageModelError {
                 switch error {
@@ -51,6 +54,7 @@ struct AppleOnDevicePolisher: OnDevicePolishing {
                 }
             }
         }
+        #endif
         if let error = error as? LanguageModelSession.GenerationError {
             switch error {
             case .exceededContextWindowSize: return .contextWindowExceeded
