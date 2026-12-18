@@ -77,7 +77,48 @@ enum MeetingLibrary {
         }
         return "\(day), \(start.formatted(style.hour().minute()))"
     }
+}
 
+/// Shared reader and budget rules for finished `summary.md` collections used by background generation
+/// and cross-meeting Ask. Reads only `meeting.json` and `summary.md`.
+enum FinishedMeetingSummaries {
+    static let maximumMeetings = 30
+    static let maximumSummaryBytes = 128 * 1024
+
+    static func usableSummary(in meeting: MeetingFolder, maxBytes: Int = maximumSummaryBytes) -> String? {
+        guard case .loaded(let raw) = RegularTextFile.read(meeting.url(for: .summary), maxBytes: maxBytes) else {
+            return nil
+        }
+        guard !raw.utf8.contains(0) else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains(SummaryDocument.noSpeechBody) else { return nil }
+        return trimmed
+    }
+
+    static func heading(for row: MeetingLibraryRow, calendar: Calendar) -> String {
+        guard let start = row.start else { return row.title }
+        let components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: start)
+        let dateText = String(format: "%04d-%02d-%02d %02d:%02d",
+                              components.year ?? 0, components.month ?? 0, components.day ?? 0,
+                              components.hour ?? 0, components.minute ?? 0)
+        return "\(dateText) · \(row.title)"
+    }
+
+    static func takeWithinLimits<Entry>(_ entries: [Entry],
+                                        maxMeetings: Int = maximumMeetings,
+                                        maxBytes: Int = maximumSummaryBytes,
+                                        byteCount: (Entry) -> Int) -> [Entry] {
+        var selected: [Entry] = []
+        var usedBytes = 0
+        for entry in entries {
+            if selected.count >= maxMeetings { break }
+            let bytes = byteCount(entry)
+            guard bytes <= maxBytes, usedBytes + bytes <= maxBytes else { continue }
+            usedBytes += bytes
+            selected.append(entry)
+        }
+        return selected
+    }
 }
 
 private extension MeetingLibraryRow.State {

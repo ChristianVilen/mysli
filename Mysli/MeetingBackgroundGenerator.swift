@@ -87,8 +87,8 @@ enum MeetingBackgroundDocument {
 }
 
 enum MeetingBackgroundCollector {
-    static let maximumMeetings = 30
-    static let maximumSummaryBytes = 128 * 1024
+    static let maximumMeetings = FinishedMeetingSummaries.maximumMeetings
+    static let maximumSummaryBytes = FinishedMeetingSummaries.maximumSummaryBytes
 
     static func finishedSummaryCount(in meetingsFolder: URL) -> Int {
         MeetingFolder.all(in: meetingsFolder).count { $0.1 == .done }
@@ -107,7 +107,9 @@ enum MeetingBackgroundCollector {
 
         for row in doneRows {
             if summaries.count >= maximumMeetings { break }
-            guard let summary = usableSummary(in: row.meeting) else { continue }
+            guard let summary = FinishedMeetingSummaries.usableSummary(in: row.meeting, maxBytes: maximumSummaryBytes) else {
+                continue
+            }
             let byteCount = summary.utf8.count
             guard byteCount <= maximumSummaryBytes,
                   usedBytes + byteCount <= maximumSummaryBytes else {
@@ -116,7 +118,7 @@ enum MeetingBackgroundCollector {
             usedBytes += byteCount
             summaries.append(MeetingBackgroundSummaryEntry(
                 folderName: row.meeting.name,
-                heading: heading(for: row, calendar: calendar),
+                heading: FinishedMeetingSummaries.heading(for: row, calendar: calendar),
                 markdown: summary
             ))
         }
@@ -142,26 +144,6 @@ enum MeetingBackgroundCollector {
             return KnownWord(right: word.right, heard: confirmed)
         }
         return RelevantKnownWords(words: words, correctAsHeard: list.correctAsHeard.map(\.text))
-    }
-
-    private static func usableSummary(in meeting: MeetingFolder) -> String? {
-        guard case .loaded(let raw) = RegularTextFile.read(meeting.url(for: .summary),
-                                                          maxBytes: maximumSummaryBytes) else {
-            return nil
-        }
-        guard !raw.utf8.contains(0) else { return nil }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains(SummaryDocument.noSpeechBody) else { return nil }
-        return trimmed
-    }
-
-    private static func heading(for row: MeetingLibraryRow, calendar: Calendar) -> String {
-        guard let start = row.start else { return row.title }
-        let components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: start)
-        let dateText = String(format: "%04d-%02d-%02d %02d:%02d",
-                              components.year ?? 0, components.month ?? 0, components.day ?? 0,
-                              components.hour ?? 0, components.minute ?? 0)
-        return "\(dateText) · \(row.title)"
     }
 }
 
@@ -237,38 +219,7 @@ enum MeetingBackgroundPrompt {
 
     /// Strips NUL bytes and unwraps a single outer fenced code block if the model added one.
     static func cleanReply(_ raw: String) -> String {
-        let withoutNUL = raw.replacingOccurrences(of: "\0", with: "")
-        let trimmed = withoutNUL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "" }
-        let lines = trimmed.components(separatedBy: "\n")
-        guard lines.count >= 2,
-              let first = lines.first?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let last = lines.last?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let fence = openingMarkdownFence(first),
-              isClosingFence(last, mark: fence.mark, minCount: fence.count) else {
-            return trimmed
-        }
-        let innerLines = lines.dropFirst().dropLast()
-        let closesEarly = innerLines.contains { line in
-            isClosingFence(line.trimmingCharacters(in: .whitespacesAndNewlines),
-                           mark: fence.mark,
-                           minCount: fence.count)
-        }
-        guard !closesEarly else { return trimmed }
-        return innerLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static func openingMarkdownFence(_ line: String) -> (mark: Character, count: Int)? {
-        guard let mark = line.first, mark == "`" || mark == "~" else { return nil }
-        let count = line.prefix { $0 == mark }.count
-        guard count >= 3 else { return nil }
-        let info = line.dropFirst(count).trimmingCharacters(in: .whitespaces).lowercased()
-        guard info.isEmpty || info == "markdown" || info == "md" else { return nil }
-        return (mark, count)
-    }
-
-    private static func isClosingFence(_ line: String, mark: Character, minCount: Int) -> Bool {
-        line.count >= minCount && line.allSatisfy { $0 == mark }
+        PromptFormatting.unwrapOuterMarkdownFence(raw)
     }
 
     private static let systemInstructions = """

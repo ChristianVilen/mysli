@@ -110,12 +110,17 @@ final class MeetingViewerDetailController: NSViewController {
     private let notesMessage = NSTextField.makeWrappingLabel(size: 13, color: .secondaryLabelColor)
     private let wholeMessage = NSTextField.makeWrappingLabel(size: 15, color: .secondaryLabelColor)
     let processingCard = MeetingProcessingCardView()
+    private var askSlotView: NSView?
+    var isAskVisible: Bool { askSlotView != nil }
+    private let bodyGuide = NSLayoutGuide()
     private var notesView: MeetingTypedNotesView?
     /// Between the pane control and the pane, while the meeting needs Update Notes.
     private let updateNotesBar = NSView()
     private lazy var updateNotesButton = NSButton(title: "Update Notes", target: self, action: #selector(updateNotesClicked))
     private var panesBelowControl: [NSLayoutConstraint] = []
     private var panesBelowUpdateNotesBar: [NSLayoutConstraint] = []
+    private var contentWithoutAsk: [NSLayoutConstraint] = []
+    private var askSlotConstraints: [NSLayoutConstraint] = []
 
     init(services: MeetingViewerServices,
          scheduleHighlightClear: @escaping (@escaping @MainActor () -> Void) -> () -> Void = MeetingViewerDetailController.afterHighlightDelay) {
@@ -167,18 +172,26 @@ final class MeetingViewerDetailController: NSViewController {
             child.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(child)
         }
+        root.addLayoutGuide(bodyGuide)
+
         let cardWidth = card.widthAnchor.constraint(equalTo: safe.widthAnchor, multiplier: 0.4)
         cardWidth.priority = .defaultHigh
+        contentWithoutAsk = [
+            summaryColumn.topAnchor.constraint(equalTo: root.topAnchor),
+            card.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.margin),
+            bodyGuide.topAnchor.constraint(equalTo: safe.topAnchor),
+        ]
         var constraints = [
+            bodyGuide.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            bodyGuide.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            bodyGuide.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             summaryColumn.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             summaryColumn.trailingAnchor.constraint(equalTo: card.leadingAnchor, constant: -Self.margin / 2),
-            summaryColumn.topAnchor.constraint(equalTo: root.topAnchor),
             summaryColumn.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             processingCard.centerXAnchor.constraint(equalTo: summaryColumn.centerXAnchor),
             processingCard.centerYAnchor.constraint(equalTo: summaryColumn.centerYAnchor),
             processingCard.leadingAnchor.constraint(greaterThanOrEqualTo: summaryColumn.leadingAnchor, constant: 24),
             processingCard.trailingAnchor.constraint(lessThanOrEqualTo: summaryColumn.trailingAnchor, constant: -24),
-            card.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.margin),
             card.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -Self.margin),
             card.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -Self.margin),
             cardWidth,
@@ -193,10 +206,10 @@ final class MeetingViewerDetailController: NSViewController {
             notesMessage.centerYAnchor.constraint(equalTo: notesHolder.centerYAnchor),
             notesMessage.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 24),
             notesMessage.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -24),
-            wholeMessage.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            wholeMessage.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+            wholeMessage.centerXAnchor.constraint(equalTo: bodyGuide.centerXAnchor),
+            wholeMessage.centerYAnchor.constraint(equalTo: bodyGuide.centerYAnchor),
             wholeMessage.widthAnchor.constraint(lessThanOrEqualToConstant: 440),
-            wholeMessage.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 40),
+            wholeMessage.leadingAnchor.constraint(greaterThanOrEqualTo: bodyGuide.leadingAnchor, constant: 40),
             updateNotesBar.topAnchor.constraint(equalTo: edge.bottomAnchor),
             updateNotesBar.leadingAnchor.constraint(equalTo: card.leadingAnchor),
             updateNotesBar.trailingAnchor.constraint(equalTo: card.trailingAnchor),
@@ -221,7 +234,46 @@ final class MeetingViewerDetailController: NSViewController {
             panesBelowUpdateNotesBar.append(pane.topAnchor.constraint(equalTo: updateNotesBar.bottomAnchor))
         }
         NSLayoutConstraint.activate(constraints)
+        if let pendingAsk = askSlotView {
+            attachAskSlotView(pendingAsk)
+        } else {
+            NSLayoutConstraint.activate(contentWithoutAsk)
+        }
         updateLayout()
+    }
+
+    /// Installs or removes a top Ask panel above the summary and transcript/notes card.
+    func setAskView(_ newView: NSView?) {
+        guard askSlotView !== newView else { return }
+        if isViewLoaded {
+            NSLayoutConstraint.deactivate(askSlotConstraints)
+            askSlotConstraints = []
+            askSlotView?.removeFromSuperview()
+        }
+        askSlotView = newView
+        guard isViewLoaded else { return }
+        if let newView {
+            NSLayoutConstraint.deactivate(contentWithoutAsk)
+            attachAskSlotView(newView)
+        } else {
+            NSLayoutConstraint.activate(contentWithoutAsk)
+        }
+        view.needsLayout = true
+    }
+
+    private func attachAskSlotView(_ ask: NSView) {
+        let safe = view.safeAreaLayoutGuide
+        ask.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(ask)
+        askSlotConstraints = [
+            ask.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.margin),
+            ask.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: Self.margin),
+            ask.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -Self.margin),
+            summaryColumn.topAnchor.constraint(equalTo: ask.bottomAnchor),
+            card.topAnchor.constraint(equalTo: ask.bottomAnchor, constant: Self.margin),
+            bodyGuide.topAnchor.constraint(equalTo: ask.bottomAnchor),
+        ]
+        NSLayoutConstraint.activate(askSlotConstraints)
     }
 
     /// Shows `meeting` and reads its files. The task ends when the files are on screen.
