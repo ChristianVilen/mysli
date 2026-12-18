@@ -179,29 +179,27 @@ final class DictationKeyInputTests: XCTestCase {
         keys.stop()
     }
 
-    func testKeyDownTapStaysDisabledWhenIdleAndEnablesOnlyDuringHoldOrCancellableWork() throws {
-        let source = FakeFnSource()
-        let keys = SystemDictationKeyInput(manager: HotkeyManager(), source: source)
-        var events: [DictationKeyEvent] = []
-        try keys.start { events.append($0) }
-        XCTAssertFalse(source.keyDownEnabled)
-
-        source.send(.flagsChanged(keyCode: 63, fn: true))
-        XCTAssertTrue(source.keyDownEnabled)
-
-        source.send(.flagsChanged(keyCode: 63, fn: false))
-        XCTAssertFalse(source.keyDownEnabled)
-
-        try keys.setCancellable(true)
-        XCTAssertTrue(source.keyDownEnabled)
-        source.send(.keyDown(53))
-        try keys.setCancellable(false)
-        XCTAssertFalse(source.keyDownEnabled)
-        source.send(.keyDown(53))
-
-        XCTAssertEqual(events, [.pressed, .released, .cancelled])
-        keys.stop()
-        XCTAssertFalse(source.keyDownEnabled)
+    func testPassiveFnEventSourceInterpretsTapDisabledAndModifierFlags() {
+        XCTAssertEqual(
+            PassiveFnEventSource.interpret(.tapDisabledByTimeout, keyCode: 0, flags: [], isFnHeld: { true }),
+            .reenableAndDeliver(.interrupted(fnHeld: true))
+        )
+        XCTAssertEqual(
+            PassiveFnEventSource.interpret(.tapDisabledByUserInput, keyCode: 0, flags: [], isFnHeld: { false }),
+            .reenableAndDeliver(.interrupted(fnHeld: false))
+        )
+        XCTAssertEqual(
+            PassiveFnEventSource.interpret(.flagsChanged, keyCode: 63, flags: [.maskSecondaryFn], isFnHeld: { true }),
+            .deliver(.flagsChanged(keyCode: 63, fn: true, hasOtherModifiers: false))
+        )
+        XCTAssertEqual(
+            PassiveFnEventSource.interpret(.flagsChanged, keyCode: 63, flags: [.maskSecondaryFn, .maskShift], isFnHeld: { true }),
+            .deliver(.flagsChanged(keyCode: 63, fn: true, hasOtherModifiers: true))
+        )
+        XCTAssertEqual(
+            PassiveFnEventSource.interpret(.keyDown, keyCode: 53, flags: [], isFnHeld: { false }),
+            .deliver(.keyDown(53))
+        )
     }
 
     func testStopAndSourceFailureRejectStaleCallbacks() throws {
@@ -255,20 +253,11 @@ final class DictationKeyInputTests: XCTestCase {
 final class FakeFnSource: FnEventSource {
     var isAvailable = true
     var fails = false
-    private(set) var keyDownEnabled = false
     var receive: ((FnKeyEvent) -> Void)?
     func start(_ receive: @escaping (FnKeyEvent) -> Void) throws {
         if fails { throw DictationKeyFailure.source }
-        keyDownEnabled = false
         self.receive = receive
     }
-    func setKeyDownEnabled(_ enabled: Bool) { keyDownEnabled = enabled }
-    func stop() {
-        receive = nil
-        keyDownEnabled = false
-    }
-    func send(_ event: FnKeyEvent) {
-        if case .keyDown = event, !keyDownEnabled { return }
-        receive?(event)
-    }
+    func stop() { receive = nil }
+    func send(_ event: FnKeyEvent) { receive?(event) }
 }

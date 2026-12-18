@@ -76,4 +76,22 @@ PY
     failed=1
 fi
 
+if hits=$(grep -rn 'CGEvent\.tapCreate' Mysli/*.swift 2>/dev/null | grep -v '^Mysli/DictationKeyInput\.swift:'); then
+    echo "CGEvent.tapCreate is allowed only in Mysli/DictationKeyInput.swift:"
+    echo "$hits"
+    failed=1
+fi
+
+tap_creates=$(grep -c 'CGEvent\.tapCreate' Mysli/DictationKeyInput.swift 2>/dev/null || true)
+if [ "$tap_creates" -gt 1 ]; then
+    echo "Mysli/DictationKeyInput.swift has $tap_creates CGEvent.tapCreate calls; only one passive Fn tap is allowed."
+    failed=1
+fi
+
+if hits=$(grep -rn 'CGEvent\.tapEnable(' Mysli/*.swift 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' | grep -vE 'enable:[[:space:]]*true\b'); then
+    echo "Never disable a CGEvent tap in place (CGEvent.tapEnable(enable: false) posts .tapDisabledByUserInput back into the callback); pass literal enable: true only:"
+    echo "$hits"
+    failed=1
+fi
+
 exit $failed

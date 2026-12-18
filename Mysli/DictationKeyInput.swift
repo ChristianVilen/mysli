@@ -4,7 +4,7 @@ import Carbon.HIToolbox
 enum DictationKeyMode: String, CaseIterable { case fn, carbon }
 enum DictationKeyFailure: Error, Equatable { case permission, source, carbon }
 
-enum FnKeyEvent {
+enum FnKeyEvent: Equatable {
     case flagsChanged(keyCode: UInt16, fn: Bool, hasOtherModifiers: Bool = false)
     case keyDown(UInt16)
     /// The tap was briefly disabled and re-enabled; `fnHeld` reports whether Fn is still down.
@@ -16,7 +16,6 @@ enum FnKeyEvent {
 protocol FnEventSource: AnyObject {
     var isAvailable: Bool { get }
     func start(_ receive: @escaping (FnKeyEvent) -> Void) throws
-    func setKeyDownEnabled(_ enabled: Bool)
     func stop()
 }
 
@@ -79,7 +78,6 @@ final class SystemDictationKeyInput: DictationKeyInput {
                     guard let self, self.generation == token, self.receive != nil else { return }
                     self.handle(event)
                 }
-                syncKeyDownTap()
             case .carbon:
                 manager.onDictation = { [weak self] event in
                     guard let self, self.generation == token, let receive = self.receive else { return }
@@ -113,10 +111,7 @@ final class SystemDictationKeyInput: DictationKeyInput {
             return
         }
         self.cancellable = cancellable
-        guard mode == .carbon else {
-            syncKeyDownTap()
-            return
-        }
+        guard mode == .carbon else { return }
         updatingCarbon = true
         manager.dictationCancellable = cancellable
         updatingCarbon = false
@@ -160,18 +155,12 @@ final class SystemDictationKeyInput: DictationKeyInput {
         onAvailabilityChange?()
     }
 
-    private func syncKeyDownTap() {
-        guard mode == .fn else { return }
-        source.setKeyDownEnabled(receive != nil && (hold == .down || cancellable))
-    }
-
     private func handle(_ event: FnKeyEvent) {
         switch event {
         case .lost: fail()
         case .interrupted(let fnHeld):
             let wasDown = hold == .down
             hold = fnHeld ? .cancelled : .up
-            syncKeyDownTap()
             if wasDown { receive?(.cancelled) }
         case .flagsChanged(let keyCode, let fn, let hasOtherModifiers):
             guard keyCode == UInt16(kVK_Function) else {
@@ -181,18 +170,15 @@ final class SystemDictationKeyInput: DictationKeyInput {
             if !fn {
                 let wasHeld = hold == .down
                 hold = .up
-                syncKeyDownTap()
                 if wasHeld { receive?(.released) }
             } else if hasOtherModifiers {
                 if hold == .down {
                     cancelHold()
                 } else {
                     hold = .cancelled
-                    syncKeyDownTap()
                 }
             } else if hold == .up {
                 hold = .down
-                syncKeyDownTap()
                 receive?(.pressed)
             }
         case .keyDown(let keyCode):
@@ -203,11 +189,13 @@ final class SystemDictationKeyInput: DictationKeyInput {
 
     private func cancelHold() {
         hold = .cancelled
-        syncKeyDownTap()
         receive?(.cancelled)
     }
 }
 
+/// One passive listen-only event tap for Fn hold/release and chord/Escape keyDown events.
+/// Never disable an active tap in place: calling `CGEvent.tapEnable(enable: false)` posts
+/// `.tapDisabledByUserInput` back into the callback.
 @MainActor
 final class PassiveFnEventSource: FnEventSource {
     private static let blockingModifiers: CGEventFlags = [
@@ -220,11 +208,8 @@ final class PassiveFnEventSource: FnEventSource {
     }
     private static var owners: [ObjectIdentifier: Owner] = [:]
     private let isFnHeld: () -> Bool
-    private var flagsTap: CFMachPort?
-    private var flagsSource: CFRunLoopSource?
-    private var keyDownTap: CFMachPort?
-    private var keyDownSource: CFRunLoopSource?
-    private var keyDownEnabled = false
+    private var tap: CFMachPort?
+    private var runLoopSource: CFRunLoopSource?
     private var receive: ((FnKeyEvent) -> Void)?
 
     init(isFnHeld: @escaping () -> Bool = {
@@ -238,41 +223,8 @@ final class PassiveFnEventSource: FnEventSource {
     func start(_ receive: @escaping (FnKeyEvent) -> Void) throws {
         stop()
         guard isAvailable else { throw DictationKeyFailure.permission }
-        let flagsMask = CGEventMask(1) << CGEventType.flagsChanged.rawValue
-        let keyDownMask = CGEventMask(1) << CGEventType.keyDown.rawValue
-        guard let (flagsTap, flagsSource) = makeTap(mask: flagsMask) else {
-            throw DictationKeyFailure.source
-        }
-        self.flagsTap = flagsTap
-        self.flagsSource = flagsSource
-        guard let (keyDownTap, keyDownSource) = makeTap(mask: keyDownMask) else {
-            stop()
-            throw DictationKeyFailure.source
-        }
-        self.receive = receive
-        self.keyDownTap = keyDownTap
-        self.keyDownSource = keyDownSource
-        keyDownEnabled = false
-        registerTap(flagsTap, source: flagsSource, enabled: true)
-        registerTap(keyDownTap, source: keyDownSource, enabled: false)
-    }
-
-    func setKeyDownEnabled(_ enabled: Bool) {
-        guard keyDownEnabled != enabled else { return }
-        keyDownEnabled = enabled
-        if let keyDownTap { CGEvent.tapEnable(tap: keyDownTap, enable: enabled) }
-    }
-
-    func stop() {
-        receive = nil
-        keyDownEnabled = false
-        tearDown(source: &flagsSource, tap: &flagsTap)
-        tearDown(source: &keyDownSource, tap: &keyDownTap)
-    }
-
-    isolated deinit { stop() }
-
-    private func makeTap(mask: CGEventMask) -> (CFMachPort, CFRunLoopSource)? {
+        let mask = (CGEventMask(1) << CGEventType.flagsChanged.rawValue)
+            | (CGEventMask(1) << CGEventType.keyDown.rawValue)
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap,
             options: .listenOnly, eventsOfInterest: mask,
@@ -287,12 +239,11 @@ final class PassiveFnEventSource: FnEventSource {
             },
             userInfo: Unmanaged.passUnretained(self).toOpaque()
         ), let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else {
-            return nil
+            throw DictationKeyFailure.source
         }
-        return (tap, source)
-    }
-
-    private func registerTap(_ tap: CFMachPort, source: CFRunLoopSource, enabled: Bool) {
+        self.receive = receive
+        self.tap = tap
+        self.runLoopSource = source
         // The port's context belongs to Core Graphics, not the event callback's userInfo.
         Self.owners[ObjectIdentifier(tap)] = Owner(self)
         CFMachPortSetInvalidationCallBack(tap) { port, _ in
@@ -302,22 +253,25 @@ final class PassiveFnEventSource: FnEventSource {
             }
         }
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: enabled)
+        CGEvent.tapEnable(tap: tap, enable: true)
     }
 
-    private func tearDown(source: inout CFRunLoopSource?, tap: inout CFMachPort?) {
-        if let currentSource = source {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), currentSource, .commonModes)
-            CFRunLoopSourceInvalidate(currentSource)
+    func stop() {
+        receive = nil
+        if let source = runLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            CFRunLoopSourceInvalidate(source)
         }
-        source = nil
-        if let currentTap = tap {
-            Self.owners[ObjectIdentifier(currentTap)] = nil
-            CFMachPortSetInvalidationCallBack(currentTap, nil)
-            CFMachPortInvalidate(currentTap)
+        runLoopSource = nil
+        if let tap {
+            Self.owners[ObjectIdentifier(tap)] = nil
+            CFMachPortSetInvalidationCallBack(tap, nil)
+            CFMachPortInvalidate(tap)
         }
         tap = nil
     }
+
+    isolated deinit { stop() }
 
     private func lost() {
         let callback = receive
@@ -325,24 +279,39 @@ final class PassiveFnEventSource: FnEventSource {
         callback?(.lost)
     }
 
-    private func handle(_ type: CGEventType, event: CGEvent) {
+    enum TapAction: Equatable {
+        case deliver(FnKeyEvent)
+        case reenableAndDeliver(FnKeyEvent)
+    }
+
+    static func interpret(_ type: CGEventType, keyCode: UInt16, flags: CGEventFlags,
+                          isFnHeld: () -> Bool) -> TapAction? {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            // macOS turns a tap off without invalidating it. Only port invalidation ends the tap.
-            if let flagsTap { CGEvent.tapEnable(tap: flagsTap, enable: true) }
-            if let keyDownTap { CGEvent.tapEnable(tap: keyDownTap, enable: keyDownEnabled) }
-            receive?(.interrupted(fnHeld: isFnHeld()))
+            return .reenableAndDeliver(.interrupted(fnHeld: isFnHeld()))
         case .flagsChanged:
-            let flags = event.flags
-            receive?(.flagsChanged(
-                keyCode: UInt16(event.getIntegerValueField(.keyboardEventKeycode)),
+            return .deliver(.flagsChanged(
+                keyCode: keyCode,
                 fn: flags.contains(.maskSecondaryFn),
-                hasOtherModifiers: !flags.isDisjoint(with: Self.blockingModifiers)
+                hasOtherModifiers: !flags.isDisjoint(with: blockingModifiers)
             ))
         case .keyDown:
-            guard keyDownEnabled else { return }
-            receive?(.keyDown(UInt16(event.getIntegerValueField(.keyboardEventKeycode))))
-        default: break
+            return .deliver(.keyDown(keyCode))
+        default:
+            return nil
+        }
+    }
+
+    private func handle(_ type: CGEventType, event: CGEvent) {
+        let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+        guard let action = Self.interpret(type, keyCode: keyCode, flags: event.flags, isFnHeld: isFnHeld) else { return }
+        switch action {
+        case .deliver(let translated):
+            receive?(translated)
+        case .reenableAndDeliver(let translated):
+            // macOS turns a tap off without invalidating it. Only port invalidation ends the tap.
+            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            receive?(translated)
         }
     }
 }
