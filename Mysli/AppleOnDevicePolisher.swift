@@ -4,20 +4,24 @@ import FoundationModels
 /// The only file in Mysli that imports FoundationModels. Runs entirely on-device with no tools,
 /// no saved session, no network requests, no downloads, and no logging of dictation text.
 struct AppleOnDevicePolisher: OnDevicePolishing {
+    private static var model: SystemLanguageModel {
+        SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)
+    }
+
     var isAvailable: Bool {
-        SystemLanguageModel.default.isAvailable
+        Self.model.isAvailable
     }
 
     var contextSize: Int {
-        SystemLanguageModel.default.contextSize
+        Self.model.contextSize
     }
 
     var availabilityDescription: String {
-        String(describing: SystemLanguageModel.default.availability)
+        String(describing: Self.model.availability)
     }
 
     func polish(instructions: String, prompt: String) async throws -> String {
-        let model = SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)
+        let model = Self.model
         guard model.isAvailable else { throw OnDevicePolishError.unavailable }
         let session = LanguageModelSession(model: model, instructions: instructions)
         do {
@@ -40,8 +44,11 @@ struct AppleOnDevicePolisher: OnDevicePolishing {
                 default: return .failed
                 }
             }
-            if error is SystemLanguageModel.Error {
-                return .unavailable
+            if let error = error as? SystemLanguageModel.Error {
+                switch error {
+                case .assetsUnavailable: return .unavailable
+                @unknown default: return .failed
+                }
             }
         }
         if let error = error as? LanguageModelSession.GenerationError {

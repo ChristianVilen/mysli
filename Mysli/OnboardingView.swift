@@ -250,7 +250,7 @@ final class OnboardingView: NSView {
         case .ai where aiStep == nil:
             let step = OnboardingAIStep(settings: settings, apiKeys: apiKeys, shellPaths: shellPaths,
                                         speechModels: speechModels, selectedTools: model.selectedTools,
-                                        onDeviceAvailable: onDeviceAvailable(), openURL: openURL)
+                                        onDeviceAvailable: onDeviceAvailable, openURL: openURL)
             step.onChange = { [weak self] in self?.updateKeyViewLoop() }
             step.onPolishToolChanged = { [weak self] in self?.actions.dictationPolishToolChanged() }
             step.speechModels.onChange = { [weak self] in self?.updateKeyViewLoop() }

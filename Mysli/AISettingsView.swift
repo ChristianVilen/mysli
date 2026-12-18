@@ -174,10 +174,7 @@ final class AISettingsView: NSStackView {
         let tool = polishTool
         dictationPolishTool.removeAllItems()
         for option in DictationPolishTool.allCases {
-            let offered: Bool = switch option {
-            case .claudeAPI, .geminiAPI, .claudeCode, .localOnly: true
-            case .appleOnDevice: onDeviceReady
-            }
+            let offered = option.isOffered(onDeviceAvailable: onDeviceReady)
             guard offered || option == tool else { continue }
             dictationPolishTool.addItem(withTitle: option.title)
             dictationPolishTool.lastItem?.representedObject = option

@@ -59,27 +59,27 @@ final class DictationMenuSection: NSObject, MenuSection, NSMenuItemValidation {
     private func showPolishNote() {
         let tool = DictationPolishTool.inEffect(chosen: settings.dictationPolishTool,
                                                 hasAnthropicKey: keyState(.anthropic) != .missing)
-        let lines: [String]
-        switch tool {
-        case .claudeAPI, .geminiAPI:
-            let provider = tool.provider!
-            lines = switch keyState(provider) {
+        func providerLines(for provider: LLMProvider) -> [String] {
+            switch keyState(provider) {
             case .saved: []
             case .rejected: ["⚠️ \(provider.title) did not accept the API key",
                              "Check it in \(SettingsPage.ai.settingsPath)"]
             case .missing: ["⚠️ No \(provider.title) key saved",
                             "Text is pasted without polish"]
             }
+        }
+        let lines: [String] = switch tool {
+        case .claudeAPI: providerLines(for: .anthropic)
+        case .geminiAPI: providerLines(for: .google)
         case .claudeCode:
-            lines = SummaryCLI.claude.installedPath() == nil
+            SummaryCLI.claude.installedPath() == nil
                 ? ["⚠️ \(SummaryCLI.claude.productName) is not installed", "Text is pasted without polish"]
                 : []
         case .appleOnDevice:
-            lines = onDeviceAvailable()
+            onDeviceAvailable()
                 ? []
                 : ["⚠️ \(tool.title) is not available", "Text is pasted without polish"]
-        case .localOnly:
-            lines = []
+        case .localOnly: []
         }
         for (item, line) in zip(polishWarning, lines) { item.title = line }
         for item in polishWarning { item.isHidden = lines.isEmpty }

@@ -128,6 +128,13 @@ enum DictationPolishTool: String, CaseIterable, Sendable {
         chosen ?? (hasAnthropicKey ? .claudeAPI : .claudeCode)
     }
 
+    func isOffered(onDeviceAvailable: Bool) -> Bool {
+        switch self {
+        case .claudeAPI, .geminiAPI, .claudeCode, .localOnly: true
+        case .appleOnDevice: onDeviceAvailable
+        }
+    }
+
     func isReady(hasKey: (LLMProvider) -> Bool,
                  home: URL = FileManager.default.homeDirectoryForCurrentUser,
                  isExecutable: (String) -> Bool = SummaryCLI.isExecutable,

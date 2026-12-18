@@ -20,13 +20,16 @@ enum DictationClaudeWire {
         var cursor_prefix_context_data: String?
     }
 
+    static func fields(for request: DictationPolishRequest) -> Fields {
+        Fields(dictated_text_data: request.localText.value,
+               correct_spellings_data: request.correctSpellings,
+               front_app_context_data: request.appName,
+               cursor_prefix_context_data: request.precedingText.map { String($0.suffix(500)) })
+    }
+
     /// The JSON text of the user message, for the CLI, API, and on-device polish tools.
     static func content(_ request: DictationPolishRequest) throws -> String {
-        let prefix = request.precedingText.map { String($0.suffix(500)) }
-        let fields = Fields(dictated_text_data: request.localText.value, correct_spellings_data: request.correctSpellings,
-                            front_app_context_data: request.appName,
-                            cursor_prefix_context_data: prefix)
-        let content = try encode(fields)
+        let content = try encode(fields(for: request))
         guard content.utf8.count <= 131_072 else { throw DictationClaudeFailure.limit }
         return content
     }

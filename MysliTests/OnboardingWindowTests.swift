@@ -308,20 +308,27 @@ final class OnboardingWindowTests: XCTestCase {
     }
 
     func testAIStepOffersAppleOnDeviceOnlyWhenAvailable() throws {
-        let (_, unavailableStep) = try openAIStep(tools: [.dictation])
-        XCTAssertNil(unavailableStep.dictationOptionButtons[.appleOnDevice])
-
         let keys = APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in })
-        let availableStep = OnboardingAIStep(settings: settings, apiKeys: keys, shellPaths: .inert,
-                                             speechModels: FixedSpeechModels(), selectedTools: [.dictation],
-                                             onDeviceAvailable: true, openURL: { _ in })
-        let button = try XCTUnwrap(availableStep.dictationOptionButtons[.appleOnDevice])
-        XCTAssertTrue(availableStep.controls.contains { $0 === button })
+        var available = false
+        let step = OnboardingAIStep(settings: settings, apiKeys: keys, shellPaths: .inert,
+                                    speechModels: FixedSpeechModels(), selectedTools: [.dictation],
+                                    onDeviceAvailable: { available }, openURL: { _ in })
+        XCTAssertNil(step.dictationOptionButtons[.appleOnDevice])
+
+        available = true
+        step.refresh()
+        let button = try XCTUnwrap(step.dictationOptionButtons[.appleOnDevice])
+        XCTAssertTrue(step.controls.contains { $0 === button })
         button.performClick(nil)
         XCTAssertEqual(settings.dictationPolishTool, .appleOnDevice)
-        XCTAssertTrue(availableStep.dictationAPIKeys.isHidden)
-        XCTAssertTrue(availableStep.dictationModelGroup.isHidden)
-        XCTAssertTrue(availableStep.dictationCLIGroup.isHidden)
+        XCTAssertTrue(step.dictationAPIKeys.isHidden)
+        XCTAssertTrue(step.dictationModelGroup.isHidden)
+        XCTAssertTrue(step.dictationCLIGroup.isHidden)
+
+        available = false
+        step.refresh()
+        XCTAssertNil(step.dictationOptionButtons[.appleOnDevice])
+        XCTAssertEqual(settings.dictationPolishTool, .appleOnDevice, "Refresh never overwrites a stored choice.")
     }
 
     /// TEST_RUNNER_MYSLI_ONBOARDING_SNAPSHOTS=<folder> xcodebuild -project Mysli.xcodeproj -scheme Mysli test -only-testing:MysliTests/OnboardingWindowTests/testPictures

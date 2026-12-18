@@ -89,8 +89,8 @@ final class DictationOnDeviceChildTests: XCTestCase {
             front_app_context_data: "Mail",
             cursor_prefix_context_data: "Subject: Catch up"
         )
-        let fitted = try XCTUnwrap(DictationOnDeviceInput.fit(fields, instructions: DictationClaudeWire.instructions, contextSize: 4096))
-        XCTAssertEqual(fitted, fields)
+        let fitted = try XCTUnwrap(try DictationOnDeviceInput.fit(fields, instructions: DictationClaudeWire.instructions, contextSize: 4096))
+        XCTAssertEqual(fitted.fields, fields)
     }
 
     func testTrimmingDropsCursorPrefixBeforeCuttingSpellings() throws {
@@ -109,14 +109,14 @@ final class DictationOnDeviceChildTests: XCTestCase {
             cursor_prefix_context_data: nil
         )
         // Pick a budget large enough for `withoutPrefix` but too small for `fields` with the cursor prefix.
-        let fullCost = DictationOnDeviceInput.estimatedTotalTokens(for: fields, instructions: DictationClaudeWire.instructions)
-        let trimmedCost = DictationOnDeviceInput.estimatedTotalTokens(for: withoutPrefix, instructions: DictationClaudeWire.instructions)
+        let fullCost = try DictationOnDeviceInput.estimatedTotalTokens(for: fields, instructions: DictationClaudeWire.instructions)
+        let trimmedCost = try DictationOnDeviceInput.estimatedTotalTokens(for: withoutPrefix, instructions: DictationClaudeWire.instructions)
         XCTAssertLessThan(trimmedCost, fullCost)
 
-        let fitted = try XCTUnwrap(DictationOnDeviceInput.fit(fields, instructions: DictationClaudeWire.instructions, contextSize: trimmedCost))
-        XCTAssertNil(fitted.cursor_prefix_context_data)
-        XCTAssertEqual(fitted.correct_spellings_data, spellings, "Dropping cursor prefix alone makes it fit, so all spellings stay.")
-        XCTAssertEqual(fitted.dictated_text_data, fields.dictated_text_data)
+        let fitted = try XCTUnwrap(try DictationOnDeviceInput.fit(fields, instructions: DictationClaudeWire.instructions, contextSize: trimmedCost))
+        XCTAssertNil(fitted.fields.cursor_prefix_context_data)
+        XCTAssertEqual(fitted.fields.correct_spellings_data, spellings, "Dropping cursor prefix alone makes it fit, so all spellings stay.")
+        XCTAssertEqual(fitted.fields.dictated_text_data, fields.dictated_text_data)
     }
 
     func testTrimmingCutsSpellingsListAfterDroppingCursorPrefix() throws {
@@ -133,22 +133,22 @@ final class DictationOnDeviceChildTests: XCTestCase {
             front_app_context_data: fields.front_app_context_data,
             cursor_prefix_context_data: nil
         )
-        let budget = DictationOnDeviceInput.estimatedTotalTokens(for: tenSpellings, instructions: DictationClaudeWire.instructions)
+        let budget = try DictationOnDeviceInput.estimatedTotalTokens(for: tenSpellings, instructions: DictationClaudeWire.instructions)
 
-        let fitted = try XCTUnwrap(DictationOnDeviceInput.fit(fields, instructions: DictationClaudeWire.instructions, contextSize: budget))
-        XCTAssertNil(fitted.cursor_prefix_context_data)
-        XCTAssertEqual(fitted.correct_spellings_data, Array(spellings.prefix(10)))
-        XCTAssertEqual(fitted.dictated_text_data, "Line one.\n\nLine two.")
+        let fitted = try XCTUnwrap(try DictationOnDeviceInput.fit(fields, instructions: DictationClaudeWire.instructions, contextSize: budget))
+        XCTAssertNil(fitted.fields.cursor_prefix_context_data)
+        XCTAssertEqual(fitted.fields.correct_spellings_data, Array(spellings.prefix(10)))
+        XCTAssertEqual(fitted.fields.dictated_text_data, "Line one.\n\nLine two.")
     }
 
-    func testTrimmingReturnsNilWhenEvenMinimalInputExceedsContextWindow() {
+    func testTrimmingReturnsNilWhenEvenMinimalInputExceedsContextWindow() throws {
         let fields = DictationClaudeWire.Fields(
             dictated_text_data: String(repeating: "word ", count: 2000),
             correct_spellings_data: ["Konvio"],
             front_app_context_data: "Mail",
             cursor_prefix_context_data: "prefix"
         )
-        XCTAssertNil(DictationOnDeviceInput.fit(fields, instructions: DictationClaudeWire.instructions, contextSize: 4096))
+        XCTAssertNil(try DictationOnDeviceInput.fit(fields, instructions: DictationClaudeWire.instructions, contextSize: 4096))
     }
 
     func testChildSendsInstructionsAndPayloadAndReturnsCheckedReply() async throws {
@@ -285,5 +285,30 @@ final class DictationOnDeviceChildTests: XCTestCase {
             localText: PasteText("Hello.")!, correctSpellings: [], appName: "Notes", precedingText: nil
         ))
         if case .unavailable(.notReady) = unavailable {} else { XCTFail("Expected .unavailable(.notReady), got \(unavailable)") }
+    }
+
+    func testPolisherTrimsOversizedKnownWordsListBeforeWireLimit() async throws {
+        // Exceeds DictationClaudeWire's 131 KiB limit if untrimmed, so prepareContent must trim first.
+        let hugeSpellings = (1...8_000).map { "CustomProductName\($0)" }
+        let model = FakeOnDevicePolisher(isAvailable: true, contextSize: 4096, results: [.success("Hello Konvio.")])
+        let polisher = DictationPolisher(launch: { DictationOnDeviceChild(model: model) },
+                                         schedule: { _, _ in {} },
+                                         tool: { .appleOnDevice })
+        await polisher.prepare()
+
+        let result = await polisher.polish(DictationPolishRequest(
+            localText: PasteText("Hello Konvio.")!,
+            correctSpellings: hugeSpellings,
+            appName: "Slack",
+            precedingText: "Previous message"
+        ))
+        guard case .polished(let text) = result else {
+            return XCTFail("Expected polished result after trimming huge spellings list, got \(result)")
+        }
+        XCTAssertEqual(text.value, "Hello Konvio.")
+        let sent = try decodeFields(try XCTUnwrap(model.calls.first?.prompt))
+        XCTAssertNil(sent.cursor_prefix_context_data)
+        XCTAssertLessThan(sent.correct_spellings_data.count, hugeSpellings.count)
+        XCTAssertGreaterThan(sent.correct_spellings_data.count, 0)
     }
 }

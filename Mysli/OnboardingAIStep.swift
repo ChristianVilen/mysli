@@ -31,7 +31,10 @@ final class OnboardingAIStep: NSStackView {
     private let settings: Settings
     private let apiKeys: APIKeys
     private let shellPaths: ShellToolPaths
-    private let offeredDictationOptions: [DictationPolishTool]
+    private let onDeviceAvailable: @MainActor () -> Bool
+    private var offeredDictationOptions: [DictationPolishTool] = []
+    private var lastOnDeviceAvailable: Bool?
+    private let dictationOptionsContainer = SettingsLayout.stack(spacing: 0)
     private var selectedTools: Set<MysliTool>
     private let subtitleLabel = SettingsLayout.label("", secondary: true)
     private let summaryClaudeAPIDetail = SettingsLayout.label("", size: 12, secondary: true)
@@ -99,17 +102,13 @@ final class OnboardingAIStep: NSStackView {
     }
 
     init(settings: Settings, apiKeys: APIKeys, shellPaths: ShellToolPaths, speechModels: any SpeechModelDownloading,
-         selectedTools: Set<MysliTool> = [.meetings, .dictation], onDeviceAvailable: Bool = false,
+         selectedTools: Set<MysliTool> = [.meetings, .dictation],
+         onDeviceAvailable: @escaping @MainActor () -> Bool = { false },
          openURL: @escaping (URL) -> Void) {
         self.settings = settings
         self.apiKeys = apiKeys
         self.shellPaths = shellPaths
-        offeredDictationOptions = Self.dictationOptions.filter { option in
-            switch option {
-            case .claudeAPI, .geminiAPI, .claudeCode, .localOnly: true
-            case .appleOnDevice: onDeviceAvailable
-            }
-        }
+        self.onDeviceAvailable = onDeviceAvailable
         self.selectedTools = selectedTools
         self.speechModels = SpeechModelRow(models: speechModels, place: .setup)
         summaryAPIKeys = SettingsAPIKeysView(keys: apiKeys, openURL: openURL)
@@ -227,6 +226,27 @@ final class OnboardingAIStep: NSStackView {
     }
 
     private func buildDictationSection() {
+        for view in [
+            dictationSectionTitle,
+            dictationOptionsContainer,
+            dictationAPIKeys,
+            dictationModelGroup,
+            dictationCLIGroup
+        ] {
+            SettingsLayout.add(view, to: dictationSection)
+        }
+    }
+
+    private func rebuildDictationOptionsIfNeeded() {
+        let available = onDeviceAvailable()
+        guard lastOnDeviceAvailable != available else { return }
+        lastOnDeviceAvailable = available
+        offeredDictationOptions = Self.dictationOptions.filter { $0.isOffered(onDeviceAvailable: available) }
+        dictationOptionButtons.removeAll()
+        for view in dictationOptionsContainer.arrangedSubviews {
+            dictationOptionsContainer.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
         let rows: [NSView] = offeredDictationOptions.enumerated().map { index, choice in
             let title = switch choice {
             case .claudeAPI: LLMProvider.anthropic.title
@@ -250,15 +270,7 @@ final class OnboardingAIStep: NSStackView {
             return Self.radioRow(title: title, detail: SettingsLayout.label(detailText, size: 12, secondary: true),
                                  badge: badge, button: button)
         }
-        for view in [
-            dictationSectionTitle,
-            SettingsLayout.group(rows),
-            dictationAPIKeys,
-            dictationModelGroup,
-            dictationCLIGroup
-        ] {
-            SettingsLayout.add(view, to: dictationSection)
-        }
+        SettingsLayout.add(SettingsLayout.group(rows), to: dictationOptionsContainer)
     }
 
     private func updateCopy() {
@@ -325,6 +337,7 @@ final class OnboardingAIStep: NSStackView {
     }
 
     private func refreshDictationSection() {
+        rebuildDictationOptionsIfNeeded()
         let showSection = showsSeparateDictation
         dictationSection.isHidden = !showSection
         dictationSectionTitle.isHidden = !hasMeetings

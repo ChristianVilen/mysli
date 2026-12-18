@@ -446,9 +446,7 @@ enum MissingToolNote {
                           keyRejected: (LLMProvider) -> Bool, shellPaths: ShellToolPaths,
                           onDeviceAvailable: Bool = false) -> String? {
         let page = SettingsPage.ai.settingsPath
-        switch tool {
-        case .claudeAPI, .geminiAPI:
-            guard let provider = tool.provider else { return nil }
+        func providerNote(for provider: LLMProvider) -> String? {
             if keyRejected(provider) {
                 return "⚠️ \(provider.title) did not accept the API key, so dictated text is pasted without polish. "
                     + "Check the key in \(page)."
@@ -456,6 +454,12 @@ enum MissingToolNote {
             guard !hasKey(provider) else { return nil }
             return "⚠️ No API key is saved for \(provider.title), so dictated text is pasted without polish. "
                 + "Add one in \(page)."
+        }
+        switch tool {
+        case .claudeAPI:
+            return providerNote(for: .anthropic)
+        case .geminiAPI:
+            return providerNote(for: .google)
         case .claudeCode:
             let claude = SummaryCLI.claude
             guard claude.installedPath(shellPath: shellPaths.path(for:)) == nil else { return nil }

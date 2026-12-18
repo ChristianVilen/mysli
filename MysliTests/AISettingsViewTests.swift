@@ -55,5 +55,10 @@ final class AISettingsViewTests: XCTestCase {
                                                            keyRejected: { _ in false }, shellPaths: .inert,
                                                            onDeviceAvailable: false))
         XCTAssertTrue(note.contains(DictationPolishTool.appleOnDevice.title))
+
+        sut.dictationPolishTool.selectItem(withTitle: DictationPolishTool.localOnly.title)
+        _ = sut.dictationPolishTool.sendAction(sut.dictationPolishTool.action, to: sut.dictationPolishTool.target)
+        XCTAssertEqual(settings.dictationPolishTool, .localOnly)
+        XCTAssertFalse(sut.dictationPolishTool.itemTitles.contains(DictationPolishTool.appleOnDevice.title))
     }
 }

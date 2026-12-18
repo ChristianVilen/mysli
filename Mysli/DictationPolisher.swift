@@ -3,8 +3,15 @@ import os
 
 @MainActor
 protocol DictationClaudeChild: AnyObject {
+    func prepareContent(_ request: DictationPolishRequest) throws -> String
     func send(_ content: String, receive: @escaping @MainActor (Result<String, Error>) -> Void)
     func retire(_ reaped: @escaping @MainActor () -> Void)
+}
+
+extension DictationClaudeChild {
+    func prepareContent(_ request: DictationPolishRequest) throws -> String {
+        try DictationClaudeWire.content(request)
+    }
 }
 
 @MainActor
@@ -108,7 +115,7 @@ final class DictationPolisher: DictationPolishing {
             return .unavailable(noChildReason)
         }
         let content: String
-        do { content = try DictationClaudeWire.content(request) }
+        do { content = try child.prepareContent(request) }
         catch {
             startSuccessor()
             return .unavailable(DictationPolishFailure(error))
