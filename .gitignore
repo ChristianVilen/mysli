@@ -28,3 +28,6 @@ site/.astro/
 
 # Design-skill project memory
 site/.hallmark/
+
+# Python
+__pycache__/
