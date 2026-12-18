@@ -1,4 +1,5 @@
 import AppKit
+import os
 import XCTest
 @testable import Mysli
 
@@ -295,5 +296,14 @@ final class MeetingActionItemsTests: XCTestCase {
             return nil
         }
         XCTAssertEqual(actions, [false, true, false])
+    }
+
+    func testMissingActionItemStateFileReturnsEmptyWithoutLoggingError() throws {
+        let meeting = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 10, 15, 0))
+        let logged = OSAllocatedUnfairLock(initialState: [LogLine]())
+        let log = Log(category: "meeting", output: LogOutput(unified: { line in logged.withLock { $0.append(line) } }))
+
+        XCTAssertEqual(MeetingActionItemStateStore.readOverrides(for: meeting, log: log), [:])
+        XCTAssertTrue(logged.withLock(\.isEmpty))
     }
 }

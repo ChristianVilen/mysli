@@ -93,28 +93,28 @@ enum MeetingActionItemStateStore {
     }
 
     /// Reads local completion overrides for `meeting`. Missing or invalid files return an empty map without writing.
-    static func readOverrides(for meeting: MeetingFolder) -> [String: Bool] {
+    static func readOverrides(for meeting: MeetingFolder, log: Log = Log.meeting) -> [String: Bool] {
         let url = fileURL(for: meeting)
         let handle: FileHandle
         do {
             handle = try FileHandle(forReadingFrom: url)
-        } catch CocoaError.fileReadNoSuchFile, POSIXError.ENOENT {
+        } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile, POSIXError.ENOENT {
             return [:]
         } catch {
-            Log.meeting.error("Could not open action item state (code \((error as NSError).code))")
+            log.error("Could not open action item state: \(ErrorTag(error), privacy: .public)")
             return [:]
         }
         defer { try? handle.close() }
         do {
             guard let data = try handle.read(upToCount: maxBytes + 1), data.count <= maxBytes else {
-                Log.meeting.error("Action item state exceeded size limit")
+                log.error("Action item state exceeded size limit")
                 return [:]
             }
             let decoded = try JSONDecoder().decode(StoredState.self, from: data)
             guard decoded.version == 1 else { return [:] }
             return decoded.completed
         } catch {
-            Log.meeting.error("Could not decode action item state (code \((error as NSError).code))")
+            log.error("Could not decode action item state: \(ErrorTag(error), privacy: .public)")
             return [:]
         }
     }
