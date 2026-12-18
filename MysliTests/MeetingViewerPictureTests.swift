@@ -98,16 +98,16 @@ final class MeetingViewerPictureTests: XCTestCase {
         let cited = Array(doneMeetings.prefix(3))
 
         content.showAsk()
-        content.detail.askView.setQuestion("What did we decide about version 2.4 and slow sync?")
-        content.detail.askView.showState(.answered(MeetingViewerSample.sampleAskAnswer(meetings: cited)))
+        content.askView.setQuestion("What did we decide about version 2.4 and slow sync?")
+        content.askView.showState(.answered(MeetingViewerSample.sampleAskAnswer(meetings: cited)))
         content.view.layoutSubtreeIfNeeded()
         try writePictures(of: content.view, named: "ask-answered", in: folder)
 
-        content.detail.askView.showState(.loading)
+        content.askView.showState(.loading)
         content.view.layoutSubtreeIfNeeded()
         try writePictures(of: content.view, named: "ask-loading", in: folder)
 
-        content.detail.askView.showState(.failed("Claude API has no API key. Add one in Settings → AI."))
+        content.askView.showState(.failed("Claude API has no API key. Add one in Settings → AI."))
         content.view.layoutSubtreeIfNeeded()
         try writePictures(of: content.view, named: "ask-failed", in: folder)
 

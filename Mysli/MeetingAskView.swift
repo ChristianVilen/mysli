@@ -1,5 +1,99 @@
 import AppKit
 
+/// Owns the in-memory cross-meeting Ask session: view state, in-flight task cancellation, and folder changes.
+@MainActor
+final class MeetingAskController {
+    let view: MeetingAskView
+    private(set) var task: Task<Void, Never>?
+
+    private let services: MeetingViewerServices
+    private var root: URL?
+
+    init(services: MeetingViewerServices,
+         now: @escaping () -> Date = Date.init,
+         onClose: @escaping () -> Void,
+         onOpenMeeting: @escaping (MeetingFolder) -> Void) {
+        self.services = services
+        view = MeetingAskView(now: now)
+        view.onSubmit = { [weak self] question in self?.submit(question) }
+        view.onCancel = { [weak self] in self?.cancel() }
+        view.onClose = onClose
+        view.onOpenMeeting = onOpenMeeting
+        view.onOpenExternalURL = { [services] url in services.openURL(url) }
+    }
+
+    func focus() {
+        view.focusQuestionField()
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+        if view.isAsking {
+            view.showState(.idle)
+        }
+    }
+
+    func reset() {
+        task?.cancel()
+        task = nil
+        root = nil
+        view.reset()
+    }
+
+    func meetingsFolderChanged(to newRoot: URL) {
+        guard let root, root != newRoot else { return }
+        task?.cancel()
+        task = nil
+        self.root = nil
+        view.showState(.idle)
+    }
+
+    /// Starts one cross-meeting question request. Call only on an explicit user action.
+    @discardableResult
+    func submit(_ explicitQuestion: String? = nil) -> Task<Void, Never>? {
+        let question = (explicitQuestion ?? view.questionText)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !question.isEmpty else { return nil }
+        if explicitQuestion != nil {
+            view.setQuestion(question)
+        }
+        task?.cancel()
+        let folder = services.meetingsFolder()
+        root = folder
+        view.showState(.loading)
+        let running = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let engines = await self.services.summaryEngines()
+            guard !Task.isCancelled else { return }
+            let outcome = await self.services.asker.ask(question, in: folder, engines: engines)
+            guard !Task.isCancelled else { return }
+            self.task = nil
+            self.apply(outcome)
+        }
+        task = running
+        return running
+    }
+
+    private func apply(_ outcome: MeetingAskOutcome) {
+        switch outcome {
+        case .answered(let answer):
+            view.showState(.answered(answer))
+        case .noSummaries:
+            view.showState(.noSummaries)
+        case .failed(let failures):
+            let message = failures.isEmpty
+                ? "Could not answer the question."
+                : failures.map(\.description).joined(separator: "\n")
+            view.showState(.failed(message))
+        case .cancelled:
+            if view.isAsking {
+                view.showState(.idle)
+            }
+        }
+    }
+}
+
 /// Liquid Glass panel at the top of the meeting viewer for asking a question across past meeting summaries.
 /// Sends nothing while typing; a request starts only on Return or clicking Ask.
 @MainActor
@@ -33,6 +127,11 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     var onOpenMeeting: ((MeetingFolder) -> Void)?
     var onOpenExternalURL: ((URL) -> Void)?
 
+    private var currentAnswer: MeetingAskAnswer? {
+        guard case .answered(let answer) = state else { return nil }
+        return answer
+    }
+
     private let glass = SettingsGlass(radius: 14)
     private let iconView = NSImageView()
     private let separator = MeetingPanelFill(color: .separatorColor, rounded: .none)
@@ -41,7 +140,7 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     private let progressIndicator = NSProgressIndicator()
     private let loadingLabel = NSTextField(labelWithString: "Searching summaries and asking…")
     private let answerScroll = NSScrollView()
-    private var answerScrollHeight: NSLayoutConstraint!
+    private lazy var answerScrollHeight = answerScroll.heightAnchor.constraint(equalToConstant: Self.minAnswerHeight)
     private let sourcesContainer = NSView()
     private let sourcesTitleLabel = NSTextField(labelWithString: "Sources")
     private let sourcesFlow = MeetingAskSourcesFlowView()
@@ -49,14 +148,21 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     private let messageRow = NSStackView()
     private let messageIcon = NSImageView()
     private let messageLabel = NSTextField(wrappingLabelWithString: "")
-    private var currentAnswer: MeetingAskAnswer?
+    private var displayOptionsObserver: NSObjectProtocol?
     private let now: () -> Date
 
     init(now: @escaping () -> Date = Date.init) {
         self.now = now
         super.init(frame: .zero)
         buildView()
+        observeDisplayOptions()
         applyState()
+    }
+
+    isolated deinit {
+        if let displayOptionsObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(displayOptionsObserver)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -100,11 +206,7 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
             return true
         }
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            if isAsking {
-                onCancel?()
-            } else {
-                onClose?()
-            }
+            if isAsking { onCancel?() } else { onClose?() }
             return true
         }
         return false
@@ -129,17 +231,9 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
 
     // MARK: Actions
 
-    @objc private func askClicked() {
-        submitIfPossible()
-    }
-
-    @objc private func cancelClicked() {
-        onCancel?()
-    }
-
-    @objc private func closeClicked() {
-        onClose?()
-    }
+    @objc private func askClicked() { submitIfPossible() }
+    @objc private func cancelClicked() { onCancel?() }
+    @objc private func closeClicked() { onClose?() }
 
     @objc private func sourceButtonClicked(_ sender: NSButton) {
         guard let source = currentAnswer?.sources.first(where: { $0.number == sender.tag }) else { return }
@@ -155,6 +249,35 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     private func updateAskButtonState() {
         let hasText = !questionField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         askButton.isEnabled = hasText && !isAsking
+    }
+
+    private func observeDisplayOptions() {
+        displayOptionsObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.refreshDisplayOptions()
+            }
+        }
+    }
+
+    private func refreshDisplayOptions() {
+        glass.apply(SettingsDisplayOptions.current)
+        if isAsking {
+            syncProgressIndicator()
+        }
+    }
+
+    private func syncProgressIndicator() {
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        progressIndicator.isHidden = reduceMotion
+        if isAsking && !reduceMotion {
+            progressIndicator.startAnimation(nil)
+        } else {
+            progressIndicator.stopAnimation(nil)
+        }
     }
 
     // MARK: Layout & Rendering
@@ -253,7 +376,6 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         answerScroll.autohidesScrollers = true
         answerScroll.borderType = .noBorder
         answerScroll.drawsBackground = false
-        answerScrollHeight = answerScroll.heightAnchor.constraint(equalToConstant: Self.minAnswerHeight)
 
         sourcesTitleLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
         sourcesTitleLabel.textColor = .secondaryLabelColor
@@ -318,36 +440,24 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
 
     private func applyState() {
         updateAskButtonState()
+        syncProgressIndicator()
+
+        let isIdle = state == .idle
+        separator.isHidden = isIdle
+        resultStack.isHidden = isIdle
+        loadingRow.isHidden = !isAsking
+        answerScroll.isHidden = true
+        sourcesContainer.isHidden = true
+        footnoteLabel.isHidden = true
+        messageRow.isHidden = true
+
         switch state {
-        case .idle:
-            currentAnswer = nil
-            progressIndicator.stopAnimation(nil)
-            separator.isHidden = true
-            resultStack.isHidden = true
-            rebuildSources([])
-        case .loading:
-            currentAnswer = nil
-            separator.isHidden = false
-            resultStack.isHidden = false
-            loadingRow.isHidden = false
-            answerScroll.isHidden = true
-            sourcesContainer.isHidden = true
-            footnoteLabel.isHidden = true
-            messageRow.isHidden = true
-            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                progressIndicator.startAnimation(nil)
-            }
-            rebuildSources([])
+        case .idle, .loading:
+            clearRenderedOutput()
         case .answered(let answer):
-            currentAnswer = answer
-            progressIndicator.stopAnimation(nil)
-            separator.isHidden = false
-            resultStack.isHidden = false
-            loadingRow.isHidden = true
+            messageLabel.stringValue = ""
             answerScroll.isHidden = false
-            messageRow.isHidden = true
-            let rendered = Self.renderAnswer(answer)
-            answerTextView.textStorage?.setAttributedString(rendered)
+            answerTextView.textStorage?.setAttributedString(Self.renderAnswer(answer))
             answerScroll.contentView.scroll(to: .zero)
             answerScroll.reflectScrolledClipView(answerScroll.contentView)
             rebuildSources(answer.sources)
@@ -358,45 +468,36 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
                 footnoteLabel.isHidden = false
             } else {
                 footnoteLabel.stringValue = ""
-                footnoteLabel.isHidden = true
             }
             updateAnswerScrollHeight()
         case .noSummaries:
-            currentAnswer = nil
-            progressIndicator.stopAnimation(nil)
-            separator.isHidden = false
-            resultStack.isHidden = false
-            loadingRow.isHidden = true
-            answerScroll.isHidden = true
-            sourcesContainer.isHidden = true
-            footnoteLabel.isHidden = true
-            messageRow.isHidden = false
-            let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
-                .applying(NSImage.SymbolConfiguration(paletteColors: [.secondaryLabelColor]))
-            messageIcon.image = NSImage(systemSymbolName: "doc.text.magnifyingglass", accessibilityDescription: nil)?
-                .withSymbolConfiguration(config)
-            messageLabel.textColor = .secondaryLabelColor
-            messageLabel.stringValue = "There are no finished meeting summaries to search in this folder yet."
-            rebuildSources([])
+            clearRenderedOutput()
+            showMessage(symbol: "doc.text.magnifyingglass", iconColor: .secondaryLabelColor,
+                        textColor: .secondaryLabelColor,
+                        text: "There are no finished meeting summaries to search in this folder yet.")
         case .failed(let message):
-            currentAnswer = nil
-            progressIndicator.stopAnimation(nil)
-            separator.isHidden = false
-            resultStack.isHidden = false
-            loadingRow.isHidden = true
-            answerScroll.isHidden = true
-            sourcesContainer.isHidden = true
-            footnoteLabel.isHidden = true
-            messageRow.isHidden = false
-            let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
-                .applying(NSImage.SymbolConfiguration(paletteColors: [.systemOrange]))
-            messageIcon.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)?
-                .withSymbolConfiguration(config)
-            messageLabel.textColor = .labelColor
-            messageLabel.stringValue = message
-            rebuildSources([])
+            clearRenderedOutput()
+            showMessage(symbol: "exclamationmark.triangle.fill", iconColor: .systemOrange,
+                        textColor: .labelColor, text: message)
         }
         needsLayout = true
+    }
+
+    private func clearRenderedOutput() {
+        answerTextView.string = ""
+        footnoteLabel.stringValue = ""
+        messageLabel.stringValue = ""
+        rebuildSources([])
+    }
+
+    private func showMessage(symbol: String, iconColor: NSColor, textColor: NSColor, text: String) {
+        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [iconColor]))
+        messageIcon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config)
+        messageLabel.textColor = textColor
+        messageLabel.stringValue = text
+        messageRow.isHidden = false
     }
 
     private func rebuildSources(_ sources: [MeetingAskSource]) {
@@ -432,7 +533,7 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         }
     }
 
-    private static func renderAnswer(_ answer: MeetingAskAnswer) -> NSAttributedString {
+    static func renderAnswer(_ answer: MeetingAskAnswer) -> NSAttributedString {
         let page = SummaryPage(markdown: answer.markdown)
         var blocks = page.blocks
         if let title = page.title {
@@ -446,20 +547,14 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         let validNumbers = Set(answer.sources.map(\.number))
         guard !validNumbers.isEmpty else { return rendered }
 
-        let nsText = rendered.string as NSString
-        guard let regex = try? NSRegularExpression(pattern: #"\[(\d+)\]"#) else { return rendered }
-        let matches = regex.matches(in: rendered.string, range: NSRange(location: 0, length: nsText.length))
-        for match in matches {
-            let numRange = match.range(at: 1)
-            guard numRange.location != NSNotFound,
-                  let number = Int(nsText.substring(with: numRange)),
-                  validNumbers.contains(number),
-                  let url = URL(string: "\(Self.sourceLinkScheme)://\(number)") else { continue }
+        for citation in MeetingAskReply.inlineCitations(in: rendered.string) {
+            guard validNumbers.contains(citation.number),
+                  let url = URL(string: "\(Self.sourceLinkScheme)://\(citation.number)") else { continue }
             rendered.addAttributes([
                 .link: url,
                 .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold),
                 .foregroundColor: NSColor.linkColor,
-            ], range: match.range)
+            ], range: citation.range)
         }
         return rendered
     }

@@ -11,18 +11,20 @@ final class MeetingViewerSplitController: NSSplitViewController {
     private(set) var searchCacheTask: Task<Void, Never>?
     /// The background read that parses action items from recent summaries when enabled.
     private(set) var actionItemsTask: Task<Void, Never>?
-    /// The in-flight cross-meeting question request, cancelled when the window closes or a new question starts.
-    private(set) var askTask: Task<Void, Never>?
+    var askTask: Task<Void, Never>? { askController?.task }
+    var askView: MeetingAskView { ensureAskController().view }
     private let services: MeetingViewerServices
+    private let now: () -> Date
+    private var askController: MeetingAskController?
     private var listTask: Task<Void, Never>?
     private var searchCacheRoot: URL?
     private var actionItemsRoot: URL?
-    private var askRoot: URL?
 
     init(services: MeetingViewerServices, now: @escaping () -> Date = Date.init) {
         self.services = services
+        self.now = now
         sidebar = MeetingViewerSidebarController(now: now)
-        detail = MeetingViewerDetailController(services: services, now: now)
+        detail = MeetingViewerDetailController(services: services)
         super.init(nibName: nil, bundle: nil)
         // No autosave name: the width and the collapsed state stay in memory, because a saved
         // split view writes a preference.
@@ -40,13 +42,6 @@ final class MeetingViewerSplitController: NSSplitViewController {
         sidebar.actionItemsView.onSelectItem = { [weak self] in self?.jumpToActionItem($0) }
         sidebar.actionItemsView.onSelectMeeting = { [weak self] in self?.jumpToMeeting($0) }
         sidebar.actionItemsView.onToggleItem = { [weak self] item, done in self?.toggleActionItem(item, done: done) }
-        detail.configureAskView = { [weak self] askView in
-            askView.onSubmit = { [weak self] question in self?.submitAsk(question) }
-            askView.onCancel = { [weak self] in self?.cancelAsk() }
-            askView.onClose = { [weak self] in self?.hideAsk() }
-            askView.onOpenMeeting = { [weak self] meeting in self?.openCitedMeeting(meeting) }
-            askView.onOpenExternalURL = { [weak self] url in self?.services.openURL(url) }
-        }
         sidebar.setActionItemsEnabled(services.actionItemsEnabled())
     }
 
@@ -85,13 +80,8 @@ final class MeetingViewerSplitController: NSSplitViewController {
         actionItemsTask?.cancel()
         actionItemsTask = nil
         actionItemsRoot = nil
-        askTask?.cancel()
-        askTask = nil
-        askRoot = nil
-        if detail.hasAskView {
-            detail.askView.reset()
-            detail.setAskVisible(false)
-        }
+        askController?.reset()
+        detail.setAskView(nil)
         sidebar.updateSearchCache(nil)
         sidebar.actionItemsView.update(groups: [])
         detail.leave()
@@ -100,69 +90,38 @@ final class MeetingViewerSplitController: NSSplitViewController {
     }
 
     func showAsk() {
-        detail.setAskVisible(true)
+        let controller = ensureAskController()
+        detail.setAskView(controller.view)
+        controller.focus()
     }
 
     func hideAsk() {
-        cancelAsk()
-        detail.setAskVisible(false)
+        askController?.cancel()
+        detail.setAskView(nil)
     }
 
     func toggleAsk() {
-        if detail.isAskVisible {
-            hideAsk()
-        } else {
-            showAsk()
-        }
-    }
-
-    func cancelAsk() {
-        askTask?.cancel()
-        askTask = nil
-        if detail.hasAskView, detail.askView.isAsking {
-            detail.askView.showState(.idle)
-        }
+        if detail.isAskVisible { hideAsk() } else { showAsk() }
     }
 
     /// Starts one cross-meeting question request. Call only on an explicit user action.
     @discardableResult
     func submitAsk(_ explicitQuestion: String? = nil) -> Task<Void, Never>? {
-        let question = (explicitQuestion ?? detail.askView.questionText)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !question.isEmpty else { return nil }
-        if explicitQuestion != nil {
-            detail.askView.setQuestion(question)
-        }
-        detail.setAskVisible(true)
-        askTask?.cancel()
-        let root = services.meetingsFolder()
-        askRoot = root
-        detail.askView.showState(.loading)
-        let task = Task { @MainActor [weak self] in
-            guard let self else { return }
-            let engines = await self.services.summaryEngines()
-            guard !Task.isCancelled else { return }
-            let outcome = await self.services.asker.ask(question, in: root, engines: engines)
-            guard !Task.isCancelled else { return }
-            self.askTask = nil
-            switch outcome {
-            case .answered(let answer):
-                self.detail.askView.showState(.answered(answer))
-            case .noSummaries:
-                self.detail.askView.showState(.noSummaries)
-            case .failed(let failures):
-                let message = failures.isEmpty
-                    ? "Could not answer the question."
-                    : failures.map(\.description).joined(separator: "\n")
-                self.detail.askView.showState(.failed(message))
-            case .cancelled:
-                if self.detail.askView.isAsking {
-                    self.detail.askView.showState(.idle)
-                }
-            }
-        }
-        askTask = task
-        return task
+        let controller = ensureAskController()
+        detail.setAskView(controller.view)
+        return controller.submit(explicitQuestion)
+    }
+
+    private func ensureAskController() -> MeetingAskController {
+        if let askController { return askController }
+        let controller = MeetingAskController(
+            services: services,
+            now: now,
+            onClose: { [weak self] in self?.hideAsk() },
+            onOpenMeeting: { [weak self] meeting in self?.openCitedMeeting(meeting) }
+        )
+        askController = controller
+        return controller
     }
 
     @discardableResult
@@ -184,14 +143,7 @@ final class MeetingViewerSplitController: NSSplitViewController {
             searchCacheRoot = nil
             sidebar.updateSearchCache(nil)
         }
-        if let askRoot, askRoot != root {
-            askTask?.cancel()
-            askTask = nil
-            self.askRoot = nil
-            if detail.hasAskView {
-                detail.askView.showState(.idle)
-            }
-        }
+        askController?.meetingsFolderChanged(to: root)
         let task = Task { [weak self] in
             let rows = await MeetingLibrary.read(from: root, recording: recording, calendar: .current)
             // The cancel and this check both run on the main actor, so only the latest list gets here.

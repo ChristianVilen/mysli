@@ -29,8 +29,8 @@ struct MeetingAskAnswer: Equatable, Sendable {
 }
 
 enum MeetingAskSelector {
-    static let maximumMeetings = MeetingBackgroundCollector.maximumMeetings
-    static let maximumSummaryBytes = MeetingBackgroundCollector.maximumSummaryBytes
+    static let maximumMeetings = FinishedMeetingSummaries.maximumMeetings
+    static let maximumSummaryBytes = FinishedMeetingSummaries.maximumSummaryBytes
 
     private static let stopWords: Set<String> = [
         "about", "after", "all", "also", "am", "an", "and", "any", "are", "as", "at",
@@ -69,7 +69,10 @@ enum MeetingAskSelector {
         candidates.reserveCapacity(doneRows.count)
 
         for (index, row) in doneRows.enumerated() {
-            guard let summary = usableSummary(in: row.meeting) else { continue }
+            guard let summary = FinishedMeetingSummaries.usableSummary(in: row.meeting,
+                                                                       maxBytes: maximumSummaryBytes) else {
+                continue
+            }
             let searchableBody = MeetingSearchDocument.searchableSummary(summary) ?? summary
             let titleTokens = tokenize(row.title, locale: locale)
             let bodyTokens = tokenize(searchableBody, locale: locale)
@@ -78,7 +81,7 @@ enum MeetingAskSelector {
                 meeting: row.meeting,
                 title: row.title,
                 start: row.start,
-                heading: heading(for: row, calendar: calendar),
+                heading: FinishedMeetingSummaries.heading(for: row, calendar: calendar),
                 markdown: summary
             )
             candidates.append(Candidate(
@@ -133,49 +136,26 @@ enum MeetingAskSelector {
 
             if !matched.isEmpty {
                 return MeetingAskSelection(
-                    summaries: takeWithinLimits(matched.map(\.candidate.entry)),
+                    summaries: FinishedMeetingSummaries.takeWithinLimits(
+                        matched.map(\.candidate.entry),
+                        maxMeetings: maximumMeetings,
+                        maxBytes: maximumSummaryBytes,
+                        byteCount: { $0.markdown.utf8.count }
+                    ),
                     usedFallback: false
                 )
             }
         }
 
         return MeetingAskSelection(
-            summaries: takeWithinLimits(candidates.map(\.entry)),
+            summaries: FinishedMeetingSummaries.takeWithinLimits(
+                candidates.map(\.entry),
+                maxMeetings: maximumMeetings,
+                maxBytes: maximumSummaryBytes,
+                byteCount: { $0.markdown.utf8.count }
+            ),
             usedFallback: true
         )
-    }
-
-    private static func takeWithinLimits(_ entries: [MeetingAskSummaryEntry]) -> [MeetingAskSummaryEntry] {
-        var selected: [MeetingAskSummaryEntry] = []
-        var usedBytes = 0
-        for entry in entries {
-            if selected.count >= maximumMeetings { break }
-            let bytes = entry.markdown.utf8.count
-            guard bytes <= maximumSummaryBytes, usedBytes + bytes <= maximumSummaryBytes else { continue }
-            usedBytes += bytes
-            selected.append(entry)
-        }
-        return selected
-    }
-
-    private static func usableSummary(in meeting: MeetingFolder) -> String? {
-        guard case .loaded(let raw) = RegularTextFile.read(meeting.url(for: .summary),
-                                                          maxBytes: maximumSummaryBytes) else {
-            return nil
-        }
-        guard !raw.utf8.contains(0) else { return nil }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains(SummaryDocument.noSpeechBody) else { return nil }
-        return trimmed
-    }
-
-    private static func heading(for row: MeetingLibraryRow, calendar: Calendar) -> String {
-        guard let start = row.start else { return row.title }
-        let components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: start)
-        let dateText = String(format: "%04d-%02d-%02d %02d:%02d",
-                              components.year ?? 0, components.month ?? 0, components.day ?? 0,
-                              components.hour ?? 0, components.minute ?? 0)
-        return "\(dateText) · \(row.title)"
     }
 
     private static func extractKeywords(from question: String, locale: Locale) -> [String] {
@@ -238,41 +218,41 @@ enum MeetingAskPrompt {
     }
 
     private static func sanitizeTagDelimiters(_ text: String) -> String {
-        let pattern = /<\s*\/?\s*(?:meeting-summaries|user-question)\b[^>]*>/.ignoresCase()
-        return text.replacing(pattern) { match in
-            match.output
-                .replacingOccurrences(of: "<", with: "&lt;")
-                .replacingOccurrences(of: ">", with: "&gt;")
-        }
+        PromptFormatting.escapeTagDelimiters(text, tags: ["meeting-summaries", "user-question"])
     }
 }
 
 enum MeetingAskReply {
     static let sourcesInfoString = "mysli-sources"
 
+    struct InlineCitationMatch: Equatable {
+        let number: Int
+        let range: NSRange
+    }
+
     static func parse(_ raw: String,
                       candidates: [MeetingAskSummaryEntry],
                       usedFallback: Bool) -> MeetingAskAnswer? {
-        let unwrapped = MeetingBackgroundPrompt.cleanReply(raw)
+        let unwrapped = PromptFormatting.unwrapOuterMarkdownFence(raw)
         guard !unwrapped.isEmpty else { return nil }
 
-        let extracted = extractSourcesBlock(from: unwrapped)
-        let body = extracted.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let extracted = PromptFormatting.extractFencedBlocks(named: sourcesInfoString, from: unwrapped)
+        let body = extracted.body
         guard !body.isEmpty else { return nil }
 
         var citedNumbers: [Int] = []
         var seen: Set<Int> = []
         func appendValid(_ number: Int) {
-            guard (1...candidates.count).contains(number), seen.insert(number).inserted else { return }
+            guard candidates.indices.contains(number - 1), seen.insert(number).inserted else { return }
             citedNumbers.append(number)
         }
 
-        if let blockNumbers = extracted.numbers {
-            for number in blockNumbers { appendValid(number) }
+        if let lastBlock = extracted.blocks.last {
+            for number in parseSourceNumbers(lastBlock) { appendValid(number) }
         }
-        // Also capture valid inline [N] references so inline links always resolve to the Sources list.
-        for number in inlineCitations(in: body) {
-            appendValid(number)
+        // Also capture valid inline [N] and [N, M] references so every inline link resolves to Sources.
+        for citation in inlineCitations(in: body) {
+            appendValid(citation.number)
         }
 
         let sources = citedNumbers.map { number in
@@ -287,18 +267,34 @@ enum MeetingAskReply {
         )
     }
 
-    private static func extractSourcesBlock(from text: String) -> (body: String, numbers: [Int]?) {
-        let pattern = /(?m)^```[ \t]*mysli-sources[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/
-        let matches = text.matches(of: pattern)
-        guard let last = matches.last else { return (text, nil) }
-        let jsonText = String(last.1).trimmingCharacters(in: .whitespacesAndNewlines)
-        let body = (String(text[..<last.range.lowerBound]) + String(text[last.range.upperBound...]))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return (body, parseSourceNumbers(jsonText))
+    /// Finds every `[N]` or `[N, M]` citation in `text`. For `[N]`, the linkable range covers the
+    /// whole `[N]` token; for multi-number brackets `[N, M]`, each number gets its own range.
+    static func inlineCitations(in text: String) -> [InlineCitationMatch] {
+        let nsText = text as NSString
+        guard let bracketRegex = try? NSRegularExpression(pattern: #"\[(\d+(?:[ \t]*,[ \t]*\d+)*)\]"#),
+              let numberRegex = try? NSRegularExpression(pattern: #"\d+"#) else {
+            return []
+        }
+        var results: [InlineCitationMatch] = []
+        let fullRange = NSRange(location: 0, length: nsText.length)
+        for match in bracketRegex.matches(in: text, range: fullRange) {
+            let innerRange = match.range(at: 1)
+            let numberMatches = numberRegex.matches(in: text, range: innerRange)
+            if numberMatches.count == 1, let value = Int(nsText.substring(with: numberMatches[0].range)) {
+                results.append(InlineCitationMatch(number: value, range: match.range))
+            } else {
+                for numMatch in numberMatches {
+                    if let value = Int(nsText.substring(with: numMatch.range)) {
+                        results.append(InlineCitationMatch(number: value, range: numMatch.range))
+                    }
+                }
+            }
+        }
+        return results
     }
 
     private static func parseSourceNumbers(_ jsonText: String) -> [Int] {
-        guard let data = jsonText.data(using: .utf8),
+        guard let data = jsonText.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
               let array = try? JSONSerialization.jsonObject(with: data) as? [Any] else {
             return []
         }
@@ -310,18 +306,6 @@ enum MeetingAskReply {
                 numbers.append(intValue)
             } else if let dict = item as? [String: Any], let intValue = dict["id"] as? Int {
                 numbers.append(intValue)
-            }
-        }
-        return numbers
-    }
-
-    private static func inlineCitations(in text: String) -> [Int] {
-        var numbers: [Int] = []
-        for match in text.matches(of: /\[(\d+(?:[ \t]*,[ \t]*\d+)*)\]/) {
-            for part in match.1.split(separator: ",") {
-                if let value = Int(part.trimmingCharacters(in: .whitespaces)) {
-                    numbers.append(value)
-                }
             }
         }
         return numbers
@@ -400,7 +384,7 @@ struct MeetingAsker: MeetingAsking {
         switch await summarizer.answerQuestion(prompt: prompt, engines: engines, parse: { raw in
             MeetingAskReply.parse(raw, candidates: candidates, usedFallback: usedFallback)
         }) {
-        case .answered(let answer, _):
+        case .answered(let answer):
             return .answered(answer)
         case .failed(let failures):
             return .failed(failures)

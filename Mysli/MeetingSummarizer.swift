@@ -502,7 +502,7 @@ enum BackgroundSynthesisResult: Equatable, Sendable {
 }
 
 enum MeetingAskRunResult<Answer: Equatable & Sendable>: Equatable, Sendable {
-    case answered(Answer, by: SummaryEngine)
+    case answered(Answer)
     case failed([SummaryFailure])
     case cancelled
 }
@@ -575,8 +575,8 @@ struct Summarizer {
     func answerQuestion<Answer: Equatable & Sendable>(prompt: String, engines: [SummaryEngine],
                                                       parse: @Sendable (String) -> Answer?) async -> MeetingAskRunResult<Answer> {
         switch await run(prompt: prompt, engines: engines, parse: parse) {
-        case .written(let answer, let engine, _):
-            return .answered(answer, by: engine)
+        case .written(let answer, _, _):
+            return .answered(answer)
         case .failed(let failures):
             return .failed(failures)
         case .cancelled:
@@ -726,12 +726,7 @@ enum SummaryPrompt {
     }
 
     private static func sanitizeTagDelimiters(_ text: String) -> String {
-        let pattern = /<\s*\/?\s*(?:meeting-background|user-authored-meeting-notes)\b[^>]*>/.ignoresCase()
-        return text.replacing(pattern) { match in
-            match.output
-                .replacingOccurrences(of: "<", with: "&lt;")
-                .replacingOccurrences(of: ">", with: "&gt;")
-        }
+        PromptFormatting.escapeTagDelimiters(text, tags: ["meeting-background", "user-authored-meeting-notes"])
     }
 
     /// Only the forms of each word go to the CLI, never the notes, dates, or ✓ marks of its lines.
@@ -834,34 +829,9 @@ struct SummaryReply: Equatable {
     /// No block stays in the notes, and only the last one gives suspects. A block that is not a JSON
     /// array gives none, and an item without a `heard` and a `quote` text is skipped.
     static func parse(_ reply: String) -> SummaryReply {
-        var notes: [String] = []
-        var blocks: [[String]] = []
-        var fence: (mark: Character, count: Int)?
-        for line in reply.components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let open = fence {
-                if trimmed.count >= open.count, trimmed.allSatisfy({ $0 == open.mark }) {
-                    fence = nil
-                } else {
-                    blocks[blocks.count - 1].append(line)
-                }
-            } else if let open = openingFence(trimmed) {
-                fence = open
-                blocks.append([])
-            } else {
-                notes.append(line)
-            }
-        }
-        return SummaryReply(notes: notes.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines),
-                            suspects: blocks.last.map { suspects(in: $0.joined(separator: "\n")) } ?? [])
-    }
-
-    private static func openingFence(_ line: String) -> (mark: Character, count: Int)? {
-        guard let mark = line.first, "`~".contains(mark) else { return nil }
-        let count = line.prefix { $0 == mark }.count
-        let info = line.dropFirst(count).trimmingCharacters(in: .whitespaces)
-        guard count >= 3, info.caseInsensitiveCompare(infoString) == .orderedSame else { return nil }
-        return (mark, count)
+        let extracted = PromptFormatting.extractFencedBlocks(named: infoString, from: reply)
+        return SummaryReply(notes: extracted.body,
+                            suspects: extracted.blocks.last.map(suspects(in:)) ?? [])
     }
 
     private static func suspects(in json: String) -> [SuspectWord] {

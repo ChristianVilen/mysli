@@ -226,6 +226,28 @@ final class MeetingAskTests: XCTestCase {
         ))
         XCTAssertEqual(unanswered.markdown, "The meeting summaries do not mention that.")
         XCTAssertTrue(unanswered.sources.isEmpty)
+
+        // Empty candidates must not crash, and tilde / repeated mysli-sources blocks are all stripped.
+        let emptyCandidates = try XCTUnwrap(MeetingAskReply.parse(
+            "No sources available [1].\n\n~~~MYSLI-SOURCES\n[1]\n~~~\n\n```mysli-sources\n[1]\n```",
+            candidates: [],
+            usedFallback: false
+        ))
+        XCTAssertEqual(emptyCandidates.markdown, "No sources available [1].")
+        XCTAssertTrue(emptyCandidates.sources.isEmpty)
+
+        // Both [1] and comma-separated [1, 2] inline citations become clickable source links.
+        let multiInline = try XCTUnwrap(MeetingAskReply.parse(
+            "Confirmed in both calls [1, 2] and revisited [1].",
+            candidates: candidates,
+            usedFallback: false
+        ))
+        let rendered = MeetingAskView.renderAnswer(multiInline)
+        var linkedURLs: [String] = []
+        rendered.enumerateAttribute(.link, in: NSRange(location: 0, length: rendered.length)) { value, _, _ in
+            if let url = value as? URL { linkedURLs.append(url.absoluteString) }
+        }
+        XCTAssertEqual(linkedURLs, ["mysli-ask-source://1", "mysli-ask-source://2", "mysli-ask-source://1"])
     }
 
     func testAskerEnforcesEngineRulesAndSendsOnlyQuestionAndSummaries() async throws {
@@ -355,30 +377,32 @@ final class MeetingAskTests: XCTestCase {
 
         // Opening Ask and typing sends nothing until user explicitly submits.
         split.showAsk()
-        split.detail.askView.setQuestion("What did we decide about pricing?")
+        split.askView.setQuestion("What did we decide about pricing?")
         XCTAssertTrue(transport.first.requests.isEmpty, "Typing must never send a request")
 
         // Submitting calls the tool and renders clickable source links that open the cited meeting.
         await split.submitAsk()?.value
         XCTAssertEqual(transport.first.requests.count, 1)
-        XCTAssertEqual(split.detail.askView.sourceButtons.count, 1)
+        XCTAssertEqual(split.askView.sourceButtons.count, 1)
 
-        let sourceButton = split.detail.askView.sourceButtons[0]
+        let sourceButton = split.askView.sourceButtons[0]
         sourceButton.sendAction(sourceButton.action, to: sourceButton.target)
         await split.detail.loadTask?.value
         XCTAssertEqual(split.detail.meeting, older)
 
-        // Closing the window (`leave()`) cancels an in-flight request and writes nothing to disk.
-        split.detail.askView.setQuestion("Still pricing?")
+        // Closing the window (`leave()`) cancels an in-flight request, clears rendered answer text, and writes nothing to disk.
+        split.askView.setQuestion("Still pricing?")
         let inFlight = split.submitAsk()
         await transport.second.waitForRequest()
-        XCTAssertTrue(split.detail.askView.isAsking)
+        XCTAssertTrue(split.askView.isAsking)
 
         split.leave()
         await transport.second.waitForCancellation()
         await inFlight?.value
         XCTAssertTrue(transport.second.isCancelled)
-        XCTAssertFalse(split.detail.askView.isAsking)
+        XCTAssertFalse(split.askView.isAsking)
+        XCTAssertEqual(split.askView.answerTextView.string, "")
+        XCTAssertFalse(split.detail.isAskVisible)
 
         let olderFilesAfter = Set(try FileManager.default.contentsOfDirectory(atPath: older.url.path))
         XCTAssertEqual(olderFilesAfter, olderFilesBefore)

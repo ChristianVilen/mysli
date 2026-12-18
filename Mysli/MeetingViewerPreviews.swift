@@ -181,8 +181,8 @@ enum MeetingViewerSample {
                 .filter { $0.state == .done }
             let cited = Array(rows.prefix(2).map(\.meeting))
             content.showAsk()
-            content.detail.askView.setQuestion("What did we decide about version 2.4 and slow sync?")
-            content.detail.askView.showState(.answered(sampleAskAnswer(meetings: cited)))
+            content.askView.setQuestion("What did we decide about version 2.4 and slow sync?")
+            content.askView.showState(.answered(sampleAskAnswer(meetings: cited)))
             return content
         } catch {
             let label = NSTextField(wrappingLabelWithString: error.localizedDescription)

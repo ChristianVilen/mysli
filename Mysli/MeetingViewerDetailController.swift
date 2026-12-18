@@ -65,7 +65,6 @@ final class MeetingViewerDetailController: NSViewController {
     private static let highlightColor = NSColor(srgbRed: 0.39, green: 0.56, blue: 1.0, alpha: 0.28)
 
     private let services: MeetingViewerServices
-    private let now: () -> Date
     private let scheduleHighlightClear: (@escaping @MainActor () -> Void) -> () -> Void
     private(set) var meeting: MeetingFolder?
     /// The last read of `meeting`'s files. Nil until the first read ends.
@@ -111,19 +110,8 @@ final class MeetingViewerDetailController: NSViewController {
     private let notesMessage = NSTextField.makeWrappingLabel(size: 13, color: .secondaryLabelColor)
     private let wholeMessage = NSTextField.makeWrappingLabel(size: 15, color: .secondaryLabelColor)
     let processingCard = MeetingProcessingCardView()
-    /// Installed lazily the first time Ask opens so ordinary meeting viewing pays no glass/text setup cost.
-    private var askViewStorage: MeetingAskView?
-    var hasAskView: Bool { askViewStorage != nil }
-    var configureAskView: ((MeetingAskView) -> Void)?
-    var askView: MeetingAskView {
-        if let existing = askViewStorage { return existing }
-        let created = MeetingAskView(now: now)
-        askViewStorage = created
-        configureAskView?(created)
-        if isViewLoaded { installAskView(created) }
-        return created
-    }
-    private(set) var isAskVisible = false
+    private var askSlotView: NSView?
+    var isAskVisible: Bool { askSlotView != nil }
     private let bodyGuide = NSLayoutGuide()
     private var notesView: MeetingTypedNotesView?
     /// Between the pane control and the pane, while the meeting needs Update Notes.
@@ -132,13 +120,11 @@ final class MeetingViewerDetailController: NSViewController {
     private var panesBelowControl: [NSLayoutConstraint] = []
     private var panesBelowUpdateNotesBar: [NSLayoutConstraint] = []
     private var contentWithoutAsk: [NSLayoutConstraint] = []
-    private var contentBelowAsk: [NSLayoutConstraint] = []
+    private var askSlotConstraints: [NSLayoutConstraint] = []
 
     init(services: MeetingViewerServices,
-         now: @escaping () -> Date = Date.init,
          scheduleHighlightClear: @escaping (@escaping @MainActor () -> Void) -> () -> Void = MeetingViewerDetailController.afterHighlightDelay) {
         self.services = services
-        self.now = now
         self.scheduleHighlightClear = scheduleHighlightClear
         transcriptView = transcriptScroll.documentView as! NSTextView
         super.init(nibName: nil, bundle: nil)
@@ -248,46 +234,46 @@ final class MeetingViewerDetailController: NSViewController {
             panesBelowUpdateNotesBar.append(pane.topAnchor.constraint(equalTo: updateNotesBar.bottomAnchor))
         }
         NSLayoutConstraint.activate(constraints)
-        if let existing = askViewStorage {
-            installAskView(existing)
+        if let pendingAsk = askSlotView {
+            attachAskSlotView(pendingAsk)
+        } else {
+            NSLayoutConstraint.activate(contentWithoutAsk)
         }
-        NSLayoutConstraint.activate(isAskVisible ? contentBelowAsk : contentWithoutAsk)
         updateLayout()
     }
 
-    private func installAskView(_ ask: MeetingAskView) {
-        guard ask.superview == nil else { return }
+    /// Installs or removes a top Ask panel above the summary and transcript/notes card.
+    func setAskView(_ newView: NSView?) {
+        guard askSlotView !== newView else { return }
+        if isViewLoaded {
+            NSLayoutConstraint.deactivate(askSlotConstraints)
+            askSlotConstraints = []
+            askSlotView?.removeFromSuperview()
+        }
+        askSlotView = newView
+        guard isViewLoaded else { return }
+        if let newView {
+            NSLayoutConstraint.deactivate(contentWithoutAsk)
+            attachAskSlotView(newView)
+        } else {
+            NSLayoutConstraint.activate(contentWithoutAsk)
+        }
+        view.needsLayout = true
+    }
+
+    private func attachAskSlotView(_ ask: NSView) {
         let safe = view.safeAreaLayoutGuide
         ask.translatesAutoresizingMaskIntoConstraints = false
-        ask.isHidden = !isAskVisible
         view.addSubview(ask)
-        contentBelowAsk = [
+        askSlotConstraints = [
+            ask.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.margin),
+            ask.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: Self.margin),
+            ask.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -Self.margin),
             summaryColumn.topAnchor.constraint(equalTo: ask.bottomAnchor),
             card.topAnchor.constraint(equalTo: ask.bottomAnchor, constant: Self.margin),
             bodyGuide.topAnchor.constraint(equalTo: ask.bottomAnchor),
         ]
-        NSLayoutConstraint.activate([
-            ask.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.margin),
-            ask.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: Self.margin),
-            ask.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -Self.margin),
-        ])
-    }
-
-    func setAskVisible(_ visible: Bool) {
-        guard visible || hasAskView else { return }
-        loadViewIfNeeded()
-        let ask = askView
-        if isAskVisible != visible {
-            isAskVisible = visible
-            ask.isHidden = !visible
-            NSLayoutConstraint.deactivate(visible ? contentWithoutAsk : contentBelowAsk)
-            NSLayoutConstraint.activate(visible ? contentBelowAsk : contentWithoutAsk)
-            view.needsLayout = true
-            onChange?()
-        }
-        if visible {
-            ask.focusQuestionField()
-        }
+        NSLayoutConstraint.activate(askSlotConstraints)
     }
 
     /// Shows `meeting` and reads its files. The task ends when the files are on screen.
