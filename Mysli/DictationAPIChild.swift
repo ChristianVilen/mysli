@@ -103,9 +103,9 @@ final class DictationLocalOnlyChild: DictationClaudeChild {
     }
 }
 
-/// Launches each dictation child for the `DictationPolishTool` in effect. A failed API request never
-/// falls back to a CLI. Without a stored choice the Anthropic key decides the tool, so saving or removing
-/// that key replaces the idle child.
+/// Launches each dictation child for the `DictationPolishTool` in effect. A failed API or unavailable
+/// on-device request never falls back to another tool. Without a stored choice the Anthropic key decides
+/// the tool, so saving or removing that key replaces the idle child.
 @MainActor
 final class DictationPolishLauncher {
     var onPathChange: (@MainActor () -> Void)?
@@ -115,11 +115,13 @@ final class DictationPolishLauncher {
     private let chosenTool: () -> DictationPolishTool?
     private let anthropicModel: () -> AnthropicModel
     private let geminiModel: () -> GeminiModel
+    private let onDevicePolisher: any OnDevicePolishing
     private let launchProcess: () async throws -> any DictationClaudeChild
     private var currentTool: DictationPolishTool?
 
     init(keys: APIKeys, transport: HTTPTransport, chosenTool: @escaping () -> DictationPolishTool?,
          anthropicModel: @escaping () -> AnthropicModel, geminiModel: @escaping () -> GeminiModel,
+         onDevicePolisher: any OnDevicePolishing,
          launchProcess: @escaping () async throws -> any DictationClaudeChild) {
         self.keys = keys
         anthropic = AnthropicClient(transport: transport)
@@ -127,6 +129,7 @@ final class DictationPolishLauncher {
         self.chosenTool = chosenTool
         self.anthropicModel = anthropicModel
         self.geminiModel = geminiModel
+        self.onDevicePolisher = onDevicePolisher
         self.launchProcess = launchProcess
         keys.addObserver { [weak self] in self?.toolChanged() }
     }
@@ -149,6 +152,8 @@ final class DictationPolishLauncher {
             return DictationAPIChild(client: gemini, model: geminiModel, keys: keys)
         case .claudeCode:
             return try await launchProcess()
+        case .appleOnDevice:
+            return DictationOnDeviceChild(model: onDevicePolisher)
         case .localOnly:
             return DictationLocalOnlyChild()
         }

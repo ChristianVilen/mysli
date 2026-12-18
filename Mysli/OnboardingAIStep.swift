@@ -6,7 +6,7 @@ import Cocoa
 @MainActor
 final class OnboardingAIStep: NSStackView {
     static let summaryOptions: [SummaryTool] = [.claudeAPI, .geminiAPI, .claude, .antigravity]
-    static let dictationOptions: [DictationPolishTool] = [.claudeAPI, .geminiAPI, .claudeCode, .localOnly]
+    static let dictationOptions: [DictationPolishTool] = [.claudeAPI, .geminiAPI, .claudeCode, .appleOnDevice, .localOnly]
 
     let speechModels: SpeechModelRow
     let summaryAPIKeys: SettingsAPIKeysView
@@ -31,6 +31,10 @@ final class OnboardingAIStep: NSStackView {
     private let settings: Settings
     private let apiKeys: APIKeys
     private let shellPaths: ShellToolPaths
+    private let onDeviceAvailable: @MainActor () -> Bool
+    private var offeredDictationOptions: [DictationPolishTool] = []
+    private var lastOnDeviceAvailable: Bool?
+    private let dictationOptionsContainer = SettingsLayout.stack(spacing: 0)
     private var selectedTools: Set<MysliTool>
     private let subtitleLabel = SettingsLayout.label("", secondary: true)
     private let summaryClaudeAPIDetail = SettingsLayout.label("", size: 12, secondary: true)
@@ -88,7 +92,7 @@ final class OnboardingAIStep: NSStackView {
             }
         }
         if showsSeparateDictation {
-            result += Self.dictationOptions.compactMap { dictationOptionButtons[$0] }
+            result += offeredDictationOptions.compactMap { dictationOptionButtons[$0] }
             if dictationTool.provider != nil {
                 result += dictationAPIKeys.controls
                 result.append(dictationModel)
@@ -98,10 +102,13 @@ final class OnboardingAIStep: NSStackView {
     }
 
     init(settings: Settings, apiKeys: APIKeys, shellPaths: ShellToolPaths, speechModels: any SpeechModelDownloading,
-         selectedTools: Set<MysliTool> = [.meetings, .dictation], openURL: @escaping (URL) -> Void) {
+         selectedTools: Set<MysliTool> = [.meetings, .dictation],
+         onDeviceAvailable: @escaping @MainActor () -> Bool = { false },
+         openURL: @escaping (URL) -> Void) {
         self.settings = settings
         self.apiKeys = apiKeys
         self.shellPaths = shellPaths
+        self.onDeviceAvailable = onDeviceAvailable
         self.selectedTools = selectedTools
         self.speechModels = SpeechModelRow(models: speechModels, place: .setup)
         summaryAPIKeys = SettingsAPIKeysView(keys: apiKeys, openURL: openURL)
@@ -219,17 +226,40 @@ final class OnboardingAIStep: NSStackView {
     }
 
     private func buildDictationSection() {
-        let rows: [NSView] = Self.dictationOptions.enumerated().map { index, choice in
+        for view in [
+            dictationSectionTitle,
+            dictationOptionsContainer,
+            dictationAPIKeys,
+            dictationModelGroup,
+            dictationCLIGroup
+        ] {
+            SettingsLayout.add(view, to: dictationSection)
+        }
+    }
+
+    private func rebuildDictationOptionsIfNeeded() {
+        let available = onDeviceAvailable()
+        guard lastOnDeviceAvailable != available else { return }
+        lastOnDeviceAvailable = available
+        offeredDictationOptions = Self.dictationOptions.filter { $0.isOffered(onDeviceAvailable: available) }
+        dictationOptionButtons.removeAll()
+        for view in dictationOptionsContainer.arrangedSubviews {
+            dictationOptionsContainer.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        let rows: [NSView] = offeredDictationOptions.enumerated().map { index, choice in
             let title = switch choice {
             case .claudeAPI: LLMProvider.anthropic.title
             case .geminiAPI: LLMProvider.google.title
             case .claudeCode: SummaryCLI.claude.productName
+            case .appleOnDevice: choice.title
             case .localOnly: "Local only"
             }
             let detailText = switch choice {
             case .claudeAPI: "Use your own Anthropic API key."
             case .geminiAPI: "Use your own Google AI Studio API key."
             case .claudeCode: "Use the claude CLI with Haiku on this Mac."
+            case .appleOnDevice: "Polish on this Mac with Apple Intelligence. Nothing leaves this Mac."
             case .localOnly: "Clean text on this Mac without sending it anywhere."
             }
             let button = NSButton(radioButtonWithTitle: "", target: self, action: #selector(dictationOptionClicked(_:)))
@@ -240,15 +270,7 @@ final class OnboardingAIStep: NSStackView {
             return Self.radioRow(title: title, detail: SettingsLayout.label(detailText, size: 12, secondary: true),
                                  badge: badge, button: button)
         }
-        for view in [
-            dictationSectionTitle,
-            SettingsLayout.group(rows),
-            dictationAPIKeys,
-            dictationModelGroup,
-            dictationCLIGroup
-        ] {
-            SettingsLayout.add(view, to: dictationSection)
-        }
+        SettingsLayout.add(SettingsLayout.group(rows), to: dictationOptionsContainer)
     }
 
     private func updateCopy() {
@@ -315,11 +337,12 @@ final class OnboardingAIStep: NSStackView {
     }
 
     private func refreshDictationSection() {
+        rebuildDictationOptionsIfNeeded()
         let showSection = showsSeparateDictation
         dictationSection.isHidden = !showSection
         dictationSectionTitle.isHidden = !hasMeetings
         let choice = dictationTool
-        for option in Self.dictationOptions {
+        for option in offeredDictationOptions {
             dictationOptionButtons[option]?.state = option == choice ? .on : .off
         }
 
@@ -365,8 +388,8 @@ final class OnboardingAIStep: NSStackView {
     }
 
     @objc private func dictationOptionClicked(_ sender: NSButton) {
-        guard Self.dictationOptions.indices.contains(sender.tag) else { return }
-        settings.dictationPolishTool = Self.dictationOptions[sender.tag]
+        guard offeredDictationOptions.indices.contains(sender.tag) else { return }
+        settings.dictationPolishTool = offeredDictationOptions[sender.tag]
         onPolishToolChanged?()
         refresh()
         onChange?()

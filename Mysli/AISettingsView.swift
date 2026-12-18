@@ -13,8 +13,10 @@ final class AISettingsView: NSStackView {
     private let settings: Settings
     private let apiKeys: APIKeys
     private let shellPaths: ShellToolPaths
+    private let onDeviceAvailable: @MainActor () -> Bool
     private let summaryToolMissing = SettingsNote()
-    private let dictationToolMissing = SettingsNote()
+    let dictationToolMissing = SettingsNote()
+    private let dictationNote = SettingsNote()
     private var cliRows: [(cli: SummaryCLI, status: NSTextField, detail: NSTextField)] = []
     private var conditionalRows: [(view: NSView, isShown: () -> Bool)] = []
     private(set) var searchDestinations: [SettingsSearchDestination] = []
@@ -33,15 +35,19 @@ final class AISettingsView: NSStackView {
     private var showsDictationModel: Bool { polishTool.provider != nil }
     private var polishTool: DictationPolishTool { settings.dictationPolishToolInEffect(keys: apiKeys) }
 
-    init(settings: Settings, apiKeys: APIKeys, shellPaths: ShellToolPaths, openURL: @escaping (URL) -> Void) {
+    init(settings: Settings, apiKeys: APIKeys, shellPaths: ShellToolPaths,
+         onDeviceAvailable: @escaping @MainActor () -> Bool = { false },
+         openURL: @escaping (URL) -> Void) {
         self.settings = settings
         self.apiKeys = apiKeys
         self.shellPaths = shellPaths
+        self.onDeviceAvailable = onDeviceAvailable
         apiKeyRows = SettingsAPIKeysView(keys: apiKeys, openURL: openURL)
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
         spacing = 8
+        dictationPolishTool.autoenablesItems = false
         let popUps: [(NSPopUpButton, Selector, String)] = [
             (summaryTool, #selector(summaryToolChanged), "Summary tool"),
             (summaryModel, #selector(summaryModelChanged), "Summary model"),
@@ -56,10 +62,6 @@ final class AISettingsView: NSStackView {
         for tool in SummaryTool.allCases {
             summaryTool.addItem(withTitle: tool.title)
             summaryTool.lastItem?.representedObject = tool
-        }
-        for tool in DictationPolishTool.allCases {
-            dictationPolishTool.addItem(withTitle: tool.title)
-            dictationPolishTool.lastItem?.representedObject = tool
         }
         buildSections()
         // The key rows added their observer first, so their controls are current when `onChange` runs.
@@ -136,7 +138,7 @@ final class AISettingsView: NSStackView {
                                shownWhen: { [unowned self] in showsSummaryModel }), to: summary)
         let dictation = SettingsLayout.stack(spacing: 6)
         SettingsLayout.add(row("Polish tool", control: dictationPolishTool,
-                               keywords: ["provider claude gemini api code local dictation polish"]), to: dictation)
+                               keywords: ["provider claude gemini api code apple on-device intelligence local dictation polish"]), to: dictation)
         SettingsLayout.add(row("Polish model", control: dictationModel,
                                keywords: ["model haiku sonnet gemini hydrogen flash lite claude api dictation"],
                                shownWhen: { [unowned self] in showsDictationModel }), to: dictation)
@@ -155,7 +157,7 @@ final class AISettingsView: NSStackView {
             SettingsLayout.sectionTitle("Meeting summaries"), SettingsLayout.group([summary]), summaryToolMissing,
             SettingsNote("Automatic tries Antigravity (Google), then Claude Code (Anthropic), and never uses an API key. An explicit choice uses only that tool. Changes apply when the next job starts."),
             SettingsLayout.sectionTitle("Dictation"), SettingsLayout.group([dictation]), dictationToolMissing,
-            SettingsNote("Claude API and Gemini API use your saved key. Claude Code uses the claude CLI with Haiku. Local only cleans text on this Mac without sending it anywhere."),
+            dictationNote,
             SettingsLayout.sectionTitle("API keys"), apiKeyRows,
             SettingsLayout.sectionTitle("Command-line tools"), tools,
             SettingsNote("\(Bundle.main.appName) looks for each tool in /opt/homebrew/bin, /usr/local/bin, and ~/.local/bin, and then in the PATH of your login shell.")
@@ -168,11 +170,23 @@ final class AISettingsView: NSStackView {
     private func refreshKeyDependents() {
         let hasKey: (LLMProvider) -> Bool = apiKeys.saved.contains
         let keyRejected: (LLMProvider) -> Bool = { [apiKeys] in apiKeys.keyState(for: $0) == .rejected }
+        let onDeviceReady = onDeviceAvailable()
         let tool = polishTool
+        dictationPolishTool.removeAllItems()
+        for option in DictationPolishTool.allCases {
+            let offered = option.isOffered(onDeviceAvailable: onDeviceReady)
+            guard offered || option == tool else { continue }
+            dictationPolishTool.addItem(withTitle: option.title)
+            dictationPolishTool.lastItem?.representedObject = option
+            dictationPolishTool.lastItem?.isEnabled = offered
+        }
         dictationPolishTool.select(dictationPolishTool.itemArray.first { $0.representedObject as? DictationPolishTool == tool })
+        dictationNote.show(onDeviceReady || tool == .appleOnDevice
+            ? "Claude API and Gemini API use your saved key. Claude Code uses the claude CLI with Haiku. Apple on-device polishes text on this Mac without sending it anywhere. Local only cleans text on this Mac without any model."
+            : "Claude API and Gemini API use your saved key. Claude Code uses the claude CLI with Haiku. Local only cleans text on this Mac without sending it anywhere.")
         summaryToolMissing.show(MissingToolNote.summary(for: settings.summaryTool, hasKey: hasKey, shellPaths: shellPaths))
         dictationToolMissing.show(MissingToolNote.dictation(for: tool, hasKey: hasKey, keyRejected: keyRejected,
-                                                            shellPaths: shellPaths))
+                                                            shellPaths: shellPaths, onDeviceAvailable: onDeviceReady))
         summaryModel.removeAllItems()
         if let provider = settings.summaryTool.provider {
             let choices = LLMModel.summaryChoices(for: provider)

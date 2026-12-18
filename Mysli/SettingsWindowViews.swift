@@ -443,9 +443,10 @@ final class SettingsNote: NSView {
 enum MissingToolNote {
     /// `keyRejected` is true while the last API request to that provider did not accept the saved key.
     static func dictation(for tool: DictationPolishTool, hasKey: (LLMProvider) -> Bool,
-                          keyRejected: (LLMProvider) -> Bool, shellPaths: ShellToolPaths) -> String? {
+                          keyRejected: (LLMProvider) -> Bool, shellPaths: ShellToolPaths,
+                          onDeviceAvailable: Bool = false) -> String? {
         let page = SettingsPage.ai.settingsPath
-        if let provider = tool.provider {
+        func providerNote(for provider: LLMProvider) -> String? {
             if keyRejected(provider) {
                 return "⚠️ \(provider.title) did not accept the API key, so dictated text is pasted without polish. "
                     + "Check the key in \(page)."
@@ -454,11 +455,23 @@ enum MissingToolNote {
             return "⚠️ No API key is saved for \(provider.title), so dictated text is pasted without polish. "
                 + "Add one in \(page)."
         }
-        guard tool == .claudeCode else { return nil }
-        let claude = SummaryCLI.claude
-        guard claude.installedPath(shellPath: shellPaths.path(for:)) == nil else { return nil }
-        return "⚠️ \(claude.productName) is not installed, so dictated text is pasted without polish. "
-            + "\(claude.setUpHint) Or choose another polish tool in \(page)."
+        switch tool {
+        case .claudeAPI:
+            return providerNote(for: .anthropic)
+        case .geminiAPI:
+            return providerNote(for: .google)
+        case .claudeCode:
+            let claude = SummaryCLI.claude
+            guard claude.installedPath(shellPath: shellPaths.path(for:)) == nil else { return nil }
+            return "⚠️ \(claude.productName) is not installed, so dictated text is pasted without polish. "
+                + "\(claude.setUpHint) Or choose another polish tool in \(page)."
+        case .appleOnDevice:
+            guard !onDeviceAvailable else { return nil }
+            return "⚠️ \(tool.title) is not available on this Mac, so dictated text is pasted without polish. "
+                + "Turn on Apple Intelligence in System Settings, or choose another polish tool in \(page)."
+        case .localOnly:
+            return nil
+        }
     }
 
     static func summary(for tool: SummaryTool, hasKey: (LLMProvider) -> Bool, shellPaths: ShellToolPaths) -> String? {

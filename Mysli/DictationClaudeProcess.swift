@@ -13,21 +13,29 @@ enum DictationClaudeWire {
         "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
         "--setting-sources", "", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
 
+    struct Fields: Codable, Equatable, Sendable {
+        let dictated_text_data: String
+        var correct_spellings_data: [String]
+        let front_app_context_data: String
+        var cursor_prefix_context_data: String?
+    }
+
+    static func fields(for request: DictationPolishRequest) -> Fields {
+        Fields(dictated_text_data: request.localText.value,
+               correct_spellings_data: request.correctSpellings,
+               front_app_context_data: request.appName,
+               cursor_prefix_context_data: request.precedingText.map { String($0.suffix(500)) })
+    }
+
     /// The JSON text of the user message, for the CLI and the API.
     static func content(_ request: DictationPolishRequest) throws -> String {
-        let prefix = request.precedingText.map { String($0.suffix(500)) }
-        struct Fields: Encodable {
-            let dictated_text_data: String
-            let correct_spellings_data: [String]
-            let front_app_context_data: String
-            let cursor_prefix_context_data: String?
-        }
-        let fields = Fields(dictated_text_data: request.localText.value, correct_spellings_data: request.correctSpellings,
-                            front_app_context_data: request.appName,
-                            cursor_prefix_context_data: prefix)
-        let content = String(decoding: try JSONEncoder().encode(fields), as: UTF8.self)
+        let content = try encode(fields(for: request))
         guard content.utf8.count <= 131_072 else { throw DictationClaudeFailure.limit }
         return content
+    }
+
+    static func encode(_ fields: Fields) throws -> String {
+        String(decoding: try JSONEncoder().encode(fields), as: UTF8.self)
     }
 
     /// The stream-json line of the user message, for the CLI.

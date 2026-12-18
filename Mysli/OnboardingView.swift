@@ -53,6 +53,7 @@ final class OnboardingView: NSView {
     private let apiKeys: APIKeys
     private let shellPaths: ShellToolPaths
     private let speechModels: any SpeechModelDownloading
+    private let onDeviceAvailable: @MainActor () -> Bool
     private let openURL: (URL) -> Void
     private let meetingLanguages: any MeetingLanguageListing
     private let openKeyboardSettings: () -> Void
@@ -89,13 +90,15 @@ final class OnboardingView: NSView {
 
     init(model: Onboarding, settings: Settings, actions: OnboardingActions, permissionActions: PermissionActions,
          apiKeys: APIKeys, shellPaths: ShellToolPaths, meetingLanguages: any MeetingLanguageListing,
-         speechModels: any SpeechModelDownloading, openURL: @escaping (URL) -> Void, repeatingCheck: @escaping RepeatingCheck) {
+         speechModels: any SpeechModelDownloading, onDeviceAvailable: @escaping @MainActor () -> Bool = { false },
+         openURL: @escaping (URL) -> Void, repeatingCheck: @escaping RepeatingCheck) {
         self.model = model
         self.settings = settings
         self.actions = actions
         self.apiKeys = apiKeys
         self.shellPaths = shellPaths
         self.speechModels = speechModels
+        self.onDeviceAvailable = onDeviceAvailable
         self.openURL = openURL
         self.meetingLanguages = meetingLanguages
         self.repeatingCheck = repeatingCheck
@@ -246,7 +249,8 @@ final class OnboardingView: NSView {
             meetingsStep = step
         case .ai where aiStep == nil:
             let step = OnboardingAIStep(settings: settings, apiKeys: apiKeys, shellPaths: shellPaths,
-                                        speechModels: speechModels, selectedTools: model.selectedTools, openURL: openURL)
+                                        speechModels: speechModels, selectedTools: model.selectedTools,
+                                        onDeviceAvailable: onDeviceAvailable, openURL: openURL)
             step.onChange = { [weak self] in self?.updateKeyViewLoop() }
             step.onPolishToolChanged = { [weak self] in self?.actions.dictationPolishToolChanged() }
             step.speechModels.onChange = { [weak self] in self?.updateKeyViewLoop() }

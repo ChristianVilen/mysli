@@ -262,17 +262,26 @@ final class DictationPolishLauncherTests: XCTestCase {
         func retire(_ reaped: @escaping @MainActor () -> Void) { reaped() }
     }
 
+    private final class StubOnDevicePolisher: OnDevicePolishing, @unchecked Sendable {
+        var isAvailable: Bool
+        var contextSize: Int { 4096 }
+        init(isAvailable: Bool) { self.isAvailable = isAvailable }
+        func polish(instructions: String, prompt: String) async throws -> String { "Polished." }
+    }
+
     private var transport: FakeHTTPTransport!
     private var keys: APIKeys!
     private var selectedTool: DictationPolishTool? = .claudeCode
     private var launcher: DictationPolishLauncher!
+    private var onDevicePolisher = StubOnDevicePolisher(isAvailable: true)
     private var processLaunches = 0
     private var pathChanges = 0
 
-    private func makeLauncher(_ saved: [LLMProvider: String], tool: DictationPolishTool?) {
+    private func makeLauncher(_ saved: [LLMProvider: String], tool: DictationPolishTool?, onDeviceAvailable: Bool = true) {
         transport = FakeHTTPTransport()
         keys = APIKeys(store: InMemoryAPIKeyStore(saved), check: { _, _ in })
         selectedTool = tool
+        onDevicePolisher = StubOnDevicePolisher(isAvailable: onDeviceAvailable)
         processLaunches = 0
         pathChanges = 0
         launcher = DictationPolishLauncher(
@@ -280,6 +289,7 @@ final class DictationPolishLauncherTests: XCTestCase {
             chosenTool: { [unowned self] in selectedTool },
             anthropicModel: { .haiku },
             geminiModel: { .flashLite },
+            onDevicePolisher: onDevicePolisher,
             launchProcess: { [unowned self] in
                 processLaunches += 1
                 return ProcessChild()
@@ -304,6 +314,11 @@ final class DictationPolishLauncherTests: XCTestCase {
         XCTAssertEqual((gemini as? DictationAPIChild)?.provider, .google)
         XCTAssertEqual(processLaunches, 0, "API tool never falls back to CLI")
 
+        makeLauncher([.anthropic: "sk-test"], tool: .appleOnDevice, onDeviceAvailable: false)
+        let onDevice = try await launcher.launch()
+        XCTAssertTrue(onDevice is DictationOnDeviceChild)
+        XCTAssertEqual(processLaunches, 0, "Unavailable on-device model never falls back to CLI or API")
+
         makeLauncher([.anthropic: "sk-test"], tool: .localOnly)
         let local = try await launcher.launch()
         XCTAssertTrue(local is DictationLocalOnlyChild)
@@ -322,9 +337,13 @@ final class DictationPolishLauncherTests: XCTestCase {
         launcher.toolChanged()
         XCTAssertEqual(pathChanges, 1)
 
-        selectedTool = .localOnly
+        selectedTool = .appleOnDevice
         launcher.toolChanged()
         XCTAssertEqual(pathChanges, 2)
+
+        selectedTool = .localOnly
+        launcher.toolChanged()
+        XCTAssertEqual(pathChanges, 3)
     }
 
     func testWithoutAStoredChoiceTheAnthropicKeyPicksTheChildAndItsChangeReplacesTheIdleChild() async throws {

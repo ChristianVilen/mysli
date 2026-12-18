@@ -61,10 +61,12 @@ final class DictationMenuSectionTests: XCTestCase {
         let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
         settings.dictationPolishTool = .geminiAPI
         var states: [LLMProvider: APIKeyState] = [.google: .rejected, .anthropic: .saved]
+        var onDeviceAvailable = false
         let section = DictationMenuSection(controller: DictationFixture().controller,
                                            settings: settings,
                                            microphones: DictationTestMicrophones(),
                                            keyState: { states[$0] ?? .missing },
+                                           onDeviceAvailable: { onDeviceAvailable },
                                            onMicrophoneChanged: {})
         let menu = NSMenu()
         section.buildMenuSection(into: menu)
@@ -80,6 +82,15 @@ final class DictationMenuSectionTests: XCTestCase {
         states[.google] = .missing
         section.menuWillOpen()
         XCTAssertTrue(warnings.allSatisfy { !$0.isHidden })
+
+        settings.dictationPolishTool = .appleOnDevice
+        section.menuWillOpen()
+        XCTAssertTrue(warnings.allSatisfy { !$0.isHidden })
+        XCTAssertTrue(warnings[0].title.contains(DictationPolishTool.appleOnDevice.title))
+
+        onDeviceAvailable = true
+        section.menuWillOpen()
+        XCTAssertTrue(warnings.allSatisfy(\.isHidden))
 
         settings.dictationPolishTool = .localOnly
         section.menuWillOpen()

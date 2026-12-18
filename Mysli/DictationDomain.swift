@@ -94,6 +94,7 @@ enum DictationPolishTool: String, CaseIterable, Sendable {
     case claudeAPI = "claude-api"
     case geminiAPI = "gemini-api"
     case claudeCode = "claude"
+    case appleOnDevice = "apple-on-device"
     case localOnly = "local"
 
     var title: String {
@@ -101,6 +102,7 @@ enum DictationPolishTool: String, CaseIterable, Sendable {
         case .claudeAPI: LLMProvider.anthropic.title
         case .geminiAPI: LLMProvider.google.title
         case .claudeCode: SummaryCLI.claude.title
+        case .appleOnDevice: "Apple on-device"
         case .localOnly: "Local only"
         }
     }
@@ -109,14 +111,14 @@ enum DictationPolishTool: String, CaseIterable, Sendable {
         switch self {
         case .claudeAPI: .anthropic
         case .geminiAPI: .google
-        case .claudeCode, .localOnly: nil
+        case .claudeCode, .appleOnDevice, .localOnly: nil
         }
     }
 
     var cli: SummaryCLI? {
         switch self {
         case .claudeCode: .claude
-        case .claudeAPI, .geminiAPI, .localOnly: nil
+        case .claudeAPI, .geminiAPI, .appleOnDevice, .localOnly: nil
         }
     }
 
@@ -126,12 +128,11 @@ enum DictationPolishTool: String, CaseIterable, Sendable {
         chosen ?? (hasAnthropicKey ? .claudeAPI : .claudeCode)
     }
 
-    func isReady(hasKey: (LLMProvider) -> Bool,
-                 home: URL = FileManager.default.homeDirectoryForCurrentUser,
-                 isExecutable: (String) -> Bool = SummaryCLI.isExecutable) -> Bool {
-        if let provider { return hasKey(provider) }
-        if let cli { return cli.installedPath(home: home, isExecutable: isExecutable) != nil }
-        return true
+    func isOffered(onDeviceAvailable: Bool) -> Bool {
+        switch self {
+        case .claudeAPI, .geminiAPI, .claudeCode, .localOnly: true
+        case .appleOnDevice: onDeviceAvailable
+        }
     }
 }
 
@@ -192,6 +193,9 @@ enum DictationPolishFailure: Equatable, Sendable, PublicLogValue {
     case apiUnreachable
     case apiRequestRejected
     case apiRefused
+    case onDeviceUnsupportedLanguage
+    case onDeviceRefused
+    case onDeviceFailed
 
     var description: String {
         switch self {
@@ -211,6 +215,9 @@ enum DictationPolishFailure: Equatable, Sendable, PublicLogValue {
         case .apiUnreachable: "api not reachable"
         case .apiRequestRejected: "api request rejected"
         case .apiRefused: "api declined"
+        case .onDeviceUnsupportedLanguage: "on-device model language unsupported"
+        case .onDeviceRefused: "on-device model declined"
+        case .onDeviceFailed: "on-device model failed"
         }
     }
 }

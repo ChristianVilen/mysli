@@ -3,8 +3,15 @@ import os
 
 @MainActor
 protocol DictationClaudeChild: AnyObject {
+    func prepareContent(_ request: DictationPolishRequest) throws -> String
     func send(_ content: String, receive: @escaping @MainActor (Result<String, Error>) -> Void)
     func retire(_ reaped: @escaping @MainActor () -> Void)
+}
+
+extension DictationClaudeChild {
+    func prepareContent(_ request: DictationPolishRequest) throws -> String {
+        try DictationClaudeWire.content(request)
+    }
 }
 
 @MainActor
@@ -108,7 +115,7 @@ final class DictationPolisher: DictationPolishing {
             return .unavailable(noChildReason)
         }
         let content: String
-        do { content = try DictationClaudeWire.content(request) }
+        do { content = try child.prepareContent(request) }
         catch {
             startSuccessor()
             return .unavailable(DictationPolishFailure(error))
@@ -220,6 +227,10 @@ extension DictationPolishFailure: Error {
             self = Self(error, provider: .anthropic)
             return
         }
+        if let error = error as? OnDevicePolishError {
+            self = Self(error)
+            return
+        }
         switch error as? DictationClaudeFailure {
         case .notInstalled?: self = .notInstalled
         case .notLoggedIn?: self = .notLoggedIn
@@ -227,6 +238,16 @@ extension DictationPolishFailure: Error {
         case .ended?: self = .ended
         case .malformed?: self = .unreadable
         case .limit?: self = .tooLong
+        }
+    }
+
+    init(_ error: OnDevicePolishError) {
+        switch error {
+        case .unavailable: self = .notReady
+        case .contextWindowExceeded: self = .tooLong
+        case .unsupportedLanguage: self = .onDeviceUnsupportedLanguage
+        case .refused: self = .onDeviceRefused
+        case .failed: self = .onDeviceFailed
         }
     }
 
