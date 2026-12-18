@@ -35,6 +35,12 @@ final class MeetingAuroraEffectsTests: XCTestCase {
         seam.setActive(true, reducedMotion: false)
         XCTAssertTrue(seam.isShimmering)
 
+        seam.isHidden = true
+        XCTAssertFalse(seam.isShimmering)
+
+        seam.isHidden = false
+        XCTAssertTrue(seam.isShimmering)
+
         seam.setActive(true, reducedMotion: true)
         XCTAssertFalse(seam.isShimmering)
 
@@ -42,13 +48,72 @@ final class MeetingAuroraEffectsTests: XCTestCase {
         XCTAssertFalse(seam.isShimmering)
     }
 
-    func testProcessingCardTracksStepChanges() {
-        let card = MeetingProcessingCardView(frame: NSRect(x: 0, y: 0, width: 420, height: 140))
-        card.show(step: .transcribing, reducedMotion: false)
-        XCTAssertEqual(card.step, .transcribing)
+    func testProcessingCardTracksStepHideAndReduceMotion() {
+        let card = MeetingProcessingCardView()
+        card.isHidden = true
+        XCTAssertFalse(card.isShimmering)
 
-        card.show(step: .summarizing, reducedMotion: true)
+        // Matches MeetingViewerDetailController.updateLayout(): show() runs before unhiding and layout.
+        card.show(step: .summarizing, reducedMotion: false)
+        card.isHidden = false
+        card.frame = NSRect(x: 0, y: 0, width: 420, height: 140)
+        card.layoutSubtreeIfNeeded()
         XCTAssertEqual(card.step, .summarizing)
+        XCTAssertTrue(card.isShimmering)
+
+        card.isHidden = true
+        XCTAssertFalse(card.isShimmering)
+
+        card.isHidden = false
+        XCTAssertTrue(card.isShimmering)
+
+        card.show(step: .transcribing, reducedMotion: true)
+        XCTAssertEqual(card.step, .transcribing)
+        XCTAssertFalse(card.isShimmering)
+    }
+
+    func testProcessingCardShimmerWrapsWithoutLoopSeam() throws {
+        let card = MeetingProcessingCardView(frame: NSRect(x: 0, y: 0, width: 420, height: 140))
+        card.appearance = NSAppearance(named: .darkAqua)
+        card.show(step: .summarizing, reducedMotion: false)
+        card.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(card.sweepPeriod, 0)
+
+        let atStart = try renderPixels(of: card, translationX: 0)
+        let midCycle = try renderPixels(of: card, translationX: card.sweepPeriod * 0.4)
+        let atWrap = try renderPixels(of: card, translationX: card.sweepPeriod)
+
+        XCTAssertGreaterThan(maxChannelDifference(atStart, midCycle), 4,
+                             "The Aurora wave should visibly move across the card during a cycle.")
+        XCTAssertLessThanOrEqual(maxChannelDifference(atStart, atWrap), 1,
+                                 "Start and end of the repeating sweep must match so the loop never snaps.")
+    }
+
+    private func renderPixels(of card: MeetingProcessingCardView, translationX: CGFloat) throws -> [UInt8] {
+        let scale: CGFloat = 0.25
+        let width = Int(card.bounds.width * scale)
+        let height = Int(card.bounds.height * scale)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        try pixels.withUnsafeMutableBytes { rawBuffer in
+            let baseAddress = try XCTUnwrap(rawBuffer.baseAddress)
+            let context = try XCTUnwrap(CGContext(
+                data: baseAddress, width: width, height: height,
+                bitsPerComponent: 8, bytesPerRow: width * 4, space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.setFillColor(red: 0.10, green: 0.10, blue: 0.11, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            context.scaleBy(x: scale, y: scale)
+            card.renderShimmerForTesting(in: context, translationX: translationX)
+        }
+        return pixels
+    }
+
+    private func maxChannelDifference(_ lhs: [UInt8], _ rhs: [UInt8]) -> Int {
+        zip(lhs, rhs).reduce(0) { current, pair in
+            max(current, abs(Int(pair.0) - Int(pair.1)))
+        }
     }
 
     func testTranscriptTextFindsNearestRowRangeForTimestampJump() {
