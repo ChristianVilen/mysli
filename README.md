@@ -2,7 +2,7 @@
 
 Mysli is a macOS menu bar app with seven tools: screenshots, clipboard history, window tiling, Keep Awake, meeting notes, dictation, and Launcher. The name is Finnish for muesli.
 
-Website: [christianvilen.github.io/mysli](https://christianvilen.github.io/mysli)
+Website: [getmysli.app](https://getmysli.app)
 
 ## Install Mysli
 

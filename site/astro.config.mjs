@@ -2,8 +2,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { defineConfig, fontProviders } from "astro/config";
 
 export default defineConfig({
-	site: "https://christianvilen.github.io",
-	base: "/mysli",
+	site: "https://getmysli.app",
 	fonts: [
 		{
 			provider: fontProviders.google(),
