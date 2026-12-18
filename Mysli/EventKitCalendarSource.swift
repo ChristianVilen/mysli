@@ -19,7 +19,7 @@ struct CalendarEventFields: Sendable {
     var occurrence: CalendarOccurrence {
         // EKCalendarItem.calendarItemExternalIdentifier stays the same across all occurrences of a
         // recurring series (and passes through to calendarItemIdentifier for local calendars).
-        let seriesID: String? = recurring ? external.flatMap { $0.isEmpty ? nil : $0 } : nil
+        let seriesID = recurring ? external.flatMap(MeetingFolder.normalizedSeriesID) : nil
         return CalendarOccurrence(id: .init(calendar: calendar, item: item,
                                             originalOccurrence: recurring ? originalOccurrence : nil),
                                   title: title, start: start, end: end, allDay: allDay,

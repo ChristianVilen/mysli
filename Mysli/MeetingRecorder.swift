@@ -348,7 +348,8 @@ final class MeetingRecorder {
 
     func startRecording(title: String? = nil, seriesID: String? = nil) async -> UUID? {
         guard case .idle = state else { return nil }
-        let session = Session(id: UUID(), title: title.flatMap(MeetingTitle.normalized), seriesID: seriesID)
+        let session = Session(id: UUID(), title: title.flatMap(MeetingTitle.normalized),
+                              seriesID: seriesID.flatMap(MeetingFolder.normalizedSeriesID))
         let namesEnabled = teamsSpeakerNamesEnabled()
         state = .starting(session, folder: nil)
         notifier.requestPermission()

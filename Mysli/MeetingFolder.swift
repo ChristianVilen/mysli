@@ -169,10 +169,9 @@ struct MeetingFolder: Hashable {
     }
 
     private func readMetadata() -> Metadata? {
-        guard let handle = try? FileHandle(forReadingFrom: url.appendingPathComponent("meeting.json")) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: 16_385), data.count <= 16_384,
-              let metadata = try? JSONDecoder().decode(Metadata.self, from: data), metadata.version == 1 else {
+        guard case .loaded(let text) = RegularTextFile.read(url.appendingPathComponent("meeting.json"), maxBytes: 16_384),
+              let metadata = try? JSONDecoder().decode(Metadata.self, from: Data(text.utf8)),
+              metadata.version == 1 else {
             return nil
         }
         return metadata
@@ -190,7 +189,7 @@ struct MeetingFolder: Hashable {
         return normalized
     }
 
-    private static func normalizedSeriesID(_ value: String) -> String? {
+    static func normalizedSeriesID(_ value: String) -> String? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 1_024,
               trimmed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
@@ -205,7 +204,7 @@ struct MeetingFolder: Hashable {
               let currentStart = StartName(name, calendar: Self.nameCalendar) else { return nil }
         let candidates: [(folder: MeetingFolder, start: StartName)] = Self.all(in: url.deletingLastPathComponent())
             .compactMap { folder, stage in
-                guard stage == .done, folder != self,
+                guard stage == .done,
                       let start = StartName(folder.name, calendar: Self.nameCalendar),
                       start < currentStart else { return nil }
                 return (folder, start)

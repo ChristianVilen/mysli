@@ -166,9 +166,13 @@ enum MeetingActionItems {
         return ContentHash.of(utf8: payload)
     }
 
+    static let maximumSummaryBytes = 128 * 1024
+
     /// Reads open action items from `meeting`'s `summary.md` with `action-items.json` overrides applied.
     static func openItems(in meeting: MeetingFolder) -> [CarriedOverActionItem] {
-        guard let markdown = try? meeting.read(.summary) else { return [] }
+        guard case .loaded(let markdown) = RegularTextFile.read(meeting.url(for: .summary),
+                                                                maxBytes: maximumSummaryBytes),
+              !markdown.utf8.contains(0) else { return [] }
         let overrides = MeetingActionItemStateStore.readOverrides(for: meeting)
         return parse(markdown: markdown, meeting: meeting, meetingTitle: "", meetingStart: nil, overrides: overrides)
             .filter { !$0.isDone }

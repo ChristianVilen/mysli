@@ -38,18 +38,21 @@ final class CalendarNativeTests: XCTestCase {
         detached.end = detached.start.addingTimeInterval(600)
         var withoutExternal = fields(original: date.addingTimeInterval(172_800), recurring: true)
         withoutExternal.item = "no-ext-item"
-        withoutExternal.external = ""
+        withoutExternal.external = "   "
+        var badExternal = fields(original: date.addingTimeInterval(259_200), recurring: true)
+        badExternal.item = "bad-ext-item"
+        badExternal.external = "line1\nline2"
         var oneOff = fields(original: nil, recurring: false)
         oneOff.item = "one-off-item"
         oneOff.external = "one-off-ext"
 
         let source = EventKitCalendarSource(calls: .init(
             authorization: { .fullAccess }, requestAccess: { true },
-            events: { _, _ in [first, detached, withoutExternal, oneOff] },
+            events: { _, _ in [first, detached, withoutExternal, badExternal, oneOff] },
             item: { _ in nil }
         ))
-        let normalized = try await source.occurrences(from: date, to: date.addingTimeInterval(259_200))
-        XCTAssertEqual(normalized.map(\.seriesID), ["series-ext-1", "series-ext-1", nil, nil])
+        let normalized = try await source.occurrences(from: date, to: date.addingTimeInterval(345_600))
+        XCTAssertEqual(normalized.map(\.seriesID), ["series-ext-1", "series-ext-1", nil, nil, nil])
     }
 
     func testVideoMeetingLinkIsFoundInAnyFieldForTeamsMeetAndZoomOnly() {

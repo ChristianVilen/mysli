@@ -142,6 +142,15 @@ final class MeetingActionItemsTests: XCTestCase {
             CarriedOverActionItem(owner: "Sam", task: "Share notes."),
             CarriedOverActionItem(owner: nil, task: "Review launch metrics."),
         ])
+
+        let withNul = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 10, 12, 5))
+        try Data("- [ ] Mira: Send\0deck.\n".utf8).write(to: withNul.url(for: .summary))
+        XCTAssertEqual(MeetingActionItems.openItems(in: withNul), [])
+
+        let oversized = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 10, 12, 6))
+        try Data(("- [ ] Mira: " + String(repeating: "x", count: MeetingActionItems.maximumSummaryBytes)).utf8)
+            .write(to: oversized.url(for: .summary))
+        XCTAssertEqual(MeetingActionItems.openItems(in: oversized), [])
     }
 
     func testFilterByTimeframeOwnerStatusQueryAndOwnerOrder() throws {
