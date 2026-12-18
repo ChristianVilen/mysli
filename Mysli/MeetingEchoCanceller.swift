@@ -16,6 +16,7 @@ struct EchoCancellationStats: Equatable, Sendable {
     let lookaheadFallbacks: Int
     let passthroughChunks: Int
     let delayShifts: Int
+    let finalCoarseDelaySamples: Int
     let maxAbsCoarseDelaySamples: Int
     let activeInputEnergy: Double
     let activeOutputEnergy: Double
@@ -43,6 +44,10 @@ struct EchoCancellationStats: Equatable, Sendable {
         return 10.0 * log10(activeInputEnergy / max(activeOutputEnergy, 1.0))
     }
 
+    var finalCoarseDelayMilliseconds: Int {
+        Int((Double(finalCoarseDelaySamples) * 1000.0 / Double(MeetingEchoCanceller.sampleRate)).rounded())
+    }
+
     var maxCoarseDelayMilliseconds: Int {
         Int((Double(maxAbsCoarseDelaySamples) * 1000.0 / Double(MeetingEchoCanceller.sampleRate)).rounded())
     }
@@ -52,7 +57,7 @@ struct EchoCancellationStats: Equatable, Sendable {
         let active = String(format: "%.1f", activeSeconds)
         let bypass = String(format: "%.1f", bypassSeconds)
         let attenuation = activeAttenuationDB.map { String(format: "%.1f dB", $0) } ?? "n/a"
-        return "Echo cancellation at Stop: state=\(stateLabel, privacy: .public), processed=\(processed, privacy: .public) s, active=\(active, privacy: .public) s, bypass=\(bypass, privacy: .public) s, attenuation=\(attenuation, privacy: .public), maxDelay=\(maxCoarseDelayMilliseconds) ms, delayShifts=\(delayShifts), fallbacks=\(lookaheadFallbacks + passthroughChunks)"
+        return "Echo cancellation at Stop: state=\(stateLabel, privacy: .public), processed=\(processed, privacy: .public) s, active=\(active, privacy: .public) s, bypass=\(bypass, privacy: .public) s, attenuation=\(attenuation, privacy: .public), finalDelay=\(finalCoarseDelayMilliseconds) ms, maxDelay=\(maxCoarseDelayMilliseconds) ms, delayShifts=\(delayShifts), fallbacks=\(lookaheadFallbacks + passthroughChunks)"
     }
 }
 
@@ -79,15 +84,20 @@ final class MeetingEchoCanceller {
     static let delayCheckIntervalSamples = 4_000
     /// Flush a stranded < 10 ms mic remainder only when system audio is >= 1 s ahead (mic stalled).
     private static let stalePartialFlushGapSamples: Int64 = 16_000
-    /// Unconfirmed delay-change candidates expire after 2 s so unrelated noise spikes cannot pair.
-    private static let candidateExpirySamples: Int64 = 32_000
+    /// Confirming checks must be separated by at least 750 ms so two 75%-overlapping 1 s windows
+    /// cannot self-confirm a single transient double-talk or noise peak.
+    private static let candidateMinSeparationSamples: Int64 = 12_000
+    /// Unconfirmed delay-change candidates expire after 3 s so unrelated noise spikes cannot pair.
+    private static let candidateExpirySamples: Int64 = 48_000
 
     private static let initialLockMinRelative = 0
     private static let initialLockMaxRelative = 960
     private static let lockedMinRelative = 48
     private static let lockedMaxRelative = 1_600
     private static let candidateAgreementTolerance = 80
-    private static let singleShotLockPSR: Float = 8.0
+    /// Only an unmistakable single-window echo peak locks immediately; moderate peaks require a
+    /// separated confirming check.
+    private static let singleShotLockPSR: Float = 14.0
 
     private let speex = SpeexEchoCanceller()
     private let delayEstimator = CoarseDelayEstimator()
@@ -129,6 +139,7 @@ final class MeetingEchoCanceller {
             lookaheadFallbacks: lookaheadFallbacks,
             passthroughChunks: passthroughChunks,
             delayShifts: delayShifts,
+            finalCoarseDelaySamples: coarseDelaySamples,
             maxAbsCoarseDelaySamples: maxAbsCoarseDelaySamples,
             activeInputEnergy: speex.activeInputEnergy,
             activeOutputEnergy: speex.activeOutputEnergy
@@ -371,13 +382,17 @@ final class MeetingEchoCanceller {
                 pendingDelayCandidate = nil
                 return
             }
-            let confirmedBySecondCheck = pendingDelayCandidate.map {
-                abs($0.lag - estimate.lagSamples) <= Self.candidateAgreementTolerance
-            } ?? false
-            if estimate.peakToSidelobeRatio >= Self.singleShotLockPSR || confirmedBySecondCheck {
+            if estimate.peakToSidelobeRatio >= Self.singleShotLockPSR {
                 applyCoarseDelay(desiredCoarse, flushingInto: &output)
                 hasLockedDelay = true
                 pendingDelayCandidate = nil
+            } else if let candidate = pendingDelayCandidate,
+                      abs(candidate.lag - estimate.lagSamples) <= Self.candidateAgreementTolerance {
+                if clampedEnd - candidate.atSample >= Self.candidateMinSeparationSamples {
+                    applyCoarseDelay(desiredCoarse, flushingInto: &output)
+                    hasLockedDelay = true
+                    pendingDelayCandidate = nil
+                }
             } else {
                 pendingDelayCandidate = (lag: estimate.lagSamples, atSample: clampedEnd)
             }
@@ -391,8 +406,10 @@ final class MeetingEchoCanceller {
 
         if let candidate = pendingDelayCandidate,
            abs(candidate.lag - estimate.lagSamples) <= Self.candidateAgreementTolerance {
-            applyCoarseDelay(desiredCoarse, flushingInto: &output)
-            pendingDelayCandidate = nil
+            if clampedEnd - candidate.atSample >= Self.candidateMinSeparationSamples {
+                applyCoarseDelay(desiredCoarse, flushingInto: &output)
+                pendingDelayCandidate = nil
+            }
         } else {
             pendingDelayCandidate = (lag: estimate.lagSamples, atSample: clampedEnd)
         }

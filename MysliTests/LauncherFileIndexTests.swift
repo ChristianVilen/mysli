@@ -749,4 +749,58 @@ final class LauncherFileIndexTests: XCTestCase {
         let prunedDocs = await index.search(query: "secret.pdf", limit: 10)
         XCTAssertTrue(prunedDocs.isEmpty)
     }
+
+    func testFolderCreateRenameAndMustScanSubDirsSyncSubtreeWithoutFullRecrawl() async throws {
+        try createFile("keep/alive.txt", content: "ok")
+        try createFile("work/src/nested/inside.txt", content: "v1")
+        try createDir("other")
+
+        let (index, watcher) = makeIndex()
+        index.start()
+        await index.waitForCurrentCrawl()
+        defer { index.stop() }
+
+        // Write an unannounced canary in an unrelated folder without emitting an FSEvent; any full recrawl would index it.
+        try createFile("other/unannounced/canary.txt", content: "canary")
+
+        // 1. Creating a nested directory syncs only that subtree.
+        try createFile("work/fresh/sub/deep.txt", content: "deep")
+        let freshDir = tempDir.appendingPathComponent("work/fresh", isDirectory: true)
+        watcher.emit([
+            LauncherFileEvent(path: freshDir.path, flags: FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir | kFSEventStreamEventFlagItemCreated))
+        ])
+        await index.waitForCurrentCrawl()
+        let deepHits = await index.search(query: "deep.txt", limit: 10)
+        XCTAssertEqual(deepHits.map(\.file.name), ["deep.txt"])
+        let canaryAfterCreate = await index.search(query: "canary.txt", limit: 10)
+        XCTAssertTrue(canaryAfterCreate.isEmpty, "Folder creation must sync incrementally without full recrawl")
+
+        // 2. Renaming a directory syncs only the renamed subtree.
+        let oldSrc = tempDir.appendingPathComponent("work/src", isDirectory: true)
+        let newSrc = tempDir.appendingPathComponent("work/renamed-src", isDirectory: true)
+        try FileManager.default.moveItem(at: oldSrc, to: newSrc)
+        let renameFlags = FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir | kFSEventStreamEventFlagItemRenamed)
+        watcher.emit([
+            LauncherFileEvent(path: oldSrc.path, flags: renameFlags),
+            LauncherFileEvent(path: newSrc.path, flags: renameFlags),
+        ])
+        await index.waitForCurrentCrawl()
+        let renamedHits = await index.search(query: "renamed-src/inside.txt", limit: 10)
+        XCTAssertEqual(renamedHits.map(\.file.name), ["inside.txt"])
+        let staleHits = await index.search(query: "src/inside.txt", limit: 10)
+        XCTAssertEqual(staleHits.map(\.file.parentPath), ["~/work/renamed-src/nested"])
+        let canaryAfterRename = await index.search(query: "canary.txt", limit: 10)
+        XCTAssertTrue(canaryAfterRename.isEmpty, "Folder rename must sync incrementally without full recrawl")
+
+        // 3. MustScanSubDirs on a non-root subdirectory syncs only that subtree.
+        try createFile("work/renamed-src/extra/leaf.txt", content: "leaf")
+        watcher.emit([
+            LauncherFileEvent(path: newSrc.path, flags: FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs))
+        ])
+        await index.waitForCurrentCrawl()
+        let leafHits = await index.search(query: "leaf.txt", limit: 10)
+        XCTAssertEqual(leafHits.map(\.file.name), ["leaf.txt"])
+        let canaryAfterMustScan = await index.search(query: "canary.txt", limit: 10)
+        XCTAssertTrue(canaryAfterMustScan.isEmpty, "Subdirectory MustScanSubDirs must not trigger a full recrawl")
+    }
 }

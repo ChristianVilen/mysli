@@ -344,6 +344,46 @@ struct LauncherFileTree: Sendable {
         }
     }
 
+    /// Replaces the children of an existing live directory with a freshly crawled subtree rooted at `dirPath`.
+    /// Returns false if `dirPath` is no longer a live directory in this tree.
+    @discardableResult
+    mutating func replaceChildren(ofDirectoryAt dirPath: String, with subtree: LauncherFileTree) -> Bool {
+        let normalized = LauncherFileExclusionRules.normalize(dirPath)
+        guard let targetDirIdx = dirPathToIndex[normalized],
+              Int(targetDirIdx) < nodes.count,
+              !nodes[Int(targetDirIdx)].isDeleted,
+              !subtree.nodes.isEmpty else { return false }
+
+        for child in dirChildren[targetDirIdx] ?? [] {
+            tombstoneSubtree(at: child)
+        }
+        dirChildren[targetDirIdx] = []
+
+        var indexMap = [Int32](repeating: -1, count: subtree.nodes.count)
+        indexMap[0] = targetDirIdx
+        for i in 1..<subtree.nodes.count {
+            let node = subtree.nodes[i]
+            guard !node.isDeleted, node.parentIndex >= 0, Int(node.parentIndex) < indexMap.count else { continue }
+            let mappedParent = indexMap[Int(node.parentIndex)]
+            guard mappedParent >= 0 else { continue }
+            let start = Int(node.rawOffset), end = start + Int(node.rawLen)
+            guard end <= subtree.rawArena.count else { continue }
+            let childDirPath: String? = subtree.dirChildren[Int32(i)] != nil
+                ? LauncherFileExclusionRules.normalize(subtree.path(of: Int32(i), includeRoot: true))
+                : nil
+            let inserted: Int32? = subtree.rawArena.withUnsafeBytes { rawBytes in
+                guard let base = rawBytes.baseAddress else { return nil }
+                let slice = UnsafeRawBufferPointer(start: base.advanced(by: start), count: Int(node.rawLen))
+                return appendNode(parentIndex: mappedParent, rawName: slice, flags: node.flags,
+                                  modTime: node.modTime, size: node.size, directoryPath: childDirPath)
+            }
+            if let inserted {
+                indexMap[i] = inserted
+            }
+        }
+        return true
+    }
+
     func depth(of index: Int32) -> Int {
         var d = 0, cur = index
         while cur >= 0, Int(cur) < nodes.count, nodes[Int(cur)].parentIndex >= 0 { d += 1; cur = nodes[Int(cur)].parentIndex }
@@ -597,6 +637,7 @@ enum LauncherFileCrawler {
 
     struct SyncDirectoryOutcome {
         var needsBackgroundRecrawl = false
+        var newSubdirectories: [String] = []
     }
 
     @concurrent
@@ -608,6 +649,15 @@ enum LauncherFileCrawler {
             return (idx, r.canonicalPath, 0)
         }
         return crawlQueue(initial, into: &tree, excluded: excluded, checkCancel: true) ? tree : nil
+    }
+
+    @concurrent
+    static func crawlSubtree(at dirPath: String, baseDepth: Int, excluded: LauncherFileExclusionRules) async -> LauncherFileTree? {
+        let normalized = LauncherFileExclusionRules.normalize(dirPath)
+        guard baseDepth < LauncherFileExclusionRules.maxDepth, !excluded.isExcluded(normalized) else { return nil }
+        var tree = LauncherFileTree()
+        guard let rootIdx = tree.addRoot(path: normalized) else { return nil }
+        return crawlQueue([(rootIdx, normalized, baseDepth)], into: &tree, excluded: excluded, checkCancel: true) ? tree : nil
     }
 
     static func syncDirectoryShallow(at dirPath: String, dirIdx: Int32, depth: Int, into tree: inout LauncherFileTree, excluded: LauncherFileExclusionRules) -> SyncDirectoryOutcome {
@@ -642,9 +692,9 @@ enum LauncherFileCrawler {
         case .ok:
             for missingIdx in existingByName.values { tree.tombstoneSubtree(at: missingIdx) }
             tree.dirChildren[dirIdx] = retained
-            // Offload recursive indexing of newly appeared subdirectories to a background crawl
-            // so the actor never blocks queries on unbounded directory walks.
-            return SyncDirectoryOutcome(needsBackgroundRecrawl: !newSubdirs.isEmpty)
+            // Offload recursive indexing of newly appeared subdirectories to a targeted subtree crawl
+            // so the actor never blocks queries or re-crawls the whole home directory.
+            return SyncDirectoryOutcome(newSubdirectories: newSubdirs.map(\.1))
         }
     }
 
@@ -779,6 +829,8 @@ actor LauncherFileIndexActor {
     private var tree = LauncherFileTree(), indexState: LauncherFileIndexState = .idle
     private var appliedGeneration: UInt64 = 0, appliedExclusionVersion: UInt64 = 0
     private var activeCrawlTask: Task<Void, Never>?, activeCrawlGeneration: UInt64?
+    private var activeSubtreeTask: Task<Void, Never>?, activeSubtreeGeneration: UInt64?
+    private var pendingSubtreePaths: Set<String> = []
     private var pendingRecrawlRequested = false
     private var bufferedCrawlEvents: [LauncherFileEvent] = []
 
@@ -815,6 +867,8 @@ actor LauncherFileIndexActor {
         }
         guard isRunning else {
             activeCrawlTask?.cancel(); activeCrawlTask = nil; activeCrawlGeneration = nil
+            activeSubtreeTask?.cancel(); activeSubtreeTask = nil; activeSubtreeGeneration = nil
+            pendingSubtreePaths.removeAll()
             pendingRecrawlRequested = false; bufferedCrawlEvents.removeAll()
             tree = LauncherFileTree(); indexState = .idle; appliedGeneration = generation; appliedExclusionVersion = exclusionVersion
             return
@@ -823,6 +877,8 @@ actor LauncherFileIndexActor {
             // Cancel any crawl from a prior start/stop generation immediately so a rapid
             // stop()+start() can never leave indexState deadlocked in .indexing.
             activeCrawlTask?.cancel(); activeCrawlTask = nil; activeCrawlGeneration = nil
+            activeSubtreeTask?.cancel(); activeSubtreeTask = nil; activeSubtreeGeneration = nil
+            pendingSubtreePaths.removeAll()
             pendingRecrawlRequested = false; bufferedCrawlEvents.removeAll()
             tree = LauncherFileTree(); indexState = .indexing
             appliedGeneration = generation; appliedExclusionVersion = exclusionVersion
@@ -852,10 +908,25 @@ actor LauncherFileIndexActor {
     func search(query: String, limit: Int) -> [LauncherFileMatch] { syncStateAndEvents(); return tree.search(query: query, limit: limit, homePaths: homePaths, nowSeconds: Int64(Date().timeIntervalSince1970)) }
     func recentFiles(frecencyPaths: [String], limit: Int) -> [LauncherFileMetadata] { syncStateAndEvents(); return tree.recentFiles(frecencyPaths: frecencyPaths, limit: limit, roots: roots, excluded: control.withLock { $0.excluded }, homePaths: homePaths) }
     func state() -> LauncherFileIndexState { syncStateAndEvents(); return indexState }
-    func waitForCurrentCrawl() async { syncStateAndEvents(); while let task = activeCrawlTask { await task.value; syncStateAndEvents() } }
+    func waitForCurrentCrawl() async {
+        syncStateAndEvents()
+        while true {
+            if let task = activeCrawlTask {
+                await task.value
+                syncStateAndEvents()
+            } else if let task = activeSubtreeTask {
+                await task.value
+                syncStateAndEvents()
+            } else {
+                break
+            }
+        }
+    }
 
     private func scheduleFullCrawl(generation: UInt64) {
         guard control.withLock({ $0.isRunning && $0.generation == generation }) else { return }
+        activeSubtreeTask?.cancel(); activeSubtreeTask = nil; activeSubtreeGeneration = nil
+        pendingSubtreePaths.removeAll()
         if activeCrawlTask != nil {
             if activeCrawlGeneration == generation {
                 pendingRecrawlRequested = true
@@ -922,6 +993,7 @@ actor LauncherFileIndexActor {
         let isDirFlag = FSEventStreamEventFlags(kFSEventStreamEventFlagItemIsDir)
 
         var dirsToResync: Set<String> = []
+        var subtreesToCrawl: Set<String> = []
         var needsBackgroundRecrawl = false
 
         for event in events {
@@ -933,14 +1005,20 @@ actor LauncherFileIndexActor {
                   !excluded.isExcluded(canonical), !hasSkippedAncestor(canonical, rootPath: root.canonicalPath) else { continue }
 
             if (event.flags & mustScanMask) != 0 {
-                needsBackgroundRecrawl = true
-                if canonical != root.canonicalPath {
+                if canonical == root.canonicalPath {
+                    needsBackgroundRecrawl = true
+                } else {
                     dirsToResync.insert(parentDir(of: canonical))
+                    subtreesToCrawl.insert(canonical)
                 }
                 continue
             }
             if (event.flags & isDirFlag) != 0 && (event.flags & dirCreateOrRenameMask) != 0 {
-                needsBackgroundRecrawl = true
+                if canonical == root.canonicalPath {
+                    needsBackgroundRecrawl = true
+                } else {
+                    subtreesToCrawl.insert(canonical)
+                }
             }
             if canonical == root.canonicalPath {
                 dirsToResync.insert(canonical)
@@ -956,13 +1034,90 @@ actor LauncherFileIndexActor {
             return
         }
         for path in dirsToResync.sorted() {
-            if resyncShallow(path, excluded: excluded).needsBackgroundRecrawl {
+            let outcome = resyncShallow(path, excluded: excluded)
+            if outcome.needsBackgroundRecrawl {
                 needsBackgroundRecrawl = true
+            }
+            for subdir in outcome.newSubdirectories {
+                subtreesToCrawl.insert(subdir)
             }
         }
         if case .ready = indexState { indexState = .ready(entryCount: tree.liveCount) }
         if needsBackgroundRecrawl || tree.needsCompaction {
             scheduleFullCrawl(generation: generation)
+        } else if !subtreesToCrawl.isEmpty {
+            enqueueSubtreeCrawls(subtreesToCrawl, generation: generation)
+        }
+    }
+
+    private func enqueueSubtreeCrawls(_ paths: Set<String>, generation: UInt64) {
+        guard control.withLock({ $0.isRunning && $0.generation == generation }) else { return }
+        for path in paths {
+            pendingSubtreePaths.insert(LauncherFileExclusionRules.normalize(path))
+        }
+        pruneRedundantPendingSubtrees()
+        guard activeCrawlTask == nil, activeSubtreeTask == nil else { return }
+        startNextSubtreeCrawl(generation: generation)
+    }
+
+    private func pruneRedundantPendingSubtrees() {
+        guard pendingSubtreePaths.count > 1 else { return }
+        let sorted = pendingSubtreePaths.sorted { $0.count < $1.count }
+        var kept: [String] = []
+        for candidate in sorted {
+            if !kept.contains(where: { LauncherFileExclusionRules.hasPrefix(candidate, prefix: $0) }) {
+                kept.append(candidate)
+            }
+        }
+        pendingSubtreePaths = Set(kept)
+    }
+
+    private func startNextSubtreeCrawl(generation: UInt64) {
+        guard activeCrawlTask == nil, activeSubtreeTask == nil,
+              control.withLock({ $0.isRunning && $0.generation == generation }) else { return }
+        while let nextPath = pendingSubtreePaths.sorted().first {
+            pendingSubtreePaths.remove(nextPath)
+            guard let dirIdx = tree.dirPathToIndex[nextPath],
+                  Int(dirIdx) < tree.nodes.count,
+                  !tree.nodes[Int(dirIdx)].isDeleted else { continue }
+            let depth = tree.depth(of: dirIdx)
+            let (excludedSnapshot, versionSnapshot) = control.withLock { ($0.excluded, $0.exclusionVersion) }
+            guard !excludedSnapshot.isExcluded(nextPath) else { continue }
+            activeSubtreeGeneration = generation
+            activeSubtreeTask = Task { [weak self] in
+                let subtree = await LauncherFileCrawler.crawlSubtree(at: nextPath, baseDepth: depth, excluded: excludedSnapshot)
+                await self?.finishSubtreeCrawl(subtree, forPath: nextPath, generation: generation, crawledExclusionVersion: versionSnapshot)
+            }
+            return
+        }
+    }
+
+    private func finishSubtreeCrawl(_ subtree: LauncherFileTree?, forPath dirPath: String, generation: UInt64, crawledExclusionVersion: UInt64) {
+        if activeSubtreeGeneration == generation {
+            activeSubtreeTask = nil
+            activeSubtreeGeneration = nil
+        }
+        let (isRunning, currentGen, latestExcluded, latestVersion) = control.withLock {
+            ($0.isRunning, $0.generation, $0.excluded, $0.exclusionVersion)
+        }
+        guard isRunning, currentGen == generation else {
+            pendingSubtreePaths.removeAll()
+            if isRunning { syncStateAndEvents() }
+            return
+        }
+        if var subtree {
+            if latestVersion != crawledExclusionVersion {
+                subtree.pruneExcluded(latestExcluded)
+            }
+            tree.replaceChildren(ofDirectoryAt: dirPath, with: subtree)
+            if case .ready = indexState { indexState = .ready(entryCount: tree.liveCount) }
+        }
+        syncStateAndEvents()
+        guard activeCrawlTask == nil else { return }
+        if tree.needsCompaction {
+            scheduleFullCrawl(generation: generation)
+        } else {
+            startNextSubtreeCrawl(generation: generation)
         }
     }
 

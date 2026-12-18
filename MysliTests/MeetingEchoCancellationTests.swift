@@ -519,7 +519,7 @@ final class MeetingEchoCancellationTests: XCTestCase {
         XCTAssertNil(bypassStats.activeAttenuationDB)
         XCTAssertEqual(
             bypassStats.logLine.text,
-            "Echo cancellation at Stop: state=bypass, processed=0.5 s, active=0.0 s, bypass=0.5 s, attenuation=n/a, maxDelay=0 ms, delayShifts=0, fallbacks=0"
+            "Echo cancellation at Stop: state=bypass, processed=0.5 s, active=0.0 s, bypass=0.5 s, attenuation=n/a, finalDelay=0 ms, maxDelay=0 ms, delayShifts=0, fallbacks=0"
         )
 
         // Active echo path reports positive attenuation and counts stale-run passthrough fallbacks.
@@ -543,6 +543,25 @@ final class MeetingEchoCancellationTests: XCTestCase {
         XCTAssertTrue(line.contains("processed=2.0 s"), line)
         XCTAssertTrue(line.contains("dB"), line)
         XCTAssertTrue(line.contains("fallbacks=1"), line)
+    }
+
+    func testBriefSpuriousLongDelayBurstDoesNotKnockBuiltInSpeakerLockOffZeroDelay() {
+        let totalSamples = 3 * Self.sampleRate // 3.0 s
+        let system = makeSpeechLikeSignal(count: totalSamples, seed: 919, amplitude: 14_000, fundamentalHz: 150)
+        // Normal built-in speaker echo (40 ms) throughout, except a brief 300 ms burst of
+        // 500 ms-delayed echo injected mid-recording (simulating a single-window transient).
+        var mic = convolveEcho(system, taps: [(delay: 640, gain: 0.40)])
+        let burstStart = Self.sampleRate + 4_000 // 1.25 s
+        let burstEnd = burstStart + 4_800        // 1.55 s (300 ms burst)
+        let bogusLag = 8_000                     // 500 ms
+        for i in burstStart..<burstEnd {
+            mic[i] = clampInt16(Int32(Float(system[i - bogusLag]) * 0.65))
+        }
+
+        let canceller = MeetingEchoCanceller()
+        _ = runStreaming(canceller: canceller, system: system, mic: mic)
+        XCTAssertEqual(canceller.coarseDelaySamples, 0, "A 300 ms transient burst must not trigger a coarse-delay jump")
+        XCTAssertEqual(canceller.stats.delayShifts, 0)
     }
 
     // MARK: - Deterministic synthetic signals & metrics
