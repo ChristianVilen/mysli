@@ -1,8 +1,8 @@
 import Foundation
 import FoundationModels
 
-/// The only file in Mysli that imports FoundationModels. Runs entirely on-device with no tools,
-/// no saved session, no network requests, no downloads, and no logging of dictation text.
+/// Uses a fresh session per request so nothing persists across dictations, and permissive guardrails
+/// so everyday speech is not refused.
 struct AppleOnDevicePolisher: OnDevicePolishing {
     private static var model: SystemLanguageModel {
         SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)

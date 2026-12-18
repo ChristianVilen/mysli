@@ -46,7 +46,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     private let backgroundPath = NSTextField(labelWithString: "")
     private let settings: Settings
     let sidebar = SettingsSidebarController()
-    let onboarding: Onboarding?
+    private let onboarding: Onboarding?
     private let permissionActions: PermissionActions
     private let microphones: any DictationMicrophoneListing
     private let meetingLanguages: any MeetingLanguageListing
@@ -71,8 +71,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     var launcherSection: SystemShortcutConflictSection { launcherPage.conflictSection }
     /// Read when the Dictation page is shown. A refresh uses this copy and does not read CoreAudio again.
     private var microphoneDevices = DictationInputDevices(all: [], systemDefault: nil)
-    let content = NSViewController()
-    let settingsContent = NSSplitViewController()
+    private let content = NSViewController()
+    private let settingsContent = NSSplitViewController()
     private let pageContainer = SettingsBackground()
     private(set) var onboardingView: OnboardingView?
     private(set) var backgroundSheet: MeetingBackgroundSheetController?
@@ -112,7 +112,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     var aiPage: AISettingsView { ai.value }
     var speechModelRow: SpeechModelRow { speech.value }
     var helpPage: SettingsHelpView { help.value }
-    let apiKeys: APIKeys
+    private let apiKeys: APIKeys
     private let shellPaths: ShellToolPaths
     private let onDeviceAvailable: @MainActor () -> Bool
     private var displayObserver: NSObjectProtocol?
@@ -274,7 +274,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         refreshPermissionsVisibility()
     }
 
-    func installCurrentContent() {
+    private func installCurrentContent() {
         if let onboardingView, !onboardingView.model.isFinished {
             if settingsContent.parent != nil {
                 settingsContent.view.removeFromSuperview()
@@ -677,7 +677,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         if onboarding?.isFinished != false { selectPage(.general) }
     }
 
-    func selectPage(_ page: SettingsPage, focusSidebar: Bool = true) {
+    private func selectPage(_ page: SettingsPage, focusSidebar: Bool = true) {
         let changed = selectedPage != page
         if changed {
             pages.cancelShortcutRecording()
@@ -969,3 +969,36 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         }
     }
 }
+
+#if DEBUG
+extension SettingsWindowController {
+    func makePreview(retaining defaults: PreviewDefaults, page: SettingsPage = .general, query: String? = nil,
+                     openFirstResult: Bool = false) -> NSViewController {
+        let size = content.view.frame.size
+        window?.contentViewController = nil
+        let host = AppKitPreview.host(NSView(), size: size, retaining: [self, defaults] as NSArray)
+        host.addChild(content)
+        SettingsLayout.fill(content.view, in: host.view)
+        installCurrentContent()
+        if onboarding?.isFinished == false { return host }
+        refresh()
+        Task { [apiKeys] in await apiKeys.retryUnreadable() }
+        selectPage(page, focusSidebar: false)
+        if let query {
+            sidebar.searchField.stringValue = query
+            sidebar.refreshSearchResults()
+            if openFirstResult, let action = sidebar.tableView.action {
+                NSApp.sendAction(action, to: sidebar.tableView.target, from: sidebar.tableView)
+            }
+        }
+
+        return host
+    }
+
+    func makeSidebarPreview(retaining defaults: PreviewDefaults) -> NSViewController {
+        sidebar.onSelect = nil
+        if let item = settingsContent.splitViewItem(for: sidebar) { settingsContent.removeSplitViewItem(item) }
+        return AppKitPreview.host(sidebar.view, size: NSSize(width: 230, height: 460), retaining: [self, defaults] as NSArray)
+    }
+}
+#endif

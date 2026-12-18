@@ -130,35 +130,4 @@ final class PreviewLoginItem: LoginItemManaging {
         isEnabled = enabled
     }
 }
-
-extension SettingsWindowController {
-    func makePreview(retaining defaults: PreviewDefaults, page: SettingsPage = .general, query: String? = nil,
-                     openFirstResult: Bool = false) -> NSViewController {
-        let size = content.view.frame.size
-        window?.contentViewController = nil
-        let host = AppKitPreview.host(NSView(), size: size, retaining: [self, defaults] as NSArray)
-        host.addChild(content)
-        SettingsLayout.fill(content.view, in: host.view)
-        installCurrentContent()
-        if onboarding?.isFinished == false { return host }
-        refresh()
-        Task { [apiKeys] in await apiKeys.retryUnreadable() }
-        selectPage(page, focusSidebar: false)
-        if let query {
-            sidebar.searchField.stringValue = query
-            sidebar.refreshSearchResults()
-            if openFirstResult, let action = sidebar.tableView.action {
-                NSApp.sendAction(action, to: sidebar.tableView.target, from: sidebar.tableView)
-            }
-        }
-
-        return host
-    }
-
-    func makeSidebarPreview(retaining defaults: PreviewDefaults) -> NSViewController {
-        sidebar.onSelect = nil
-        if let item = settingsContent.splitViewItem(for: sidebar) { settingsContent.removeSplitViewItem(item) }
-        return AppKitPreview.host(sidebar.view, size: NSSize(width: 230, height: 460), retaining: [self, defaults] as NSArray)
-    }
-}
 #endif

@@ -42,19 +42,14 @@ final class AISettingsViewTests: XCTestCase {
         _ = sut.dictationPolishTool.sendAction(sut.dictationPolishTool.action, to: sut.dictationPolishTool.target)
         XCTAssertEqual(settings.dictationPolishTool, .appleOnDevice)
         XCTAssertFalse(sut.controls.contains { $0 === sut.dictationModel })
-        XCTAssertNil(MissingToolNote.dictation(for: .appleOnDevice, hasKey: { _ in false },
-                                               keyRejected: { _ in false }, shellPaths: .inert,
-                                               onDeviceAvailable: true))
+        XCTAssertTrue(sut.dictationToolMissing.isHidden)
 
         available = false
         sut.refresh()
         XCTAssertEqual(settings.dictationPolishTool, .appleOnDevice, "Refresh never overwrites a stored choice.")
         XCTAssertEqual(sut.dictationPolishTool.titleOfSelectedItem, DictationPolishTool.appleOnDevice.title)
         XCTAssertEqual(sut.dictationPolishTool.selectedItem?.isEnabled, false)
-        let note = try XCTUnwrap(MissingToolNote.dictation(for: .appleOnDevice, hasKey: { _ in false },
-                                                           keyRejected: { _ in false }, shellPaths: .inert,
-                                                           onDeviceAvailable: false))
-        XCTAssertTrue(note.contains(DictationPolishTool.appleOnDevice.title))
+        XCTAssertFalse(sut.dictationToolMissing.isHidden)
 
         sut.dictationPolishTool.selectItem(withTitle: DictationPolishTool.localOnly.title)
         _ = sut.dictationPolishTool.sendAction(sut.dictationPolishTool.action, to: sut.dictationPolishTool.target)

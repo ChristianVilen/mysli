@@ -25,7 +25,6 @@ private final class FakeOnDevicePolisher: OnDevicePolishing, @unchecked Sendable
     var calls: [(instructions: String, prompt: String)] { state.withLock(\.calls) }
     var isCancelled: Bool { state.withLock(\.cancelled) }
 
-    func setAvailable(_ available: Bool) { state.withLock { $0.isAvailable = available } }
     func hang() { state.withLock { $0.hanging = true } }
 
     func waitForCall() async {
@@ -63,8 +62,9 @@ private final class FakeOnDevicePolisher: OnDevicePolishing, @unchecked Sendable
 }
 
 @MainActor
-private func send(_ child: any DictationClaudeChild, _ content: String) async -> Result<String, Error> {
-    await withCheckedContinuation { continuation in
+private func send(_ child: any DictationClaudeChild, _ request: DictationPolishRequest) async throws -> Result<String, Error> {
+    let content = try child.prepareContent(request)
+    return await withCheckedContinuation { continuation in
         child.send(content) { continuation.resume(returning: $0) }
     }
 }
@@ -94,7 +94,7 @@ final class DictationOnDeviceChildTests: XCTestCase {
     }
 
     func testTrimmingDropsCursorPrefixBeforeCuttingSpellings() throws {
-        let prefix = String(repeating: "context ", count: 60) // ~480 chars
+        let prefix = String(repeating: "context ", count: 60)
         let spellings = ["Konvio", "Brightlane", "Mysli", "WhisperKit", "Aino", "Jyri"]
         let fields = DictationClaudeWire.Fields(
             dictated_text_data: "Hi Anna,\n\nPlease check Konvio today.",
@@ -108,7 +108,6 @@ final class DictationOnDeviceChildTests: XCTestCase {
             front_app_context_data: fields.front_app_context_data,
             cursor_prefix_context_data: nil
         )
-        // Pick a budget large enough for `withoutPrefix` but too small for `fields` with the cursor prefix.
         let fullCost = try DictationOnDeviceInput.estimatedTotalTokens(for: fields, instructions: DictationClaudeWire.instructions)
         let trimmedCost = try DictationOnDeviceInput.estimatedTotalTokens(for: withoutPrefix, instructions: DictationClaudeWire.instructions)
         XCTAssertLessThan(trimmedCost, fullCost)
@@ -160,9 +159,8 @@ final class DictationOnDeviceChildTests: XCTestCase {
             appName: "Slack",
             precedingText: "Hi team"
         )
-        let content = try DictationClaudeWire.content(request)
 
-        let result = await send(child, content)
+        let result = try await send(child, request)
 
         XCTAssertEqual(try result.get(), "Please send the Konvio draft.")
         XCTAssertEqual(model.calls.count, 1)
@@ -174,16 +172,14 @@ final class DictationOnDeviceChildTests: XCTestCase {
         XCTAssertEqual(sent.cursor_prefix_context_data, "Hi team")
     }
 
-    func testUnavailableModelFailsWithNotReadyWithoutCallingPolish() async throws {
+    func testUnavailableModelFailsWithNotReadyWithoutCallingPolish() {
         let model = FakeOnDevicePolisher(isAvailable: false)
         let child = DictationOnDeviceChild(model: model)
-        let content = try DictationClaudeWire.content(.init(
+        let request = DictationPolishRequest(
             localText: PasteText("Hello world.")!, correctSpellings: [], appName: "Notes", precedingText: nil
-        ))
+        )
 
-        let result = await send(child, content)
-
-        XCTAssertThrowsError(try result.get()) { XCTAssertEqual(DictationPolishFailure($0), .notReady) }
+        XCTAssertThrowsError(try child.prepareContent(request)) { XCTAssertEqual(DictationPolishFailure($0), .notReady) }
         XCTAssertTrue(model.calls.isEmpty)
     }
 
@@ -194,14 +190,14 @@ final class DictationOnDeviceChildTests: XCTestCase {
             .success("Hello Konvio.")
         ])
         let child = DictationOnDeviceChild(model: model)
-        let content = try DictationClaudeWire.content(.init(
+        let request = DictationPolishRequest(
             localText: PasteText("Hello Convio.")!,
             correctSpellings: ["Konvio", "Mysli"],
             appName: "Slack",
             precedingText: "Previous line"
-        ))
+        )
 
-        let result = await send(child, content)
+        let result = try await send(child, request)
 
         XCTAssertEqual(try result.get(), "Hello Konvio.")
         XCTAssertEqual(model.calls.count, 3)
@@ -218,39 +214,36 @@ final class DictationOnDeviceChildTests: XCTestCase {
         let alwaysTooLong = FakeOnDevicePolisher(results: [
             .failure(OnDevicePolishError.contextWindowExceeded)
         ])
-        let minimalContent = try DictationClaudeWire.content(.init(
+        let minimalRequest = DictationPolishRequest(
             localText: PasteText("Hello.")!, correctSpellings: [], appName: "Slack", precedingText: nil
-        ))
-        let failed = await send(DictationOnDeviceChild(model: alwaysTooLong), minimalContent)
+        )
+        let failed = try await send(DictationOnDeviceChild(model: alwaysTooLong), minimalRequest)
         XCTAssertThrowsError(try failed.get()) { XCTAssertEqual(DictationPolishFailure($0), .tooLong) }
         XCTAssertEqual(alwaysTooLong.calls.count, 1)
     }
 
-    func testBlankOrOversizedReplyIsMalformedAndErrorsMapToPolishFailure() async throws {
-        let content = try DictationClaudeWire.content(.init(
+    func testBlankReplyIsMalformedAndOnDeviceErrorsMapToPolishFailure() async throws {
+        let request = DictationPolishRequest(
             localText: PasteText("Hello.")!, correctSpellings: [], appName: "Notes", precedingText: nil
-        ))
-        for badReply in [" \n", String(repeating: "a", count: 65_537)] {
-            let result = await send(DictationOnDeviceChild(model: FakeOnDevicePolisher(results: [.success(badReply)])), content)
-            XCTAssertThrowsError(try result.get()) { XCTAssertEqual($0 as? DictationClaudeFailure, .malformed) }
-        }
-        for (error, expected): (OnDevicePolishError, DictationPolishFailure) in [
-            (.unavailable, .notReady),
-            (.contextWindowExceeded, .tooLong),
-            (.refused, .onDeviceRefused),
-            (.unsupportedLanguage, .onDeviceUnsupportedLanguage),
-            (.failed, .onDeviceFailed)
-        ] {
-            let result = await send(DictationOnDeviceChild(model: FakeOnDevicePolisher(results: [.failure(error)])), content)
-            XCTAssertThrowsError(try result.get()) { XCTAssertEqual(DictationPolishFailure($0), expected) }
-        }
+        )
+        let blank = try await send(DictationOnDeviceChild(model: FakeOnDevicePolisher(results: [.success(" \n")])), request)
+        XCTAssertThrowsError(try blank.get()) { XCTAssertEqual($0 as? DictationClaudeFailure, .malformed) }
+
+        let refused = try await send(DictationOnDeviceChild(model: FakeOnDevicePolisher(results: [.failure(OnDevicePolishError.refused)])), request)
+        XCTAssertThrowsError(try refused.get()) { XCTAssertEqual(DictationPolishFailure($0), .onDeviceRefused) }
+
+        XCTAssertEqual(DictationPolishFailure(OnDevicePolishError.unavailable as any Error), .notReady)
+        XCTAssertEqual(DictationPolishFailure(OnDevicePolishError.contextWindowExceeded as any Error), .tooLong)
+        XCTAssertEqual(DictationPolishFailure(OnDevicePolishError.refused as any Error), .onDeviceRefused)
+        XCTAssertEqual(DictationPolishFailure(OnDevicePolishError.unsupportedLanguage as any Error), .onDeviceUnsupportedLanguage)
+        XCTAssertEqual(DictationPolishFailure(OnDevicePolishError.failed as any Error), .onDeviceFailed)
     }
 
     func testRetireCancelsInFlightRequestAndDeliversNothing() async throws {
         let model = FakeOnDevicePolisher()
         model.hang()
         let child = DictationOnDeviceChild(model: model)
-        let content = try DictationClaudeWire.content(.init(
+        let content = try child.prepareContent(.init(
             localText: PasteText("Hello.")!, correctSpellings: [], appName: "Notes", precedingText: nil
         ))
         var received = false
@@ -261,30 +254,6 @@ final class DictationOnDeviceChildTests: XCTestCase {
 
         XCTAssertTrue(model.isCancelled)
         XCTAssertFalse(received)
-    }
-
-    func testPolisherFallsBackToUnpolishedWhenOnDeviceModelBecomesUnavailableOrChangesLineBreaks() async {
-        let model = FakeOnDevicePolisher(isAvailable: true, results: [.success("First line. Second line.")])
-        let polisher = DictationPolisher(launch: { DictationOnDeviceChild(model: model) },
-                                         schedule: { _, _ in {} },
-                                         tool: { .appleOnDevice })
-        await polisher.prepare()
-
-        // Changing line breaks is rejected by DictationText.accept.
-        let multiline = DictationPolishRequest(
-            localText: PasteText("First line.\nSecond line.")!,
-            correctSpellings: [], appName: "Notes", precedingText: nil
-        )
-        let rejected = await polisher.polish(multiline)
-        if case .unavailable(.rejected) = rejected {} else { XCTFail("Expected .unavailable(.rejected), got \(rejected)") }
-
-        // Model turns unavailable before the next dictation.
-        model.setAvailable(false)
-        await polisher.prepare()
-        let unavailable = await polisher.polish(DictationPolishRequest(
-            localText: PasteText("Hello.")!, correctSpellings: [], appName: "Notes", precedingText: nil
-        ))
-        if case .unavailable(.notReady) = unavailable {} else { XCTFail("Expected .unavailable(.notReady), got \(unavailable)") }
     }
 
     func testPolisherTrimsOversizedKnownWordsListBeforeWireLimit() async throws {

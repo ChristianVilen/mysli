@@ -15,7 +15,7 @@ final class AISettingsView: NSStackView {
     private let shellPaths: ShellToolPaths
     private let onDeviceAvailable: @MainActor () -> Bool
     private let summaryToolMissing = SettingsNote()
-    private let dictationToolMissing = SettingsNote()
+    let dictationToolMissing = SettingsNote()
     private let dictationNote = SettingsNote()
     private var cliRows: [(cli: SummaryCLI, status: NSTextField, detail: NSTextField)] = []
     private var conditionalRows: [(view: NSView, isShown: () -> Bool)] = []

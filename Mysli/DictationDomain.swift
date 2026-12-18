@@ -134,19 +134,6 @@ enum DictationPolishTool: String, CaseIterable, Sendable {
         case .appleOnDevice: onDeviceAvailable
         }
     }
-
-    func isReady(hasKey: (LLMProvider) -> Bool,
-                 home: URL = FileManager.default.homeDirectoryForCurrentUser,
-                 isExecutable: (String) -> Bool = SummaryCLI.isExecutable,
-                 onDeviceAvailable: Bool = false) -> Bool {
-        switch self {
-        case .claudeAPI: hasKey(.anthropic)
-        case .geminiAPI: hasKey(.google)
-        case .claudeCode: SummaryCLI.claude.installedPath(home: home, isExecutable: isExecutable) != nil
-        case .appleOnDevice: onDeviceAvailable
-        case .localOnly: true
-        }
-    }
 }
 
 extension Settings {

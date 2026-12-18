@@ -107,8 +107,6 @@ final class SettingsTests: XCTestCase {
             XCTAssertEqual(DictationPolishTool.inEffect(chosen: tool, hasAnthropicKey: true), tool)
             XCTAssertEqual(DictationPolishTool.inEffect(chosen: tool, hasAnthropicKey: false), tool)
         }
-        XCTAssertTrue(DictationPolishTool.appleOnDevice.isReady(hasKey: { _ in false }, isExecutable: { _ in false }, onDeviceAvailable: true))
-        XCTAssertFalse(DictationPolishTool.appleOnDevice.isReady(hasKey: { _ in true }, isExecutable: { _ in true }, onDeviceAvailable: false))
     }
 
     func testDictationLanguageDefaultsToEnglishRejectsUnsupportedCodesWithoutWritingAndPersists() {

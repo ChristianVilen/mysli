@@ -103,9 +103,9 @@ final class DictationLocalOnlyChild: DictationClaudeChild {
     }
 }
 
-/// Launches each dictation child for the `DictationPolishTool` in effect. A failed API request never
-/// falls back to a CLI. Without a stored choice the Anthropic key decides the tool, so saving or removing
-/// that key replaces the idle child.
+/// Launches each dictation child for the `DictationPolishTool` in effect. A failed API or unavailable
+/// on-device request never falls back to another tool. Without a stored choice the Anthropic key decides
+/// the tool, so saving or removing that key replaces the idle child.
 @MainActor
 final class DictationPolishLauncher {
     var onPathChange: (@MainActor () -> Void)?

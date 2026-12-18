@@ -27,7 +27,7 @@ enum DictationClaudeWire {
                cursor_prefix_context_data: request.precedingText.map { String($0.suffix(500)) })
     }
 
-    /// The JSON text of the user message, for the CLI, API, and on-device polish tools.
+    /// The JSON text of the user message, for the CLI and the API.
     static func content(_ request: DictationPolishRequest) throws -> String {
         let content = try encode(fields(for: request))
         guard content.utf8.count <= 131_072 else { throw DictationClaudeFailure.limit }

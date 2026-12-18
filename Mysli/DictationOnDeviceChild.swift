@@ -14,8 +14,7 @@ protocol OnDevicePolishing: Sendable {
     func polish(instructions: String, prompt: String) async throws -> String
 }
 
-/// Fits a dictation polish payload into the on-device model's context window (instructions + input + output).
-/// Drops cursor prefix first, then cuts the spellings list, and returns nil when even the minimal payload does not fit.
+/// Fits a polish payload into the on-device context window: drops cursor prefix first, then cuts spellings.
 enum DictationOnDeviceInput {
     struct Fitted: Equatable, Sendable {
         let fields: DictationClaudeWire.Fields
@@ -26,7 +25,7 @@ enum DictationOnDeviceInput {
     private static let framingOverheadTokens = 256
 
     /// Conservative UTF-8 estimate (~1 token per 3 UTF-8 bytes) that stays safe across Latin and CJK scripts.
-    static func estimatedTokens(for text: String) -> Int {
+    private static func estimatedTokens(for text: String) -> Int {
         (text.utf8.count + 2) / 3
     }
 
@@ -55,9 +54,12 @@ enum DictationOnDeviceInput {
         if let fitted = try tryFit(fields) { return fitted }
 
         var trimmed = fields
-        trimmed.cursor_prefix_context_data = nil
-        if let fitted = try tryFit(trimmed) { return fitted }
+        if trimmed.cursor_prefix_context_data != nil {
+            trimmed.cursor_prefix_context_data = nil
+            if let fitted = try tryFit(trimmed) { return fitted }
+        }
 
+        guard !trimmed.correct_spellings_data.isEmpty else { return nil }
         var minimal = trimmed
         minimal.correct_spellings_data = []
         guard var best = try tryFit(minimal) else { return nil }
@@ -79,8 +81,6 @@ enum DictationOnDeviceInput {
     }
 }
 
-/// One on-device polish request in place of a CLI process or API call. Never downloads a model,
-/// never hits the network, and never falls back to another tool when unavailable.
 @MainActor
 final class DictationOnDeviceChild: DictationClaudeChild {
     private let model: any OnDevicePolishing
@@ -105,12 +105,16 @@ final class DictationOnDeviceChild: DictationClaudeChild {
 
     func send(_ content: String, receive: @escaping @MainActor (Result<String, Error>) -> Void) {
         guard !retired, task == nil else { receive(.failure(DictationClaudeFailure.unavailable)); return }
-        let model = self.model
-        let prepared = self.prepared?.prompt == content ? self.prepared : nil
+        guard let prepared, prepared.prompt == content else {
+            self.prepared = nil
+            receive(.failure(DictationClaudeFailure.malformed))
+            return
+        }
         self.prepared = nil
+        let model = self.model
         task = Task {
             guard !Task.isCancelled else { return }
-            let result = await Self.run(content: content, prepared: prepared, model: model)
+            let result = await Self.run(prepared: prepared, model: model)
             guard !Task.isCancelled else { return }
             receive(result)
         }
@@ -127,27 +131,10 @@ final class DictationOnDeviceChild: DictationClaudeChild {
     }
 
     @concurrent
-    private static func run(content: String, prepared: DictationOnDeviceInput.Fitted?,
+    private static func run(prepared: DictationOnDeviceInput.Fitted,
                             model: any OnDevicePolishing) async -> Result<String, Error> {
-        guard model.isAvailable else { return .failure(DictationPolishFailure.notReady) }
         let instructions = DictationClaudeWire.instructions
-        var current: DictationOnDeviceInput.Fitted
-        if let prepared {
-            current = prepared
-        } else {
-            let decoded: DictationClaudeWire.Fields
-            do { decoded = try JSONDecoder().decode(DictationClaudeWire.Fields.self, from: Data(content.utf8)) }
-            catch { return .failure(DictationClaudeFailure.malformed) }
-            do {
-                guard let fitted = try DictationOnDeviceInput.fit(decoded, instructions: instructions,
-                                                                  contextSize: model.contextSize) else {
-                    return .failure(DictationPolishFailure.tooLong)
-                }
-                current = fitted
-            } catch {
-                return .failure(error)
-            }
-        }
+        var current = prepared
 
         while true {
             guard !Task.isCancelled else { return .failure(DictationPolishFailure.cancelled) }
