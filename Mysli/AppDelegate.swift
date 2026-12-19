@@ -133,6 +133,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                         keys: apiKeys.store, transport: httpTransport, shellPaths: .shared,
                                         context: MeetingContextFile(url: { [settings] in settings.meetingContextFile })),
                                     knownWords: { [knownWords] in knownWords.read() },
+                                    knowledgeBases: { [settings] in settings.summaryContextKnowledgeBases },
                                     isOrdinary: OrdinaryWords.dictionaryCheck(language: { [settings] in settings.meetingLanguage }),
                                     language: { [settings] in settings.meetingLanguage }),
         wordsToCheck: { [knownWords] in WordReview.openQuestionCount(of: $0, knownWords: knownWords.read()) },
@@ -216,6 +217,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         })
     private lazy var settingsWindow = SettingsWindowController(settings: settings, apiKeys: apiKeys, shellPaths: .shared,
         backgroundGenerator: backgroundGenerator,
+        knowledgeBaseDetector: KnowledgeBaseSetupAssistant(keys: apiKeys.store, transport: httpTransport, shellPaths: .shared),
+        knownWordsFile: knownWords,
         onboarding: onboarding, permissionActions: permissionActions, microphones: microphones,
         meetingLanguages: AppleLiveTranscriber(), speechModels: speechModels,
         onDeviceAvailable: { [onDevicePolisher] in onDevicePolisher.isAvailable }, updates: updates)
@@ -565,9 +568,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self.launcherContentLoader.updateExcludedFolder(self.settings.meetingsFolder)
             }
         }
-        settingsWindow.onActionItemsViewChanged = { [weak self] in
-            self?.meetingViewer?.refresh()
-        }
+        settingsWindow.onActionItemsViewChanged = { [weak self] in self?.meetingViewer?.refresh() }
+        settingsWindow.onKnowledgeBasesChanged = { [weak self] in self?.meetingViewer?.refresh() }
         settingsWindow.onLiveTranslationTargetChanged = { [weak self] target in
             guard let self, self.settings.meetingsEnabled else { return }
             self.meetingControlsPanel.setLiveTranslationTarget(target)
@@ -891,6 +893,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return tool.engines(model: settings.summaryModel(for:))
             },
+            askKnowledgeBases: { [settings] in settings.askKnowledgeBases },
             asker: meetingAsker))
     }
 

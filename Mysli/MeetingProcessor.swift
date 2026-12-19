@@ -34,6 +34,8 @@ struct MeetingProcessor {
     private let roomLabeller: RoomLabelling
     private let summarizer: Summarizer
     private let knownWords: () -> KnownWordsList
+    private let knowledgeBases: @MainActor () -> [KnowledgeBaseProfile]
+    private let knowledgeBaseContextProvider: KnowledgeBaseContextProvider
     private let isOrdinary: @MainActor (String) -> Bool?
     private let language: () -> MeetingLanguage
     private let now: () -> Date
@@ -44,6 +46,8 @@ struct MeetingProcessor {
          roomLabeller: RoomLabelling,
          summarizer: Summarizer,
          knownWords: @escaping () -> KnownWordsList,
+         knowledgeBases: @escaping @MainActor () -> [KnowledgeBaseProfile],
+         knowledgeBaseContextProvider: KnowledgeBaseContextProvider = KnowledgeBaseContextProvider(),
          isOrdinary: @escaping @MainActor (String) -> Bool?,
          language: @escaping () -> MeetingLanguage = { .default },
          now: @escaping () -> Date = { Date() }) {
@@ -51,6 +55,8 @@ struct MeetingProcessor {
         self.roomLabeller = roomLabeller
         self.summarizer = summarizer
         self.knownWords = knownWords
+        self.knowledgeBases = knowledgeBases
+        self.knowledgeBaseContextProvider = knowledgeBaseContextProvider
         self.isOrdinary = isOrdinary
         self.language = language
         self.now = now
@@ -417,16 +423,25 @@ struct MeetingProcessor {
         // The saved text, not `forTool`: the notes editor compares this snapshot with its own text.
         summaryInput(typedNotes.saved)
         let summaryStart = now()
+        let activeKnowledgeBases = knowledgeBases()
+        let kbProvider = knowledgeBaseContextProvider
+        let meetingTitle = meeting.title
         let (relevant, previousActionItems) = await offMainActor {
             let relevant = list.relevant(to: content)
             let previousItems = meeting.previousInSeries().map { MeetingActionItems.openItems(in: $0) } ?? []
             return (relevant, previousItems)
         }
         try Task.checkCancellation()
+        let kbContext = await kbProvider.collectContext(profiles: activeKnowledgeBases,
+                                                        title: meetingTitle,
+                                                        transcript: content,
+                                                        typedNotes: typedNotes.forTool)
+        try Task.checkCancellation()
         let result = await summarizer.summarize(transcript: content, knownWords: relevant, engines: engines,
                                                 typedNotes: typedNotes.forTool, style: style,
                                                 summaryLanguage: summaryLanguage,
-                                                previousActionItems: previousActionItems)
+                                                previousActionItems: previousActionItems,
+                                                knowledgeBaseContext: kbContext)
         Log.meeting.notice("Step time: summary tool answered after \(seconds(since: summaryStart)) s")
         if Task.isCancelled { return .cancelled }
         switch result {

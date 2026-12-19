@@ -63,12 +63,19 @@ struct KnownWordsFile {
     /// resolved, so a link stays a link. The lock stops only another Mysli: an edit by a text editor
     /// is lost only when it lands between the read and the rename. On a throw the file is unchanged.
     func add(_ addition: KnownWordAddition) throws {
+        try add([addition])
+    }
+
+    /// Inserts every new line in `additions` under one lock and one atomic write.
+    /// If any line fails read-back or writing fails, the file on disk stays unchanged.
+    func add(_ additions: [KnownWordAddition]) throws {
+        guard !additions.isEmpty else { return }
         let listed = url()
         do {
             try FileManager.default.createDirectory(at: lockURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             let lock = try FileLock.acquire(at: lockURL)
             defer { lock.release() }
-            try insert(addition, into: listed)
+            try insert(additions, into: listed)
         } catch FileLockError.held {
             throw KnownWordsFileError.busy
         } catch let error as KnownWordsFileError {
@@ -81,13 +88,22 @@ struct KnownWordsFile {
         }
     }
 
-    private func insert(_ addition: KnownWordAddition, into listed: URL) throws {
+    private func insert(_ additions: [KnownWordAddition], into listed: URL) throws {
         let target = listed.resolvingSymlinksInPath()
-        guard let markdown = try Self.text(at: target) else { throw KnownWordsFileError.notText(path: listed.path) }
-        guard let text = KnownWordsList(markdown: markdown).adding(addition, on: now()) else { return }
+        guard var text = try Self.text(at: target) else { throw KnownWordsFileError.notText(path: listed.path) }
+        let date = now()
+        var inserted: [KnownWordAddition] = []
+        for addition in additions {
+            if let updated = KnownWordsList(markdown: text).adding(addition, on: date) {
+                text = updated
+                inserted.append(addition)
+            }
+        }
+        guard !inserted.isEmpty else { return }
         // Without this, an answer would land in an unclosed block, and each later answer would add
         // another "Added from word review" heading.
-        guard KnownWordsList(markdown: text).says(addition) else { throw KnownWordsFileError.notReadBack(path: listed.path) }
+        let verified = KnownWordsList(markdown: text)
+        guard inserted.allSatisfy({ verified.says($0) }) else { throw KnownWordsFileError.notReadBack(path: listed.path) }
         try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(text.utf8).write(to: target, options: .atomic)
     }

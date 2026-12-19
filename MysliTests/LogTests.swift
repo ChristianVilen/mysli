@@ -32,6 +32,6 @@ final class LogTests: XCTestCase {
         XCTAssertEqual(Log.subsystem, "io.github.christianvilen.mysli")
         XCTAssertEqual(Log.categories,
                        ["app", "capture", "tiling", "hotkeys", "permissions", "keepAwake", "clipboard", "meeting",
-                        "teams", "dictation", "launcher", "updates"])
+                        "teams", "dictation", "launcher", "knowledgeBase", "updates"])
     }
 }

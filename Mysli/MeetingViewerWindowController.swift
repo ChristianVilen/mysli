@@ -30,6 +30,8 @@ struct MeetingViewerServices {
     var actionItemsEnabled: () -> Bool
     /// Reads the summary tool in effect when a cross-meeting question starts.
     var summaryEngines: @MainActor () async -> [SummaryEngine]
+    /// Enabled knowledge bases allowed to participate in Ask.
+    var askKnowledgeBases: () -> [KnowledgeBaseProfile]
     var asker: any MeetingAsking
 
     init(meetingsFolder: @escaping () -> URL,
@@ -53,6 +55,7 @@ struct MeetingViewerServices {
          },
          actionItemsEnabled: @escaping () -> Bool = { false },
          summaryEngines: @escaping @MainActor () async -> [SummaryEngine] = { [] },
+         askKnowledgeBases: @escaping () -> [KnowledgeBaseProfile] = { [] },
          asker: any MeetingAsking = InertMeetingAsker()) {
         self.meetingsFolder = meetingsFolder
         self.recordingMeeting = recordingMeeting
@@ -72,6 +75,7 @@ struct MeetingViewerServices {
         self.copy = copy
         self.actionItemsEnabled = actionItemsEnabled
         self.summaryEngines = summaryEngines
+        self.askKnowledgeBases = askKnowledgeBases
         self.asker = asker
     }
 }
