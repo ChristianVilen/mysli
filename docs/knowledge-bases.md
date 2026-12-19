@@ -1,6 +1,6 @@
 # Knowledge bases
 
-> Status: Phase 1 (Foundation + Local Vault Inbound) implemented. Phases 2–3 planned. Tracked in issue #128.
+> Status: Phases 1–2 (Foundation + Local Vault Inbound & Outbound) implemented. Phase 3 planned. Tracked in issue #128.
 
 Mysli can connect to one or more user-configured knowledge bases — local Markdown vaults (Obsidian, Logseq, or git-backed documentation folders) and cloud workspaces (Notion, Confluence) — to close the loop around meeting notes:
 

@@ -153,16 +153,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         isEnabled: { [settings] in settings.autoHidePillWhenSharing },
         onSharingChanged: { [weak self] in self?.meetingRecorder.setScreenSharing($0) }
     )
-    private lazy var backgroundGenerator = MeetingBackgroundGenerator(
-        keys: apiKeys.store,
-        transport: httpTransport,
-        shellPaths: .shared
-    )
-    private lazy var meetingAsker = MeetingAsker(
-        keys: apiKeys.store,
-        transport: httpTransport,
-        shellPaths: .shared
-    )
+    private lazy var backgroundGenerator = MeetingBackgroundGenerator(keys: apiKeys.store, transport: httpTransport, shellPaths: .shared)
+    private lazy var meetingAsker = MeetingAsker(keys: apiKeys.store, transport: httpTransport, shellPaths: .shared)
+    private lazy var knowledgeBaseFiler = KnowledgeBaseFiler(keys: apiKeys.store, transport: httpTransport, shellPaths: .shared)
     /// Made at the first user action that shows a meeting, so a refresh never makes the window.
     private var meetingViewer: MeetingViewerWindowController?
     private(set) var calendarReminders: CalendarReminderController?
@@ -893,8 +886,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return tool.engines(model: settings.summaryModel(for:))
             },
+            summaryToolTitle: { [settings] in settings.summaryTool.title },
             askKnowledgeBases: { [settings] in settings.askKnowledgeBases },
-            asker: meetingAsker))
+            enabledKnowledgeBases: { [settings] in settings.enabledKnowledgeBases },
+            defaultKnowledgeBase: { [settings] in settings.defaultKnowledgeBase },
+            addKnownWord: { [knownWords] in try knownWords.add($0) },
+            asker: meetingAsker,
+            knowledgeBaseFiler: knowledgeBaseFiler))
     }
 
     private func openTypedNotes(_ meeting: MeetingFolder) {

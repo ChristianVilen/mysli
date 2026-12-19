@@ -11,6 +11,9 @@ final class MeetingViewerSplitController: NSSplitViewController {
     private(set) var searchCacheTask: Task<Void, Never>?
     /// The background read that parses action items from recent summaries when enabled.
     private(set) var actionItemsTask: Task<Void, Never>?
+    /// The background check that derives which enabled KBs already contain the shown finished meeting.
+    private(set) var filedStatusTask: Task<Void, Never>?
+    var onFiledStatusChange: (() -> Void)?
     var askTask: Task<Void, Never>? { askController?.task }
     var askView: MeetingAskView { ensureAskController().view }
     private let services: MeetingViewerServices
@@ -19,6 +22,7 @@ final class MeetingViewerSplitController: NSSplitViewController {
     private var listTask: Task<Void, Never>?
     private var searchCacheRoot: URL?
     private var actionItemsRoot: URL?
+    private var filedKnowledgeBases: [MeetingFolder: [String]] = [:]
 
     init(services: MeetingViewerServices, now: @escaping () -> Date = Date.init) {
         self.services = services
@@ -80,6 +84,9 @@ final class MeetingViewerSplitController: NSSplitViewController {
         actionItemsTask?.cancel()
         actionItemsTask = nil
         actionItemsRoot = nil
+        filedStatusTask?.cancel()
+        filedStatusTask = nil
+        filedKnowledgeBases = [:]
         askController?.reset()
         detail.setAskView(nil)
         sidebar.updateSearchCache(nil)
@@ -111,6 +118,56 @@ final class MeetingViewerSplitController: NSSplitViewController {
         let controller = ensureAskController()
         detail.setAskView(controller.view)
         return controller.submit(explicitQuestion)
+    }
+
+    func filedKnowledgeBaseNames(for meeting: MeetingFolder) -> [String] {
+        filedKnowledgeBases[meeting] ?? []
+    }
+
+    func markFiled(meeting: MeetingFolder, in profile: KnowledgeBaseProfile) {
+        var names = filedKnowledgeBases[meeting] ?? []
+        if !names.contains(profile.displayName) {
+            names.append(profile.displayName)
+            filedKnowledgeBases[meeting] = names
+            onFiledStatusChange?()
+        }
+    }
+
+    /// Asynchronously checks enabled KBs for existing pages matching `meeting` without touching `MeetingStage`
+    /// or writing anything into the meeting folder.
+    @discardableResult
+    func refreshFiledStatus(for meeting: MeetingFolder, title: String) -> Task<Void, Never>? {
+        filedStatusTask?.cancel()
+        let profiles = services.enabledKnowledgeBases()
+        guard !profiles.isEmpty else {
+            if filedKnowledgeBases.removeValue(forKey: meeting) != nil {
+                onFiledStatusChange?()
+            }
+            filedStatusTask = nil
+            return nil
+        }
+        let makeStore = services.knowledgeBaseStore
+        let date = meeting.start(calendar: .current)
+        let folderName = meeting.name
+        let task = Task { [weak self] in
+            var matchedNames: [String] = []
+            for profile in profiles {
+                if Task.isCancelled { return }
+                let store = makeStore(profile)
+                if let matches = try? await store.findDuplicates(meetingFolderName: folderName, date: date, title: title),
+                   !matches.isEmpty {
+                    matchedNames.append(profile.displayName)
+                }
+            }
+            guard let self, !Task.isCancelled else { return }
+            if self.filedKnowledgeBases[meeting] != matchedNames {
+                self.filedKnowledgeBases[meeting] = matchedNames
+                self.onFiledStatusChange?()
+            }
+            self.filedStatusTask = nil
+        }
+        filedStatusTask = task
+        return task
     }
 
     private func ensureAskController() -> MeetingAskController {
