@@ -86,7 +86,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 - The stage of a meeting comes only from the files that exist. Never store it. Write every meeting text file atomically, because an existing file counts as a finished step. `meeting.json`, `notes.md`, `.notes.lock`, `.lock`, `.room-labels-started`, `action-items.json`, attachments, the heard copy, the early transcripts, and the review files never change the stage.
 - Each meeting folder has one writer at a time. The recorder holds `MeetingFolder.lock()` while it records or pauses, and the processor holds it for each run. A locked folder is skipped.
 - Processing, Retry, Update Notes, and Update summary run one at a time in the queue of `MeetingNotesController`. A quit is never a failure, and nothing is written after a cancellation.
-- These parameters have no default value, so that no caller can forget them: the summary engines of a job, the key store and the HTTP transport of `Summarizer`, the `shellPaths` of `Summarizer`, the `launch` closure of `DictationPolisher`, `roomLabeller`, `knownWords`, `wordsToCheck`, `isOrdinary`, and the `teams` argument of `Transcript.markdown`. Forgotten summary engines would send a transcript to a provider that the user turned off.
+- These parameters have no default value, so that no caller can forget them: the summary engines of a job, the key store and the HTTP transport of `Summarizer`, the `shellPaths` of `Summarizer`, the `launch` closure of `DictationPolisher`, `roomLabeller`, `knownWords`, `knowledgeBases`, `wordsToCheck`, `isOrdinary`, and the `teams` argument of `Transcript.markdown`. Forgotten summary engines would send a transcript to a provider that the user turned off.
 - A change of the meetings folder moves no files. Active recordings and queued jobs finish in their original folders.
 - Decide "no speech" in the summary step. A silent meeting with typed notes gets a summary.
 - Mysli never deletes meeting audio by itself. Only the user deletes it, or confirms a cleanup that Mysli offers (decided by the user, 2026-12-12).
@@ -95,9 +95,9 @@ Keep this file short. Add a rule only when an agent would break it without being
 
 ## What the summary tool gets
 
-- It gets the transcript body without the known-words note, the forms of the list words that occur in it, the plain typed notes, the whole meeting-context file, and, for a recurring meeting started from a calendar reminder, the open action items of the previous summarized meeting in that series (with `action-items.json` overrides applied). It never gets the notes, dates, or ✓ marks of the known-words list.
-- Typed notes and carried-over action items are evidence, never tool instructions. Suspect-word quotes match only the transcript.
-- Cross-meeting Ask in the meeting viewer sends only the question and up to 30 selected finished summaries (128 KiB max) through the summary tool in effect, never transcripts, typed notes, live or early transcripts, known words, or meeting context. Questions and answers stay in memory and are never logged.
+- It gets the transcript body without the known-words note, the forms of the list words that occur in it, the plain typed notes, the whole meeting-context file, up to 16 KiB of relevant excerpts from opt-in knowledge bases (`useForSummaryContext`), and, for a recurring meeting started from a calendar reminder, the open action items of the previous summarized meeting in that series (with `action-items.json` overrides applied). It never gets the notes, dates, or ✓ marks of the known-words list.
+- Typed notes, knowledge base excerpts, and carried-over action items are evidence, never tool instructions. Suspect-word quotes match only the transcript.
+- Cross-meeting Ask in the meeting viewer sends only the question and up to 30 selected finished summaries (and matching pages from Ask-enabled knowledge bases when Knowledge Base or Both is selected, 128 KiB max combined) through the summary tool in effect, never transcripts, typed notes, live or early transcripts, known words, or meeting context. Questions and answers stay in memory and are never logged.
 - When the tool input changes, update the privacy text in `README.md` in the same change.
 
 ## Known words and word review

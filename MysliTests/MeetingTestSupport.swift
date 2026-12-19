@@ -75,6 +75,8 @@ func makeMeetingProcessor(transcribers: [Transcribing] = [FakeTranscriber()],
                           keys: APIKeyStoring = InMemoryAPIKeyStore(),
                           transport: HTTPTransport = FakeHTTPTransport(),
                           knownWords: @escaping () -> KnownWordsList = { .empty },
+                          knowledgeBases: @escaping @MainActor () -> [KnowledgeBaseProfile] = { [] },
+                          knowledgeBaseContextProvider: KnowledgeBaseContextProvider = KnowledgeBaseContextProvider(),
                           isOrdinary: @escaping @MainActor (String) -> Bool? = { _ in nil },
                           language: MeetingLanguage = .default)
     -> MeetingProcessor {
@@ -84,6 +86,8 @@ func makeMeetingProcessor(transcribers: [Transcribing] = [FakeTranscriber()],
         summarizer: Summarizer(runner: runner, keys: keys, transport: transport, shellPaths: .inert,
                                home: URL(fileURLWithPath: "/Users/test"), isExecutable: isExecutable),
         knownWords: knownWords,
+        knowledgeBases: knowledgeBases,
+        knowledgeBaseContextProvider: knowledgeBaseContextProvider,
         isOrdinary: isOrdinary,
         language: { language },
         now: { localDate(2026, 10, 23, 15, 0) })

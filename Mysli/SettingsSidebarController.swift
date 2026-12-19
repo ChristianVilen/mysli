@@ -301,7 +301,7 @@ enum SettingsSidebarRow {
     /// The rows while nobody searches: General without a header, then the tools, then the app.
     static let navigation: [SettingsSidebarRow] = [.page(.general), .header("Tools")]
         + SettingsPage.allCases.filter { $0.tool != nil }.map(SettingsSidebarRow.page)
-        + [.header("App"), .page(.ai), .page(.permissions), .page(.help)]
+        + [.header("App"), .page(.ai), .page(.knowledgeBases), .page(.permissions), .page(.help)]
 
     var item: SettingsSearchItem? {
         guard case .result(let destination) = self else { return nil }

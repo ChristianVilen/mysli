@@ -240,6 +240,7 @@ The summary tool gets:
 - your saved notes: the time and the text of each row, and the file names of its screenshots, but never the images
 - each known word that occurs in the transcript, as its forms only
 - the whole [meeting context file](#give-the-summary-background), if you set one
+- up to 16 KiB of relevant Markdown excerpts and glossary snippets from any [knowledge base](#knowledge-bases) where you turned on **Use for summary context** (off by default for every knowledge base)
 - for a recurring meeting started from a calendar reminder, the open action items from the previous summarized meeting in that series (after applying your checkmarks in `action-items.json`), as evidence only
 
 The notes and dates in your known-words list stay on your Mac. Your typed notes are evidence for the summary, never instructions to the tool.
@@ -257,8 +258,11 @@ When you press Return or click **Ask** in the [meeting window](#read-a-meeting),
 
 - your question
 - up to 30 finished `summary.md` files from your meetings folder (capped at 128 KiB total), picked locally by keyword match or newest first when nothing matches, with each meeting's date and title
+- when you have enabled knowledge bases and choose **Knowledge Base** or **Both**, matching Markdown pages from those knowledge bases within the same combined 30-source / 128 KiB cap
 
 Ask never reads or sends transcripts, typed notes, live or early transcripts, the known-words list, the meeting context file, or audio. Mysli keeps questions and answers in memory and never writes them to disk or to its log. The tool that answers can keep them, as the next paragraph describes.
+
+When you click **Detect Setup with AI…** in the [Knowledge Bases](#knowledge-bases) configuration sheet, the summary tool in effect gets a bounded structural snapshot of the chosen folder (directory tree, frontmatter key names, and up to 32 KiB total of candidate guide, skill, and glossary previews). Mysli never saves anything from that check until you review the fields and click **Save**.
 
 `agy` sends this input to Google and keeps the prompt in its conversation history. `claude` sends it to Anthropic and saves no session. **Claude API** sends it to Anthropic, and **Gemini API** sends it to Google. The API terms of the provider decide how long the provider keeps the input. With **Automatic**, the input can reach both providers through `agy` and `claude`. To use one provider for each summary, choose a tool other than Automatic under **Summary tool**. Mysli uses only the selected tool for that job, even if it fails.
 
@@ -313,6 +317,15 @@ Click **Create…** beside **Background file** in Settings to generate a draft f
 The whole file goes to the provider with every summary, including people and terms that the meeting did not mention. Choose the contents with that in mind. Context that a provider already received stays there after you clear the setting.
 
 Mysli tells the summary tool to use the file as background and take decisions and action owners from the transcript or your notes. The file must be UTF-8 and no larger than 16 KiB. Mysli skips a larger or unreadable file and never sends a part of one.
+
+### Knowledge bases
+
+Open **Settings → Knowledge Bases** to connect one or more local Markdown vaults (such as an Obsidian vault or a documentation folder). Mysli reads and writes Markdown files only and never runs `git` commands inside a vault.
+
+- Click **Add Local Folder…** to pick a folder. Mysli pre-fills obvious conventions, skill files, glossary files, and meeting folders locally, and offers an optional **Detect Setup with AI…** helper to refine those fields for your review before saving.
+- **Use for summary context** starts off for every knowledge base. When turned on, Mysli selects up to 16 KiB of matching pages and glossary entries locally for each summary and passes them to the summary tool as background evidence.
+- **Include in Ask** lets you switch the meeting viewer's **Ask** bar between **Meetings**, **Knowledge Base**, and **Both**, with clickable citations that open the meeting or Markdown file.
+- **Import Terms…** reads your configured glossary or people files locally and lets you review and append canonical spellings to `known-words.md` without editing existing lines.
 
 ### Get calendar reminders
 

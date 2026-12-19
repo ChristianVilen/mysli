@@ -520,6 +520,61 @@ final class Settings {
         keyCombination(for: .dictation)?.spokenName ?? "Alternative shortcut (unbound)"
     }
 
+    static let knowledgeBasesKey = "knowledgeBases"
+
+    /// Saved knowledge base profiles. Malformed stored data reads as empty without writing.
+    var knowledgeBases: [KnowledgeBaseProfile] {
+        get {
+            guard let data = defaults.data(forKey: Self.knowledgeBasesKey),
+                  let decoded = try? JSONDecoder().decode([KnowledgeBaseProfile].self, from: data) else {
+                return []
+            }
+            return decoded
+        }
+        set {
+            let normalized = Self.normalizedKnowledgeBases(newValue)
+            if normalized.isEmpty {
+                defaults.removeObject(forKey: Self.knowledgeBasesKey)
+            } else if let data = try? JSONEncoder().encode(normalized) {
+                defaults.set(data, forKey: Self.knowledgeBasesKey)
+            }
+        }
+    }
+
+    var enabledKnowledgeBases: [KnowledgeBaseProfile] {
+        knowledgeBases.filter(\.isEnabled)
+    }
+
+    var summaryContextKnowledgeBases: [KnowledgeBaseProfile] {
+        knowledgeBases.filter { $0.isEnabled && $0.useForSummaryContext }
+    }
+
+    var askKnowledgeBases: [KnowledgeBaseProfile] {
+        knowledgeBases.filter { $0.isEnabled && $0.useForAsk }
+    }
+
+    var defaultKnowledgeBase: KnowledgeBaseProfile? {
+        let enabled = enabledKnowledgeBases
+        return enabled.first(where: \.isDefault) ?? enabled.first
+    }
+
+    /// Ensures at most one profile is marked default (picking the first enabled one when none is marked).
+    static func normalizedKnowledgeBases(_ profiles: [KnowledgeBaseProfile]) -> [KnowledgeBaseProfile] {
+        var result = profiles
+        var foundDefault = false
+        for index in result.indices {
+            if result[index].isDefault && result[index].isEnabled && !foundDefault {
+                foundDefault = true
+            } else if result[index].isDefault {
+                result[index].isDefault = false
+            }
+        }
+        if !foundDefault, let firstEnabled = result.firstIndex(where: \.isEnabled) {
+            result[firstEnabled].isDefault = true
+        }
+        return result
+    }
+
     var launchAtLogin: Bool { loginItem.isEnabled }
 
     @discardableResult

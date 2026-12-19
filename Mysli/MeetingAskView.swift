@@ -20,6 +20,12 @@ final class MeetingAskController {
         view.onClose = onClose
         view.onOpenMeeting = onOpenMeeting
         view.onOpenExternalURL = { [services] url in services.openURL(url) }
+        refreshKnowledgeBases()
+    }
+
+    func refreshKnowledgeBases() {
+        let hasKBs = !services.askKnowledgeBases().isEmpty
+        view.setKnowledgeBasesAvailable(hasKBs)
     }
 
     func focus() {
@@ -60,13 +66,19 @@ final class MeetingAskController {
         }
         task?.cancel()
         let folder = services.meetingsFolder()
+        let knowledgeBases = services.askKnowledgeBases()
+        let scope: MeetingAskScope = knowledgeBases.isEmpty ? .meetings : view.selectedScope
         root = folder
         view.showState(.loading)
         let running = Task { @MainActor [weak self] in
             guard let self else { return }
             let engines = await self.services.summaryEngines()
             guard !Task.isCancelled else { return }
-            let outcome = await self.services.asker.ask(question, in: folder, engines: engines)
+            let outcome = await self.services.asker.ask(question,
+                                                        in: folder,
+                                                        knowledgeBases: knowledgeBases,
+                                                        scope: scope,
+                                                        engines: engines)
             guard !Task.isCancelled else { return }
             self.task = nil
             self.apply(outcome)
@@ -111,12 +123,21 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     private static let minAnswerHeight: CGFloat = 24
 
     let questionField = NSTextField()
+    let scopeControl = NSSegmentedControl(labels: MeetingAskScope.allCases.map(\.title),
+                                          trackingMode: .selectOne, target: nil, action: nil)
     let askButton = NSButton(title: "Ask", target: nil, action: nil)
     let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
     let closeButton = NSButton()
     let answerTextView = NSTextView()
     private(set) var sourceButtons: [NSButton] = []
     private(set) var state: State = .idle
+    private(set) var hasKnowledgeBases = false
+
+    var selectedScope: MeetingAskScope {
+        let index = scopeControl.selectedSegment
+        guard hasKnowledgeBases, MeetingAskScope.allCases.indices.contains(index) else { return .meetings }
+        return MeetingAskScope.allCases[index]
+    }
 
     var isAsking: Bool { state == .loading }
     var questionText: String { questionField.stringValue }
@@ -188,6 +209,21 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         applyState()
     }
 
+    func setKnowledgeBasesAvailable(_ available: Bool) {
+        hasKnowledgeBases = available
+        scopeControl.isHidden = !available
+        if !available {
+            scopeControl.selectedSegment = 0
+        }
+        updateScopeCopy()
+    }
+
+    func selectScope(_ scope: MeetingAskScope) {
+        guard let index = MeetingAskScope.allCases.firstIndex(of: scope) else { return }
+        scopeControl.selectedSegment = index
+        updateScopeCopy()
+    }
+
     override func layout() {
         super.layout()
         updateAnswerScrollHeight()
@@ -220,7 +256,7 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
            let host = url.host,
            let number = Int(host),
            let source = currentAnswer?.sources.first(where: { $0.number == number }) {
-            onOpenMeeting?(source.meeting)
+            openSource(source)
             return true
         }
         if ["http", "https", "mailto"].contains(url.scheme?.lowercased()) {
@@ -234,10 +270,34 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     @objc private func askClicked() { submitIfPossible() }
     @objc private func cancelClicked() { onCancel?() }
     @objc private func closeClicked() { onClose?() }
+    @objc private func scopeChanged() { updateScopeCopy() }
 
     @objc private func sourceButtonClicked(_ sender: NSButton) {
         guard let source = currentAnswer?.sources.first(where: { $0.number == sender.tag }) else { return }
-        onOpenMeeting?(source.meeting)
+        openSource(source)
+    }
+
+    private func openSource(_ source: MeetingAskSource) {
+        switch source.target {
+        case .meeting(let folder):
+            onOpenMeeting?(folder)
+        case .knowledgeBasePage(_, _, let url):
+            if let url { onOpenExternalURL?(url) }
+        }
+    }
+
+    private func updateScopeCopy() {
+        switch selectedScope {
+        case .meetings:
+            questionField.placeholderString = "Ask a question across past meeting summaries…"
+            loadingLabel.stringValue = "Searching summaries and asking…"
+        case .knowledgeBase:
+            questionField.placeholderString = "Ask a question across your knowledge bases…"
+            loadingLabel.stringValue = "Searching knowledge bases and asking…"
+        case .both:
+            questionField.placeholderString = "Ask across meeting summaries and knowledge bases…"
+            loadingLabel.stringValue = "Searching meetings and knowledge bases…"
+        }
     }
 
     private func submitIfPossible() {
@@ -330,10 +390,21 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         closeButton.setContentHuggingPriority(.required, for: .horizontal)
         closeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let inputRow = NSStackView(views: [iconView, questionField, askButton, closeButton])
+        scopeControl.segmentStyle = .automatic
+        scopeControl.controlSize = .small
+        scopeControl.selectedSegment = 0
+        scopeControl.isHidden = true
+        scopeControl.target = self
+        scopeControl.action = #selector(scopeChanged)
+        scopeControl.setAccessibilityLabel("Ask scope")
+        scopeControl.setContentHuggingPriority(.required, for: .horizontal)
+        scopeControl.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let inputRow = NSStackView(views: [iconView, questionField, scopeControl, askButton, closeButton])
         inputRow.orientation = .horizontal
         inputRow.alignment = .centerY
         inputRow.spacing = 8
+        inputRow.detachesHiddenViews = true
 
         progressIndicator.style = .spinning
         progressIndicator.controlSize = .small
@@ -464,7 +535,12 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
             sourcesContainer.isHidden = answer.sources.isEmpty
             if answer.usedFallback {
                 let n = answer.checkedSummaryCount
-                footnoteLabel.stringValue = "No direct keyword match — answered from the \(n) most recent \(n == 1 ? "summary" : "summaries")."
+                let noun: String = switch answer.scope {
+                case .meetings: n == 1 ? "summary" : "summaries"
+                case .knowledgeBase: n == 1 ? "knowledge base page" : "knowledge base pages"
+                case .both: n == 1 ? "source" : "sources"
+                }
+                footnoteLabel.stringValue = "No direct keyword match — answered from the \(n) most recent \(noun)."
                 footnoteLabel.isHidden = false
             } else {
                 footnoteLabel.stringValue = ""
@@ -472,9 +548,17 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
             updateAnswerScrollHeight()
         case .noSummaries:
             clearRenderedOutput()
+            let emptyText: String = switch selectedScope {
+            case .meetings:
+                "There are no finished meeting summaries to search in this folder yet."
+            case .knowledgeBase:
+                "No readable Markdown pages were found in your enabled knowledge bases."
+            case .both:
+                "No finished meeting summaries or readable knowledge base pages were found."
+            }
             showMessage(symbol: "doc.text.magnifyingglass", iconColor: .secondaryLabelColor,
                         textColor: .secondaryLabelColor,
-                        text: "There are no finished meeting summaries to search in this folder yet.")
+                        text: emptyText)
         case .failed(let message):
             clearRenderedOutput()
             showMessage(symbol: "exclamationmark.triangle.fill", iconColor: .systemOrange,
@@ -502,10 +586,19 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
 
     private func rebuildSources(_ sources: [MeetingAskSource]) {
         sourceButtons = sources.map { source in
-            let dateText = MeetingLibrary.dateText(source.start, now: now(), calendar: .current, locale: .current)
-            let label = dateText.isEmpty
-                ? "[\(source.number)] \(source.title)"
-                : "[\(source.number)] \(source.title) · \(dateText)"
+            let label: String
+            let accessibility: String
+            switch source.target {
+            case .meeting:
+                let dateText = MeetingLibrary.dateText(source.start, now: now(), calendar: .current, locale: .current)
+                label = dateText.isEmpty
+                    ? "[\(source.number)] \(source.title)"
+                    : "[\(source.number)] \(source.title) · \(dateText)"
+                accessibility = "Open meeting \(source.title)"
+            case .knowledgeBasePage(let kbName, _, _):
+                label = "[\(source.number)] \(source.title) · \(kbName)"
+                accessibility = "Open knowledge base page \(source.title) in \(kbName)"
+            }
             let button = NSButton(title: label, target: self, action: #selector(sourceButtonClicked(_:)))
             button.tag = source.number
             button.bezelStyle = .accessoryBarAction
@@ -514,7 +607,7 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
             button.lineBreakMode = .byTruncatingTail
             button.keyEquivalent = ""
             button.toolTip = "Open \(source.title)"
-            button.setAccessibilityLabel("Open meeting \(source.title)")
+            button.setAccessibilityLabel(accessibility)
             return button
         }
         sourcesFlow.setButtons(sourceButtons)

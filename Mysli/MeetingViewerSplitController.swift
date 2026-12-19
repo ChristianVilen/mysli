@@ -91,6 +91,7 @@ final class MeetingViewerSplitController: NSSplitViewController {
 
     func showAsk() {
         let controller = ensureAskController()
+        controller.refreshKnowledgeBases()
         detail.setAskView(controller.view)
         controller.focus()
     }
@@ -144,6 +145,7 @@ final class MeetingViewerSplitController: NSSplitViewController {
             sidebar.updateSearchCache(nil)
         }
         askController?.meetingsFolderChanged(to: root)
+        askController?.refreshKnowledgeBases()
         let task = Task { [weak self] in
             let rows = await MeetingLibrary.read(from: root, recording: recording, calendar: .current)
             // The cancel and this check both run on the main actor, so only the latest list gets here.

@@ -652,12 +652,13 @@ final class SettingsWindowControllerTests: XCTestCase {
                              sut.liveTranslation, sut.autoHidePillWhenSharing,
                              sut.calendarReminders, sut.calendarReminderTime, sut.calendarReminderEvents,
                              sut.summaryStyle, sut.summaryLanguage, sut.createBackground, sut.chooseBackground, sut.clearBackground,
-                             sut.changeSummaryTool, sut.actionItemsView] + guides(.meetings)
+                             sut.openKnowledgeBases, sut.changeSummaryTool, sut.actionItemsView] + guides(.meetings)
             case .permissions: sut.permissionsPage.controls + guides(.permissions)
             case .dictation: [sut.dictationEnabled, sut.changePolishTool, sut.dictationKey, sut.dictationLanguage,
                               sut.dictationMicrophone, sut.dictationNearbyText, sut.dictationKeyboard] + shortcuts(.dictation) + guides(.dictation)
             case .launcher: sut.launcherPage.controls + shortcuts(.launcher) + guides(.launcher)
             case .ai: [sut.aiPage.summaryTool, sut.aiPage.dictationPolishTool] + sut.aiPage.apiKeyRows.controls
+            case .knowledgeBases: sut.knowledgeBasesPage.controls
             case .help: sut.helpPage.controls
             }
             assertKeyViewCycle([sut.sidebar.searchField, sut.sidebar.tableView] + expected)

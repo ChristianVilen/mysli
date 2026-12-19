@@ -36,12 +36,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     let restartSetup = NSButton(title: "Show Setup Again", target: nil, action: nil)
     let changeSummaryTool = NSButton(title: "Open AI Page", target: nil, action: nil)
     let changePolishTool = NSButton(title: "Open AI Page", target: nil, action: nil)
+    let openKnowledgeBases = NSButton(title: "Open Knowledge Bases", target: nil, action: nil)
     let loginError = NSTextField(wrappingLabelWithString: "")
     let calendarStatus = NSTextField(wrappingLabelWithString: "")
     private let summaryToolMissing = SettingsNote()
     private let dictationToolMissing = SettingsNote()
     private let summaryToolInWords = NSTextField(labelWithString: "")
     private let polishToolInWords = NSTextField(labelWithString: "")
+    private let knowledgeBasesInWords = NSTextField(labelWithString: "")
     private let folderPath = NSTextField(labelWithString: "")
     private let backgroundPath = NSTextField(labelWithString: "")
     private let settings: Settings
@@ -77,6 +79,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     private(set) var onboardingView: OnboardingView?
     private(set) var backgroundSheet: MeetingBackgroundSheetController?
     private let backgroundGenerator: any MeetingBackgroundGenerating
+    private let knowledgeBaseDetector: any KnowledgeBaseSetupDetecting
+    private let knownWordsFile: KnownWordsFile
+    private let makeKnowledgeBaseStore: @Sendable (KnowledgeBaseProfile) -> any KnowledgeBaseStore
     private let chooseFolder: Picker
     private let chooseContext: Picker
     private let present: @MainActor (NSWindow) -> Void
@@ -107,9 +112,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         row.onChange = { [weak self] in if self?.selectedPage == .ai { self?.updateKeyViewLoop() } }
         return row
     }
+    private lazy var knowledgeBases = SettingsLazy { [unowned self] in
+        let page = KnowledgeBasesSettingsView(settings: settings, apiKeys: apiKeys, detector: knowledgeBaseDetector,
+                                              knownWordsFile: knownWordsFile, makeStore: makeKnowledgeBaseStore,
+                                              chooseFolder: chooseFolder)
+        page.onChange = { [weak self] in self?.knowledgeBasesDidChange() }
+        return page
+    }
     private lazy var help = SettingsLazy { [unowned self] in SettingsHelpView(openURL: openURL) }
     var permissionsPage: SettingsPermissionsView { permissions.value }
     var aiPage: AISettingsView { ai.value }
+    var knowledgeBasesPage: KnowledgeBasesSettingsView { knowledgeBases.value }
     var speechModelRow: SpeechModelRow { speech.value }
     var helpPage: SettingsHelpView { help.value }
     private let apiKeys: APIKeys
@@ -132,12 +145,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     var onShortcutsChanged: (() -> Void)?
     var onShortcutRecordingChanged: ((Bool) -> Void)?
     var onClearLauncherHistory: (() -> Void)?
+    var onKnowledgeBasesChanged: (() -> Void)?
     private weak var recordingShortcutRow: ShortcutRecorderRow?
 
     init(settings: Settings,
          apiKeys: APIKeys,
          shellPaths: ShellToolPaths = .inert,
          backgroundGenerator: any MeetingBackgroundGenerating = InertMeetingBackgroundGenerator(),
+         knowledgeBaseDetector: any KnowledgeBaseSetupDetecting = InertKnowledgeBaseSetupDetector(),
+         knownWordsFile: KnownWordsFile? = nil,
+         makeKnowledgeBaseStore: @escaping @Sendable (KnowledgeBaseProfile) -> any KnowledgeBaseStore = { KnowledgeBaseStoreFactory.makeStore(for: $0) },
          onboarding: Onboarding? = nil,
          permissionActions: PermissionActions = .inert,
          microphones: any DictationMicrophoneListing = FixedMicrophones(),
@@ -165,6 +182,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         self.shellPaths = shellPaths
         self.onDeviceAvailable = onDeviceAvailable
         self.backgroundGenerator = backgroundGenerator
+        self.knowledgeBaseDetector = knowledgeBaseDetector
+        self.knownWordsFile = knownWordsFile ?? KnownWordsFile(url: { settings.knownWordsFile })
+        self.makeKnowledgeBaseStore = makeKnowledgeBaseStore
         meetingLanguage = MeetingLanguagePopUp(settings: settings, languages: meetingLanguages)
         dictationLanguage = DictationLanguagePopUp(settings: settings)
         self.chooseFolder = chooseFolder
@@ -408,8 +428,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         liveTranslation.select(representedObject: settings.liveTranslationTarget?.minimalIdentifier ?? "",
                                customTitle: settings.liveTranslationTarget.map(Self.liveTranslationTitle))
         ai.made?.refresh()
+        knowledgeBases.made?.refresh()
         speech.made?.render()
         showAIChoices()
+        SettingsLayout.setValue(KnowledgeBasesSettingsView.meetingsSummaryText(for: settings), on: knowledgeBasesInWords)
         SettingsLayout.setValue(settings.meetingsFolder.path, on: folderPath)
         SettingsLayout.setValue(settings.meetingContextFile?.path ?? "None", on: backgroundPath)
         let hasBackground = settings.meetingContextFile != nil
@@ -456,7 +478,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             (summaryLanguage, #selector(summaryLanguageChanged)), (thumbnailDuration, #selector(durationChanged)),
             (liveTranslation, #selector(liveTranslationChanged)),
             (restartSetup, #selector(showSetupAgain)), (changeSummaryTool, #selector(openAIPage)),
-            (changePolishTool, #selector(openAIPage)), (dictationNearbyText, #selector(nearbyTextChanged)),
+            (changePolishTool, #selector(openAIPage)), (openKnowledgeBases, #selector(openKnowledgeBasesPage)),
+            (dictationNearbyText, #selector(nearbyTextChanged)),
             (dictationKeyboard, #selector(openDictationKeyboard)), (dictationMicrophone, #selector(dictationMicrophoneChanged))
         ] as [(NSControl, Selector)] {
             control.target = self
@@ -479,8 +502,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             (editBackground, "Edit background file"),
             (chooseBackground, "Choose background file"),
             (clearBackground, "Clear background file"), (changeSummaryTool, "Open the AI page to change the summary tool"),
-            (changePolishTool, "Open the AI page to change the polish tool"), (folderPath, "Meetings folder"),
-            (backgroundPath, "Background file"), (summaryToolInWords, "Summary tool"), (polishToolInWords, "Polish tool")
+            (changePolishTool, "Open the AI page to change the polish tool"),
+            (openKnowledgeBases, "Open the Knowledge Bases page"), (folderPath, "Meetings folder"),
+            (backgroundPath, "Background file"), (summaryToolInWords, "Summary tool"),
+            (polishToolInWords, "Polish tool"), (knowledgeBasesInWords, "Knowledge bases")
         ] as [(NSView, String)] {
             view.setAccessibilityLabel(label)
         }
@@ -601,6 +626,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             SettingsLayout.sectionTitle("Summary"),
             SettingsLayout.group([
                 style.value, sumLang.value, background.value,
+                // Not a search result: search leads to the Knowledge Bases page.
+                SettingsLayout.row("Knowledge bases", value: knowledgeBasesInWords, control: openKnowledgeBases),
                 // Not a search result: search leads to the pop-up on the AI page.
                 SettingsLayout.row("Summary tool", value: summaryToolInWords, control: changeSummaryTool),
                 actionItems.value
@@ -637,6 +664,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             shortcutsNote: "Control + Command + Space takes over macOS’s Edit ▸ Emoji & Symbols shortcut in every app. Apple’s built-in viewer stays available with Globe + E."
         ) { [unowned self] in [launcherPage] }
         destinations += pages.registerToolPage(.ai) { [unowned self] in [aiPage, speechModelRow] }
+        destinations += pages.registerToolPage(.knowledgeBases) { [unowned self] in [knowledgeBasesPage] }
         pages.register(.permissions) { [unowned self] in
             let content = SettingsLayout.stack(spacing: 14)
             SettingsLayout.add(permissionsPage, to: content)
@@ -647,8 +675,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         // The first search makes the views of the AI, Permissions, and Help pages, for their own results;
         // Launcher supplies lazy destinations so unrelated searches do not build its view hierarchy.
         sidebar.makeCatalog = { [unowned self, destinations] in
-            destinations + aiPage.searchDestinations + speechModelRow.searchDestinations
-                + updatesSection.searchDestinations + permissionsPage.searchDestinations + helpPage.searchDestinations
+            destinations + aiPage.searchDestinations + knowledgeBasesPage.searchDestinations
+                + speechModelRow.searchDestinations + updatesSection.searchDestinations
+                + permissionsPage.searchDestinations + helpPage.searchDestinations
         }
         sidebar.onSearchChanged = { [weak self] in self?.updateKeyViewLoop() }
         meetingLanguage.onChoose = { [weak self] in self?.onMeetingLanguageChanged?() }
@@ -749,10 +778,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         case .keepAwake: [keepAwakeEnabled, keepScreenOn]
         case .meetings: [meetingsEnabled, chooseMeetingsFolder, meetingLanguage, teamsSpeakerNames, liveTranslation, autoHidePillWhenSharing,
                          calendarReminders, calendarReminderTime, calendarReminderEvents,
-                         summaryStyle, summaryLanguage] + activeBackgroundButtons + [changeSummaryTool, actionItemsView]
+                         summaryStyle, summaryLanguage] + activeBackgroundButtons + [openKnowledgeBases, changeSummaryTool, actionItemsView]
         case .dictation: [dictationEnabled, changePolishTool, dictationKey, dictationLanguage, dictationMicrophone, dictationNearbyText, dictationKeyboard]
         case .launcher: launcherPage.controls
         case .ai: aiPage.controls + speechModelRow.controls
+        case .knowledgeBases: knowledgeBasesPage.controls
         case .permissions: permissionsPage.controls
         case .help: helpPage.controls
         }
@@ -910,6 +940,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
 
     @objc private func openAIPage() { selectPage(.ai) }
+
+    @objc private func openKnowledgeBasesPage() { selectPage(.knowledgeBases) }
+
+    private func knowledgeBasesDidChange() {
+        SettingsLayout.setValue(KnowledgeBasesSettingsView.meetingsSummaryText(for: settings), on: knowledgeBasesInWords)
+        if selectedPage == .knowledgeBases { updateKeyViewLoop() }
+        onKnowledgeBasesChanged?()
+    }
 
     @objc private func folderClicked() {
         guard let window else { return }
