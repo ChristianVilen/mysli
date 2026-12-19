@@ -64,6 +64,11 @@ enum KnowledgeBaseSetupScanner {
     private static let glossaryFilenameMarkers = [
         "glossary", "terminology", "vocabulary", "acronym", "people", "team", "stakeholder"
     ]
+    private static let glossaryFilenameExclusions = [
+        "open item", "action item", "meeting", "decision", "issue", "task", "tracker",
+        "backlog", "roadmap", "milestone", "status", "changelog", "history", "agenda",
+        "retro", "standup", "sync", "plan", "proposal", "rfc", "postmortem", "incident"
+    ]
 
     private static let allowedHiddenSkillRoots = [".claude/skills", ".agents/skills"]
 
@@ -149,7 +154,9 @@ enum KnowledgeBaseSetupScanner {
                 if isSkillFile || instructionFilenameMarkers.contains(where: { stemLower.contains($0) }) {
                     instructionCandidates.append(relPath)
                 }
-                if glossaryFilenameMarkers.contains(where: { stemLower.contains($0) }) && !relLower.hasPrefix(".") {
+                if glossaryFilenameMarkers.contains(where: { stemLower.contains($0) }),
+                   !glossaryFilenameExclusions.contains(where: { stemLower.contains($0) }),
+                   !relLower.hasPrefix(".") {
                     glossaryCandidates.append(relPath)
                 }
                 if markdownSamplePaths.count < maximumSampledFrontmatterFiles, !relLower.hasPrefix(".") {

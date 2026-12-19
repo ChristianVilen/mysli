@@ -18,7 +18,7 @@ final class KnowledgeBaseGlossarySheetController: NSWindowController {
     private let store: any KnowledgeBaseStore
     private let knownWords: KnownWordsFile
     private let onDismiss: @MainActor (NSWindow) -> Void
-    private var loadTask: Task<Void, Never>?
+    private(set) var loadTask: Task<Void, Never>?
 
     init(profile: KnowledgeBaseProfile,
          store: any KnowledgeBaseStore,
@@ -47,6 +47,10 @@ final class KnowledgeBaseGlossarySheetController: NSWindowController {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func cancelOperation(_ sender: Any?) {
+        cancelClicked()
+    }
 
     private func loadCandidates() {
         summaryLabel.stringValue = "Reading glossary files…"
@@ -95,14 +99,40 @@ final class KnowledgeBaseGlossarySheetController: NSWindowController {
         selectAllButton.isEnabled = true
         deselectAllButton.isEnabled = true
 
+        var groups: [(sourcePath: String, items: [KnowledgeBaseGlossaryCandidate])] = []
         for candidate in candidates {
-            let title = candidate.detail.map { "\(candidate.term) — \($0)" } ?? candidate.term
-            let checkbox = NSButton(checkboxWithTitle: title, target: self, action: #selector(selectionChanged))
-            checkbox.state = .on
-            checkbox.lineBreakMode = .byTruncatingTail
-            checkbox.toolTip = "\(candidate.term) (from \(candidate.sourcePath))"
-            SettingsLayout.add(checkbox, to: listStack)
-            checkboxes.append((candidate, checkbox))
+            if let index = groups.firstIndex(where: { $0.sourcePath == candidate.sourcePath }) {
+                groups[index].items.append(candidate)
+            } else {
+                groups.append((candidate.sourcePath, [candidate]))
+            }
+        }
+
+        for (groupIndex, group) in groups.enumerated() {
+            let sectionLabel = NSTextField(labelWithString: "\(group.sourcePath) (\(group.items.count))")
+            sectionLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+            sectionLabel.textColor = .secondaryLabelColor
+            sectionLabel.lineBreakMode = .byTruncatingMiddle
+            sectionLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            sectionLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            SettingsLayout.add(sectionLabel, to: listStack)
+            if groupIndex > 0, let previous = listStack.arrangedSubviews.dropLast().last {
+                listStack.setCustomSpacing(14, after: previous)
+            }
+
+            for candidate in group.items {
+                let title = candidate.detail.map { "\(candidate.term) — \($0)" } ?? candidate.term
+                let checkbox = NSButton(checkboxWithTitle: title, target: self, action: #selector(selectionChanged))
+                checkbox.state = .on
+                checkbox.lineBreakMode = .byTruncatingTail
+                (checkbox.cell as? NSButtonCell)?.truncatesLastVisibleLine = true
+                checkbox.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                checkbox.setContentHuggingPriority(.defaultLow, for: .horizontal)
+                checkbox.toolTip = candidate.detail.map { "\(candidate.term) — \($0)\n\(candidate.sourcePath)" }
+                    ?? "\(candidate.term) (\(candidate.sourcePath))"
+                SettingsLayout.add(checkbox, to: listStack)
+                checkboxes.append((candidate, checkbox))
+            }
         }
         updateImportButton()
     }
@@ -126,6 +156,10 @@ final class KnowledgeBaseGlossarySheetController: NSWindowController {
         errorLabel.textColor = .systemRed
         errorLabel.isHidden = true
 
+        for label in [heading, summaryLabel, errorLabel] {
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+
         selectAllButton.bezelStyle = .rounded
         selectAllButton.controlSize = .small
         selectAllButton.keyEquivalent = ""
@@ -143,13 +177,13 @@ final class KnowledgeBaseGlossarySheetController: NSWindowController {
         topBar.spacing = 6
 
         let header = SettingsLayout.stack(spacing: 8)
-        header.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 10, right: 20)
         SettingsLayout.add(heading, to: header)
         SettingsLayout.add(summaryLabel, to: header)
-        SettingsLayout.add(topBar, to: header)
+        header.addArrangedSubview(topBar)
         SettingsLayout.add(errorLabel, to: header)
 
         let scroll = SettingsLayout.scroll(listStack)
+        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 180).isActive = true
 
         cancelButton.bezelStyle = .rounded
         cancelButton.keyEquivalent = ""
@@ -179,10 +213,10 @@ final class KnowledgeBaseGlossarySheetController: NSWindowController {
             contentView.addSubview(child)
         }
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: contentView.topAnchor),
-            header.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            topDivider.topAnchor.constraint(equalTo: header.bottomAnchor),
+            header.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 16),
+            header.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
+            header.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
+            topDivider.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 10),
             topDivider.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             topDivider.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             scroll.topAnchor.constraint(equalTo: topDivider.bottomAnchor),

@@ -226,6 +226,30 @@ enum KnowledgeBaseGlossaryExtractor {
         "open questions", "decisions", "action items", "general", "other", "misc",
     ]
 
+    private static let nonGlossaryTerms: Set<String> = [
+        "date", "when", "status", "state", "owner", "owners", "source", "sources",
+        "update", "updates", "note", "notes", "context", "background", "risk", "risks",
+        "blocker", "blockers", "blocked", "next", "next step", "next steps", "todo",
+        "action", "actions", "impact", "timeline", "target", "priority", "result",
+        "outcome", "details", "detail", "example", "examples", "link", "links",
+        "reference", "references", "see also", "open", "closed", "tbd", "wip", "done",
+        "later", "today", "yesterday", "yes", "no", "item", "items", "issue", "issues",
+        "question", "questions", "decision", "decisions", "topic", "topics",
+    ]
+
+    private static let glossaryTableHeaderLabels: Set<String> = [
+        "term", "name", "acronym", "person", "people", "stakeholder", "vendor",
+        "product", "system", "word", "abbreviation", "member", "contact", "alias",
+        "service", "component", "organization", "org", "company", "who",
+    ]
+
+    private static let nonGlossaryTableHeaderLabels: Set<String> = [
+        "date", "when", "status", "state", "item", "open item", "issue", "task",
+        "action", "action item", "topic", "question", "decision", "risk", "milestone",
+        "id", "#", "area", "category", "priority", "update", "note", "notes",
+        "change", "version", "phase", "step", "deliverable", "metric", "summary",
+    ]
+
     static func extract(from files: [(relativePath: String, markdown: String)],
                         excluding existing: KnownWordsList) -> (candidates: [KnowledgeBaseGlossaryCandidate], skippedKnownCount: Int) {
         var seenTokens: Set<[String]> = []
@@ -236,16 +260,38 @@ enum KnowledgeBaseGlossaryExtractor {
             let parsed = MarkdownFrontmatter.parse(file.markdown, fallbackTitle: "")
             let lines = parsed.body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
             var inFence = false
+            var inTable = false
+            var skipCurrentTable = false
 
             for line in lines {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
                 if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
                     inFence.toggle()
+                    inTable = false
+                    skipCurrentTable = false
                     continue
                 }
-                guard !inFence, !trimmed.isEmpty else { continue }
+                guard !inFence, !trimmed.isEmpty else {
+                    inTable = false
+                    skipCurrentTable = false
+                    continue
+                }
 
-                if let entry = extractFromTableRow(trimmed) ?? extractFromBullet(trimmed) ?? extractFromHeading(trimmed) {
+                let entry: (term: String, detail: String?)?
+                if trimmed.hasPrefix("|") {
+                    if !inTable {
+                        inTable = true
+                        let firstHeader = tableFirstCell(trimmed)?.lowercased() ?? ""
+                        skipCurrentTable = nonGlossaryTableHeaderLabels.contains(firstHeader)
+                    }
+                    entry = skipCurrentTable ? nil : extractFromTableRow(trimmed)
+                } else {
+                    inTable = false
+                    skipCurrentTable = false
+                    entry = extractFromBullet(trimmed) ?? extractFromHeading(trimmed)
+                }
+
+                if let entry {
                     guard let cleaned = cleanTerm(entry.term) else { continue }
                     guard (try? KnownWordAddition.correctAsHeard(cleaned)) != nil else { continue }
                     guard let phrase = Phrase(cleaned) else { continue }
@@ -267,6 +313,15 @@ enum KnowledgeBaseGlossaryExtractor {
         return (candidates, skippedKnownCount)
     }
 
+    private static func tableFirstCell(_ line: String) -> String? {
+        let cells = line.split(separator: "|", omittingEmptySubsequences: false)
+            .dropFirst()
+            .dropLast(line.hasSuffix("|") ? 1 : 0)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        guard cells.count >= 2 else { return nil }
+        return stripMarkdownEmphasis(cells[0])
+    }
+
     private static func extractFromTableRow(_ line: String) -> (term: String, detail: String?)? {
         guard line.hasPrefix("|") else { return nil }
         let cells = line.split(separator: "|", omittingEmptySubsequences: false)
@@ -279,7 +334,7 @@ enum KnowledgeBaseGlossaryExtractor {
         // Skip separator rows (| --- | --- |) and header rows (| Term | Definition |)
         if first.allSatisfy({ $0 == "-" || $0 == ":" || $0 == " " }) { return nil }
         let lowerFirst = first.lowercased()
-        if ["term", "name", "acronym", "person", "stakeholder", "vendor", "product", "system", "word", "abbreviation"].contains(lowerFirst) {
+        if glossaryTableHeaderLabels.contains(lowerFirst) || nonGlossaryTableHeaderLabels.contains(lowerFirst) {
             return nil
         }
         return (first, second.isEmpty ? nil : second)
@@ -298,10 +353,11 @@ enum KnowledgeBaseGlossaryExtractor {
         }
         for separator in [" — ", " – ", " - ", ": "] {
             if let range = rest.range(of: separator) {
-                let rawTerm = String(rest[..<range.lowerBound])
+                let rawTerm = stripMarkdownEmphasis(String(rest[..<range.lowerBound]))
                 let tail = String(rest[range.upperBound...]).trimmingCharacters(in: .whitespaces)
-                if rawTerm.count <= 48 {
-                    return (stripMarkdownEmphasis(rawTerm), tail.isEmpty ? nil : tail)
+                let wordCount = rawTerm.split(whereSeparator: \.isWhitespace).count
+                if rawTerm.count <= 40, wordCount <= 3 {
+                    return (rawTerm, tail.isEmpty ? nil : tail)
                 }
             }
         }
@@ -335,6 +391,26 @@ enum KnowledgeBaseGlossaryExtractor {
         return value.trimmingCharacters(in: .whitespaces)
     }
 
+    private static func looksLikeDateOrNumeric(_ text: String) -> Bool {
+        guard let first = text.first else { return true }
+        if first.isNumber || first == "#" { return true }
+        // Reject ISO or slash dates anywhere inside the term (e.g. 2026-10-21, 10/21/2026).
+        let bytes = Array(text.utf8)
+        if bytes.count >= 7 {
+            for i in 0...(bytes.count - 7) {
+                let d0 = bytes[i], d1 = bytes[i + 1], d2 = bytes[i + 2], d3 = bytes[i + 3]
+                let sep = bytes[i + 4]
+                let m0 = bytes[i + 5], m1 = bytes[i + 6]
+                let isDigit: (UInt8) -> Bool = { $0 >= 48 && $0 <= 57 }
+                if isDigit(d0) && isDigit(d1) && isDigit(d2) && isDigit(d3)
+                    && (sep == 45 || sep == 47) && isDigit(m0) && isDigit(m1) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     private static func cleanTerm(_ raw: String) -> String? {
         var term = stripMarkdownEmphasis(raw)
         // Drop parenthetical glosses at the end like "API (Application Programming Interface)"
@@ -343,9 +419,13 @@ enum KnowledgeBaseGlossaryExtractor {
         }
         term = term.trimmingCharacters(in: CharacterSet(charactersIn: " :;,.-—–\"'"))
         guard term.count >= 2, term.count <= 48 else { return nil }
+        guard term.contains(where: \.isLetter) else { return nil }
+        guard !looksLikeDateOrNumeric(term) else { return nil }
+        guard !term.contains(","), !term.contains(";") else { return nil }
         let words = term.split(whereSeparator: \.isWhitespace)
         guard words.count <= 4 else { return nil }
-        guard !genericHeadings.contains(term.lowercased()) else { return nil }
+        let lower = term.lowercased()
+        guard !genericHeadings.contains(lower), !nonGlossaryTerms.contains(lower) else { return nil }
         return term
     }
 }

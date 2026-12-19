@@ -182,6 +182,9 @@ final class KnowledgeBaseTests: XCTestCase {
         _ = try writeFile(".agents/skills/review/SKILL.md", content: "# Review skill\n", in: vault)
         _ = try writeFile("Meta/Conventions.md", content: "# Conventions\n", in: vault)
         _ = try writeFile("Docs/Glossary.md", content: "# Glossary\n- **Widget** — Core component\n", in: vault)
+        _ = try writeFile("Docs/Team and stakeholders.md", content: "# Team\n| Name | Role |\n| --- | --- |\n| Ada | Lead |\n", in: vault)
+        _ = try writeFile("Docs/Open items by stakeholder.md", content: "# Open items\n- 2026-10-21: waiting on vendor\n", in: vault)
+        _ = try writeFile("Docs/Team meeting notes.md", content: "# Team meeting notes\n", in: vault)
         _ = try writeFile("Docs/Meeting notes/2026-12-01 Kickoff.md", content: """
             ---
             mysli_meeting: 2026-12-01_10-00
@@ -197,7 +200,7 @@ final class KnowledgeBaseTests: XCTestCase {
         XCTAssertTrue(manifest.previews.contains { $0.relativePath == ".claude/skills/ingest/SKILL.md" },
                       "Large SKILL.md files over perPreviewMaxBytes must still be previewed as a prefix")
         XCTAssertTrue(manifest.candidateInstructionFiles.contains("Meta/Conventions.md"))
-        XCTAssertEqual(manifest.candidateGlossaryFiles, ["Docs/Glossary.md"])
+        XCTAssertEqual(manifest.candidateGlossaryFiles, ["Docs/Glossary.md", "Docs/Team and stakeholders.md"])
         XCTAssertEqual(manifest.candidateMeetingsFolders, ["Docs/Meeting notes"])
         XCTAssertEqual(manifest.heuristicProposal.dedupKey, "mysli_meeting")
         XCTAssertEqual(manifest.heuristicProposal.meetingsDestination, "Docs/Meeting notes")
@@ -388,8 +391,22 @@ final class KnowledgeBaseTests: XCTestCase {
             | **Zephyr** | Message bus |
             | ExistingTerm | Already known |
 
+            | Date | Update |
+            | --- | --- |
+            | 2026-10-21 | Waiting on lab config |
+
+            | Item | Status |
+            | --- | --- |
+            | Router allowlist | In progress |
+
             - **Helios** — Search cluster
             - PlainBullet — Short note
+            - 2026-10-21 — still working on config
+            - 2026-10-22, later — allowlist entered
+            - **2026-11-23 to 2026-11-25** — Salina update
+            - #5293 — live in westus
+            - Status: open
+            - Owner: Ada
 
             ## Overview
             ### Calypso
@@ -477,5 +494,68 @@ final class KnowledgeBaseTests: XCTestCase {
             """
         let decoded = try JSONDecoder().decode(KnowledgeBaseProfile.self, from: Data(json.utf8))
         XCTAssertEqual(decoded.effectiveDedupKey, KnowledgeBaseProfile.defaultDedupKey)
+    }
+
+    @MainActor
+    func testKnowledgeBaseSheetsKeepBoundedWidthWithLongTextAndDismissOnCancel() async throws {
+        let (settings, defaults, suite) = makeIsolatedSettings()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let longDetail = String(repeating: "very long glossary description with details ", count: 15)
+        let vault = tempDir.appendingPathComponent("vault")
+        _ = try writeFile("Docs/Glossary.md", content: "| **Conetic** | \(longDetail) |\n", in: vault)
+
+        let profile = KnowledgeBaseProfile(
+            name: "aero-aa-docs",
+            kind: .localFolder(path: vault.path),
+            instructionsFiles: [
+                ".claude/skills/aa-docs-ingest/SKILL.md",
+                ".claude/skills/aa-docs-meeting/SKILL.md",
+                "Meta/Very-Long-Conventions-Document-Path-That-Must-Not-Widen-The-Sheet.md"
+            ],
+            glossaryFiles: ["Docs/Glossary.md"]
+        )
+
+        var glossaryDismissed = false
+        let knownWordsURL = tempDir.appendingPathComponent("known-words.md")
+        let lockURL = tempDir.appendingPathComponent("known-words.lock")
+        let glossarySheet = KnowledgeBaseGlossarySheetController(
+            profile: profile,
+            store: LocalMarkdownKnowledgeBase(profile: profile),
+            knownWords: KnownWordsFile(url: { knownWordsURL }, lockURL: lockURL),
+            onDismiss: { _ in glossaryDismissed = true }
+        )
+        await glossarySheet.loadTask?.value
+        let glossaryWindow = try XCTUnwrap(glossarySheet.window)
+        glossaryWindow.layoutIfNeeded()
+        XCTAssertLessThanOrEqual(glossaryWindow.frame.width, 600)
+        XCTAssertGreaterThanOrEqual(glossaryWindow.frame.width, 440)
+        XCTAssertLessThanOrEqual(glossaryWindow.contentView?.fittingSize.width ?? 0, 600)
+        glossarySheet.cancelOperation(nil)
+        XCTAssertTrue(glossaryDismissed)
+
+        struct NoopDetector: KnowledgeBaseSetupDetecting {
+            func detect(manifest: KnowledgeBaseSetupManifest, in folder: URL, engines: [SummaryEngine]) async -> KnowledgeBaseSetupOutcome {
+                .cancelled
+            }
+        }
+        var editorDismissed = false
+        let editorSheet = KnowledgeBaseEditorSheetController(
+            profile: profile,
+            isNew: false,
+            folderURL: vault,
+            settings: settings,
+            apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
+            detector: NoopDetector(),
+            onSave: { _ in },
+            onDismiss: { _ in editorDismissed = true }
+        )
+        let editorWindow = try XCTUnwrap(editorSheet.window)
+        editorWindow.layoutIfNeeded()
+        XCTAssertLessThanOrEqual(editorWindow.frame.width, 660)
+        XCTAssertGreaterThanOrEqual(editorWindow.frame.width, 520)
+        XCTAssertLessThanOrEqual(editorWindow.contentView?.fittingSize.width ?? 0, 660)
+        editorSheet.cancelOperation(nil)
+        XCTAssertTrue(editorDismissed)
     }
 }

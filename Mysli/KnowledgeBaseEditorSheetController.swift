@@ -81,6 +81,10 @@ final class KnowledgeBaseEditorSheetController: NSWindowController {
         window?.makeFirstResponder(nameField)
     }
 
+    override func cancelOperation(_ sender: Any?) {
+        cancelClicked()
+    }
+
     func buildProfileFromFields() -> KnowledgeBaseProfile {
         let name = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let dest = LocalMarkdownKnowledgeBase.normalizedRelativePath(meetingsDestinationField.stringValue)
@@ -235,10 +239,13 @@ final class KnowledgeBaseEditorSheetController: NSWindowController {
 
         let heading = SettingsLayout.label(isNew ? "Add Knowledge Base" : "Configure Knowledge Base", size: 17)
         heading.font = .systemFont(ofSize: 17, weight: .semibold)
+        heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         pathLabel.font = .systemFont(ofSize: 11)
         pathLabel.textColor = .secondaryLabelColor
         pathLabel.lineBreakMode = .byTruncatingMiddle
+        pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        pathLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         for (field, placeholder, label) in [
             (nameField, "Team Docs", "Knowledge base name"),
@@ -250,7 +257,10 @@ final class KnowledgeBaseEditorSheetController: NSWindowController {
         ] {
             field.placeholderString = placeholder
             field.usesSingleLineMode = true
+            field.cell?.isScrollable = true
             field.lineBreakMode = .byTruncatingTail
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            field.setContentHuggingPriority(.defaultLow, for: .horizontal)
             field.setAccessibilityLabel(label)
         }
 
@@ -273,12 +283,14 @@ final class KnowledgeBaseEditorSheetController: NSWindowController {
 
         statusLabel.font = .systemFont(ofSize: 11)
         statusLabel.textColor = .secondaryLabelColor
+        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         statusLabel.isHidden = true
 
         let aiDisclosure = SettingsLayout.label(
             "Detect Setup with AI sends only the folder tree, frontmatter keys, and up to 32 KiB of candidate guide, skill, or glossary previews to \(settings.summaryTool.title). Nothing is saved until you click Save.",
             size: 11, secondary: true
         )
+        aiDisclosure.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let aiRow = NSStackView(views: [detectWithAIButton, detectProgress, cancelDetectButton])
         aiRow.orientation = .horizontal
@@ -288,7 +300,7 @@ final class KnowledgeBaseEditorSheetController: NSWindowController {
         let formStack = SettingsLayout.stack(spacing: 10)
         SettingsLayout.add(heading, to: formStack)
         SettingsLayout.add(pathLabel, to: formStack)
-        SettingsLayout.add(aiRow, to: formStack)
+        formStack.addArrangedSubview(aiRow)
         SettingsLayout.add(aiDisclosure, to: formStack)
         SettingsLayout.add(statusLabel, to: formStack)
 
@@ -296,10 +308,13 @@ final class KnowledgeBaseEditorSheetController: NSWindowController {
             let group = SettingsLayout.stack(spacing: 4)
             let label = SettingsLayout.label(title, size: 12)
             label.font = .systemFont(ofSize: 12, weight: .medium)
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             SettingsLayout.add(label, to: group)
             SettingsLayout.add(field, to: group)
             if let detail {
-                SettingsLayout.add(SettingsLayout.label(detail, size: 11, secondary: true), to: group)
+                let detailLabel = SettingsLayout.label(detail, size: 11, secondary: true)
+                detailLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                SettingsLayout.add(detailLabel, to: group)
             }
             SettingsLayout.add(group, to: formStack)
         }
@@ -331,6 +346,7 @@ final class KnowledgeBaseEditorSheetController: NSWindowController {
         SettingsLayout.add(togglesGroup, to: formStack)
 
         let scroll = SettingsLayout.scroll(formStack)
+        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
 
         cancelButton.bezelStyle = .rounded
         cancelButton.keyEquivalent = ""
