@@ -1,6 +1,6 @@
 # Knowledge bases
 
-> Status: Phases 1–2 (Foundation + Local Vault Inbound & Outbound) implemented. Phase 3 planned. Tracked in issue #128.
+> Status: Phases 1–3 (Foundation + Local Vault Inbound & Outbound + Cloud Adapters: Notion & Confluence) implemented. Tracked in issue #128.
 
 Mysli can connect to one or more user-configured knowledge bases — local Markdown vaults (Obsidian, Logseq, or git-backed documentation folders) and cloud workspaces (Notion, Confluence) — to close the loop around meeting notes:
 
@@ -41,7 +41,7 @@ Persisted under a single `Settings` JSON key (written only on explicit user edit
 
 - `id: UUID` — stable identifier (also used as the Keychain account key for cloud tokens).
 - `name: String` — user-visible label (for example, `Team Docs` or `Personal Vault`).
-- `kind: KnowledgeBaseKind` — `.localFolder(path: String)`, `.notion(workspaceName: String, rootID: String)`, or `.confluence(baseURL: String, spaceKey: String)`.
+- `kind: KnowledgeBaseKind` — `.localFolder(path: String)`, `.notion(workspaceName: String, rootID: String)`, or `.confluence(baseURL: String, spaceKey: String, email: String)`.
 - `isEnabled: Bool` — disables all Inbound and Outbound participation when `false`.
 - `isDefault: Bool` — preselected target for filing and default KB for Ask.
 - `instructionsFiles: [String]` — optional relative paths (local) or page IDs (cloud) of ingestion skills, style guides, or conventions docs used during filing.
@@ -144,8 +144,9 @@ Available from the Meeting Viewer toolbar / **More** menu for finished meetings 
 
 ## Cloud adapters (PR 3)
 
-- **`NotionKnowledgeBase`:** uses Notion REST API over Mysli's existing `HTTPTransport` seam (fully fakeable in unit tests via `HTTPFakes`). Supports internal integration tokens in Keychain, searching/listing pages in a selected parent page or database, converting Notion blocks ↔ bounded Markdown, duplicate search by property/title/date, and creating or appending pages on explicit approval.
-- **`ConfluenceKnowledgeBase`:** uses Confluence Cloud REST API v2 over `HTTPTransport`, API token + email + base URL (token in Keychain), space listing, storage-format ↔ bounded Markdown conversion, duplicate search by CQL/title/date, and creating or updating pages on explicit approval.
+- **`NotionKnowledgeBase`:** uses Notion REST API (`https://api.notion.com/v1`, `Notion-Version: 2022-06-28`, `Authorization: Bearer <token>`) over Mysli's existing `HTTPTransport` seam (fully fakeable in unit tests via `HTTPFakes`). Supports internal integration tokens in Keychain (`io.github.christianvilen.mysli.kb-tokens`), `verifyConnection()`, listing pages via database query, child-page blocks, or workspace search, converting Notion blocks ↔ bounded UTF-8 Markdown (`NotionMarkdownConverter`), duplicate matching by property/title/date, and creating or appending pages on explicit approval.
+- **`ConfluenceKnowledgeBase`:** uses Confluence Cloud REST API v2 (`/wiki/api/v2/...`) and CQL search (`/wiki/rest/api/content/search`) over `HTTPTransport`, with HTTPS-only base URL validation and HTTP Basic auth (`email:token`, token in Keychain). Supports `verifyConnection()`, space page listing with web URLs, Confluence XHTML storage-format ↔ bounded UTF-8 Markdown conversion (`ConfluenceStorageConverter`), CQL + title/date duplicate detection, and creating or updating pages with version increment on explicit approval.
+- **Settings UI (`KnowledgeBaseCloudEditorSheetController`):** **Add Notion…** and **Add Confluence…** buttons on **Settings → Knowledge Bases** open a native cloud configuration sheet with a never-pre-filled secure token field, saved/remove/replace controls, **Test Connection** (only Test Connection and Save send verification requests), and clean Keychain token removal when a cloud KB is removed.
 
 ## Privacy and logging
 

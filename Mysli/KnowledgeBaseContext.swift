@@ -123,6 +123,7 @@ struct KnowledgeBaseContextProvider: Sendable {
             let glossarySet = Set(profile.glossaryFiles.map { $0.lowercased() })
             for page in pages {
                 let isGlossary = glossarySet.contains(page.relativePath.lowercased())
+                    || glossarySet.contains(page.id.rawValue.lowercased())
                 let score = Self.score(page: page, keywords: keywords)
                 if score > 0 || isGlossary {
                     ranked.append(RankedCandidate(store: store, page: page, isGlossary: isGlossary, score: score))
