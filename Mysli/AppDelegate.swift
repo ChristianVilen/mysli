@@ -245,9 +245,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // False until setupPermissions() reads the grants. Hotkey setup calls updateStatus() before that,
     // and grants that were not read yet must not show warnings or open screenshot setup.
     private var permissionHandlingEnabled = false
-    // False until the launch passes the move question. A quit before that must not create the
-    // lazy services only to shut them down.
+    // False until the launch passes the move question. A quit or Dock reopen before that
+    // must not create lazy services or windows prematurely.
     private var servicesStarted = false
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard servicesStarted else { return true }
+        guard !OrdinaryWindowActivation.shared.hasOpenWindows else { return true }
+        settingsWindow.show()
+        Task { await self.calendarReminders?.refresh() }
+        return false
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard servicesStarted else { return .terminateNow }

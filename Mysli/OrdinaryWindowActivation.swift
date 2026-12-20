@@ -10,6 +10,8 @@ final class OrdinaryWindowActivation {
     private let activateApp: () -> Void
     private let nextTurn: (@escaping @MainActor () -> Void) -> Void
 
+    var hasOpenWindows: Bool { !windows.isEmpty }
+
     init(setPolicy: @escaping (NSApplication.ActivationPolicy) -> Void = { NSApp.setActivationPolicy($0) },
          activateApp: @escaping () -> Void = { NSApp.activate(ignoringOtherApps: true) },
          nextTurn: @escaping (@escaping @MainActor () -> Void) -> Void = { work in Task { @MainActor in work() } }) {

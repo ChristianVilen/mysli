@@ -50,6 +50,17 @@ enum KnowledgeBaseTextSearch {
         return false
     }
 
+    static func pageTokens(for page: KnowledgeBasePageSummary,
+                           locale: Locale = .current) -> (titleTokens: [String], allTokens: [String]) {
+        let title = tokenize(page.title, locale: locale)
+        let path = tokenize(page.relativePath, locale: locale)
+        let headings = page.headings.flatMap { tokenize($0, locale: locale) }
+        let tags = page.tags.flatMap { tokenize($0, locale: locale) }
+        let body = tokenize(page.searchableExcerpt, locale: locale)
+        let titleAndPath = title + path
+        return (titleTokens: titleAndPath, allTokens: titleAndPath + headings + tags + body)
+    }
+
     /// Ranks items by distinct keyword hits, title hits, capped occurrences, then original order.
     static func rank<Item>(_ items: [(item: Item, titleTokens: [String], allTokens: [String])],
                            keywords: [String]) -> [Item] {

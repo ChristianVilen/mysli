@@ -4,12 +4,14 @@ import Cocoa
 final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
     let statusMenu: StatusMenu
     let settingsWindow: SettingsWindowController
+    private let activation: OrdinaryWindowActivation
     private let keepAwake: KeepAwakeController
     private var statusItem: NSStatusItem?
 
     init(defaults: UserDefaults = UserDefaults(suiteName: "Mysli.TestHost")!,
          present: @escaping @MainActor (NSWindow) -> Void = SettingsWindowController.presentWindow,
          activation: OrdinaryWindowActivation = .shared) {
+        self.activation = activation
         let settings = Settings(defaults: defaults, loginItem: DisabledLoginItem())
         keepAwake = KeepAwakeController(wakeManager: WakeManager(preventer: PreviewSleepPreventer()),
                                         keepDisplayAwake: settings.keepDisplayAwake, notifier: PreviewNotifier())
@@ -46,6 +48,12 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
         statusItem = item
         NSApp.mainMenu = statusMenu.applicationMenu()
         settingsWindow.show()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !activation.hasOpenWindows else { return true }
+        settingsWindow.show()
+        return false
     }
 }
 

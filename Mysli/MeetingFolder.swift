@@ -202,15 +202,41 @@ struct MeetingFolder: Hashable {
     func previousInSeries() -> MeetingFolder? {
         guard let seriesID,
               let currentStart = StartName(name, calendar: Self.nameCalendar) else { return nil }
-        let candidates: [(folder: MeetingFolder, start: StartName)] = Self.all(in: url.deletingLastPathComponent())
+        return Self.latestSummarized(inSeries: seriesID, in: url.deletingLastPathComponent(), before: currentStart)
+    }
+
+    /// The newest summarized folder in `root` with `seriesID`, optionally strictly earlier than `before`.
+    static func latestSummarized(inSeries seriesID: String,
+                                 in root: URL,
+                                 before cutoff: StartName? = nil) -> MeetingFolder? {
+        guard let normalized = normalizedSeriesID(seriesID) else { return nil }
+        let candidates: [(folder: MeetingFolder, start: StartName)] = all(in: root)
             .compactMap { folder, stage in
                 guard stage == .done,
-                      let start = StartName(folder.name, calendar: Self.nameCalendar),
-                      start < currentStart else { return nil }
+                      let start = StartName(folder.name, calendar: Self.nameCalendar) else { return nil }
+                if let cutoff, !(start < cutoff) { return nil }
                 return (folder, start)
             }
             .sorted { $0.start > $1.start }
-        return candidates.first { $0.folder.seriesID == seriesID }?.folder
+        return candidates.first { $0.folder.seriesID == normalized }?.folder
+    }
+
+    /// The newest summarized folder in `root` with `seriesID` that started before `date`.
+    static func latestSummarized(inSeries seriesID: String,
+                                 in root: URL,
+                                 before date: Date,
+                                 calendar: Calendar = .current) -> MeetingFolder? {
+        guard let normalized = normalizedSeriesID(seriesID) else { return nil }
+        let candidates: [(folder: MeetingFolder, start: StartName, localStart: Date)] = all(in: root)
+            .compactMap { folder, stage in
+                guard stage == .done,
+                      let start = StartName(folder.name, calendar: Self.nameCalendar),
+                      let localStart = folder.start(calendar: calendar),
+                      localStart < date else { return nil }
+                return (folder, start, localStart)
+            }
+            .sorted { $0.start > $1.start }
+        return candidates.first { $0.folder.seriesID == normalized }?.folder
     }
 
     static func folderName(startingAt date: Date) -> String {

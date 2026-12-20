@@ -2,7 +2,7 @@ import Foundation
 
 /// Which events get a start offer, and when. Read from the saved preferences at each check.
 private struct StartOfferRule {
-    /// A start this far in the past still gets its offer, for a Mac that wakes late.
+    /// A start this far in the past still gets its offer or auto-record start, for a Mac that wakes late.
     static let grace: TimeInterval = 120
     let lead: TimeInterval
     let needsVideoLink: Bool
@@ -32,8 +32,23 @@ final class CalendarReminderController {
         case notificationFailed
     }
 
+    private enum AccessMode {
+        case inactive
+        case scheduleOnly
+        case remindersAndSchedule
+    }
+
     private(set) var status: Status = .off
     var onStatusChange: (() -> Void)?
+    private(set) var upcomingOccurrences: [CalendarOccurrence] = []
+    var onUpcomingChange: (() -> Void)?
+    var autoRecordIDs: Set<CalendarOccurrence.ID> { Set(autoRecord.keys) }
+    /// Read-only lookup for prep notes before starting a recording.
+    var prepNotesForEvent: ((CalendarOccurrence.ID) -> String?)?
+    /// Called only after a recording session actually starts so failed starts never lose user drafts.
+    var clearPrepNotes: ((CalendarOccurrence.ID) -> Void)?
+
+    var calendarAccess: CalendarAccess { source.authorization }
 
     private let source: CalendarEventSource
     private let notifications: CalendarReminderNotifying
@@ -42,6 +57,7 @@ final class CalendarReminderController {
     private let settings: Settings
     private let store: CalendarReminderStore
     private let now: () -> Date
+    private let calendar: Calendar
     private struct Offer {
         enum Kind {
             case start(CalendarOccurrence)
@@ -74,17 +90,33 @@ final class CalendarReminderController {
     }
     private var offer: Offer?
     private var recordingLink: RecordingLink?
-    private var enabled = false
+    private var remindersEnabled = false
+    private var isShutDown = false
+    private var isWatching = false
     private var generation = UUID()
     private var permissionRequest: UUID?
     private var worker: Task<Void, Never>?
+    private var workerID: UUID?
     private var refreshRevision = 0
     private var dirty = false
     private var unshownEvents: Set<CalendarOccurrence.ID> = []
+    private var lastEvents: [CalendarOccurrence] = []
+    /// Tracks occurrences opted into per-meeting auto-record along with their last-known end date for pruning.
+    private var autoRecord: [CalendarOccurrence.ID: Date?] = [:]
+
+    private var scheduleActive: Bool {
+        !isShutDown && settings.meetingsEnabled && source.authorization == .full
+    }
+
+    private var shouldRun: Bool {
+        remindersEnabled || scheduleActive
+    }
 
     init(source: CalendarEventSource, notifications: CalendarReminderNotifying,
          recorder: CalendarReminderRecording, driver: CalendarReminderDriving,
-         settings: Settings, store: CalendarReminderStore, now: @escaping () -> Date = Date.init) {
+         settings: Settings, store: CalendarReminderStore,
+         now: @escaping () -> Date = Date.init,
+         calendar: Calendar = .autoupdatingCurrent) {
         self.source = source
         self.notifications = notifications
         self.recorder = recorder
@@ -92,14 +124,25 @@ final class CalendarReminderController {
         self.settings = settings
         self.store = store
         self.now = now
+        self.calendar = calendar
     }
 
     func setEnabled(_ enabled: Bool) async {
+        isShutDown = false
         let enabled = enabled && settings.meetingsEnabled
         settings.calendarRecordingRemindersEnabled = enabled
-        reset()
-        self.enabled = enabled
-        guard enabled else { setStatus(.off); return }
+        reset(keepSchedule: settings.meetingsEnabled && source.authorization == .full)
+        remindersEnabled = enabled
+        guard enabled else {
+            setStatus(.off)
+            if scheduleActive {
+                watch()
+                rescheduleDriver(canPostReminders: false)
+            } else {
+                clearScheduleIfNeeded(clearAutoRecord: !settings.meetingsEnabled)
+            }
+            return
+        }
         let stamp = generation
         permissionRequest = stamp
         defer { if permissionRequest == stamp { permissionRequest = nil } }
@@ -108,6 +151,7 @@ final class CalendarReminderController {
         guard valid(stamp) else { return }
         guard source.authorization == .full else {
             watch()
+            clearScheduleIfNeeded(stopDriver: false)
             setStatus(.calendarAccessRequired)
             return
         }
@@ -118,19 +162,29 @@ final class CalendarReminderController {
     }
 
     func resume() async {
-        reset()
-        enabled = settings.meetingsEnabled && settings.calendarRecordingRemindersEnabled
-        guard enabled else { setStatus(.off); return }
-        await activate()
+        isShutDown = false
+        reset(keepSchedule: false)
+        remindersEnabled = settings.meetingsEnabled && settings.calendarRecordingRemindersEnabled
+        if remindersEnabled {
+            await activate()
+            return
+        }
+        setStatus(.off)
+        guard scheduleActive else {
+            clearScheduleIfNeeded(clearAutoRecord: !settings.meetingsEnabled)
+            return
+        }
+        watch()
+        await refresh()
     }
 
     private func activate() async {
         watch()
-        guard await accessIsReady(generation) else { return }
         await refresh()
     }
 
     private func watch() {
+        isWatching = true
         driver.start { [weak self] in
             guard let self else { return }
             Task { await self.refresh() }
@@ -138,40 +192,98 @@ final class CalendarReminderController {
     }
 
     func refresh() async {
-        guard enabled, permissionRequest == nil else { return }
+        guard !isShutDown, permissionRequest == nil else { return }
+        if !remindersEnabled {
+            guard scheduleActive else {
+                clearScheduleIfNeeded(clearAutoRecord: !settings.meetingsEnabled)
+                return
+            }
+            if !isWatching { watch() }
+        }
         refreshRevision += 1
         dirty = true
         if let worker { await worker.value; return }
+        let id = UUID()
+        workerID = id
         let task = Task { [weak self] in
             guard let self else { return }
-            while self.dirty && self.enabled {
+            while self.workerID == id && self.dirty && self.shouldRun {
                 self.dirty = false
                 await self.reconcile()
             }
-            self.worker = nil
+            if self.workerID == id {
+                self.worker = nil
+                self.workerID = nil
+            }
         }
         worker = task
         await task.value
     }
 
+    func isAutoRecordEnabled(for id: CalendarOccurrence.ID) -> Bool {
+        autoRecord[id] != nil
+    }
+
+    func setAutoRecord(_ enabled: Bool, for id: CalendarOccurrence.ID) {
+        let changed: Bool
+        if enabled {
+            changed = autoRecord[id] == nil
+            if changed {
+                let end = lastEvents.first(where: { $0.id == id })?.end
+                autoRecord[id] = .some(end)
+            }
+        } else {
+            changed = autoRecord.removeValue(forKey: id) != nil
+        }
+        guard changed else { return }
+        if enabled, scheduleActive, !isWatching {
+            watch()
+        }
+        rescheduleDriver()
+        onUpcomingChange?()
+    }
+
+    func startRecording(for event: CalendarOccurrence, initialNotes: String? = nil) async -> UUID? {
+        guard recorder.activeSessionID == nil else { return nil }
+        let stamp = generation
+        let session = await beginRecording(
+            for: event,
+            initialNotes: initialNotes,
+            showControls: false,
+            consumeReminder: remindersEnabled,
+            stamp: stamp
+        )
+        if let session, case .associated(let link) = recordingLink, link.session == session {
+            await refresh()
+        }
+        return session
+    }
+
     private func reconcile() async {
         let stamp = generation
-        guard await accessIsReady(stamp) else { return }
+        guard !isShutDown else { return }
+        let mode = await resolveAccess(stamp: stamp, allowScheduleWithoutNotifications: true)
+        guard mode != .inactive else { return }
+        let canPostReminders = (mode == .remindersAndSchedule)
+        let activeStamp = generation
         let revision = refreshRevision
+
         do {
             let date = now()
+            let queryEnd = max(date.addingTimeInterval(86_400), upcomingCutoff(for: date))
             let events = try await source.occurrences(from: date.addingTimeInterval(-StartOfferRule.grace),
-                                                      to: date.addingTimeInterval(86_400))
-            guard valid(stamp), revision == refreshRevision, await accessIsReady(stamp),
-                  revision == refreshRevision else { return }
+                                                      to: queryEnd)
+            guard await checkStillActive(stamp: activeStamp, revision: revision,
+                                         requireNotifications: canPostReminders) else { return }
             var associatedEvent: CalendarOccurrence?
             if let event = recordingLink?.event {
                 associatedEvent = try await source.occurrence(id: event.id)
-                guard valid(stamp), revision == refreshRevision, await accessIsReady(stamp),
-                      revision == refreshRevision else { return }
+                guard await checkStillActive(stamp: activeStamp, revision: revision,
+                                             requireNotifications: canPostReminders) else { return }
             }
-            // An end reminder retries for the linked event, which can be outside `events`.
-            unshownEvents.formIntersection(events.map(\.id) + [associatedEvent?.id].compactMap { $0 })
+
+            let current = now()
+            updateSchedule(from: events, at: current)
             reconcileRecorder()
             if case .validating(let event, _) = recordingLink, associatedEvent != event {
                 recordingLink = nil
@@ -184,7 +296,32 @@ final class CalendarReminderController {
                     recordingLink = nil
                 }
             }
-            let current = now()
+
+            if recorder.activeSessionID == nil,
+               let autoEvent = dueAutoRecordEvent(in: events, at: current) {
+                clearAutoRecord(autoEvent.id)
+                invalidate { $0.session == nil }
+                _ = await beginRecording(
+                    for: autoEvent,
+                    initialNotes: nil,
+                    showControls: true,
+                    consumeReminder: false,
+                    stamp: activeStamp
+                )
+                guard !isShutDown, generation == activeStamp else { return }
+                if revision != refreshRevision {
+                    dirty = true
+                    return
+                }
+            }
+
+            guard canPostReminders else {
+                rescheduleDriver(canPostReminders: false)
+                return
+            }
+
+            // An end reminder retries for the linked event, which can be outside `events`.
+            unshownEvents.formIntersection(events.map(\.id) + [associatedEvent?.id].compactMap { $0 })
             let rule = StartOfferRule(settings)
             invalidate { item in
                 switch item.kind {
@@ -199,7 +336,8 @@ final class CalendarReminderController {
                 }
             }
             let consumed = store.consumed(at: current)
-            let due = events.filter { rule.isDue($0, at: current) && !consumed.contains($0.id) }.sorted { $0.start == $1.start ? $0.id < $1.id : $0.start < $1.start }
+            let due = events.filter { rule.isDue($0, at: current) && !consumed.contains($0.id) }
+                .sorted { $0.start == $1.start ? $0.id < $1.id : $0.start < $1.start }
             let offered = recorder.activeSessionID == nil && offer == nil ? due.first : nil
             store.consume(due.filter { $0.id != offered?.id } + events.filter { consumed.contains($0.id) }, at: current)
             var allShown = true
@@ -208,36 +346,219 @@ final class CalendarReminderController {
                 allShown = await post(.start(offered))
                 if allShown { store.consume([offered], at: current) }
             }
-            guard valid(stamp), revision == refreshRevision, await accessIsReady(stamp),
-                  revision == refreshRevision else { return }
+            guard await checkStillActive(stamp: activeStamp, revision: revision, requireNotifications: true) else { return }
             if case .associated(var link) = recordingLink, link.endReminder != .continued,
                link.endReminder != .offered(link.event.end), link.event.end <= now(), offer == nil {
                 link.endReminder = .offered(link.event.end)
                 recordingLink = .associated(link)
                 let shown = await post(.end(link.event, session: link.session))
-                if !shown, case .associated(var current) = recordingLink, current.session == link.session,
-                   current.endReminder == link.endReminder {
-                    current.endReminder = .waiting
-                    recordingLink = .associated(current)
+                if !shown, case .associated(var currentLink) = recordingLink, currentLink.session == link.session,
+                   currentLink.endReminder == link.endReminder {
+                    currentLink.endReminder = .waiting
+                    recordingLink = .associated(currentLink)
                 }
                 allShown = allShown && shown
             }
-            guard valid(stamp), revision == refreshRevision else { return }
-            let future = events.filter(rule.wants).map(rule.offerTime).filter { $0 > now() }
-            var end: Date?
-            if case .associated(let link) = recordingLink, link.endReminder != .continued, link.event.end > now() {
-                end = link.event.end
-            }
-            let offerEnd = offer.flatMap { $0.session == nil ? $0.event.end : nil }
-            driver.schedule(at: (future + [offerEnd, end].compactMap { $0 }).min())
+            guard valid(activeStamp), revision == refreshRevision else { return }
+            rescheduleDriver(canPostReminders: true)
             setStatus(allShown ? .ready : .notificationFailed)
         } catch {
-            guard valid(stamp), revision == refreshRevision else { return }
+            guard !isShutDown, generation == activeStamp, revision == refreshRevision else { return }
             if case .validating = recordingLink { recordingLink = nil }
+            if canPostReminders {
+                invalidate { _ in true }
+                driver.schedule(at: nil)
+                setStatus(.readFailed)
+            } else {
+                driver.schedule(at: nil)
+            }
+        }
+    }
+
+    private func resolveAccess(stamp: UUID, allowScheduleWithoutNotifications: Bool) async -> AccessMode {
+        guard !isShutDown, generation == stamp else { return .inactive }
+        if !remindersEnabled {
+            guard scheduleActive else {
+                clearScheduleIfNeeded(clearAutoRecord: !settings.meetingsEnabled)
+                return .inactive
+            }
+            return .scheduleOnly
+        }
+        guard settings.meetingsEnabled else { return .inactive }
+        if source.authorization != .full {
+            transitionToMissingAccess(.calendarAccessRequired)
+            clearScheduleIfNeeded(stopDriver: false)
+            return .inactive
+        }
+        let granted = await notifications.authorizationGranted()
+        guard valid(stamp) else { return .inactive }
+        if source.authorization != .full {
+            transitionToMissingAccess(.calendarAccessRequired)
+            clearScheduleIfNeeded(stopDriver: false)
+            return .inactive
+        }
+        if !granted {
+            transitionToMissingAccess(.notificationsRequired)
+            return allowScheduleWithoutNotifications ? .scheduleOnly : .inactive
+        }
+        return .remindersAndSchedule
+    }
+
+    private func checkStillActive(stamp: UUID, revision: Int, requireNotifications: Bool) async -> Bool {
+        guard !isShutDown, generation == stamp, revision == refreshRevision, settings.meetingsEnabled else {
+            return false
+        }
+        let mode = await resolveAccess(stamp: stamp, allowScheduleWithoutNotifications: !requireNotifications)
+        guard !isShutDown, generation == stamp, revision == refreshRevision else { return false }
+        return requireNotifications ? mode == .remindersAndSchedule : mode != .inactive
+    }
+
+    private func transitionToMissingAccess(_ newStatus: Status) {
+        let wasAlreadyMissing = (status == newStatus)
+        if !wasAlreadyMissing {
+            generation = UUID()
+            recordingLink = nil
             invalidate { _ in true }
             driver.schedule(at: nil)
-            setStatus(.readFailed)
+            setStatus(newStatus)
+        } else {
+            invalidate { _ in true }
         }
+    }
+
+    /// Starts recording for `event`, clears any stored prep draft and auto-record opt-in only after
+    /// the recorder accepts the session, and validates/links the occurrence for end-of-meeting reminders.
+    private func beginRecording(for event: CalendarOccurrence,
+                                initialNotes: String?,
+                                showControls: Bool,
+                                consumeReminder: Bool,
+                                stamp: UUID) async -> UUID? {
+        let notes = initialNotes ?? prepNotesForEvent?(event.id)
+        let session = await recorder.startRecording(title: event.displayTitle,
+                                                    seriesID: event.seriesID,
+                                                    initialNotes: notes)
+        guard let session else { return nil }
+        clearPrepNotes?(event.id)
+        clearAutoRecord(event.id)
+        guard recorder.activeSessionID == session else { return nil }
+        if showControls { recorder.showControls() }
+        reconcileRecorder()
+        guard !isShutDown, generation == stamp, settings.meetingsEnabled,
+              source.authorization == .full else { return session }
+        if consumeReminder {
+            store.consume([event], at: now())
+        }
+        await associateRecording(event: event, session: session, stamp: stamp)
+        return session
+    }
+
+    private func clearAutoRecord(_ id: CalendarOccurrence.ID) {
+        guard autoRecord.removeValue(forKey: id) != nil else { return }
+        onUpcomingChange?()
+    }
+
+    private func upcomingCutoff(for date: Date) -> Date {
+        let startOfToday = calendar.startOfDay(for: date)
+        return calendar.date(byAdding: .day, value: 1, to: startOfToday) ?? date.addingTimeInterval(86_400)
+    }
+
+    private func updateSchedule(from events: [CalendarOccurrence], at current: Date) {
+        lastEvents = events
+        for event in events where autoRecord[event.id] != nil {
+            autoRecord[event.id] = .some(event.end)
+        }
+        let cutoff = upcomingCutoff(for: current)
+        let nextUpcoming = events
+            .filter { $0.eligible && $0.end > current && $0.start < cutoff }
+            .sorted { $0.start == $1.start ? $0.id < $1.id : $0.start < $1.start }
+        var autoChanged = false
+        for (id, end) in autoRecord {
+            if let end, end <= current {
+                autoRecord.removeValue(forKey: id)
+                autoChanged = true
+            }
+        }
+        let changed = upcomingDiffers(upcomingOccurrences, nextUpcoming) || autoChanged
+        upcomingOccurrences = nextUpcoming
+        if changed { onUpcomingChange?() }
+    }
+
+    private func dueAutoRecordEvent(in events: [CalendarOccurrence], at current: Date) -> CalendarOccurrence? {
+        events
+            .filter { event in
+                autoRecord[event.id] != nil
+                    && event.eligible
+                    && event.start <= current
+                    && event.start >= current.addingTimeInterval(-StartOfferRule.grace)
+                    && event.end > current
+            }
+            .sorted { $0.start == $1.start ? $0.id < $1.id : $0.start < $1.start }
+            .first
+    }
+
+    private func associateRecording(event: CalendarOccurrence, session: UUID, stamp: UUID) async {
+        guard !isShutDown, generation == stamp, settings.meetingsEnabled,
+              source.authorization == .full, recorder.activeSessionID == session else { return }
+        recordingLink = .validating(event, session: session)
+        defer {
+            if case .validating(_, let pending) = recordingLink, pending == session {
+                recordingLink = nil
+            }
+        }
+        guard let fresh = try? await source.occurrence(id: event.id),
+              !isShutDown, generation == stamp, settings.meetingsEnabled,
+              source.authorization == .full, recorder.activeSessionID == session,
+              case .validating(_, let pending) = recordingLink, pending == session,
+              fresh == event, fresh.eligible else { return }
+        recordingLink = .associated(Association(event: event, session: session))
+    }
+
+    private func rescheduleDriver(canPostReminders: Bool? = nil) {
+        guard isWatching, !isShutDown else { return }
+        let includeReminders = canPostReminders
+            ?? (remindersEnabled && status != .calendarAccessRequired && status != .notificationsRequired)
+        let current = now()
+        var dates: [Date] = []
+        if includeReminders {
+            let rule = StartOfferRule(settings)
+            let linkedID = recordingLink?.event.id
+            dates.append(contentsOf: lastEvents
+                .filter { $0.id != linkedID && rule.wants($0) }
+                .map(rule.offerTime)
+                .filter { $0 > current })
+            if case .associated(let link) = recordingLink, link.endReminder != .continued, link.event.end > current {
+                dates.append(link.event.end)
+            }
+            if let offerEnd = offer.flatMap({ $0.session == nil ? $0.event.end : nil }) {
+                dates.append(offerEnd)
+            }
+        }
+        dates.append(contentsOf: lastEvents
+            .filter { autoRecord[$0.id] != nil && $0.eligible && $0.start > current }
+            .map(\.start))
+        dates.append(contentsOf: upcomingOccurrences.map(\.end).filter { $0 > current })
+        driver.schedule(at: dates.min())
+    }
+
+    private func upcomingDiffers(_ lhs: [CalendarOccurrence], _ rhs: [CalendarOccurrence]) -> Bool {
+        lhs != rhs || zip(lhs, rhs).contains { $0.videoLink != $1.videoLink || $0.seriesID != $1.seriesID }
+    }
+
+    private func clearScheduleIfNeeded(clearAutoRecord: Bool = false, stopDriver: Bool = true) {
+        let hadUpcoming = !upcomingOccurrences.isEmpty
+        let hadAuto = clearAutoRecord && !autoRecord.isEmpty
+        upcomingOccurrences = []
+        lastEvents = []
+        if clearAutoRecord {
+            autoRecord = [:]
+        }
+        if stopDriver {
+            driver.stop()
+            isWatching = false
+        } else if isWatching {
+            driver.schedule(at: nil)
+        }
+        if hadUpcoming || hadAuto { onUpcomingChange?() }
     }
 
     /// False when the notification center refused the reminder. The refusal is logged once for
@@ -269,7 +590,7 @@ final class CalendarReminderController {
 
     func recorderDidChange() {
         reconcileRecorder()
-        guard enabled else { return }
+        guard shouldRun else { return }
         Task { await self.refresh() }
     }
 
@@ -281,49 +602,30 @@ final class CalendarReminderController {
     }
 
     func shutDown() {
-        enabled = false
-        reset()
+        isShutDown = true
+        remindersEnabled = false
+        reset(keepSchedule: false)
+        clearScheduleIfNeeded(clearAutoRecord: true)
         setStatus(.off)
     }
 
-    private func reset() {
+    private func reset(keepSchedule: Bool) {
         generation = UUID()
         permissionRequest = nil
         refreshRevision += 1
         dirty = false
+        worker = nil
+        workerID = nil
         recordingLink = nil
         invalidate { _ in true }
         driver.stop()
+        isWatching = false
+        if !keepSchedule {
+            lastEvents = []
+        }
     }
 
-    private func valid(_ stamp: UUID) -> Bool { enabled && generation == stamp }
-
-    private func accessIsReady(_ stamp: UUID) async -> Bool {
-        guard valid(stamp) else { return false }
-        if source.authorization != .full {
-            accessRequired(.calendarAccessRequired)
-            return false
-        }
-        let granted = await notifications.authorizationGranted()
-        guard valid(stamp) else { return false }
-        if source.authorization != .full {
-            accessRequired(.calendarAccessRequired)
-            return false
-        }
-        if !granted {
-            accessRequired(.notificationsRequired)
-            return false
-        }
-        return true
-    }
-
-    private func accessRequired(_ status: Status) {
-        generation = UUID()
-        recordingLink = nil
-        invalidate { _ in true }
-        driver.schedule(at: nil)
-        setStatus(status)
-    }
+    private func valid(_ stamp: UUID) -> Bool { !isShutDown && remindersEnabled && generation == stamp }
 
     private func setStatus(_ value: Status) {
         guard status != value else { return }
@@ -339,14 +641,16 @@ final class CalendarReminderController {
 
     func handle(_ action: CalendarReminderAction, token: UUID) async {
         let stamp = generation
-        guard enabled, var item = offer, item.token == token, !item.claimed else { return }
+        guard remindersEnabled, var item = offer, item.token == token, !item.claimed else { return }
         item.claimed = true
         offer = item
         notifications.cancel(tokens: [token])
-        guard await accessIsReady(stamp), offer?.token == token else { return }
+        guard await resolveAccess(stamp: stamp, allowScheduleWithoutNotifications: false) == .remindersAndSchedule,
+              offer?.token == token else { return }
         do {
             let event = try await source.occurrence(id: item.event.id)
-            guard valid(stamp), await accessIsReady(stamp), offer?.token == token else { return }
+            guard await resolveAccess(stamp: stamp, allowScheduleWithoutNotifications: false) == .remindersAndSchedule,
+                  offer?.token == token else { return }
             offer = nil
             guard let event, event == item.event, item.event.eligible else { return }
             switch item.kind {
@@ -368,18 +672,15 @@ final class CalendarReminderController {
                 // comparison leaves out.
                 guard action == .start, StartOfferRule(settings).wants(event), item.event.end > now(),
                       recorder.activeSessionID == nil else { return }
-                let session = await recorder.startRecording(title: event.displayTitle, seriesID: event.seriesID)
-                guard valid(stamp), await accessIsReady(stamp), let session,
-                      recorder.activeSessionID == session else { return }
-                recordingLink = .validating(item.event, session: session)
-                defer {
-                    if case .validating(_, let pending) = recordingLink, pending == session { recordingLink = nil }
-                }
-                let current = try await source.occurrence(id: item.event.id)
-                guard valid(stamp), await accessIsReady(stamp), recorder.activeSessionID == session,
-                      case .validating(_, let pending) = recordingLink, pending == session,
-                      current == item.event else { return }
-                recordingLink = .associated(Association(event: item.event, session: session))
+                guard let session = await beginRecording(
+                    for: item.event,
+                    initialNotes: nil,
+                    showControls: false,
+                    consumeReminder: false,
+                    stamp: stamp
+                ) else { return }
+                guard await resolveAccess(stamp: stamp, allowScheduleWithoutNotifications: false) == .remindersAndSchedule,
+                      case .associated(let link) = recordingLink, link.session == session else { return }
                 await refresh()
             }
         } catch {

@@ -85,6 +85,45 @@ final class MeetingRecorderTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: manualFolder.url.appendingPathComponent("meeting.json").path))
     }
 
+    func testStartRecordingSeedsValidatedInitialNotesOnlyWhenNonBlankAndCleansUpOnFailure() async throws {
+        let seededSession = await sut.startRecording(title: "Prep sync", initialNotes: "  Agenda\0:\n- Ship v1  \n")
+        XCTAssertNotNil(seededSession)
+        let seededFolder = try XCTUnwrap(sut.activeMeeting)
+        let rawNotes = try MeetingTypedNotesFile.read(in: seededFolder)
+        let entries = MeetingNoteDocument.parse(rawNotes)
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries.first?.time, .recording(0))
+        XCTAssertEqual(entries.first?.text, "Agenda:\n- Ship v1")
+        sut.stopRecording()
+
+        let hugeNotes = String(repeating: "a", count: MeetingTypedNotesFile.maximumBytes + 1_024)
+        let hugeSession = await sut.startRecording(title: "Huge prep", initialNotes: hugeNotes)
+        XCTAssertNotNil(hugeSession)
+        let hugeFolder = try XCTUnwrap(sut.activeMeeting)
+        let boundedNotes = try MeetingTypedNotesFile.read(in: hugeFolder)
+        XCTAssertLessThanOrEqual(boundedNotes.utf8.count, MeetingTypedNotesFile.maximumBytes)
+        sut.stopRecording()
+
+        let blankSession = await sut.startRecording(initialNotes: "   \n\t  ")
+        XCTAssertNotNil(blankSession)
+        let blankFolder = try XCTUnwrap(sut.activeMeeting)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: blankFolder.url(for: .notes).path))
+        sut.stopRecording()
+
+        let nilSession = await sut.startRecording(initialNotes: nil)
+        XCTAssertNotNil(nilSession)
+        let nilFolder = try XCTUnwrap(sut.activeMeeting)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: nilFolder.url(for: .notes).path))
+        sut.stopRecording()
+
+        let beforeFolders = Set(try FileManager.default.contentsOfDirectory(atPath: root.path))
+        capture.startError = NSError(domain: "Test", code: 1)
+        let failedSession = await sut.startRecording(title: "Failed", initialNotes: "Should clean up")
+        XCTAssertNil(failedSession)
+        let afterFolders = Set(try FileManager.default.contentsOfDirectory(atPath: root.path))
+        XCTAssertEqual(afterFolders, beforeFolders, "Failed capture must remove newly created folder even when initialNotes wrote notes.md")
+    }
+
     private var root: URL!
     private var microphone = MicrophoneAccess.granted
     private var answerMicrophonePrompt: () async -> Bool = { false }

@@ -17,11 +17,15 @@ final class OrdinaryWindowActivationTests: XCTestCase {
             policies = []
             let first = NSWindow()
             let second = NSWindow()
+            XCTAssertFalse(sut.hasOpenWindows)
             sut.open(first)
+            XCTAssertTrue(sut.hasOpenWindows)
             sut.open(second)
             sut.close(firstCloses ? first : second)
+            XCTAssertTrue(sut.hasOpenWindows)
             XCTAssertEqual(policies, [.regular])
             sut.close(firstCloses ? second : first)
+            XCTAssertFalse(sut.hasOpenWindows)
             XCTAssertEqual(policies, [.regular, .accessory])
         }
     }
@@ -55,11 +59,14 @@ final class OrdinaryWindowActivationTests: XCTestCase {
     func testClosingAWindowThatIsNotOpenChangesNothing() {
         let open = NSWindow()
         sut.close(open)
+        XCTAssertFalse(sut.hasOpenWindows)
         sut.open(open)
         sut.close(NSWindow())
+        XCTAssertTrue(sut.hasOpenWindows)
         XCTAssertEqual(policies, [.regular])
         sut.close(open)
         sut.close(open)
+        XCTAssertFalse(sut.hasOpenWindows)
         XCTAssertEqual(policies, [.regular, .accessory])
     }
 }

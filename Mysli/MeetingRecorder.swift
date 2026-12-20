@@ -346,8 +346,9 @@ final class MeetingRecorder {
         }
     }
 
-    func startRecording(title: String? = nil, seriesID: String? = nil) async -> UUID? {
+    func startRecording(title: String? = nil, seriesID: String? = nil, initialNotes: String? = nil) async -> UUID? {
         guard case .idle = state else { return nil }
+        let seedNotes = Self.validatedSeedNotes(initialNotes)
         let session = Session(id: UUID(), title: title.flatMap(MeetingTitle.normalized),
                               seriesID: seriesID.flatMap(MeetingFolder.normalizedSeriesID))
         let namesEnabled = teamsSpeakerNamesEnabled()
@@ -370,6 +371,9 @@ final class MeetingRecorder {
             do {
                 let lock = try meeting.lock()
                 try meeting.saveMetadata(title: session.title, seriesID: session.seriesID)
+                if let seedNotes {
+                    try meeting.write(seedNotes, to: .notes)
+                }
                 // Read the origin just before starting capture to align both tracks and click times.
                 let clock = RecordingClock(origin: hostNow())
                 let handle: ActiveRecording
@@ -660,6 +664,24 @@ final class MeetingRecorder {
             MainActor.assumeIsolated { work() }
         }
         RunLoop.main.add(timer, forMode: .common)
+    }
+
+    /// Renders `initialNotes` into a valid `notes.md` document (stripping NUL bytes and staying
+    /// within `MeetingTypedNotesFile.maximumBytes`), or nil when empty.
+    private static func validatedSeedNotes(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let cleaned = raw.replacingOccurrences(of: "\0", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+        let rendered = MeetingNoteDocument.render([MeetingNoteEntry(time: .recording(0), text: cleaned)])
+        if (try? MeetingTypedNotesFile.validate(rendered)) != nil {
+            return rendered
+        }
+        let overhead = MeetingNoteDocument.render([MeetingNoteEntry(time: .recording(0), text: "")]).utf8.count
+        let budget = max(32, MeetingTypedNotesFile.maximumBytes - overhead)
+        let bounded = KnowledgeBaseContextProvider.truncateUTF8(cleaned, maxBytes: budget)
+        let boundedRendered = MeetingNoteDocument.render([MeetingNoteEntry(time: .recording(0), text: bounded)])
+        return (try? MeetingTypedNotesFile.validate(boundedRendered)) != nil ? boundedRendered : nil
     }
 
     static func showStartFailureAlert(reason: String, offersPermissions: Bool) -> Bool {

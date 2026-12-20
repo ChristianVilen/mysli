@@ -396,6 +396,7 @@ enum SummaryFeature: Equatable, Sendable {
     case backgroundGeneration
     case knowledgeBaseDraft
     case knowledgeBaseSetup
+    case prepBrief
 
     var title: String {
         switch self {
@@ -403,6 +404,7 @@ enum SummaryFeature: Equatable, Sendable {
         case .backgroundGeneration: "Background generation"
         case .knowledgeBaseDraft: "Send to Knowledge Base drafts"
         case .knowledgeBaseSetup: "Detect Setup with AI"
+        case .prepBrief: "AI Prep Brief"
         }
     }
 }
@@ -582,9 +584,9 @@ extension [SummaryFailure] {
 }
 
 extension [SummaryEngine] {
-    /// Returns the immediate failure list when a non-summary feature is invoked with Apple on-device alone.
+    /// Returns the immediate failure list when a non-summary feature is invoked with Apple on-device.
     func unsupportedOnDeviceFailure(for feature: SummaryFeature) -> [SummaryFailure]? {
-        self == [.appleOnDevice] ? [.unsupportedOnDevice(feature)] : nil
+        contains(.appleOnDevice) ? [.unsupportedOnDevice(feature)] : nil
     }
 }
 

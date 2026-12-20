@@ -73,9 +73,15 @@ protocol CalendarReminderNotifying: AnyObject {
 @MainActor
 protocol CalendarReminderRecording: AnyObject {
     var activeSessionID: UUID? { get }
-    func startRecording(title: String?, seriesID: String?) async -> UUID?
+    func startRecording(title: String?, seriesID: String?, initialNotes: String?) async -> UUID?
     func stopRecording(ifSession: UUID)
     func showControls()
+}
+
+extension CalendarReminderRecording {
+    func startRecording(title: String?, seriesID: String?) async -> UUID? {
+        await startRecording(title: title, seriesID: seriesID, initialNotes: nil)
+    }
 }
 
 extension MeetingRecorder: CalendarReminderRecording {}

@@ -694,7 +694,7 @@ final class CalendarReminderTests: XCTestCase {
 }
 
 @MainActor
-private final class CalendarSourceFake: CalendarEventSource {
+final class CalendarSourceFake: CalendarEventSource {
     var authorization: CalendarAccess = .full
     var events: [CalendarOccurrence] = []
     var prompts = 0
@@ -716,7 +716,7 @@ private final class CalendarSourceFake: CalendarEventSource {
 }
 
 @MainActor
-private final class CalendarNoticesFake: CalendarReminderNotifying {
+final class CalendarNoticesFake: CalendarReminderNotifying {
     var authorized = true
     var prompts = 0
     var added: [CalendarReminder] = []
@@ -734,21 +734,28 @@ private final class CalendarNoticesFake: CalendarReminderNotifying {
 }
 
 @MainActor
-private final class CalendarRecorderFake: CalendarReminderRecording {
+final class CalendarRecorderFake: CalendarReminderRecording {
     var activeSessionID: UUID?
+    var failNextStart = false
     var titles: [String] = []
     var seriesIDs: [String?] = []
+    var initialNotes: [String?] = []
     var stops = 0
     var paused = false
     var controlsShown = 0
     func showControls() { controlsShown += 1 }
     var duringStart: (() async -> Void)?
-    func startRecording(title: String?, seriesID: String?) async -> UUID? {
+    func startRecording(title: String?, seriesID: String?, initialNotes: String?) async -> UUID? {
         guard activeSessionID == nil else { return nil }
+        if failNextStart {
+            failNextStart = false
+            return nil
+        }
         let id = UUID()
         activeSessionID = id
         titles.append(title ?? "")
         seriesIDs.append(seriesID)
+        self.initialNotes.append(initialNotes)
         await duringStart?()
         return activeSessionID == id ? id : nil
     }
@@ -760,7 +767,7 @@ private final class CalendarRecorderFake: CalendarReminderRecording {
 }
 
 @MainActor
-private final class CalendarDriverFake: CalendarReminderDriving {
+final class CalendarDriverFake: CalendarReminderDriving {
     var next: Date?
     var change: (@MainActor () -> Void)?
     func start(onChange: @escaping @MainActor () -> Void) { change = onChange }
