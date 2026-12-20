@@ -30,9 +30,15 @@ struct MeetingViewerServices {
     var actionItemsEnabled: () -> Bool
     /// Reads the summary tool in effect when a cross-meeting question starts.
     var summaryEngines: @MainActor () async -> [SummaryEngine]
+    var summaryToolTitle: () -> String
     /// Enabled knowledge bases allowed to participate in Ask.
     var askKnowledgeBases: () -> [KnowledgeBaseProfile]
+    var enabledKnowledgeBases: () -> [KnowledgeBaseProfile]
+    var defaultKnowledgeBase: () -> KnowledgeBaseProfile?
+    var addKnownWord: (KnownWordAddition) throws -> Void
     var asker: any MeetingAsking
+    var knowledgeBaseFiler: any KnowledgeBaseFiling
+    var knowledgeBaseStore: @Sendable (KnowledgeBaseProfile) -> any KnowledgeBaseStore
 
     init(meetingsFolder: @escaping () -> URL,
          recordingMeeting: @escaping () -> MeetingFolder?,
@@ -55,8 +61,14 @@ struct MeetingViewerServices {
          },
          actionItemsEnabled: @escaping () -> Bool = { false },
          summaryEngines: @escaping @MainActor () async -> [SummaryEngine] = { [] },
+         summaryToolTitle: @escaping () -> String = { SummaryTool.automatic.title },
          askKnowledgeBases: @escaping () -> [KnowledgeBaseProfile] = { [] },
-         asker: any MeetingAsking = InertMeetingAsker()) {
+         enabledKnowledgeBases: @escaping () -> [KnowledgeBaseProfile] = { [] },
+         defaultKnowledgeBase: @escaping () -> KnowledgeBaseProfile? = { nil },
+         addKnownWord: @escaping (KnownWordAddition) throws -> Void = { _ in },
+         asker: any MeetingAsking = InertMeetingAsker(),
+         knowledgeBaseFiler: any KnowledgeBaseFiling = InertKnowledgeBaseFiler(),
+         knowledgeBaseStore: @escaping @Sendable (KnowledgeBaseProfile) -> any KnowledgeBaseStore = { KnowledgeBaseStoreFactory.makeStore(for: $0) }) {
         self.meetingsFolder = meetingsFolder
         self.recordingMeeting = recordingMeeting
         self.hasJob = hasJob
@@ -75,8 +87,14 @@ struct MeetingViewerServices {
         self.copy = copy
         self.actionItemsEnabled = actionItemsEnabled
         self.summaryEngines = summaryEngines
+        self.summaryToolTitle = summaryToolTitle
         self.askKnowledgeBases = askKnowledgeBases
+        self.enabledKnowledgeBases = enabledKnowledgeBases
+        self.defaultKnowledgeBase = defaultKnowledgeBase
+        self.addKnownWord = addKnownWord
         self.asker = asker
+        self.knowledgeBaseFiler = knowledgeBaseFiler
+        self.knowledgeBaseStore = knowledgeBaseStore
     }
 }
 
@@ -87,11 +105,13 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
     private static let askID = NSToolbarItem.Identifier("ask")
     private static let retryID = NSToolbarItem.Identifier("retry")
     private static let copySummaryID = NSToolbarItem.Identifier("copySummary")
+    private static let sendToKBID = NSToolbarItem.Identifier("sendToKnowledgeBase")
     private static let checkWordsID = NSToolbarItem.Identifier("checkWords")
     private static let moreID = NSToolbarItem.Identifier("more")
 
     let content: MeetingViewerSplitController
     var detail: MeetingViewerDetailController { content.detail }
+    private(set) var filingSheet: KnowledgeBaseFilingSheetController?
     private let services: MeetingViewerServices
     private let activation: OrdinaryWindowActivation
     private let present: @MainActor (NSWindow) -> Void
@@ -105,10 +125,14 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
     private lazy var copySummaryItem = makeButton(Self.copySummaryID, label: "Copy Summary", symbol: "doc.on.doc",
                                                   toolTip: "Copy the text of summary.md",
                                                   action: #selector(copySummaryClicked))
+    private(set) lazy var sendToKBItem = makeButton(Self.sendToKBID, label: "Send to Knowledge Base", symbol: "tray.and.arrow.up",
+                                                    toolTip: "Send to Knowledge Base…",
+                                                    action: #selector(sendToKBClicked))
     private lazy var checkWordsItem = makeButton(Self.checkWordsID, label: "Check Words", symbol: "text.magnifyingglass",
                                                  toolTip: "Check Words", action: #selector(checkWordsClicked))
     private lazy var showInFinderItem = makeMenuItem("Show in Finder", #selector(showInFinderClicked))
     private lazy var openInDefaultAppItem = makeMenuItem("Open in Default App", #selector(openInDefaultAppClicked))
+    private(set) lazy var sendToKBMenuItem = makeMenuItem("Send to Knowledge Base…", #selector(sendToKBClicked))
     private lazy var updateSummaryItem = makeMenuItem("Update Summary", #selector(updateSummaryClicked))
     private lazy var updateSummaryAsItem = makeUpdateSummaryAsItem()
     private lazy var updateNotesItem = makeMenuItem("Update Notes", #selector(updateNotesClicked))
@@ -139,6 +163,7 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
         window.toolbarStyle = .unified
         window.delegate = self
         detail.onChange = { [weak self] in self?.updateWindow() }
+        content.onFiledStatusChange = { [weak self] in self?.updateWindow() }
         updateWindow()
     }
 
@@ -172,6 +197,8 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
     }
 
     func windowWillClose(_ notification: Notification) {
+        filingSheet?.cancelTasks()
+        filingSheet = nil
         content.leave()
         updateWindow()
         if let window { activation.close(window) }
@@ -192,7 +219,7 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, Self.askID, Self.retryID, Self.copySummaryID,
-         Self.checkWordsID, Self.moreID]
+         Self.sendToKBID, Self.checkWordsID, Self.moreID]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -205,6 +232,7 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
         case Self.askID: return askItem
         case Self.retryID: return retryItem
         case Self.copySummaryID: return copySummaryItem
+        case Self.sendToKBID: return sendToKBItem
         case Self.checkWordsID: return checkWordsItem
         case Self.moreID: return moreItem
         default: return nil
@@ -213,10 +241,15 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
 
     private func updateWindow() {
         guard let window else { return }
+        let enabledKBs = services.enabledKnowledgeBases()
         guard let meeting = detail.meeting else {
             window.title = "Meetings"
             window.subtitle = ""
             copySummaryItem.isEnabled = false
+            sendToKBItem.isHidden = true
+            sendToKBItem.isEnabled = false
+            sendToKBMenuItem.isHidden = enabledKBs.isEmpty
+            sendToKBMenuItem.isEnabled = false
             for item in [openInDefaultAppItem, showInFinderItem, updateSummaryItem, updateSummaryAsItem, updateNotesItem] { item.isEnabled = false }
             updateSummaryAsItem.submenu?.items.forEach { $0.isEnabled = false }
             checkWordsItem.isHidden = true
@@ -224,10 +257,22 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
             return
         }
         let files = detail.files
-        window.title = files?.title ?? content.sidebar.title(of: meeting) ?? meeting.title
-        window.subtitle = Self.subtitle(of: meeting, duration: files?.transcriptDuration)
+        let title = files?.title ?? content.sidebar.title(of: meeting) ?? meeting.title
+        window.title = title
         let canAct = !detail.isRecording && files?.folderExists == true
         let hasJob = services.hasJob(meeting)
+        let isDone = canAct && files?.stage == .done
+        let canSendToKB = isDone && !hasJob && !enabledKBs.isEmpty
+        sendToKBItem.isHidden = !canSendToKB
+        sendToKBItem.isEnabled = canSendToKB
+        sendToKBMenuItem.isHidden = enabledKBs.isEmpty
+        sendToKBMenuItem.isEnabled = canSendToKB
+        if isDone {
+            content.ensureFiledStatus(for: meeting, title: title)
+        }
+        window.subtitle = Self.subtitle(of: meeting,
+                                        duration: files?.transcriptDuration,
+                                        filedIn: isDone ? content.filedKnowledgeBaseNames(for: meeting) : [])
         let hasSummary = canAct && files?.summary.markdown != nil
         copySummaryItem.isEnabled = hasSummary
         openInDefaultAppItem.isEnabled = hasSummary
@@ -236,7 +281,7 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
         updateSummaryItem.isEnabled = canUpdate
         updateSummaryAsItem.isEnabled = canUpdate
         updateSummaryAsItem.submenu?.items.forEach { $0.isEnabled = canUpdate }
-        updateNotesItem.isEnabled = canAct && files?.stage == .done && !hasJob
+        updateNotesItem.isEnabled = isDone && !hasJob
         retryItem.isHidden = !(canAct && services.canRetry(meeting))
         let words = canAct ? services.wordsToCheck(meeting) : 0
         checkWordsItem.isHidden = words == 0
@@ -261,7 +306,7 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
     private func makeMoreItem() -> NSMenuToolbarItem {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        for item in [showInFinderItem, openInDefaultAppItem, .separator(), updateSummaryItem, updateSummaryAsItem, updateNotesItem] {
+        for item in [showInFinderItem, openInDefaultAppItem, sendToKBMenuItem, .separator(), updateSummaryItem, updateSummaryAsItem, updateNotesItem] {
             menu.addItem(item)
         }
         updateNotesItem.toolTip = "Makes the transcript and the summary again with the known words. It replaces changes that you made to the transcript by hand."
@@ -305,6 +350,58 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
         if let text = detail.files?.summary.markdown { services.copy(text) }
     }
 
+    @objc private func sendToKBClicked() {
+        _ = openFilingSheet()
+    }
+
+    /// Presents the Knowledge Base filing preview/approval sheet for the current finished meeting.
+    @discardableResult
+    func openFilingSheet() -> KnowledgeBaseFilingSheetController? {
+        guard filingSheet == nil,
+              let window,
+              let meeting = detail.meeting,
+              !detail.isRecording,
+              detail.files?.folderExists == true,
+              detail.files?.stage == .done,
+              !services.hasJob(meeting) else {
+            return nil
+        }
+        let enabled = services.enabledKnowledgeBases()
+        guard !enabled.isEmpty else { return nil }
+        let title = detail.files?.title ?? content.sidebar.title(of: meeting) ?? meeting.title
+        let controller = KnowledgeBaseFilingSheetController(
+            meeting: meeting,
+            meetingTitle: title,
+            profiles: enabled,
+            defaultProfile: services.defaultKnowledgeBase(),
+            filer: services.knowledgeBaseFiler,
+            callbacks: .init(
+                summaryEngines: services.summaryEngines,
+                summaryToolTitle: services.summaryToolTitle,
+                knownWords: services.knownWords,
+                addKnownWord: services.addKnownWord,
+                makeStore: services.knowledgeBaseStore,
+                checkWords: services.checkWords,
+                openURL: services.openURL,
+                showInFinder: services.showInFinder,
+                copy: services.copy,
+                onSaved: { [weak self] profile, _ in
+                    self?.content.markFiled(meeting: meeting, in: profile)
+                },
+                onDismiss: { [weak self, weak window] sheet in
+                    window?.endSheet(sheet)
+                    self?.filingSheet = nil
+                }
+            )
+        )
+        filingSheet = controller
+        if let sheet = controller.window {
+            window.beginSheet(sheet)
+            controller.focusInitialResponder()
+        }
+        return controller
+    }
+
     @objc private func checkWordsClicked() {
         if let meeting = detail.meeting { services.checkWords(meeting) }
     }
@@ -343,8 +440,9 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
 
     // MARK: Subtitle
 
-    /// "Tue 8 Dec 2026, 10:30 · 42 min": the start from the folder name and the transcript's duration.
-    static func subtitle(of meeting: MeetingFolder, duration: String?) -> String {
+    /// "Tue 8 Dec 2026, 10:30 · 42 min · Filed in Team Docs": the start from the folder name,
+    /// the transcript's duration, and any enabled knowledge bases that already contain this meeting.
+    static func subtitle(of meeting: MeetingFolder, duration: String?, filedIn: [String] = []) -> String {
         var parts: [String] = []
         if let start = meeting.start(calendar: .current) {
             parts.append(start.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year().hour().minute()))
@@ -352,6 +450,9 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
         if let seconds = duration.flatMap(TranscriptPage.seconds(from:)) {
             let units: Set<Duration.UnitsFormatStyle.Unit> = seconds < 60 ? [.seconds] : [.hours, .minutes]
             parts.append(Duration.seconds(seconds).formatted(.units(allowed: units, width: .abbreviated)))
+        }
+        if !filedIn.isEmpty {
+            parts.append("Filed in \(filedIn.joined(separator: ", "))")
         }
         return parts.joined(separator: " · ")
     }

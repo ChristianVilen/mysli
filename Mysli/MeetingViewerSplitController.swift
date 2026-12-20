@@ -11,6 +11,9 @@ final class MeetingViewerSplitController: NSSplitViewController {
     private(set) var searchCacheTask: Task<Void, Never>?
     /// The background read that parses action items from recent summaries when enabled.
     private(set) var actionItemsTask: Task<Void, Never>?
+    /// The background check that derives which enabled KBs already contain the shown finished meeting.
+    private(set) var filedStatusTask: Task<Void, Never>?
+    var onFiledStatusChange: (() -> Void)?
     var askTask: Task<Void, Never>? { askController?.task }
     var askView: MeetingAskView { ensureAskController().view }
     private let services: MeetingViewerServices
@@ -19,6 +22,9 @@ final class MeetingViewerSplitController: NSSplitViewController {
     private var listTask: Task<Void, Never>?
     private var searchCacheRoot: URL?
     private var actionItemsRoot: URL?
+    private var filedProfilesSnapshot: [KnowledgeBaseProfile] = []
+    private var filedKnowledgeBases: [MeetingFolder: [String]] = [:]
+    private var activeFiledCheck: (meeting: MeetingFolder, title: String)?
 
     init(services: MeetingViewerServices, now: @escaping () -> Date = Date.init) {
         self.services = services
@@ -61,6 +67,7 @@ final class MeetingViewerSplitController: NSSplitViewController {
     /// when the list comes. The task ends when both are on screen.
     @discardableResult
     func reload() -> Task<Void, Never> {
+        invalidateFiledStatus()
         detail.reload()
         let list = reloadList()
         return Task { [weak self] in
@@ -80,6 +87,8 @@ final class MeetingViewerSplitController: NSSplitViewController {
         actionItemsTask?.cancel()
         actionItemsTask = nil
         actionItemsRoot = nil
+        invalidateFiledStatus()
+        filedProfilesSnapshot = []
         askController?.reset()
         detail.setAskView(nil)
         sidebar.updateSearchCache(nil)
@@ -111,6 +120,77 @@ final class MeetingViewerSplitController: NSSplitViewController {
         let controller = ensureAskController()
         detail.setAskView(controller.view)
         return controller.submit(explicitQuestion)
+    }
+
+    func filedKnowledgeBaseNames(for meeting: MeetingFolder) -> [String] {
+        filedKnowledgeBases[meeting] ?? []
+    }
+
+    func markFiled(meeting: MeetingFolder, in profile: KnowledgeBaseProfile) {
+        var names = filedKnowledgeBases[meeting] ?? []
+        if !names.contains(profile.displayName) {
+            names.append(profile.displayName)
+            filedKnowledgeBases[meeting] = names
+            onFiledStatusChange?()
+        }
+    }
+
+    /// Drops the in-memory filed-status cache so the next check picks up vault or KB-profile changes.
+    func invalidateFiledStatus() {
+        filedStatusTask?.cancel()
+        filedStatusTask = nil
+        filedKnowledgeBases = [:]
+        activeFiledCheck = nil
+    }
+
+    /// Ensures the in-memory filed-status indicator for `meeting` is populated for the current enabled KBs,
+    /// querying enabled KBs concurrently and caching per-meeting results until reload, profile change, or close.
+    /// Never modifies `MeetingStage` or writes anything into the meeting folder.
+    @discardableResult
+    func ensureFiledStatus(for meeting: MeetingFolder, title: String) -> Task<Void, Never>? {
+        let profiles = services.enabledKnowledgeBases()
+        if profiles != filedProfilesSnapshot {
+            invalidateFiledStatus()
+            filedProfilesSnapshot = profiles
+        }
+        guard !profiles.isEmpty else { return nil }
+        if filedKnowledgeBases[meeting] != nil { return nil }
+        if let active = activeFiledCheck, active.meeting == meeting, active.title == title {
+            return filedStatusTask
+        }
+
+        filedStatusTask?.cancel()
+        activeFiledCheck = (meeting, title)
+        let makeStore = services.knowledgeBaseStore
+        let date = meeting.start(calendar: .current)
+        let folderName = meeting.name
+
+        let task = Task { [weak self] in
+            let matchedNames = await withTaskGroup(of: (Int, String?).self, returning: [String].self) { group in
+                for (index, profile) in profiles.enumerated() {
+                    group.addTask {
+                        let store = makeStore(profile)
+                        let matches = try? await store.findDuplicates(meetingFolderName: folderName, date: date, title: title)
+                        return (index, (matches?.isEmpty == false) ? profile.displayName : nil)
+                    }
+                }
+                var hits: [(Int, String)] = []
+                for await (index, name) in group {
+                    if let name { hits.append((index, name)) }
+                }
+                return hits.sorted { $0.0 < $1.0 }.map(\.1)
+            }
+            guard let self, !Task.isCancelled, self.filedProfilesSnapshot == profiles else { return }
+            self.activeFiledCheck = nil
+            self.filedStatusTask = nil
+            let previous = self.filedKnowledgeBases[meeting]
+            self.filedKnowledgeBases[meeting] = matchedNames
+            if previous != matchedNames {
+                self.onFiledStatusChange?()
+            }
+        }
+        filedStatusTask = task
+        return task
     }
 
     private func ensureAskController() -> MeetingAskController {

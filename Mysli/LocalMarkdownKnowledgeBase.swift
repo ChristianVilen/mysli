@@ -123,7 +123,7 @@ enum MarkdownFrontmatter {
         return text.isEmpty ? nil : (level, text)
     }
 
-    private static func stripQuotes(_ text: String) -> String {
+    static func stripQuotes(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         if trimmed.count >= 2,
            (trimmed.hasPrefix("\"") && trimmed.hasSuffix("\"")) || (trimmed.hasPrefix("'") && trimmed.hasSuffix("'")) {

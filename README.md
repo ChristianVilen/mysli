@@ -264,6 +264,16 @@ Ask never reads or sends transcripts, typed notes, live or early transcripts, th
 
 When you click **Detect Setup with AI…** in the [Knowledge Bases](#knowledge-bases) configuration sheet, the summary tool in effect gets a bounded structural snapshot of the chosen folder (directory tree, frontmatter key names, and up to 32 KiB total of candidate guide, skill, and glossary previews). Mysli never saves anything from that check until you review the fields and click **Save**.
 
+When you click **Generate Draft** in **Send to Knowledge Base…** from the [meeting window](#read-a-meeting), the summary tool in effect gets:
+
+- your configured instruction/skill files for that knowledge base (capped at 32 KiB total UTF-8)
+- the vault's bounded file list (up to 120 relative paths) and existing frontmatter tag vocabulary (up to 80 tags)
+- bounded excerpts of your configured glossary files (capped at 8 KiB total)
+- when updating or merging an existing page, the bounded existing page content (capped at 24 KiB)
+- the meeting's plain typed notes (without image attachments, capped at 16 KiB), `summary.md` (capped at 24 KiB), and bounded transcript body without the known-words note (capped at 24 KiB)
+
+Mysli never writes any file to your knowledge base until you review the preview, path, diff, and flags and click **Save to Knowledge Base**, and Mysli never runs `git` or shell commands inside a vault.
+
 `agy` sends this input to Google and keeps the prompt in its conversation history. `claude` sends it to Anthropic and saves no session. **Claude API** sends it to Anthropic, and **Gemini API** sends it to Google. The API terms of the provider decide how long the provider keeps the input. With **Automatic**, the input can reach both providers through `agy` and `claude`. To use one provider for each summary, choose a tool other than Automatic under **Summary tool**. Mysli uses only the selected tool for that job, even if it fails.
 
 With the Claude API, the models other than Haiku can pass a request that a safety check declines to a different Claude model. The request stays at Anthropic.
@@ -326,6 +336,7 @@ Open **Settings → Knowledge Bases** to connect one or more local Markdown vaul
 - **Use for summary context** starts off for every knowledge base. When turned on, Mysli selects up to 16 KiB of matching pages and glossary entries locally for each summary and passes them to the summary tool as background evidence.
 - **Include in Ask** lets you switch the meeting viewer's **Ask** bar between **Meetings**, **Knowledge Base**, and **Both**, with clickable citations that open the meeting or Markdown file.
 - **Import Terms…** reads your configured glossary or people files locally and lets you review and append canonical spellings to `known-words.md` without editing existing lines.
+- **Send to Knowledge Base…** in the meeting viewer toolbar and **More** menu (available for finished meetings when at least one knowledge base is enabled) checks locally for unanswered Check Words questions and existing duplicate pages, drafts a formatted Markdown page using your vault's configured instruction/skill files through the summary tool in effect, and opens a preview, edit, diff, and review-flags sheet (with one-click additions to `known-words.md` and an optional copy-ready short summary). Nothing is written until you click **Save to Knowledge Base**, which writes the file atomically and updates the subtle **Filed in \<KB\>** indicator in the meeting viewer subtitle.
 
 ### Get calendar reminders
 
