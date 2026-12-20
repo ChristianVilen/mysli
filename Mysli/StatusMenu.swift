@@ -76,6 +76,7 @@ extension MenuSection {
 @MainActor
 final class StatusMenu: NSObject, NSMenuDelegate {
     let menu = NSMenu()
+    var onOpenHome: (() -> Void)?
     var onShowSettings: (() -> Void)?
     var onCheckForUpdates: (() -> Void)?
     var onShowLog: (() -> Void)?
@@ -295,6 +296,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             section.buildMenuSection(into: menu)
         }
 
+        let openHomeItem = NSMenuItem(title: "Open \(Bundle.main.appName)", action: #selector(openHome), keyEquivalent: "")
+        openHomeItem.target = self
+        menu.addItem(openHomeItem)
+
         menu.addItem(settingsItem())
 
         let updatesItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
@@ -313,6 +318,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.delegate = self
     }
 
+    @objc private func openHome() { onOpenHome?() }
     @objc private func showSettings() { onShowSettings?() }
     @objc private func checkForUpdates() { onCheckForUpdates?() }
     @objc private func showLog() { onShowLog?() }

@@ -750,19 +750,22 @@ final class KnowledgeBaseFilingTests: XCTestCase {
             }
         )
 
-        let viewer = MeetingViewerWindowController(services: services, present: { _ in })
+        let viewer = WorkspaceWindowController(services: services, activation: .fake(), present: { _ in })
         defer { viewer.window?.close() }
+        viewer.selectTab(.meetings)
+        let split = try XCTUnwrap(viewer.meetingsSplit)
+        let detail = try XCTUnwrap(viewer.detail)
 
         // No enabled KB: button and menu item are hidden/disabled.
-        await viewer.detail.show(doneMeeting, pane: .transcript)?.value
+        await detail.show(doneMeeting, pane: .transcript)?.value
         XCTAssertTrue(viewer.sendToKBItem.isHidden)
         XCTAssertTrue(viewer.sendToKBMenuItem.isHidden)
         XCTAssertFalse(viewer.window?.subtitle.contains("Filed in") == true)
 
         // Enable a KB: finished meeting enables Send to KB and derives "Filed in Team Docs" asynchronously.
         configuredKBs = [profile]
-        await viewer.detail.reload()?.value
-        await viewer.content.filedStatusTask?.value
+        await detail.reload()?.value
+        await split.filedStatusTask?.value
         XCTAssertFalse(viewer.sendToKBItem.isHidden)
         XCTAssertTrue(viewer.sendToKBItem.isEnabled)
         XCTAssertFalse(viewer.sendToKBMenuItem.isHidden)
@@ -772,13 +775,13 @@ final class KnowledgeBaseFilingTests: XCTestCase {
         XCTAssertEqual(checkCount, 1)
 
         // Pending meeting (not .done): Send to KB is hidden/disabled and never shows Filed indicator.
-        await viewer.detail.show(pendingMeeting, pane: .transcript)?.value
+        await detail.show(pendingMeeting, pane: .transcript)?.value
         XCTAssertTrue(viewer.sendToKBItem.isHidden)
         XCTAssertFalse(viewer.sendToKBMenuItem.isEnabled)
         XCTAssertFalse(viewer.window?.subtitle.contains("Filed in") == true)
 
         // Returning to doneMeeting uses the in-memory cache without rescanning the KB.
-        await viewer.detail.show(doneMeeting, pane: .transcript)?.value
+        await detail.show(doneMeeting, pane: .transcript)?.value
         XCTAssertTrue(viewer.window?.subtitle.contains("Filed in Team Docs") == true)
         XCTAssertEqual(checkCount, 1)
 
@@ -786,8 +789,8 @@ final class KnowledgeBaseFilingTests: XCTestCase {
         var renamed = profile
         renamed.name = "Renamed Docs"
         configuredKBs = [renamed]
-        await viewer.detail.reload()?.value
-        await viewer.content.filedStatusTask?.value
+        await detail.reload()?.value
+        await split.filedStatusTask?.value
         XCTAssertTrue(viewer.window?.subtitle.contains("Filed in Renamed Docs") == true)
         XCTAssertEqual(checkCount, 2)
     }

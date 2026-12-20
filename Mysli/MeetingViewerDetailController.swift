@@ -422,7 +422,11 @@ final class MeetingViewerDetailController: NSViewController {
         scroll.isFindBarVisible = false
     }
 
-    private func hideFindBars(except kept: FindTarget? = nil) {
+    func hideFindBars() {
+        hideFindBars(except: nil)
+    }
+
+    private func hideFindBars(except kept: FindTarget?) {
         for target in FindTarget.allCases where target != kept {
             hideFindBar(for: target)
         }

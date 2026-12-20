@@ -765,15 +765,26 @@ final class HomeViewTests: XCTestCase {
         settings.meetingsFolder = tempDir
         let apiKeys = APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in })
         var isVisible = false
-        let controller = SettingsWindowController(
-            settings: settings,
-            apiKeys: apiKeys,
-            openURL: { _ in },
-            chooseFolder: { _, _, completion in completion(nil) },
-            chooseContext: { _, _, completion in completion(nil) },
+        let services = MeetingViewerServices(
+            meetingsFolder: { self.tempDir },
+            recordingMeeting: { nil },
+            hasJob: { _ in false },
+            wordsToCheck: { _ in 0 },
+            knownWords: { .empty },
+            checkWords: { _ in },
+            canUpdateSummary: { _ in false },
+            updateSummary: { _, _ in },
+            updateNotes: { _ in },
+            canRetry: { _ in false },
+            retry: { _ in },
+            notesView: { _ in nil },
+            leftNotes: { _ in }
+        )
+        let controller = WorkspaceWindowController(
+            services: services,
+            activation: .fake(),
             present: { _ in isVisible = true },
             presentSheet: { _, _ in },
-            activation: .fake(),
             isWindowVisible: { _ in isVisible }
         )
         defer { controller.close() }
@@ -782,6 +793,7 @@ final class HomeViewTests: XCTestCase {
         var scheduledTick: (@MainActor () -> Void)?
         var scheduledFireDate: Date?
         var cancelledTimers = 0
+        var openedSettingsPages: [SettingsPage] = []
         let occurrence = makeOccurrence(item: "tick", title: "Standup", minutesFromNow: 16, durationMinutes: 30)
         let notesStore = MeetingPrepNotesStore(
             url: tempDir.appendingPathComponent("prep.json"),
@@ -792,7 +804,8 @@ final class HomeViewTests: XCTestCase {
             settings: settings,
             apiKeys: apiKeys,
             shellPaths: .inert,
-            settingsWindow: controller,
+            workspaceWindow: controller,
+            onOpenSettingsPage: { openedSettingsPages.append($0) },
             prepNotesStore: notesStore,
             prepBriefGenerator: InertMeetingPrepBriefGenerator(),
             services: HomeCoordinator.Services(
@@ -834,16 +847,16 @@ final class HomeViewTests: XCTestCase {
         controller.show(.home)
         XCTAssertTrue(coordinator.isHomeVisible)
         XCTAssertEqual(scheduledFireDate, HomeCoordinator.nextMinuteBoundary(after: baseNow))
-        XCTAssertFalse(HomeFormatting.isImminent(occurrence, now: controller.homePage.snapshot.now))
+        XCTAssertFalse(HomeFormatting.isImminent(occurrence, now: controller.homeView.snapshot.now))
 
         currentNow = baseNow.addingTimeInterval(60)
         scheduledTick?()
-        XCTAssertEqual(controller.homePage.snapshot.now, currentNow)
-        XCTAssertTrue(HomeFormatting.isImminent(occurrence, now: controller.homePage.snapshot.now))
+        XCTAssertEqual(controller.homeView.snapshot.now, currentNow)
+        XCTAssertTrue(HomeFormatting.isImminent(occurrence, now: controller.homeView.snapshot.now))
 
         var homeRenderCount = 0
-        let existingControlsChanged = controller.homePage.onControlsChanged
-        controller.homePage.onControlsChanged = {
+        let existingControlsChanged = controller.homeView.onControlsChanged
+        controller.homeView.onControlsChanged = {
             homeRenderCount += 1
             existingControlsChanged?()
         }
@@ -852,7 +865,7 @@ final class HomeViewTests: XCTestCase {
         sheet.notesTextView.string = "A"
         sheet.textDidChange(Notification(name: NSText.didChangeNotification, object: sheet.notesTextView))
         XCTAssertEqual(homeRenderCount, 1, "flipping hasNotes from false to true re-renders Home")
-        XCTAssertTrue(controller.homePage.snapshot.upcomingMeetings.first?.hasPrepNotes == true)
+        XCTAssertTrue(controller.homeView.snapshot.upcomingMeetings.first?.hasPrepNotes == true)
 
         sheet.notesTextView.string = "AB"
         sheet.textDidChange(Notification(name: NSText.didChangeNotification, object: sheet.notesTextView))
@@ -861,12 +874,109 @@ final class HomeViewTests: XCTestCase {
         sheet.notesTextView.string = "   "
         sheet.textDidChange(Notification(name: NSText.didChangeNotification, object: sheet.notesTextView))
         XCTAssertEqual(homeRenderCount, 2, "clearing notes back to empty re-renders Home")
-        XCTAssertTrue(controller.homePage.snapshot.upcomingMeetings.first?.hasPrepNotes == false)
+        XCTAssertTrue(controller.homeView.snapshot.upcomingMeetings.first?.hasPrepNotes == false)
         sheet.dismiss()
 
-        controller.show(.general)
+        controller.homeActions.onOpenAI()
+        XCTAssertEqual(openedSettingsPages, [.ai])
+
+        controller.selectTab(.ask)
         XCTAssertFalse(coordinator.isHomeVisible)
         XCTAssertEqual(cancelledTimers, 1, "switching away from Home stops the minute ticker immediately")
+    }
+
+    func testHomeCoordinatorRetriesUnreadableAPIKeysWhenWorkspaceOpensOnHome() async throws {
+        let suite = "HomeCoordinatorKeyRetryTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
+        settings.meetingsFolder = tempDir
+        settings.meetingsEnabled = true
+        settings.summaryTool = .claudeAPI
+
+        let store = ToggleableFailureKeyStore([.anthropic: "sk-ant-test"])
+        store.setFailing([.anthropic])
+        let apiKeys = APIKeys(store: store, check: { _, _ in })
+        await apiKeys.load()
+        XCTAssertEqual(apiKeys.unreadable, [.anthropic])
+        XCTAssertEqual(apiKeys.saved, [])
+
+        let services = MeetingViewerServices(
+            meetingsFolder: { self.tempDir },
+            recordingMeeting: { nil },
+            hasJob: { _ in false },
+            wordsToCheck: { _ in 0 },
+            knownWords: { .empty },
+            checkWords: { _ in },
+            canUpdateSummary: { _ in false },
+            updateSummary: { _, _ in },
+            updateNotes: { _ in },
+            canRetry: { _ in false },
+            retry: { _ in },
+            notesView: { _ in nil },
+            leftNotes: { _ in }
+        )
+        let controller = WorkspaceWindowController(
+            services: services,
+            activation: .fake(),
+            present: { _ in },
+            presentSheet: { _, _ in }
+        )
+        defer { controller.close() }
+
+        let coordinator = HomeCoordinator(
+            settings: settings,
+            apiKeys: apiKeys,
+            shellPaths: .inert,
+            workspaceWindow: controller,
+            onOpenSettingsPage: { _ in },
+            prepNotesStore: MeetingPrepNotesStore(url: tempDir.appendingPathComponent("prep.json")),
+            prepBriefGenerator: InertMeetingPrepBriefGenerator(),
+            services: HomeCoordinator.Services(
+                permissionSnapshot: { nil },
+                onDeviceAvailable: { false },
+                keepAwakeRemaining: { nil },
+                liveRecording: { nil },
+                activeRecordingFolder: { nil },
+                processingMeetings: { [] },
+                calendarAccess: { .full },
+                upcomingOccurrences: { [] },
+                isAutoRecordEnabled: { _ in false },
+                lastDictationText: { nil },
+                summaryEngines: { [] },
+                refreshCalendarReminders: { },
+                openWordReview: { },
+                turnOffKeepAwake: { },
+                startAdHocRecording: { },
+                showRecordingControls: { },
+                stopRecording: { },
+                recordOccurrence: { _, _ in },
+                setAutoRecord: { _, _ in },
+                openMeeting: { _ in },
+                openAllMeetings: { },
+                copyLastDictation: { _ in },
+                onActionItemToggled: { }
+            ),
+            now: { self.baseNow },
+            calendar: { self.calendar },
+            scheduleTimer: { _, _, _ in {} },
+            prepSheetSaveDebounce: .zero
+        )
+        coordinator.start()
+        defer { coordinator.shutDown() }
+
+        store.setFailing([])
+        controller.show(.home)
+        await coordinator.keyRetryTask?.value
+
+        XCTAssertEqual(apiKeys.unreadable, [])
+        XCTAssertEqual(apiKeys.saved, [.anthropic])
+        XCTAssertFalse(controller.homeView.snapshot.attentionItems.contains {
+            if case .missingAITool = $0.kind { return true }
+            return false
+        })
     }
 
     /// Run with:
@@ -1003,19 +1113,25 @@ final class HomeViewTests: XCTestCase {
                                          named name: String,
                                          appearances: [(String, NSAppearance.Name)],
                                          in folder: URL) throws {
-        let suite = "HomeSnapshot-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defaults.removePersistentDomain(forName: suite)
-        defer { defaults.removePersistentDomain(forName: suite) }
-
-        let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
-        settings.meetingsFolder = tempDir
-        let controller = SettingsWindowController(
-            settings: settings,
-            apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
-            openURL: { _ in },
-            present: { _ in },
-            activation: .fake()
+        let services = MeetingViewerServices(
+            meetingsFolder: { self.tempDir },
+            recordingMeeting: { nil },
+            hasJob: { _ in false },
+            wordsToCheck: { _ in 0 },
+            knownWords: { .empty },
+            checkWords: { _ in },
+            canUpdateSummary: { _ in false },
+            updateSummary: { _, _ in },
+            updateNotes: { _ in },
+            canRetry: { _ in false },
+            retry: { _ in },
+            notesView: { _ in nil },
+            leftNotes: { _ in }
+        )
+        let controller = WorkspaceWindowController(
+            services: services,
+            activation: .fake(),
+            present: { _ in }
         )
         defer { controller.close() }
         controller.renderHome(snapshot)
@@ -1097,4 +1213,32 @@ private final class RecordingPrepBriefGenerator: MeetingPrepBriefGenerating, @un
         contexts.append(context)
         return outcome
     }
+}
+
+private final class ToggleableFailureKeyStore: APIKeyStoring, @unchecked Sendable {
+    struct Locked: Error {}
+    private let keys: InMemoryAPIKeyStore
+    private let lock = NSLock()
+    private var failing: Set<LLMProvider> = []
+
+    init(_ values: [LLMProvider: String]) {
+        keys = InMemoryAPIKeyStore(values)
+    }
+
+    func setFailing(_ providers: Set<LLMProvider>) {
+        lock.lock()
+        failing = providers
+        lock.unlock()
+    }
+
+    func key(for provider: LLMProvider) throws -> String? {
+        lock.lock()
+        let shouldFail = failing.contains(provider)
+        lock.unlock()
+        if shouldFail { throw Locked() }
+        return keys.key(for: provider)
+    }
+
+    func save(_ key: String, for provider: LLMProvider) throws { try keys.save(key, for: provider) }
+    func remove(for provider: LLMProvider) throws { try keys.remove(for: provider) }
 }

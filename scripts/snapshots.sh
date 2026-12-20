@@ -27,6 +27,7 @@ Available snapshot surfaces:
   settings-search   MYSLI_SETTINGS_SEARCH_SNAPSHOTS  SettingsWindowControllerTests/testWritesSearchPictures
   thumbnail         MYSLI_THUMBNAIL_SNAPSHOTS        ThumbnailStackManagerTests/testWritesAPictureOfOneThumbnailAndAStack
   typed-notes       MYSLI_TYPED_NOTES_SNAPSHOTS      MeetingTypedNotesViewTests/testNativeSnapshots
+  workspace         MYSLI_WORKSPACE_SNAPSHOTS        WorkspaceWindowTests/testWritesWorkspaceSnapshots
 EOF
 }
 
@@ -112,6 +113,10 @@ case "$surface" in
     typed-notes)
         var=TEST_RUNNER_MYSLI_TYPED_NOTES_SNAPSHOTS
         targets=(-only-testing:MysliTests/MeetingTypedNotesViewTests/testNativeSnapshots)
+        ;;
+    workspace)
+        var=TEST_RUNNER_MYSLI_WORKSPACE_SNAPSHOTS
+        targets=(-only-testing:MysliTests/WorkspaceWindowTests/testWritesWorkspaceSnapshots)
         ;;
     *)
         echo "Unknown surface '$surface'." >&2

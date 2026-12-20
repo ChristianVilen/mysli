@@ -46,11 +46,15 @@ Mysli saves the step and your choices. If macOS asks you to quit and reopen Mysl
 
 **Skip setup** turns on the two core tools (**Meetings** and **Dictation**) and leaves the five utilities off. Existing installs keep their saved tool choices. After **Show Setup Again**, Skip setup keeps your current tools. You can change the tools later in **Settings…**. After setup, Mysli opens the **Permissions** page at launch when an enabled tool lacks access.
 
-Mysli has no Dock icon while only the menu is in use. The Dock icon appears while a Mysli window is open, and clicking the Dock icon when no window is open brings up **Home**.
+Mysli has no Dock icon while only the menu is in use. The Dock icon appears while a Mysli window is open. Choose **Open Mysli** from the menu bar — or click Mysli in the Dock if pinned — to open the Mysli workspace window on **Home** (or Setup while onboarding is unfinished).
 
-## Home and Meeting Prep
+## Mysli workspace window (Home, Meetings, Ask) and Settings
 
-**Home** sits at the top of the Mysli window sidebar (opening when setup finishes or when you reopen Mysli from the Dock; **Settings…** / `⌘,` still opens **General** directly). It shows:
+Mysli's main workspace window hosts **Home**, **Meetings**, and **Ask** in one unified macOS 26 toolbar window, with **Settings** (`⌘,` or the gear button in the toolbar) opening in a separate standard macOS Settings window.
+
+### Home and Meeting Prep
+
+**Home** opens when setup finishes, when you choose **Open Mysli** from the menu bar, or when you reopen Mysli from the Dock (if pinned). Opening Home never loads the meeting library or shows meeting summaries. It shows:
 
 - **Attention chips**, only when something needs action (missing permissions, missing AI tool setup, open **Check Words** questions, or an active **Keep Awake** session that you can click to turn off).
 - **Up Next / Live Recording**, showing your current recording controls or today's upcoming calendar meetings once Calendar access is granted. Meetings starting within 15 minutes offer **Prep** and **Record**; later meetings offer **Prep** and a per-meeting **Auto-record** toggle.
@@ -113,10 +117,11 @@ If a save fails, Mysli keeps your draft and offers **Retry save**. After Stop, a
 
 ### Read a meeting
 
-The meeting window shows your meetings inside Mysli. The sidebar lists every meeting in the meetings folder, newest first. Click a meeting to read it. The summary is in the middle. On the right, **Transcript** shows `transcript.md` and **Notes** shows your typed notes, which you can still edit. The summary and the transcript are read only. To change them, edit the files in the meeting folder.
+The **Meetings** tab of the Mysli workspace window shows your meetings inside Mysli. The sidebar lists every meeting in the meetings folder, newest first. Click a meeting to read it. The summary is in the middle. On the right, **Transcript** shows `transcript.md` and **Notes** shows your typed notes, which you can still edit. The summary and the transcript are read only. To change them, edit the files in the meeting folder.
 
-The window opens only when you ask for it, because other people can see it when you share your screen. It opens when you:
+The **Meetings** tab loads and opens only when you ask for it, because other people can see it when you share your screen. It opens when you:
 
+- switch to **Meetings** in the workspace toolbar or click a meeting or **All Meetings** on **Home**
 - click a "Meeting Notes Ready" or "Notes Updated" notification, or the notification of a failed step
 - click **Open Summary** in the review window
 - choose a meeting under **Recent Meeting Notes**
@@ -134,13 +139,14 @@ Inside an open meeting, press **Command-F** (or choose **Edit → Find…**) to 
 
 You can also turn on **Action Items view** (experimental, off by default) on **Settings → Meetings** to add a **Meetings / Action Items** switcher to the sidebar. It parses checklist items locally from recent `summary.md` files, groups them by meeting and date, and lets you filter by owner, timeframe, status, or text. Clicking an item jumps straight to its source meeting and highlights it in the summary. Checking off an item stores a lightweight local override in `action-items.json` inside that meeting folder so **Update Summary** can rewrite `summary.md` without losing your checkmarks.
 
-The toolbar has these actions:
+The toolbar shows contextual actions when **Meetings** is selected (and always keeps the **Settings** gear button on the right):
 
-- **Ask** opens a question bar above the meeting to ask across past meeting summaries. Press Return or click **Ask** to send the question; nothing is sent while you type. The answer links to the source meetings that it used, and clicking a source opens that meeting. Closing the window cancels a running request, and the question and answer stay in memory.
+- **Ask** is its own top-level tab in the workspace toolbar to ask questions across past meeting summaries and connected Markdown knowledge bases. Press Return or click **Ask** to send the question; nothing is sent while you type. The answer links to the source meetings that it used, and clicking a source switches the same window to **Meetings** with that meeting selected. Closing the window cancels a running request, and the question and answer stay in memory.
 - **Retry** shows when a step of the meeting failed. The window shows the reason in place of the summary, and **Retry** tries that meeting again. It also shows for a waiting meeting that Mysli does not process, for example a meeting folder that you renamed.
 - **Copy Summary** puts the text of `summary.md` on the clipboard.
+- **Send to Knowledge Base** shows for finished meetings when at least one knowledge base is enabled.
 - **Check Words** shows when the meeting has words to check, with their number. It opens the review window.
-- The **More** menu has **Show in Finder**, **Open in Default App**, **Update Summary**, **Update Summary As**, and **Update Notes**. **Update Summary As** regenerates `summary.md` with a specific style (**Automatic**, **Standard**, **Brief / Slack**, **1:1**, or **Talk / Notes**) without changing your default style. **Open in Default App** gives `summary.md` to the app that macOS uses for Markdown files.
+- The **More** menu has **Show in Finder**, **Open in Default App**, **Send to Knowledge Base…**, **Update Summary**, **Update Summary As**, **Update Notes**, and **Meeting Settings…**. **Update Summary As** regenerates `summary.md` with a specific style (**Automatic**, **Standard**, **Brief / Slack**, **1:1**, or **Talk / Notes**) without changing your default style. **Open in Default App** gives `summary.md` to the app that macOS uses for Markdown files.
 
 For a meeting that records now, the window says that its notes are in the panel. It never shows the live transcript.
 

@@ -218,10 +218,10 @@ final class MeetingViewerNavigationTests: XCTestCase {
             leftNotes: { _ in openSession = nil }
         )
 
-        let controller = MeetingViewerWindowController(services: services, present: { _ in })
+        let controller = WorkspaceWindowController(services: services, activation: .fake(), present: { _ in })
         let window = try XCTUnwrap(controller.window)
         defer {
-            controller.content.leave()
+            controller.meetingsSplit?.leave()
             controller.close()
         }
 
@@ -230,36 +230,51 @@ final class MeetingViewerNavigationTests: XCTestCase {
         XCTAssertNil(find.target)
         let action = try XCTUnwrap(find.action)
 
-        // With no meeting shown, Find… is disabled.
+        // On Home, Find… is disabled.
         XCTAssertFalse(controller.validateMenuItem(find))
 
-        controller.detail.show(meeting, pane: .transcript)
+        // On Meetings with no meeting shown, Find… is disabled.
+        controller.selectTab(.meetings)
+        let split = try XCTUnwrap(controller.meetingsSplit)
+        let detail = try XCTUnwrap(controller.detail)
+        XCTAssertFalse(controller.validateMenuItem(find))
+
+        detail.show(meeting, pane: .transcript)
         XCTAssertTrue(controller.validateMenuItem(find))
 
         // Sidebar focused -> defaults to Summary find bar.
-        window.makeFirstResponder(controller.content.sidebar.tableView)
+        window.makeFirstResponder(split.sidebar.tableView)
         XCTAssertTrue(window.tryToPerform(action, with: find))
-        XCTAssertTrue(controller.detail.isSummaryFindBarVisible)
-        XCTAssertFalse(controller.detail.isTranscriptFindBarVisible)
+        XCTAssertTrue(detail.isSummaryFindBarVisible)
+        XCTAssertFalse(detail.isTranscriptFindBarVisible)
 
         // Transcript focused -> opens Transcript find bar and hides Summary find bar.
-        window.makeFirstResponder(controller.detail.transcriptTextView)
+        window.makeFirstResponder(detail.transcriptTextView)
         XCTAssertTrue(window.tryToPerform(action, with: find))
-        XCTAssertTrue(controller.detail.isTranscriptFindBarVisible)
-        XCTAssertFalse(controller.detail.isSummaryFindBarVisible)
+        XCTAssertTrue(detail.isTranscriptFindBarVisible)
+        XCTAssertFalse(detail.isSummaryFindBarVisible)
 
         // Notes focused -> opens Notes find bar and hides Transcript find bar.
-        controller.detail.show(meeting, pane: .notes)
-        controller.detail.focusNotes()
+        detail.show(meeting, pane: .notes)
+        detail.focusNotes()
         XCTAssertTrue(window.tryToPerform(action, with: find))
-        XCTAssertTrue(controller.detail.isNotesFindBarVisible)
-        XCTAssertFalse(controller.detail.isTranscriptFindBarVisible)
+        XCTAssertTrue(detail.isNotesFindBarVisible)
+        XCTAssertFalse(detail.isTranscriptFindBarVisible)
 
         // Summary focused -> opens Summary find bar and hides Notes find bar.
-        window.makeFirstResponder(controller.detail.summaryTextView)
+        window.makeFirstResponder(detail.summaryTextView)
         XCTAssertTrue(window.tryToPerform(action, with: find))
-        XCTAssertTrue(controller.detail.isSummaryFindBarVisible)
-        XCTAssertFalse(controller.detail.isNotesFindBarVisible)
+        XCTAssertTrue(detail.isSummaryFindBarVisible)
+        XCTAssertFalse(detail.isNotesFindBarVisible)
+
+        // Switching to Ask hides open find bars, disables Find…, and ignores showFind even with a meeting loaded.
+        controller.selectTab(.ask)
+        XCTAssertFalse(detail.isSummaryFindBarVisible)
+        XCTAssertFalse(controller.validateMenuItem(find))
+        controller.showFind(find)
+        XCTAssertFalse(detail.isSummaryFindBarVisible)
+        XCTAssertFalse(detail.isTranscriptFindBarVisible)
+        XCTAssertFalse(detail.isNotesFindBarVisible)
     }
 
     @MainActor
@@ -287,26 +302,33 @@ final class MeetingViewerNavigationTests: XCTestCase {
             leftNotes: { _ in }
         )
 
-        let controller = MeetingViewerWindowController(services: services, present: { _ in })
+        let controller = WorkspaceWindowController(services: services, activation: .fake(), present: { _ in })
         let window = try XCTUnwrap(controller.window)
         defer {
-            controller.content.leave()
+            controller.meetingsSplit?.leave()
             controller.close()
         }
+        controller.selectTab(.meetings)
+        let detail = try XCTUnwrap(controller.detail)
+
+        var openedSettingsPages: [SettingsPage] = []
+        controller.onOpenSettings = { openedSettingsPages.append($0) }
 
         let moreItem = try XCTUnwrap(window.toolbar?.items.compactMap { $0 as? NSMenuToolbarItem }.first)
         let updateSummary = try XCTUnwrap(moreItem.menu.items.first { $0.title == "Update Summary" })
         let updateAs = try XCTUnwrap(moreItem.menu.items.first { $0.title == "Update Summary As" })
+        let meetingSettings = try XCTUnwrap(moreItem.menu.items.first { $0.title == "Meeting Settings…" })
         let styleItems = try XCTUnwrap(updateAs.submenu?.items)
         XCTAssertEqual(styleItems.map(\.title), SummaryStyle.allCases.map(\.title))
+        XCTAssertTrue(meetingSettings.isEnabled)
 
-        await controller.detail.show(meeting, pane: .transcript)?.value
+        await detail.show(meeting, pane: .transcript)?.value
         XCTAssertFalse(updateSummary.isEnabled)
         XCTAssertFalse(updateAs.isEnabled)
         XCTAssertTrue(styleItems.allSatisfy { !$0.isEnabled })
 
         canUpdate = true
-        await controller.detail.reload()?.value
+        await detail.reload()?.value
         XCTAssertTrue(updateSummary.isEnabled)
         XCTAssertTrue(updateAs.isEnabled)
         XCTAssertTrue(styleItems.allSatisfy(\.isEnabled))
@@ -314,12 +336,14 @@ final class MeetingViewerNavigationTests: XCTestCase {
         _ = (updateSummary.target as? NSObject)?.perform(updateSummary.action, with: updateSummary)
         let briefItem = try XCTUnwrap(styleItems.first { $0.title == SummaryStyle.brief.title })
         _ = (briefItem.target as? NSObject)?.perform(briefItem.action, with: briefItem)
+        _ = (meetingSettings.target as? NSObject)?.perform(meetingSettings.action, with: meetingSettings)
 
         XCTAssertEqual(calls.count, 2)
         XCTAssertEqual(calls[0].0, meeting)
         XCTAssertNil(calls[0].1)
         XCTAssertEqual(calls[1].0, meeting)
         XCTAssertEqual(calls[1].1, .brief)
+        XCTAssertEqual(openedSettingsPages, [.meetings])
     }
 
     @MainActor

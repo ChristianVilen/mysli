@@ -10,11 +10,12 @@ final class MeetingAskController {
     private var root: URL?
 
     init(services: MeetingViewerServices,
+         style: MeetingAskView.Style = .panel,
          now: @escaping () -> Date = Date.init,
-         onClose: @escaping () -> Void,
+         onClose: @escaping () -> Void = {},
          onOpenMeeting: @escaping (MeetingFolder) -> Void) {
         self.services = services
-        view = MeetingAskView(now: now)
+        view = MeetingAskView(style: style, now: now)
         view.onSubmit = { [weak self] question in self?.submit(question) }
         view.onCancel = { [weak self] in self?.cancel() }
         view.onClose = onClose
@@ -106,10 +107,14 @@ final class MeetingAskController {
     }
 }
 
-/// Liquid Glass panel at the top of the meeting viewer for asking a question across past meeting summaries.
-/// Sends nothing while typing; a request starts only on Return or clicking Ask.
+/// Question/answer view for Ask (`.panel` or `.fullPage`). Sends nothing while typing; requests start only on Return or Ask.
 @MainActor
 final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
+    enum Style: Equatable {
+        case panel
+        case fullPage
+    }
+
     enum State: Equatable {
         case idle
         case loading
@@ -119,8 +124,10 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     private static let sourceLinkScheme = "mysli-ask-source"
-    private static let maxAnswerHeight: CGFloat = 180
     private static let minAnswerHeight: CGFloat = 24
+    private var maxAnswerHeight: CGFloat { style == .fullPage ? 420 : 180 }
+
+    let style: Style
 
     let questionField = NSTextField()
     let scopeControl = NSSegmentedControl(labels: MeetingAskScope.allCases.map(\.title),
@@ -172,7 +179,8 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     private var displayOptionsObserver: NSObjectProtocol?
     private let now: () -> Date
 
-    init(now: @escaping () -> Date = Date.init) {
+    init(style: Style = .panel, now: @escaping () -> Date = Date.init) {
+        self.style = style
         self.now = now
         super.init(frame: .zero)
         buildView()
@@ -229,8 +237,6 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         updateAnswerScrollHeight()
     }
 
-    // MARK: NSTextFieldDelegate
-
     func controlTextDidChange(_ obj: Notification) {
         updateAskButtonState()
     }
@@ -248,8 +254,6 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         return false
     }
 
-    // MARK: NSTextViewDelegate
-
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         guard let url = link as? URL else { return true }
         if url.scheme == Self.sourceLinkScheme,
@@ -264,8 +268,6 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         }
         return true
     }
-
-    // MARK: Actions
 
     @objc private func askClicked() { submitIfPossible() }
     @objc private func cancelClicked() { onCancel?() }
@@ -323,11 +325,15 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         }
     }
 
-    private func refreshDisplayOptions() {
-        glass.apply(SettingsDisplayOptions.current)
+    func applyDisplayOptions(_ options: SettingsDisplayOptions) {
+        glass.apply(options)
         if isAsking {
             syncProgressIndicator()
         }
+    }
+
+    private func refreshDisplayOptions() {
+        applyDisplayOptions(.current)
     }
 
     private func syncProgressIndicator() {
@@ -339,8 +345,6 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
             progressIndicator.stopAnimation(nil)
         }
     }
-
-    // MARK: Layout & Rendering
 
     private func buildView() {
         glass.translatesAutoresizingMaskIntoConstraints = false
@@ -389,6 +393,7 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         closeButton.action = #selector(closeClicked)
         closeButton.setContentHuggingPriority(.required, for: .horizontal)
         closeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        closeButton.isHidden = style == .fullPage
 
         scopeControl.segmentStyle = .automatic
         scopeControl.controlSize = .small
@@ -620,7 +625,7 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
         layoutManager.ensureLayout(for: container)
         let used = ceil(layoutManager.usedRect(for: container).height) + 6
-        let clamped = min(Self.maxAnswerHeight, max(Self.minAnswerHeight, used))
+        let clamped = min(maxAnswerHeight, max(Self.minAnswerHeight, used))
         if abs(answerScrollHeight.constant - clamped) > 0.5 {
             answerScrollHeight.constant = clamped
         }
@@ -653,7 +658,6 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     }
 }
 
-/// Horizontal wrapping layout for clickable meeting source pills.
 @MainActor
 private final class MeetingAskSourcesFlowView: NSView {
     private static let horizontalSpacing: CGFloat = 6

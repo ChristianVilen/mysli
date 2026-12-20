@@ -33,7 +33,8 @@ final class HomeCoordinator {
     private let settings: Settings
     private let apiKeys: APIKeys
     private let shellPaths: ShellToolPaths
-    private let settingsWindow: SettingsWindowController
+    private let workspaceWindow: WorkspaceWindowController
+    private let onOpenSettingsPage: (SettingsPage) -> Void
     private let prepNotesStore: MeetingPrepNotesStore
     private let prepBriefGenerator: any MeetingPrepBriefGenerating
     private let services: Services
@@ -45,6 +46,7 @@ final class HomeCoordinator {
     private var recentMeetings: [HomeRecentMeeting] = []
     private var openWordReviewCount = 0
     private var recentLoadTask: Task<Void, Never>?
+    private(set) var keyRetryTask: Task<Void, Never>?
     private var recentLoadRevision = 0
     private var cancelMinuteTicker: (() -> Void)?
     private(set) var isHomeVisible = false
@@ -52,7 +54,8 @@ final class HomeCoordinator {
     init(settings: Settings,
          apiKeys: APIKeys,
          shellPaths: ShellToolPaths,
-         settingsWindow: SettingsWindowController,
+         workspaceWindow: WorkspaceWindowController,
+         onOpenSettingsPage: @escaping (SettingsPage) -> Void,
          prepNotesStore: MeetingPrepNotesStore = MeetingPrepNotesStore(),
          prepBriefGenerator: any MeetingPrepBriefGenerating,
          services: Services,
@@ -63,7 +66,8 @@ final class HomeCoordinator {
         self.settings = settings
         self.apiKeys = apiKeys
         self.shellPaths = shellPaths
-        self.settingsWindow = settingsWindow
+        self.workspaceWindow = workspaceWindow
+        self.onOpenSettingsPage = onOpenSettingsPage
         self.prepNotesStore = prepNotesStore
         self.prepBriefGenerator = prepBriefGenerator
         self.services = services
@@ -74,21 +78,27 @@ final class HomeCoordinator {
     }
 
     func start() {
-        settingsWindow.onHomeShown = { [weak self] in
+        workspaceWindow.onHomeShown = { [weak self, apiKeys] in
             self?.refresh(reloadMeetings: true)
             self?.services.refreshCalendarReminders()
+            self?.keyRetryTask?.cancel()
+            self?.keyRetryTask = Task { @MainActor [weak self] in
+                await apiKeys.retryUnreadable()
+                guard !Task.isCancelled else { return }
+                self?.renderSnapshot()
+            }
         }
-        settingsWindow.onHomeVisibilityChanged = { [weak self] visible in
+        workspaceWindow.onHomeVisibilityChanged = { [weak self] visible in
             self?.setHomeVisible(visible)
         }
-        settingsWindow.onHomeBecameKey = { [weak self] in
+        workspaceWindow.onHomeBecameKey = { [weak self] in
             self?.refresh(reloadMeetings: true)
         }
-        settingsWindow.homeActions = HomeActions(
-            onOpenPermissions: { [weak self] in self?.settingsWindow.show(.permissions) },
-            onOpenAI: { [weak self] in self?.settingsWindow.show(.ai) },
-            onOpenCalendarSettings: { [weak self] in self?.settingsWindow.show(.meetings) },
-            onOpenMeetingsSettings: { [weak self] in self?.settingsWindow.show(.meetings) },
+        workspaceWindow.homeActions = HomeActions(
+            onOpenPermissions: { [weak self] in self?.onOpenSettingsPage(.permissions) },
+            onOpenAI: { [weak self] in self?.onOpenSettingsPage(.ai) },
+            onOpenCalendarSettings: { [weak self] in self?.onOpenSettingsPage(.meetings) },
+            onOpenMeetingsSettings: { [weak self] in self?.onOpenSettingsPage(.meetings) },
             onOpenWordReview: { [weak self] in self?.services.openWordReview() },
             onTurnOffKeepAwake: { [weak self] in self?.services.turnOffKeepAwake() },
             onStartAdHocRecording: { [weak self] in self?.services.startAdHocRecording() },
@@ -115,6 +125,8 @@ final class HomeCoordinator {
         setHomeVisible(false)
         recentLoadTask?.cancel()
         recentLoadTask = nil
+        keyRetryTask?.cancel()
+        keyRetryTask = nil
     }
 
     func prepNotesForEvent(_ id: CalendarOccurrence.ID) -> String? {
@@ -188,7 +200,7 @@ final class HomeCoordinator {
             attentionItems: attention,
             lastDictationText: services.lastDictationText()
         )
-        settingsWindow.renderHome(snapshot)
+        workspaceWindow.renderHome(snapshot)
     }
 
     func setHomeVisible(_ visible: Bool) {
@@ -248,10 +260,10 @@ final class HomeCoordinator {
                 self?.services.recordOccurrence(occurrence, notes)
             },
             onDismiss: { [weak self] sheetWindow in
-                self?.settingsWindow.endPrepSheet(sheetWindow)
+                self?.workspaceWindow.endPrepSheet(sheetWindow)
             }
         )
-        settingsWindow.presentPrepSheet(sheet)
+        workspaceWindow.presentPrepSheet(sheet)
     }
 
     static func nextMinuteBoundary(after date: Date) -> Date {

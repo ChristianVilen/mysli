@@ -127,6 +127,11 @@ final class MeetingViewerSplitController: NSSplitViewController {
     }
 
     func markFiled(meeting: MeetingFolder, in profile: KnowledgeBaseProfile) {
+        if activeFiledCheck?.meeting == meeting {
+            filedStatusTask?.cancel()
+            filedStatusTask = nil
+            activeFiledCheck = nil
+        }
         var names = filedKnowledgeBases[meeting] ?? []
         if !names.contains(profile.displayName) {
             names.append(profile.displayName)

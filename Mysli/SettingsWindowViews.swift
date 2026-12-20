@@ -1,9 +1,9 @@
 import Cocoa
 
-/// The pages of the Mysli window: Home, General, Core (Meetings, Knowledge Bases, Dictation, AI),
+/// The pages of the Settings window: General, Core (Meetings, Knowledge Bases, Dictation, AI),
 /// Utilities (in `MysliTool` order), then Permissions and Help.
 enum SettingsPage: CaseIterable {
-    case home, general, meetings, knowledgeBases, dictation, ai, launcher, screenshots, clipboard, windows, keepAwake, permissions, help
+    case general, meetings, knowledgeBases, dictation, ai, launcher, screenshots, clipboard, windows, keepAwake, permissions, help
 
     static func page(for tool: MysliTool) -> Self {
         switch tool {
@@ -26,13 +26,12 @@ enum SettingsPage: CaseIterable {
         case .clipboard: .clipboard
         case .windows: .windows
         case .keepAwake: .keepAwake
-        case .home, .general, .ai, .knowledgeBases, .permissions, .help: nil
+        case .general, .ai, .knowledgeBases, .permissions, .help: nil
         }
     }
 
     var title: String {
         switch self {
-        case .home: "Home"
         case .general: "General"
         case .ai: "AI"
         case .knowledgeBases: "Knowledge Bases"
@@ -56,15 +55,12 @@ enum SettingsPage: CaseIterable {
         case .launcher: "Launch apps, search local files and front-app menus, insert emoji & symbols, run offline calculations, and trigger \(Bundle.main.appName) actions from the keyboard."
         case .ai: "Choose the AI tools and providers for meeting summaries and dictation."
         case .knowledgeBases: "Connect local Markdown vaults to give meeting summaries relevant context, widen Ask, and import glossary terms."
-        case .home, .permissions, .help: ""
+        case .permissions, .help: ""
         }
     }
 
     func icon(size: CGFloat) -> NSImage {
         if let tool { return tool.icon(size: size) }
-        if self == .home {
-            return MysliTool.accentIcon(symbolName: "house.fill", size: size, description: title)
-        }
         let symbol = switch self {
         case .ai: "sparkles"
         case .knowledgeBases: "books.vertical.fill"
@@ -120,7 +116,7 @@ enum SettingsPage: CaseIterable {
             ("Emoji & Symbols", "Press Control + Command + Space to open Emoji & Symbols directly, or open Launcher and press Tab to switch modes. Your Top 10 frequent and recent picks appear above categorized emoji and common symbols. Press Return to insert directly into the frontmost app when Accessibility is granted (otherwise Return copies to the clipboard), or press Command + Return to copy without pasting. Press Command + K on a skin-tone-capable emoji to choose a one-off skin tone override without changing your default setting. Apple's built-in viewer stays available with Globe + E."),
             ("Search Menu Items", "Open Launcher and press Tab to switch to Search Menu Items, or bind an optional direct shortcut above. Search enabled items in the frontmost app's menu bar by command name or breadcrumb path, with shortcuts shown inline, and press Return to trigger the selected menu command. Search Menu Items uses Accessibility; when not granted, an inline row opens \(Bundle.main.appName)'s Permissions page. Menus are read on demand and never cached to disk or logged.")
         ]
-        case .home, .general, .ai, .knowledgeBases, .help: []
+        case .general, .ai, .knowledgeBases, .help: []
         }
     }
 }

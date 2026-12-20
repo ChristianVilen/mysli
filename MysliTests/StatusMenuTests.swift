@@ -87,12 +87,16 @@ final class StatusMenuTests: XCTestCase {
         XCTAssertFalse(menuItems.contains { $0.title.contains("blocked by") || $0.title.contains("unlock") })
     }
 
-    func testMenuEndsWithSettingsLogAndQuitAfterTheTools() throws {
-        XCTAssertEqual(menuItems.suffix(5).map { $0.isSeparatorItem ? "-" : $0.title },
-                       ["Settings…", "Check for Updates…", "Show Log…", "-", "Quit Mysli"])
+    func testMenuEndsWithOpenHomeSettingsLogAndQuitAfterTheTools() throws {
+        XCTAssertEqual(menuItems.suffix(6).map { $0.isSeparatorItem ? "-" : $0.title },
+                       ["Open Mysli", "Settings…", "Check for Updates…", "Show Log…", "-", "Quit Mysli"])
         XCTAssertNil(item(titled: "Mysli…"))
         XCTAssertNil(item(titled: "Permissions…"))
         XCTAssertNotNil(item(titled: "Start Recording Meeting"))
+        var openedHome = 0
+        sut.onOpenHome = { openedHome += 1 }
+        click(try XCTUnwrap(item(titled: "Open Mysli")))
+        XCTAssertEqual(openedHome, 1)
         var shown = 0
         sut.onShowSettings = { shown += 1 }
         click(try XCTUnwrap(item(titled: "Settings…")))

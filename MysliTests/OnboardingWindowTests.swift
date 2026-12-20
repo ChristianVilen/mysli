@@ -75,8 +75,70 @@ final class OnboardingWindowTests: XCTestCase {
         XCTAssertTrue(model.isFinished)
         XCTAssertTrue(controller.window === window)
         XCTAssertNil(view.window)
-        XCTAssertTrue(controller.homePage.window === window)
-        XCTAssertEqual(controller.selectedPage, .home)
+        XCTAssertTrue(controller.launchAtLogin.window === window)
+        XCTAssertEqual(controller.selectedPage, .general)
+        XCTAssertEqual(polling, [true, false])
+    }
+
+    func testFinishingOnboardingWithCallbackClosesSettingsAndInvokesCallback() throws {
+        var policies: [NSApplication.ActivationPolicy] = []
+        let activation = OrdinaryWindowActivation.fake(setPolicy: { policies.append($0) }, activateApp: {})
+        let tools = ToolController(settings: settings, applyEffect: { _, _ in }, setCalendarReminders: { _ in })
+        model.onApplyChoices = { tools.apply($0) }
+        controller = SettingsWindowController(
+            settings: settings,
+            apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
+            onboarding: model,
+            repeatingCheck: { _ in {} },
+            present: { _ in },
+            activation: activation,
+            isWindowVisible: { _ in true }
+        )
+        let workspace = WorkspaceWindowController(
+            services: MeetingViewerServices(
+                meetingsFolder: { FileManager.default.temporaryDirectory },
+                recordingMeeting: { nil },
+                hasJob: { _ in false },
+                wordsToCheck: { _ in 0 },
+                knownWords: { .empty },
+                checkWords: { _ in },
+                canUpdateSummary: { _ in false },
+                updateSummary: { _, _ in },
+                updateNotes: { _ in },
+                canRetry: { _ in false },
+                retry: { _ in },
+                notesView: { _ in nil },
+                leftNotes: { _ in }
+            ),
+            activation: activation,
+            present: { _ in },
+            presentSheet: { _, _ in }
+        )
+        defer { workspace.close() }
+
+        var polling: [Bool] = []
+        var finishedCount = 0
+        controller.onPermissionsVisibilityChanged = { polling.append($0) }
+        controller.onOnboardingFinished = {
+            finishedCount += 1
+            workspace.show(.home)
+        }
+
+        controller.show()
+        let view = try XCTUnwrap(controller.onboardingView)
+        try clearAllTools(in: view)
+        view.optionalUtilitiesToggle.performClick(nil)
+        try XCTUnwrap(view.toolButtons[.clipboard]).performClick(nil)
+        view.nextButton.performClick(nil)
+        XCTAssertEqual(polling, [true])
+
+        view.nextButton.performClick(nil)
+        XCTAssertTrue(model.isFinished)
+        XCTAssertEqual(finishedCount, 1)
+        XCTAssertNil(controller.onboardingView)
+        XCTAssertEqual(controller.selectedPage, .general)
+        XCTAssertEqual(policies, [.regular], "opening Workspace before closing Settings must not bounce through .accessory")
+        XCTAssertTrue(activation.hasOpenWindows)
         XCTAssertEqual(polling, [true, false])
     }
 
@@ -116,8 +178,8 @@ final class OnboardingWindowTests: XCTestCase {
             view.skipButton.performClick(nil)
             XCTAssertTrue(model.isFinished)
             XCTAssertNil(view.window)
-            XCTAssertTrue(controller.homePage.window === window)
-            XCTAssertEqual(controller.selectedPage, .home)
+            XCTAssertTrue(controller.launchAtLogin.window === window)
+            XCTAssertEqual(controller.selectedPage, .general)
             controller.show(.general)
         }
     }

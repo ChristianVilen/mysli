@@ -161,7 +161,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settings: settings,
         apiKeys: apiKeys,
         shellPaths: .shared,
-        settingsWindow: settingsWindow,
+        workspaceWindow: workspaceWindow,
+        onOpenSettingsPage: { [weak self] page in
+            self?.settingsWindow.show(page)
+            Task { await self?.calendarReminders?.refresh() }
+        },
         prepBriefGenerator: MeetingPrepBriefGenerator(keys: apiKeys.store, transport: httpTransport, shellPaths: .shared),
         services: HomeCoordinator.Services(
             permissionSnapshot: { [weak self] in
@@ -202,11 +206,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             openMeeting: { [weak self] folder in self?.viewMeeting(folder) },
             openAllMeetings: { [weak self] in self?.showMeetings() },
             copyLastDictation: { [weak self] text in self?.copyLastDictation(text) },
-            onActionItemToggled: { [weak self] in self?.meetingViewer?.refresh() }
+            onActionItemToggled: { [weak self] in self?.workspaceWindow.refreshMeetings() }
         )
     )
-    /// Made at the first user action that shows a meeting, so a refresh never makes the window.
-    private var meetingViewer: MeetingViewerWindowController?
+    private lazy var workspaceWindow: WorkspaceWindowController = makeWorkspaceWindow()
     private(set) var calendarReminders: CalendarReminderController?
     private var calendarReminderStartup: Task<Void, Never>?
     private lazy var wordReview = WordReviewController(
@@ -297,7 +300,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard servicesStarted else { return true }
         guard !OrdinaryWindowActivation.shared.hasOpenWindows else { return true }
-        settingsWindow.show(.home)
+        if !onboarding.isFinished {
+            settingsWindow.show()
+        } else {
+            workspaceWindow.show(.home)
+        }
         return false
     }
 
@@ -592,6 +599,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupMenuBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         updateStatus()
+        statusMenu.onOpenHome = { [weak self] in self?.workspaceWindow.show(.home) }
         statusMenu.onShowSettings = { [weak self] in
             self?.settingsWindow.show(.general)
             Task { await self?.calendarReminders?.refresh() }
@@ -604,6 +612,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             settingsWindow.refresh()
             permissions.refresh()
             permissionsChanged()
+        }
+        settingsWindow.onOnboardingFinished = { [weak self] in
+            self?.workspaceWindow.show(.home)
         }
         settingsWindow.onToolChanged = { [weak self] in self?.tools.setEnabled($0, enabled: $1) }
         settingsWindow.onCalendarRemindersChanged = { [weak self] enabled in
@@ -625,15 +636,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.onMeetingsFolderChanged = { [weak self] _ in
             guard let self else { return }
             self.meetingNotes.meetingsFolderChanged()
-            self.meetingViewer?.refresh()
+            self.workspaceWindow.refreshMeetings()
             self.homeCoordinator.refresh(reloadMeetings: true)
             if self.settings.launcherEnabled || self.launcherController != nil {
                 self.launcherFileIndex.updateExcludedFolder(self.settings.meetingsFolder)
                 self.launcherContentLoader.updateExcludedFolder(self.settings.meetingsFolder)
             }
         }
-        settingsWindow.onActionItemsViewChanged = { [weak self] in self?.meetingViewer?.refresh() }
-        settingsWindow.onKnowledgeBasesChanged = { [weak self] in self?.meetingViewer?.refresh() }
+        settingsWindow.onActionItemsViewChanged = { [weak self] in self?.workspaceWindow.refreshMeetings() }
+        settingsWindow.onKnowledgeBasesChanged = { [weak self] in self?.workspaceWindow.refreshMeetings() }
         settingsWindow.onLiveTranslationTargetChanged = { [weak self] target in
             guard let self, self.settings.meetingsEnabled else { return }
             self.meetingControlsPanel.setLiveTranslationTarget(target)
@@ -835,6 +846,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             toggleClipboardPanel()
         case .pasteLastDictation:
             dictation.pasteLastAgain()
+        case .openHome:
+            workspaceWindow.show(.home)
         case .openSettings:
             settingsWindow.show(.general)
         case .openPermissions:
@@ -898,7 +911,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.speechModels.activityChanged()
             self?.calendarReminders?.recorderDidChange()
             self?.notesHosting.activeMeetingChanged()
-            self?.meetingViewer?.refresh()
+            self?.workspaceWindow.refreshMeetings()
             let canAttach = self?.meetingRecorder.phase.isCapturing ?? false
             let activeMeeting = self?.meetingRecorder.activeMeeting
             self?.activeRecordingMeeting.withLock { $0 = activeMeeting }
@@ -907,17 +920,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 editor.canAttachToMeeting = canAttach
             }
             self?.screenShareObserver.reconcile()
-            self?.homeCoordinator.refresh(reloadMeetings: self?.settingsWindow.window?.isVisible == true)
+            self?.homeCoordinator.refresh(reloadMeetings: self?.homeCoordinator.isHomeVisible == true)
         }
         meetingRecorder.onShowPermissions = { [weak self] in self?.settingsWindow.show(.permissions) }
         meetingNotes.onCheckWords = { [weak self] in self?.wordReviewWindow.show($0) }
         meetingNotes.onOpenTypedNotes = { [weak self] in self?.openTypedNotes($0) }
         meetingNotes.onMeetingsChanged = { [weak self] in
-            self?.meetingViewer?.refresh()
-            self?.homeCoordinator.refresh(reloadMeetings: self?.settingsWindow.window?.isVisible == true)
+            self?.workspaceWindow.refreshMeetings()
+            self?.homeCoordinator.refresh(reloadMeetings: self?.homeCoordinator.isHomeVisible == true)
         }
         meetingNotes.onShowMeetings = { [weak self] in self?.showMeetings() }
-        notesHosting.onPanelReleasedNotes = { [weak self] in self?.meetingViewer?.refresh() }
+        notesHosting.onPanelReleasedNotes = { [weak self] in self?.workspaceWindow.refreshMeetings() }
         meetingControlsPanel.onWriteNotes = { [weak self] in self?.meetingNotes.openCurrentTypedNotes() }
         meetingControlsPanel.onSnapScreenshot = { [weak self] in self?.snapScreenshotToActiveMeeting() }
         meetingControlsPanel.bindRecorder()
@@ -927,22 +940,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Only call from a user action: a click on a notification, a button, or a menu item.
     private func viewMeeting(_ meeting: MeetingFolder, pane: MeetingViewerPane = .transcript) {
-        meetingViewerForUserAction().show(meeting, pane: pane)
+        workspaceWindow.showMeeting(meeting, pane: pane)
     }
 
     /// Only call from a user action.
     private func showMeetings() {
-        meetingViewerForUserAction().showLibrary()
+        workspaceWindow.showMeetingsLibrary()
     }
 
-    private func meetingViewerForUserAction() -> MeetingViewerWindowController {
-        let viewer = meetingViewer ?? makeMeetingViewer()
-        meetingViewer = viewer
-        return viewer
-    }
-
-    private func makeMeetingViewer() -> MeetingViewerWindowController {
-        MeetingViewerWindowController(services: MeetingViewerServices(
+    private func makeWorkspaceWindow() -> WorkspaceWindowController {
+        let controller = WorkspaceWindowController(services: MeetingViewerServices(
             meetingsFolder: { [settings] in settings.meetingsFolder },
             recordingMeeting: { [weak self] in self?.meetingRecorder.activeMeeting },
             hasJob: { [weak self] in self?.meetingNotes.hasJob(for: $0) ?? false },
@@ -965,6 +972,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             addKnownWord: { [knownWords] in try knownWords.add($0) },
             asker: meetingAsker,
             knowledgeBaseFiler: knowledgeBaseFiler))
+        controller.onOpenSettings = { [weak self] page in
+            self?.settingsWindow.show(page)
+            Task { await self?.calendarReminders?.refresh() }
+        }
+        return controller
     }
 
     private func openTypedNotes(_ meeting: MeetingFolder) {

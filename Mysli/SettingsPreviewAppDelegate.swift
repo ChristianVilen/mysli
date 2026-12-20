@@ -3,6 +3,7 @@ import Cocoa
 @MainActor
 final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
     let statusMenu: StatusMenu
+    let workspaceWindow: WorkspaceWindowController
     let settingsWindow: SettingsWindowController
     private let activation: OrdinaryWindowActivation
     private let keepAwake: KeepAwakeController
@@ -16,9 +17,10 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
     private let previewCalendar: Calendar
     private let previewOccurrences: [CalendarOccurrence]
     private let previewRecentMeetings: [HomeRecentMeeting]
+    private let previewMeetingsFolder: PreviewMeetingsFolder
 
     init(defaults: UserDefaults = UserDefaults(suiteName: "Mysli.TestHost")!,
-         present: @escaping @MainActor (NSWindow) -> Void = SettingsWindowController.presentWindow,
+         present: (@MainActor (NSWindow) -> Void)? = nil,
          activation: OrdinaryWindowActivation = .shared) {
         self.activation = activation
         let settings = Settings(defaults: defaults, loginItem: DisabledLoginItem())
@@ -58,34 +60,48 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
         previewAutoRecordIDs = [laterOne.id]
         previewPrepNotes = [nextEvent.id: "Confirm rollout checklist and release notes."]
 
-        let previewRoot = URL(fileURLWithPath: "/tmp/mysli-preview-meetings", isDirectory: true)
-        previewRecentMeetings = [
-            HomeRecentMeeting(
-                folder: MeetingFolder(url: previewRoot.appendingPathComponent("2026-12-20_10-00")),
-                title: "Morning Standup",
-                date: calendar.date(byAdding: .hour, value: -3, to: baseNow),
-                status: .summarized
-            ),
-            HomeRecentMeeting(
-                folder: MeetingFolder(url: previewRoot.appendingPathComponent("2026-12-19_15-30")),
-                title: "Architecture Review",
-                date: calendar.date(byAdding: .day, value: -1, to: baseNow),
-                status: .wordsToCheck(2)
-            ),
-            HomeRecentMeeting(
-                folder: MeetingFolder(url: previewRoot.appendingPathComponent("2026-12-17_11-00")),
-                title: "Vendor Security Sync",
-                date: calendar.date(byAdding: .day, value: -3, to: baseNow),
-                status: .summarized
-            )
-        ]
+        let meetingsFolder = PreviewMeetingsFolder(now: baseNow, calendar: calendar)
+        previewMeetingsFolder = meetingsFolder
+        previewRecentMeetings = meetingsFolder.recentMeetings
 
         keepAwake = KeepAwakeController(wakeManager: WakeManager(preventer: PreviewSleepPreventer()),
                                         keepDisplayAwake: settings.keepDisplayAwake, notifier: PreviewNotifier())
         settingsWindow = SettingsWindowController(
             settings: settings, apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
             permissionActions: .inert, meetingLanguages: FixedMeetingLanguages.sample, openURL: { _ in },
-            present: present, activation: activation)
+            present: present ?? SettingsWindowController.presentWindow, activation: activation)
+
+        let viewerServices = MeetingViewerServices(
+            meetingsFolder: { meetingsFolder.ensurePopulated() },
+            recordingMeeting: { nil },
+            hasJob: { _ in false },
+            wordsToCheck: { folder in folder.name == "2026-12-19_15-30" ? 2 : 0 },
+            knownWords: { .empty },
+            checkWords: { _ in },
+            canUpdateSummary: { _ in true },
+            updateSummary: { _, _ in },
+            updateNotes: { _ in },
+            canRetry: { _ in false },
+            retry: { _ in },
+            notesView: { folder in
+                let session = try MeetingTypedNotesSession(meeting: folder)
+                return MeetingTypedNotesView(session: session, requestUpdate: {}, confirmReload: { _ in false })
+            },
+            leftNotes: { _ in },
+            openURL: { _ in },
+            showInFinder: { _ in },
+            copy: { _ in },
+            summaryEngines: { [.cli(.claude)] },
+            summaryTool: { settings.summaryTool },
+            asker: PreviewMeetingAsker(meetings: meetingsFolder.recentMeetings)
+        )
+        workspaceWindow = WorkspaceWindowController(
+            services: viewerServices,
+            now: { baseNow },
+            activation: activation,
+            present: present ?? WorkspaceWindowController.presentWindow
+        )
+
         statusMenu = StatusMenu(sections: [
             EnabledMenuSection(ScreenshotsMenuSection(settings: settings,
                                                       onDurationChanged: { [weak settingsWindow] in settingsWindow?.refresh() }),
@@ -101,6 +117,8 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
             self?.renderPreviewHome()
         }
         settingsWindow.onToolChanged = { tool, enabled in tools.setEnabled(tool, enabled: enabled) }
+        workspaceWindow.onOpenSettings = { [weak self] page in self?.settingsWindow.show(page) }
+        statusMenu.onOpenHome = { [weak self] in self?.workspaceWindow.show(.home) }
         statusMenu.onShowSettings = { [weak self] in self?.settingsWindow.show(.general) }
         keepAwake.onStateChange = { [weak self] in self?.renderPreviewHome() }
         keepAwake.onDisplayAwakeChanged = { settings.keepDisplayAwake = $0 }
@@ -116,17 +134,17 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
         item.menu = statusMenu.menu
         statusItem = item
         NSApp.mainMenu = statusMenu.applicationMenu()
-        settingsWindow.show(.home)
+        workspaceWindow.show(.home)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard !activation.hasOpenWindows else { return true }
-        settingsWindow.show(.home)
+        workspaceWindow.show(.home)
         return false
     }
 
     private func wirePreviewHome() {
-        settingsWindow.homeActions = HomeActions(
+        workspaceWindow.homeActions = HomeActions(
             onOpenPermissions: { [weak self] in self?.settingsWindow.show(.permissions) },
             onOpenAI: { [weak self] in self?.settingsWindow.show(.ai) },
             onOpenCalendarSettings: { [weak self] in self?.settingsWindow.show(.meetings) },
@@ -158,8 +176,14 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
                 else { self.previewAutoRecordIDs.remove(occurrence.id) }
                 self.renderPreviewHome()
             },
-            onOpenMeeting: { _ in },
-            onOpenAllMeetings: { },
+            onOpenMeeting: { [weak self] folder in
+                guard let self else { return }
+                _ = self.previewMeetingsFolder.ensurePopulated()
+                self.workspaceWindow.showMeeting(folder)
+            },
+            onOpenAllMeetings: { [weak self] in
+                self?.workspaceWindow.showMeetingsLibrary()
+            },
             onCopyLastDictation: { _ in }
         )
         renderPreviewHome()
@@ -188,7 +212,7 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
             attentionItems: attention,
             lastDictationText: "Let's ship the native Home page and Meeting Prep sheet after verification."
         )
-        settingsWindow.renderHome(snapshot)
+        workspaceWindow.renderHome(snapshot)
     }
 
     private func openPreviewPrepSheet(for occurrence: CalendarOccurrence) {
@@ -265,16 +289,139 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
                 else { self?.previewDoneActionKeys.remove(item.key) }
             },
             openURL: { _ in },
-            onOpenMeeting: { _ in },
+            onOpenMeeting: { [weak self] folder in
+                guard let self else { return }
+                _ = self.previewMeetingsFolder.ensurePopulated()
+                self.workspaceWindow.showMeeting(folder)
+            },
             onRecordNow: { [weak self] _ in
                 self?.previewLiveRecording = HomeLiveRecording(title: occurrence.displayTitle, isPaused: false)
                 self?.renderPreviewHome()
             },
             onDismiss: { [weak self] sheetWindow in
-                self?.settingsWindow.endPrepSheet(sheetWindow)
+                self?.workspaceWindow.endPrepSheet(sheetWindow)
             }
         )
-        settingsWindow.presentPrepSheet(sheet)
+        workspaceWindow.presentPrepSheet(sheet)
+    }
+}
+
+private final class PreviewMeetingsFolder {
+    let rootURL: URL
+    let recentMeetings: [HomeRecentMeeting]
+    private var populated = false
+
+    init(now: Date, calendar: Calendar) {
+        rootURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mysli-preview-meetings-\(UUID().uuidString)", isDirectory: true)
+        recentMeetings = [
+            HomeRecentMeeting(
+                folder: MeetingFolder(url: rootURL.appendingPathComponent("2026-12-20_10-00")),
+                title: "Morning Standup",
+                date: calendar.date(byAdding: .hour, value: -3, to: now),
+                status: .summarized
+            ),
+            HomeRecentMeeting(
+                folder: MeetingFolder(url: rootURL.appendingPathComponent("2026-12-19_15-30")),
+                title: "Architecture Review",
+                date: calendar.date(byAdding: .day, value: -1, to: now),
+                status: .wordsToCheck(2)
+            ),
+            HomeRecentMeeting(
+                folder: MeetingFolder(url: rootURL.appendingPathComponent("2026-12-17_11-00")),
+                title: "Vendor Security Sync",
+                date: calendar.date(byAdding: .day, value: -3, to: now),
+                status: .summarized
+            )
+        ]
+    }
+
+    deinit {
+        if populated {
+            try? FileManager.default.removeItem(at: rootURL)
+        }
+    }
+
+    func ensurePopulated() -> URL {
+        guard !populated else { return rootURL }
+        populated = true
+        let summaries = [
+            """
+            ## Executive summary
+            - Team aligned on shipping the unified workspace window on Monday.
+            - Aino owns the rollout checklist; Mikko finishes the release notes.
+
+            ## Action items
+            - [ ] Aino: Share updated rollout schedule before Tuesday.
+            - [x] Me: Verify auto-record behavior with calendar reminders.
+            """,
+            """
+            ## Executive summary
+            - Adopted one Tahoe Liquid Glass workspace window for Home, Meetings, and Ask.
+            - Kept Settings separate as a standard macOS Settings window (`⌘,`).
+
+            ## Decisions
+            - Load the meeting library lazily so opening Home never reads summaries.
+            """,
+            """
+            ## Executive summary
+            - Reviewed local-first privacy guarantees and API key storage in Keychain.
+            - Confirmed zero background network traffic when Apple on-device is active.
+            """
+        ]
+        for (meeting, body) in zip(recentMeetings, summaries) {
+            do {
+                try FileManager.default.createDirectory(at: meeting.folder.url, withIntermediateDirectories: true)
+                try meeting.folder.saveDisplayTitle(meeting.title)
+                try meeting.folder.write(SummaryDocument.markdown(title: meeting.title, body: body), to: .summary)
+                let transcript = """
+                # \(meeting.title)
+                Duration: 00:18:00
+
+                **[00:00:12] Me:** Let's review the key updates for \(meeting.title).
+                **[00:00:35] Them:** Everything is on track and ready for final checks.
+                """
+                try meeting.folder.write(transcript, to: .transcript)
+                try meeting.folder.write(MeetingNoteDocument.render([
+                    MeetingNoteEntry(time: .recording(18), text: "Follow up on \(meeting.title) next week.")
+                ]), to: .notes)
+            } catch {
+                // Best-effort synthetic preview data.
+            }
+        }
+        return rootURL
+    }
+}
+
+private struct PreviewMeetingAsker: MeetingAsking {
+    let meetings: [HomeRecentMeeting]
+
+    func ask(_ question: String,
+             in meetingsFolder: URL,
+             engines: [SummaryEngine]) async -> MeetingAskOutcome {
+        await ask(question, in: meetingsFolder, knowledgeBases: [], scope: .meetings, engines: engines)
+    }
+
+    func ask(_ question: String,
+             in root: URL,
+             knowledgeBases: [KnowledgeBaseProfile],
+             scope: MeetingAskScope,
+             engines: [SummaryEngine]) async -> MeetingAskOutcome {
+        let sources = meetings.prefix(2).enumerated().map { index, item in
+            MeetingAskSource(number: index + 1, meeting: item.folder, title: item.title, start: item.date)
+        }
+        return .answered(MeetingAskAnswer(
+            markdown: """
+            The team aligned on shipping the unified Tahoe workspace window for **Home**, **Meetings**, and **Ask** [1][2].
+
+            - **Rollout:** Aino owns the rollout checklist before Tuesday [1].
+            - **Architecture:** Meetings loads lazily on user action while Settings stays on `⌘,` [2].
+            """,
+            sources: sources,
+            usedFallback: false,
+            checkedSummaryCount: meetings.count,
+            scope: scope
+        ))
     }
 }
 

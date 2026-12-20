@@ -38,6 +38,7 @@ enum LauncherMysliActionID: String, Sendable, Equatable, Hashable, CaseIterable 
     case pasteLastDictation
 
     // App
+    case openHome
     case openSettings
     case openPermissions
     case openLogs
@@ -369,6 +370,13 @@ enum LauncherMysliActions {
 
     private static func appItems(appName: String) -> [LauncherItem] {
         [
+            actionItem(
+                .openHome,
+                title: "Open \(appName)",
+                subtitle: appName,
+                symbolName: "house",
+                aliases: ["mysli home", "home", "workspace", "open mysli"]
+            ),
             actionItem(
                 .openSettings,
                 title: "Open \(appName) Settings",

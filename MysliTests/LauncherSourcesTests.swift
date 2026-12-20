@@ -325,16 +325,16 @@ final class LauncherSourcesTests: XCTestCase {
         )
 
         let actions = actionIDs(for: state)
-        XCTAssertEqual(actions, [.openSettings, .openPermissions, .openLogs])
+        XCTAssertEqual(actions, [.openHome, .openSettings, .openPermissions, .openLogs])
     }
 
     func testMeetingActionsSwapCleanlyAcrossIdleStartingRecordingAndPausedStates() {
         let idle = actionIDs(for: LauncherMysliState(enabledTools: [.meetings], meetingState: .idle))
-        XCTAssertEqual(idle, [.startMeetingRecording, .openMeetings, .openSettings, .openPermissions, .openLogs])
+        XCTAssertEqual(idle, [.startMeetingRecording, .openMeetings, .openHome, .openSettings, .openPermissions, .openLogs])
 
         XCTAssertEqual(MeetingRecordingState(phase: .starting), .starting)
         let starting = actionIDs(for: LauncherMysliState(enabledTools: [.meetings], meetingState: .starting))
-        XCTAssertEqual(starting, [.openMeetings, .openSettings, .openPermissions, .openLogs])
+        XCTAssertEqual(starting, [.openMeetings, .openHome, .openSettings, .openPermissions, .openLogs])
 
         let recording = actionIDs(for: LauncherMysliState(enabledTools: [.meetings], meetingState: .recording))
         XCTAssertEqual(recording, [
@@ -343,6 +343,7 @@ final class LauncherSourcesTests: XCTestCase {
             .writeMeetingNotes,
             .hideMeetingControls,
             .openMeetings,
+            .openHome,
             .openSettings,
             .openPermissions,
             .openLogs,
@@ -359,6 +360,7 @@ final class LauncherSourcesTests: XCTestCase {
             .writeMeetingNotes,
             .showMeetingControls,
             .openMeetings,
+            .openHome,
             .openSettings,
             .openPermissions,
             .openLogs,
@@ -371,6 +373,7 @@ final class LauncherSourcesTests: XCTestCase {
             .writeMeetingNotes,
             .hideMeetingControls,
             .openMeetings,
+            .openHome,
             .openSettings,
             .openPermissions,
             .openLogs,
@@ -387,6 +390,7 @@ final class LauncherSourcesTests: XCTestCase {
             .writeMeetingNotes,
             .showMeetingControls,
             .openMeetings,
+            .openHome,
             .openSettings,
             .openPermissions,
             .openLogs,
@@ -442,6 +446,7 @@ final class LauncherSourcesTests: XCTestCase {
             appName: "Mysli RC"
         )
         XCTAssertEqual(items.map(\.title), [
+            "Open Mysli RC",
             "Open Mysli RC Settings",
             "Open Mysli RC Permissions",
             "Show Mysli RC Log",
