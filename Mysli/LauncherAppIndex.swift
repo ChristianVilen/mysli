@@ -35,12 +35,13 @@ protocol LauncherAppDiscovering: AnyObject {
     @discardableResult
     func start(onUpdate: @escaping @MainActor ([LauncherAppRecord]) -> Void) -> Bool
     func stop()
-    /// Returns a Sendable closure that scans fixed application directories when Spotlight is
-    /// unavailable or returns no results. Executed off the main actor by `LauncherAppIndex`.
+    /// Returns a Sendable closure that scans fixed application directories to supplement Spotlight
+    /// (covering apps omitted from a partial index) and serve as a fallback when Spotlight cannot
+    /// start. Executed off the main actor by `LauncherAppIndex`.
     func makeFallbackScanner() -> @Sendable () -> [LauncherAppRecord]
 }
 
-/// Pure filesystem scanner used as a fallback when Spotlight returns no results.
+/// Pure filesystem scanner used alongside Spotlight and as a fallback when Spotlight is unavailable.
 enum LauncherAppDirectoryScanner {
     static func defaultDirectories(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) -> [URL] {
         [
@@ -348,11 +349,14 @@ final class LauncherAppIndex {
         let excluded = excludedBundleIDs
         let canonicalize = canonicalURL
         scheduleBuild {
-            let built = Self.buildItems(from: records, excludedBundleIDs: excluded, canonicalURL: canonicalize)
-            if built.isEmpty {
-                return Self.buildItems(from: fallbackScan(), excludedBundleIDs: excluded, canonicalURL: canonicalize)
-            }
-            return built
+            // Merge the directory scan with Spotlight results so apps omitted from a partial
+            // Spotlight index (for example Xcode.app) still appear, while Spotlight's richer
+            // metadata wins deduplication ties for apps indexed by both.
+            Self.buildItems(
+                from: records + fallbackScan(),
+                excludedBundleIDs: excluded,
+                canonicalURL: canonicalize
+            )
         }
     }
 

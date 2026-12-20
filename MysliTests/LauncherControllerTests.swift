@@ -436,9 +436,11 @@ final class LauncherControllerTests: XCTestCase {
 
         // If Slack disappears from the app index while its ⌘K menu is open, the menu closes cleanly
         // and selection falls back to the top remaining match (`sMeeting`).
-        discoverer.emit([
+        let remaining = [
             LauncherAppRecord(url: URL(fileURLWithPath: "/Applications/Safari.app"), bundleID: "com.apple.Safari", displayName: "Safari"),
-        ])
+        ]
+        discoverer.fallbackRecords = remaining
+        discoverer.emit(remaining)
         XCTAssertFalse(controller.isActionMenuOpen)
         XCTAssertEqual(controller.selectedItem?.id, sMeeting.id)
     }

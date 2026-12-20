@@ -176,20 +176,26 @@ final class LauncherSourcesTests: XCTestCase {
     }
 
     @MainActor
-    func testAppIndexFallsBackWhenLiveDiscoveryFailsToStartOrReturnsEmpty() {
-        let fallbackApp = LauncherAppRecord(
-            url: URL(fileURLWithPath: "/Applications/Safari.app"),
-            bundleID: "com.apple.Safari",
-            displayName: "Safari"
+    func testAppIndexFallsBackOnStartFailureAndMergesDirectoryScanWithLiveUpdates() throws {
+        let directoryOnlyApp = LauncherAppRecord(
+            url: URL(fileURLWithPath: "/Applications/Xcode.app"),
+            bundleID: "com.apple.dt.Xcode",
+            displayName: "Xcode"
         )
-        let liveApp = LauncherAppRecord(
+        let directoryGhostty = LauncherAppRecord(
             url: URL(fileURLWithPath: "/Applications/Ghostty.app"),
             bundleID: "com.mitchellh.ghostty",
             displayName: "Ghostty"
         )
+        let liveGhostty = LauncherAppRecord(
+            url: URL(fileURLWithPath: "/Applications/Ghostty.app"),
+            bundleID: "com.mitchellh.ghostty",
+            displayName: "Ghostty",
+            alternateNames: ["Terminal Emulator"]
+        )
 
-        // Case 1: start() returns false -> immediate fallback scan
-        let failingDiscoverer = FakeAppDiscoverer(startResult: false, fallbackRecords: [fallbackApp])
+        // Case 1: start() returns false -> immediate directory scan
+        let failingDiscoverer = FakeAppDiscoverer(startResult: false, fallbackRecords: [directoryOnlyApp])
         let failingIndex = LauncherAppIndex(
             discoverer: failingDiscoverer,
             excludedBundleIDs: [],
@@ -201,10 +207,11 @@ final class LauncherSourcesTests: XCTestCase {
         XCTAssertTrue(failingIndex.isStarted)
         XCTAssertEqual(failingDiscoverer.startCount, 1)
         XCTAssertEqual(failingDiscoverer.fallbackScanCount, 1)
-        XCTAssertEqual(failingIndex.items.map(\.title), ["Safari"])
+        XCTAssertEqual(failingIndex.items.map(\.title), ["Xcode"])
 
-        // Case 2: start() succeeds, Spotlight delivers empty -> fallback scan; later live update replaces it
-        let liveDiscoverer = FakeAppDiscoverer(startResult: true, fallbackRecords: [fallbackApp])
+        // Case 2: start() succeeds, Spotlight delivers empty -> directory scan; non-empty Spotlight
+        // update still merges apps missing from Spotlight while preferring Spotlight's richer metadata.
+        let liveDiscoverer = FakeAppDiscoverer(startResult: true, fallbackRecords: [directoryOnlyApp, directoryGhostty])
         let liveIndex = LauncherAppIndex(
             discoverer: liveDiscoverer,
             excludedBundleIDs: [],
@@ -218,12 +225,14 @@ final class LauncherSourcesTests: XCTestCase {
 
         liveDiscoverer.emit([])
         XCTAssertEqual(liveDiscoverer.fallbackScanCount, 1)
-        XCTAssertEqual(liveIndex.items.map(\.title), ["Safari"])
+        XCTAssertEqual(liveIndex.items.map(\.title), ["Ghostty", "Xcode"])
 
-        liveDiscoverer.emit([liveApp])
-        XCTAssertEqual(liveDiscoverer.fallbackScanCount, 1)
-        XCTAssertEqual(liveIndex.items.map(\.title), ["Ghostty"])
-        XCTAssertEqual(changeCounts, [1, 1])
+        liveDiscoverer.emit([liveGhostty])
+        XCTAssertEqual(liveDiscoverer.fallbackScanCount, 2)
+        XCTAssertEqual(liveIndex.items.map(\.title), ["Ghostty", "Xcode"])
+        let ghostty = try XCTUnwrap(liveIndex.items.first { $0.title == "Ghostty" })
+        XCTAssertTrue(ghostty.searchAliases.contains("Terminal Emulator"))
+        XCTAssertEqual(changeCounts, [2, 2])
 
         liveIndex.stop()
         liveIndex.stop() // idempotent
