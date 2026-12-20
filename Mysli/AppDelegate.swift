@@ -210,6 +210,29 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
     )
     private lazy var workspaceWindow: WorkspaceWindowController = makeWorkspaceWindow()
+    private lazy var featureSpotlights = FeatureSpotlightCoordinator(
+        store: FeatureSpotlightStore(defaults: .standard),
+        settings: settings,
+        workspaceWindow: workspaceWindow,
+        settingsWindow: settingsWindow,
+        services: FeatureSpotlightCoordinator.Services(
+            onboardingFinished: { [unowned self] in onboarding.isFinished },
+            hasActiveSheet: { [unowned self] target in
+                switch target {
+                case .workspace: workspaceWindow.hasActiveSheet
+                case .settings: settingsWindow.hasActiveSheet
+                }
+            },
+            accessibilityGranted: { [unowned self] in permissions.accessibility },
+            onDeviceSummaryAvailable: { [onDevicePolisher] in onDevicePolisher.isAvailable },
+            isRecordingOrDictating: { [unowned self] in
+                meetingRecorder.phase.isCapturing || ![.disabled, .idle].contains(dictation.presentation)
+            },
+            isScreenSharing: { ScreenShareObserver.isSharingNow() },
+            requestAccessibility: { [weak self] in self?.permissionActions.accessibility() },
+            onAvailabilityChanged: { [weak self] available in self?.statusMenu.setWhatsNewVisible(available) }
+        )
+    )
     private(set) var calendarReminders: CalendarReminderController?
     private var calendarReminderStartup: Task<Void, Never>?
     private lazy var wordReview = WordReviewController(
@@ -404,6 +427,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         setupSpeechModels()
         setupPermissions()
+        featureSpotlights.start()
         if settings.clipboardHistoryEnabled {
             clipboardHistory.enable()
         }
@@ -456,6 +480,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.permissions.refresh()
             self?.hotkeyManager.refresh()
             self?.updateStatus()
+            self?.featureSpotlights.refreshMenuAvailability()
         }
         Task {
             await permissions.refreshAndWait()
@@ -534,6 +559,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.renderPermissions(permissions.snapshot)
         permissionGuide.render(permissions.snapshot)
         homeCoordinator.renderSnapshot()
+        featureSpotlights.refreshMenuAvailability()
         // A calendar grant from the Permissions page lets reminders that wait for access start.
         Task { await calendarReminders?.refresh() }
     }
@@ -604,6 +630,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.settingsWindow.show(.general)
             Task { await self?.calendarReminders?.refresh() }
         }
+        statusMenu.onShowWhatsNew = { [weak self] in
+            self?.featureSpotlights.presentManual()
+        }
         statusMenu.onCheckForUpdates = { [weak self] in self?.checkForUpdates() }
         statusItem.menu = statusMenu.menu
         NSApp.mainMenu = statusMenu.applicationMenu()
@@ -614,6 +643,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             permissionsChanged()
         }
         settingsWindow.onOnboardingFinished = { [weak self] in
+            self?.featureSpotlights.refreshMenuAvailability()
             self?.workspaceWindow.show(.home)
         }
         settingsWindow.onToolChanged = { [weak self] in self?.tools.setEnabled($0, enabled: $1) }
@@ -644,7 +674,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         settingsWindow.onActionItemsViewChanged = { [weak self] in self?.workspaceWindow.refreshMeetings() }
-        settingsWindow.onKnowledgeBasesChanged = { [weak self] in self?.workspaceWindow.refreshMeetings() }
+        settingsWindow.onKnowledgeBasesChanged = { [weak self] in
+            self?.workspaceWindow.refreshMeetings()
+            self?.featureSpotlights.refreshMenuAvailability()
+        }
         settingsWindow.onLiveTranslationTargetChanged = { [weak self] target in
             guard let self, self.settings.meetingsEnabled else { return }
             self.meetingControlsPanel.setLiveTranslationTarget(target)

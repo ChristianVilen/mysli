@@ -328,4 +328,41 @@ final class OnboardingTests: XCTestCase {
             XCTAssertTrue((0...1).contains(point.y))
         }
     }
+
+    func testFirstFinishAndSkipRecordNormalizedVersionWithoutOverwritingLegacyOrRestart() {
+        func makeOnboarding(version: String) -> Onboarding {
+            Onboarding(settings: settings, defaults: defaults, screenshotConflicts: { [] }, currentVersion: { version })
+        }
+
+        defaults.set(true, forKey: "onboardingFinished")
+        let legacy = makeOnboarding(version: "1.5.0")
+        legacy.restart()
+        legacy.skip()
+        XCTAssertNil(settings.onboardingFinishedVersion)
+
+        defaults.removeObject(forKey: "onboardingFinished")
+        let placeholder = makeOnboarding(version: "0.0.0-local")
+        placeholder.skip()
+        XCTAssertNil(settings.onboardingFinishedVersion)
+
+        defaults.removeObject(forKey: "onboardingFinished")
+        let viaAdvance = makeOnboarding(version: "1.4.0-local")
+        for tool in MysliTool.allCases { viaAdvance.setTool(tool, enabled: tool == .keepAwake) }
+        viaAdvance.advance()
+        XCTAssertNil(settings.onboardingFinishedVersion)
+        viaAdvance.advance()
+        XCTAssertTrue(viaAdvance.isFinished)
+        XCTAssertEqual(settings.onboardingFinishedVersion, SemanticVersion(1, 4, 0))
+
+        let restarted = makeOnboarding(version: "1.6.0")
+        restarted.restart()
+        restarted.skip()
+        XCTAssertEqual(settings.onboardingFinishedVersion, SemanticVersion(1, 4, 0))
+
+        defaults.removeObject(forKey: "onboardingFinished")
+        defaults.removeObject(forKey: Onboarding.finishedVersionKey)
+        let viaSkip = makeOnboarding(version: "1.5.1")
+        viaSkip.skip()
+        XCTAssertEqual(settings.onboardingFinishedVersion, SemanticVersion(1, 5, 1))
+    }
 }

@@ -13,6 +13,7 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
     private var previewPrepNotes: [CalendarOccurrence.ID: String] = [:]
     private var previewDoneActionKeys: Set<String> = []
     private var previewLiveRecording: HomeLiveRecording?
+    private var previewSpotlightIndex = 0
     private let previewNow: Date
     private let previewCalendar: Calendar
     private let previewOccurrences: [CalendarOccurrence]
@@ -26,41 +27,14 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
         let settings = Settings(defaults: defaults, loginItem: DisabledLoginItem())
         self.settings = settings
 
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .current
-        previewCalendar = calendar
-        let baseNow = calendar.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 13, minute: 50)) ?? Date()
-        previewNow = baseNow
+        let fixture = PreviewHomeFixture.make()
+        previewCalendar = fixture.calendar
+        previewNow = fixture.now
+        previewOccurrences = fixture.occurrences
+        previewAutoRecordIDs = [fixture.occurrences[1].id]
+        previewPrepNotes = [fixture.occurrences[0].id: "Confirm rollout checklist and release notes."]
 
-        let nextEvent = CalendarOccurrence(
-            id: .init(calendar: "work", item: "weekly-sync", originalOccurrence: baseNow.addingTimeInterval(10 * 60)),
-            title: "Weekly Product Sync",
-            start: baseNow.addingTimeInterval(10 * 60),
-            end: baseNow.addingTimeInterval(40 * 60),
-            videoLink: true,
-            seriesID: "series-weekly-sync"
-        )
-        let laterOne = CalendarOccurrence(
-            id: .init(calendar: "work", item: "design-crit", originalOccurrence: baseNow.addingTimeInterval(70 * 60)),
-            title: "Design Critique — Home & Prep",
-            start: baseNow.addingTimeInterval(70 * 60),
-            end: baseNow.addingTimeInterval(115 * 60),
-            videoLink: true,
-            seriesID: nil
-        )
-        let laterTwo = CalendarOccurrence(
-            id: .init(calendar: "work", item: "1on1-aino", originalOccurrence: baseNow.addingTimeInterval(160 * 60)),
-            title: "1:1 with Aino",
-            start: baseNow.addingTimeInterval(160 * 60),
-            end: baseNow.addingTimeInterval(190 * 60),
-            videoLink: false,
-            seriesID: "series-1on1-aino"
-        )
-        previewOccurrences = [nextEvent, laterOne, laterTwo]
-        previewAutoRecordIDs = [laterOne.id]
-        previewPrepNotes = [nextEvent.id: "Confirm rollout checklist and release notes."]
-
-        let meetingsFolder = PreviewMeetingsFolder(now: baseNow, calendar: calendar)
+        let meetingsFolder = PreviewMeetingsFolder(now: fixture.now, calendar: fixture.calendar)
         previewMeetingsFolder = meetingsFolder
         previewRecentMeetings = meetingsFolder.recentMeetings
 
@@ -97,7 +71,7 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
         )
         workspaceWindow = WorkspaceWindowController(
             services: viewerServices,
-            now: { baseNow },
+            now: { fixture.now },
             activation: activation,
             present: present ?? WorkspaceWindowController.presentWindow
         )
@@ -120,6 +94,9 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
         workspaceWindow.onOpenSettings = { [weak self] page in self?.settingsWindow.show(page) }
         statusMenu.onOpenHome = { [weak self] in self?.workspaceWindow.show(.home) }
         statusMenu.onShowSettings = { [weak self] in self?.settingsWindow.show(.general) }
+        statusMenu.setWhatsNewVisible(true)
+        statusMenu.onShowWhatsNew = { [weak self] in self?.presentNextPreviewSpotlight(in: .workspace) }
+        settingsWindow.onShowWhatsNew = { [weak self] in self?.presentNextPreviewSpotlight(in: .settings) }
         keepAwake.onStateChange = { [weak self] in self?.renderPreviewHome() }
         keepAwake.onDisplayAwakeChanged = { settings.keepDisplayAwake = $0 }
         settingsWindow.onKeepScreenOnChanged = { [keepAwake] in keepAwake.setDisplayAwake($0) }
@@ -134,7 +111,79 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
         item.menu = statusMenu.menu
         statusItem = item
         NSApp.mainMenu = statusMenu.applicationMenu()
-        workspaceWindow.show(.home)
+        workspaceWindow.show(.home, spotlight: .suppress)
+        if let requested = Self.requestedPreviewSpotlightID(),
+           let spotlight = FeatureSpotlight.spotlight(for: requested) {
+            presentPreviewSpotlight(spotlight, in: .workspace)
+        }
+    }
+
+    private static func requestedPreviewSpotlightID() -> FeatureSpotlightID? {
+        for argument in ProcessInfo.processInfo.arguments {
+            guard argument.hasPrefix("--spotlight=") else { continue }
+            let raw = String(argument.dropFirst("--spotlight=".count))
+            return FeatureSpotlightID(rawValue: raw)
+        }
+        return nil
+    }
+
+    private func presentNextPreviewSpotlight(in target: FeatureSpotlightCoordinator.Target) {
+        let all = FeatureSpotlight.all
+        guard !all.isEmpty else { return }
+        let spotlight = all[previewSpotlightIndex % all.count]
+        previewSpotlightIndex += 1
+        switch target {
+        case .workspace:
+            workspaceWindow.show(.home, spotlight: .suppress)
+        case .settings:
+            if !settingsWindow.isWindowShowingSettings {
+                settingsWindow.show(.general, spotlight: .suppress)
+            }
+        }
+        presentPreviewSpotlight(spotlight, in: target)
+    }
+
+    private func presentPreviewSpotlight(_ spotlight: FeatureSpotlight, in target: FeatureSpotlightCoordinator.Target) {
+        let dismiss: (Bool) -> Void = { [weak self] restoreFocus in
+            switch target {
+            case .workspace:
+                self?.workspaceWindow.dismissSpotlight(animated: true, restoreFocus: restoreFocus)
+            case .settings:
+                self?.settingsWindow.dismissSpotlight(animated: true, restoreFocus: restoreFocus)
+            }
+        }
+        let onPrimaryAction: () -> Void = { [weak self] in
+            guard let self else { return }
+            dismiss(false)
+            switch spotlight.action {
+            case .enableTeamsSpeakerNames:
+                self.settings.teamsSpeakerNamesEnabled = true
+                self.settingsWindow.refresh()
+                self.settingsWindow.show(.meetings, spotlight: .suppress)
+            case .openSettingsPage(let page):
+                self.settingsWindow.show(page, spotlight: .suppress)
+            case .openWorkspaceAsk:
+                self.workspaceWindow.show(.ask, spotlight: .suppress)
+            }
+        }
+        switch target {
+        case .workspace:
+            workspaceWindow.presentSpotlight(
+                spotlight,
+                canRemindLater: true,
+                onPrimaryAction: onPrimaryAction,
+                onRemindOrDismiss: { dismiss(true) },
+                onDismissPermanently: { dismiss(true) }
+            )
+        case .settings:
+            settingsWindow.presentSpotlight(
+                spotlight,
+                canRemindLater: true,
+                onPrimaryAction: onPrimaryAction,
+                onRemindOrDismiss: { dismiss(true) },
+                onDismissPermanently: { dismiss(true) }
+            )
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -452,4 +501,63 @@ private final class PreviewSleepPreventer: SleepPreventing {
 private struct PreviewNotifier: Notifying {
     func requestPermission() {}
     func post(title: String, body: String, onClick: NotificationClick?) {}
+}
+
+struct PreviewHomeFixture {
+    let calendar: Calendar
+    let now: Date
+    let occurrences: [CalendarOccurrence]
+    let recentMeetings: [HomeRecentMeeting]
+
+    static func make() -> PreviewHomeFixture {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let baseNow = calendar.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 13, minute: 50)) ?? Date()
+        let nextEvent = CalendarOccurrence(
+            id: .init(calendar: "work", item: "weekly-sync", originalOccurrence: baseNow.addingTimeInterval(10 * 60)),
+            title: "Weekly Product Sync",
+            start: baseNow.addingTimeInterval(10 * 60),
+            end: baseNow.addingTimeInterval(40 * 60),
+            videoLink: true,
+            seriesID: "series-weekly-sync"
+        )
+        let laterOne = CalendarOccurrence(
+            id: .init(calendar: "work", item: "design-crit", originalOccurrence: baseNow.addingTimeInterval(70 * 60)),
+            title: "Design Critique — Home & Prep",
+            start: baseNow.addingTimeInterval(70 * 60),
+            end: baseNow.addingTimeInterval(115 * 60),
+            videoLink: true,
+            seriesID: nil
+        )
+        let laterTwo = CalendarOccurrence(
+            id: .init(calendar: "work", item: "1on1-aino", originalOccurrence: baseNow.addingTimeInterval(160 * 60)),
+            title: "1:1 with Aino",
+            start: baseNow.addingTimeInterval(160 * 60),
+            end: baseNow.addingTimeInterval(190 * 60),
+            videoLink: false,
+            seriesID: "series-1on1-aino"
+        )
+        let previewRoot = URL(fileURLWithPath: "/tmp/mysli-preview-meetings", isDirectory: true)
+        let recent = [
+            HomeRecentMeeting(
+                folder: MeetingFolder(url: previewRoot.appendingPathComponent("2026-12-20_10-00")),
+                title: "Morning Standup",
+                date: calendar.date(byAdding: .hour, value: -3, to: baseNow),
+                status: .summarized
+            ),
+            HomeRecentMeeting(
+                folder: MeetingFolder(url: previewRoot.appendingPathComponent("2026-12-19_15-30")),
+                title: "Architecture Review",
+                date: calendar.date(byAdding: .day, value: -1, to: baseNow),
+                status: .wordsToCheck(2)
+            ),
+            HomeRecentMeeting(
+                folder: MeetingFolder(url: previewRoot.appendingPathComponent("2026-12-17_11-00")),
+                title: "Vendor Security Sync",
+                date: calendar.date(byAdding: .day, value: -3, to: baseNow),
+                status: .summarized
+            )
+        ]
+        return PreviewHomeFixture(calendar: calendar, now: baseNow, occurrences: [nextEvent, laterOne, laterTwo], recentMeetings: recent)
+    }
 }

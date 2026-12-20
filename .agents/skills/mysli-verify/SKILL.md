@@ -38,6 +38,7 @@ Use `just snapshots <surface> <output-dir>` (wrapping `scripts/snapshots.sh`) to
 | `panel` | `MYSLI_PANEL_SNAPSHOTS` | `MeetingControlsPanelTests/testWritesAPictureOfEachState` |
 | `permission-guide` | `MYSLI_PERMISSION_GUIDE_SNAPSHOTS` | `PermissionGuideTests/testWritesAPictureOfEachGuideState` |
 | `settings-search` | `MYSLI_SETTINGS_SEARCH_SNAPSHOTS` | `SettingsWindowControllerTests/testWritesSearchPictures` |
+| `spotlights` | `MYSLI_SPOTLIGHT_SNAPSHOTS` | `FeatureSpotlightTests/testWritesSpotlightSnapshots` |
 | `thumbnail` | `MYSLI_THUMBNAIL_SNAPSHOTS` | `ThumbnailStackManagerTests/testWritesAPictureOfOneThumbnailAndAStack` |
 | `typed-notes` | `MYSLI_TYPED_NOTES_SNAPSHOTS` | `MeetingTypedNotesViewTests/testNativeSnapshots` |
 

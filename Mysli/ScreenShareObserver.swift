@@ -217,6 +217,15 @@ final class ScreenShareObserver: ScreenShareObserving {
         return { timer.invalidate() }
     }
 
+    static func isSharingNow(screens: any Screens = SystemScreens(),
+                             ownPID: Int32 = ProcessInfo.processInfo.processIdentifier,
+                             readWindows: WindowReader = ScreenShareObserver.systemWindows) -> Bool {
+        let layout = screens.all
+        let primaryHeight = layout.first?.frame.height ?? 0
+        let windows = readWindows(primaryHeight)
+        return ScreenShareDetector.isSharing(windows: windows, screens: layout, ownPID: ownPID)
+    }
+
     static func systemWindows(primaryScreenHeight: CGFloat) -> [ScreenShareWindow] {
         guard let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[CFString: Any]] else {
             return []

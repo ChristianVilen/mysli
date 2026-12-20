@@ -78,6 +78,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     let menu = NSMenu()
     var onOpenHome: (() -> Void)?
     var onShowSettings: (() -> Void)?
+    var onShowWhatsNew: (() -> Void)?
     var onCheckForUpdates: (() -> Void)?
     var onShowLog: (() -> Void)?
     var onOpenKeyboardSettings: (() -> Void)?
@@ -90,6 +91,13 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private var refreshTimer: Timer?
     private var hotkeyWarningItems: [NSMenuItem] = []
     private var renderedHealth: HotkeyHealth?
+    private var updatesItem: NSMenuItem?
+    private var whatsNewVisible = false
+    private lazy var whatsNewItem: NSMenuItem = {
+        let item = NSMenuItem(title: "What’s New…", action: #selector(showWhatsNew), keyEquivalent: "")
+        item.target = self
+        return item
+    }()
 
     init(sections: [MenuSection]) {
         self.sections = sections
@@ -304,6 +312,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
         let updatesItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
         updatesItem.target = self
+        self.updatesItem = updatesItem
         menu.addItem(updatesItem)
 
         let logItem = NSMenuItem(title: "Show Log…", action: #selector(showLog), keyEquivalent: "")
@@ -319,7 +328,22 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func openHome() { onOpenHome?() }
+
+    func setWhatsNewVisible(_ visible: Bool) {
+        guard visible != whatsNewVisible else { return }
+        whatsNewVisible = visible
+        if visible {
+            guard let updatesItem else { return }
+            let insertIndex = menu.index(of: updatesItem)
+            guard insertIndex >= 0 else { return }
+            menu.insertItem(whatsNewItem, at: insertIndex)
+        } else {
+            let currentIndex = menu.index(of: whatsNewItem)
+            if currentIndex >= 0 { menu.removeItem(whatsNewItem) }
+        }
+    }
     @objc private func showSettings() { onShowSettings?() }
+    @objc private func showWhatsNew() { onShowWhatsNew?() }
     @objc private func checkForUpdates() { onCheckForUpdates?() }
     @objc private func showLog() { onShowLog?() }
 

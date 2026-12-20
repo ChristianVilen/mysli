@@ -34,6 +34,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     let chooseBackground = NSButton(title: "Choose…", target: nil, action: nil)
     let clearBackground = NSButton(title: "Clear", target: nil, action: nil)
     let restartSetup = NSButton(title: "Show Setup Again", target: nil, action: nil)
+    let showWhatsNew = NSButton(title: "Show Highlights", target: nil, action: nil)
     let changeSummaryTool = NSButton(title: "Open AI Page", target: nil, action: nil)
     let changePolishTool = NSButton(title: "Open AI Page", target: nil, action: nil)
     let openKnowledgeBases = NSButton(title: "Open Knowledge Bases", target: nil, action: nil)
@@ -74,10 +75,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     /// Read when the Dictation page is shown. A refresh uses this copy and does not read CoreAudio again.
     private var microphoneDevices = DictationInputDevices(all: [], systemDefault: nil)
     private let content = NSViewController()
+    private let rootContainer = SpotlightHostContainerView()
+    private lazy var spotlightPresenter = FeatureSpotlightPresenter(container: rootContainer)
     private let settingsContent = NSSplitViewController()
     private let pageContainer = SettingsBackground()
     private(set) var onboardingView: OnboardingView?
     private(set) var backgroundSheet: MeetingBackgroundSheetController?
+    var spotlightOverlay: FeatureSpotlightOverlayView? { spotlightPresenter.overlay }
+    var hasActiveSheet: Bool { window?.attachedSheet != nil || backgroundSheet != nil }
+    var isWindowShowingSettings: Bool {
+        onboarding?.isFinished != false && window.map(isWindowVisible) == true
+    }
     private let backgroundGenerator: any MeetingBackgroundGenerating
     private let knowledgeBaseDetector: any KnowledgeBaseSetupDetecting
     private let knownWordsFile: KnownWordsFile
@@ -147,6 +155,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     var onShortcutRecordingChanged: ((Bool) -> Void)?
     var onClearLauncherHistory: (() -> Void)?
     var onKnowledgeBasesChanged: (() -> Void)?
+    var onShowWhatsNew: (() -> Void)?
+    var onWindowOpened: ((SettingsPage) -> Void)?
     private weak var recordingShortcutRow: ShortcutRecorderRow?
 
     init(settings: Settings,
@@ -201,7 +211,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         window.contentMinSize = NSSize(width: 640, height: 420)
         super.init(window: window)
         window.delegate = self
-        content.view = NSView(frame: window.contentLayoutRect)
+        rootContainer.frame = window.contentLayoutRect
+        content.view = rootContainer
         window.contentViewController = content
         buildForm()
         if let onboarding, !onboarding.isFinished {
@@ -242,12 +253,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         window.makeKeyAndOrderFront(nil)
     }
 
-    func show(_ page: SettingsPage = .general) {
+    func show(_ page: SettingsPage = .general, spotlight: FeatureSpotlightTrigger = .automatic) {
         loginError.stringValue = ""
         loginError.isHidden = true
         refresh()
         Task { [apiKeys] in await apiKeys.retryUnreadable() }
         installCurrentContent()
+        if spotlightOverlay != nil {
+            dismissSpotlight(animated: false, restoreFocus: false)
+        }
         if let onboarding, !onboarding.isFinished {
             onboardingView?.render()
         } else {
@@ -257,8 +271,43 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         guard let window else { return }
         activation.open(window)
         present(window)
-        if onboarding?.isFinished == false { window.makeFirstResponder(onboardingView?.controls.first) }
+        if onboarding?.isFinished == false {
+            window.makeFirstResponder(onboardingView?.controls.first)
+        } else if spotlight == .automatic, !hasActiveSheet, spotlightOverlay == nil {
+            onWindowOpened?(page)
+        }
         refreshVisibility()
+    }
+
+    func setWhatsNewHighlightsEnabled(_ enabled: Bool) {
+        showWhatsNew.isEnabled = enabled
+    }
+
+    func presentSpotlight(_ spotlight: FeatureSpotlight,
+                          canRemindLater: Bool,
+                          onPrimaryAction: @escaping () -> Void,
+                          onRemindOrDismiss: @escaping () -> Void,
+                          onDismissPermanently: @escaping () -> Void) {
+        guard onboarding?.isFinished != false, !hasActiveSheet else { return }
+        spotlightPresenter.present(
+            spotlight,
+            canRemindLater: canRemindLater,
+            in: window,
+            onPrimaryAction: onPrimaryAction,
+            onRemindOrDismiss: onRemindOrDismiss,
+            onDismissPermanently: onDismissPermanently,
+            updateKeyViewLoop: { [weak self] in self?.updateKeyViewLoop() }
+        )
+    }
+
+    func dismissSpotlight(animated: Bool = true, restoreFocus: Bool = true) {
+        spotlightPresenter.dismiss(
+            animated: animated,
+            restoreFocus: restoreFocus,
+            in: window,
+            fallbackResponder: sidebar.tableView,
+            updateKeyViewLoop: { [weak self] in self?.updateKeyViewLoop() }
+        )
     }
 
     private func makeOnboardingView(_ onboarding: Onboarding) {
@@ -329,6 +378,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
 
     func windowWillClose(_ notification: Notification) {
+        dismissSpotlight(animated: false, restoreFocus: false)
         pages.cancelShortcutRecording()
         refreshVisibility(windowOpen: false)
         if let window { activation.close(window) }
@@ -501,7 +551,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             (clearBackground, #selector(clearClicked)), (summaryStyle, #selector(summaryStyleChanged)),
             (summaryLanguage, #selector(summaryLanguageChanged)), (thumbnailDuration, #selector(durationChanged)),
             (liveTranslation, #selector(liveTranslationChanged)),
-            (restartSetup, #selector(showSetupAgain)), (changeSummaryTool, #selector(openAIPage)),
+            (restartSetup, #selector(showSetupAgain)), (showWhatsNew, #selector(showWhatsNewClicked)),
+            (changeSummaryTool, #selector(openAIPage)),
             (changePolishTool, #selector(openAIPage)), (openKnowledgeBases, #selector(openKnowledgeBasesPage)),
             (dictationNearbyText, #selector(nearbyTextChanged)),
             (dictationKeyboard, #selector(openDictationKeyboard)), (dictationMicrophone, #selector(dictationMicrophoneChanged))
@@ -546,6 +597,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         liveTranslation.menu?.addItem(.separator())
         liveTranslation.addItems(Self.liveTranslationTargets.map { (Self.liveTranslationTitle($0), $0.minimalIdentifier) })
         restartSetup.bezelStyle = .rounded
+        showWhatsNew.bezelStyle = .rounded
+        showWhatsNew.keyEquivalent = ""
+        showWhatsNew.setAccessibilityLabel("Show What’s New highlights")
         var destinations: [SettingsSearchDestination] = []
         /// Search finds the row at once. Its page makes the view.
         func row(_ page: SettingsPage, _ title: String, detail: String? = nil, value: NSTextField? = nil,
@@ -582,6 +636,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         let launch = row(.general, "Launch at login", control: launchAtLogin, keywords: ["startup start automatically boot"])
         let setup = row(.general, "Setup guide", detail: "Go through the first-launch setup again. Your settings stay as they are until you change them.",
                         control: restartSetup, keywords: [restartSetup.title, "onboarding welcome"])
+        let whatsNew = row(.general, "What’s new", detail: "See highlights of recent features and optional setup steps.",
+                           control: showWhatsNew, keywords: [showWhatsNew.title, "whats new spotlight changelog features highlights"])
         func registerToolPage(_ page: SettingsPage,
                               shortcutsNote: String? = nil,
                               views: @escaping () -> [NSView]) -> [SettingsSearchDestination] {
@@ -595,7 +651,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                                    views: views)
         }
         destinations += registerToolPage(.general) { [unowned self] in
-            [SettingsLayout.group([SettingsLayout.column([launch.value, loginError]), setup.value]), updatesSection]
+            [SettingsLayout.group([SettingsLayout.column([launch.value, loginError]), setup.value, whatsNew.value]), updatesSection]
         }
         let screenshots = row(.screenshots, "Use \(Bundle.main.appName) for screenshots", detail: "When off, Shift + Command + 3 and 4 go back to macOS.",
                               control: screenshotShortcuts, keywords: ["screen capture hotkey"])
@@ -777,12 +833,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
 
     @objc func showFind(_ sender: Any?) {
-        guard let window = sidebar.searchField.window else { return }
+        guard spotlightOverlay == nil, let window = sidebar.searchField.window else { return }
         window.makeFirstResponder(sidebar.searchField)
         sidebar.searchField.selectText(nil)
     }
 
     override func cancelOperation(_ sender: Any?) {
+        if spotlightPresenter.handleCancel() { return }
         guard sidebar.isSearching else { return super.cancelOperation(sender) }
         sidebar.clearSearch()
         showFind(sender)
@@ -795,8 +852,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
 
     private func updateKeyViewLoop() {
+        if let overlay = spotlightOverlay {
+            let views = overlay.controls
+            for (control, next) in zip(views, views.dropFirst() + views.prefix(1)) { control.nextKeyView = next }
+            return
+        }
         let controls: [NSView] = switch selectedPage {
-        case .general: [launchAtLogin, restartSetup] + updatesSection.controls
+        case .general: [launchAtLogin, restartSetup, showWhatsNew] + updatesSection.controls
         case .screenshots: [screenshotShortcuts, thumbnailDuration] + (screenshotConflictSection.made?.controls ?? [])
         case .clipboard: [clipboardHistory]
         case .windows: [windowTiling]
@@ -835,10 +897,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
 
     func applyDisplayOptions(_ options: SettingsDisplayOptions) {
         SettingsDisplayOptions.apply(options, to: settingsContent.view)
+        spotlightPresenter.applyDisplayOptions(options)
         if let onboardingView {
             SettingsDisplayOptions.apply(options, to: onboardingView)
             onboardingView.updateDisplayOptions()
         }
+    }
+
+    @objc private func showWhatsNewClicked() {
+        onShowWhatsNew?()
     }
 
     @objc private func loginChanged() {
@@ -1006,7 +1073,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
 
     private func openBackgroundSheet(target: URL?, focus: MeetingBackgroundSheetController.InitialFocus) {
-        guard let parent = window, backgroundSheet == nil else { return }
+        guard let parent = window, parent.attachedSheet == nil, backgroundSheet == nil, spotlightOverlay == nil else { return }
         let controller = MeetingBackgroundSheetController(
             target: target,
             focus: focus,

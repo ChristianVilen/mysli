@@ -69,6 +69,8 @@ Clicking **Prep** on any upcoming meeting opens the **Meeting Prep** sheet. It s
 - **Your Prep Notes**: saved locally in `~/Library/Application Support/Mysli/meeting-prep.json` only when you type, and automatically copied into `notes.md` when recording starts.
 - **AI Prep Brief**: an optional **Draft Brief** button that runs only when you click it.
 
+After an upgrade, opening **Home** or **Settings** may occasionally show a single **What’s New** highlight overlay for a newly added feature that you have not configured yet (never during an active recording, dictation, or screen share, and never on top of **Meetings** or **Ask**). You can enable or open its settings directly, click **Remind me later**, press **Escape**, or click **Don’t show again**. While unseen highlights exist, **What’s New…** appears in the menu bar; **Settings → General → What’s new → Show Highlights** stays available whenever at least one spotlight applies to your current tools and configuration.
+
 ## Meeting notes
 
 Mysli records a call, transcribes it on your Mac, and asks an AI tool for a summary. The AI tool is a command-line tool, the Claude API or the Gemini API with your own API key, or Apple on-device when Apple Intelligence is available and turned on. Each meeting gets a folder, for example `~/mysli-meetings/2026-10-23_14-02/`, with `transcript.md` and `summary.md`.

@@ -103,6 +103,29 @@ final class StatusMenuTests: XCTestCase {
         XCTAssertEqual(shown, 1)
     }
 
+    func testWhatsNewItemTogglesIdempotentlyBeforeUpdatesEvenWithHotkeyWarnings() throws {
+        XCTAssertNil(item(titled: "What’s New…"))
+        sut.setWhatsNewVisible(false)
+        XCTAssertNil(item(titled: "What’s New…"))
+
+        sut.updateHotkeyHealth(.init(issues: [.init(shortcut: .captureArea, failure: .systemConflict)]))
+        var opened = 0
+        sut.onShowWhatsNew = { opened += 1 }
+        sut.setWhatsNewVisible(true)
+        sut.setWhatsNewVisible(true)
+
+        XCTAssertEqual(menuItems.filter { $0.title == "What’s New…" }.count, 1)
+        let whatsNewIndex = try XCTUnwrap(menuItems.firstIndex { $0.title == "What’s New…" })
+        let updatesIndex = try XCTUnwrap(menuItems.firstIndex { $0.title == "Check for Updates…" })
+        XCTAssertEqual(whatsNewIndex + 1, updatesIndex)
+
+        click(menuItems[whatsNewIndex])
+        XCTAssertEqual(opened, 1)
+
+        sut.setWhatsNewVisible(false)
+        XCTAssertNil(item(titled: "What’s New…"))
+    }
+
     func testCommandCommaInApplicationMenuOpensSettings() throws {
         var opened = 0
         sut.onShowSettings = { opened += 1 }

@@ -43,9 +43,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         didSet { homeViewStorage?.actions = homeActions }
     }
     var onHomeShown: (() -> Void)?
+    var onHomeOpened: (() -> Void)?
     var onHomeVisibilityChanged: ((Bool) -> Void)?
     var onHomeBecameKey: (() -> Void)?
     var onOpenSettings: ((SettingsPage) -> Void)?
+    var spotlightOverlay: FeatureSpotlightOverlayView? { spotlightPresenter.overlay }
+    var hasActiveSheet: Bool { window?.attachedSheet != nil || prepSheet != nil || filingSheet != nil }
+    var isWindowShowingHome: Bool { selectedTab == .home && window.map(isWindowVisible) == true }
 
     private let services: MeetingViewerServices
     private let now: () -> Date
@@ -54,6 +58,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private let presentSheet: @MainActor (NSWindow, NSWindow) -> Void
     private let isWindowVisible: (NSWindow) -> Bool
     private let root = NSViewController()
+    private let rootContainer = SpotlightHostContainerView()
+    private lazy var spotlightPresenter = FeatureSpotlightPresenter(container: rootContainer)
     private var homeViewStorage: HomeView?
     private var homeBackground: SettingsBackground?
     private var askBackground: SettingsBackground?
@@ -111,7 +117,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         window.titleVisibility = .hidden
         super.init(window: window)
 
-        root.view = NSView(frame: window.contentLayoutRect)
+        rootContainer.frame = window.contentLayoutRect
+        root.view = rootContainer
         window.contentViewController = root
         window.setContentSize(NSSize(width: 1060, height: 700))
         window.contentMinSize = NSSize(width: 640, height: 460)
@@ -150,14 +157,49 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         window.makeKeyAndOrderFront(nil)
     }
 
-    func show(_ tab: Tab = .home) {
+    func show(_ tab: Tab = .home, spotlight: FeatureSpotlightTrigger = .automatic) {
+        if spotlightOverlay != nil {
+            dismissSpotlight(animated: false, restoreFocus: false)
+        }
         applyTabSelection(tab, triggerReload: true, finalize: false)
         updateWindow()
         bringToFront()
         if tab == .ask {
             askController?.focus()
         }
+        if tab == .home, spotlight == .automatic, !hasActiveSheet, spotlightOverlay == nil {
+            onHomeOpened?()
+        }
         refreshVisibility()
+    }
+
+    func presentSpotlight(_ spotlight: FeatureSpotlight,
+                          canRemindLater: Bool,
+                          onPrimaryAction: @escaping () -> Void,
+                          onRemindOrDismiss: @escaping () -> Void,
+                          onDismissPermanently: @escaping () -> Void) {
+        guard selectedTab == .home, !hasActiveSheet else { return }
+        spotlightPresenter.present(
+            spotlight,
+            canRemindLater: canRemindLater,
+            in: window,
+            onPrimaryAction: onPrimaryAction,
+            onRemindOrDismiss: onRemindOrDismiss,
+            onDismissPermanently: onDismissPermanently,
+            updateKeyViewLoop: { [weak self] in self?.updateHomeKeyViewLoop() }
+        )
+    }
+
+    func dismissSpotlight(animated: Bool = true, restoreFocus: Bool = true) {
+        spotlightPresenter.dismiss(
+            animated: animated,
+            restoreFocus: restoreFocus,
+            in: window,
+            fallbackResponder: selectedTab == .home ? homeView.controls.first : nil,
+            updateKeyViewLoop: { [weak self] in
+                if self?.selectedTab == .home { self?.updateHomeKeyViewLoop() }
+            }
+        )
     }
 
     /// Switches tabs in place without opening a closed window or reloading while hidden.
@@ -168,6 +210,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
 
     private func applyTabSelection(_ tab: Tab, triggerReload: Bool, finalize: Bool) {
         if tab != selectedTab {
+            if spotlightOverlay != nil {
+                dismissSpotlight(animated: false, restoreFocus: false)
+            }
             dismissActiveSheets()
             if selectedTab == .meetings {
                 meetingsSplit?.detail.hideFindBars()
@@ -234,6 +279,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
 
     func presentPrepSheet(_ controller: MeetingPrepSheetController) {
         guard let parent = window,
+              spotlightOverlay == nil,
               parent.attachedSheet == nil,
               prepSheet == nil,
               filingSheet == nil,
@@ -278,6 +324,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         meetingsSplit?.applyDisplayOptions(options)
         askBackground?.apply(options)
         askController?.view.applyDisplayOptions(options)
+        spotlightPresenter.applyDisplayOptions(options)
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -298,6 +345,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     func windowDidDeminiaturize(_ notification: Notification) { refreshVisibility() }
 
     func windowWillClose(_ notification: Notification) {
+        dismissSpotlight(animated: false, restoreFocus: false)
         dismissActiveSheets()
         meetingsSplit?.leave()
         askController?.reset()
@@ -337,14 +385,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         case .ask:
             target = ensureAskContainer()
         }
-        for subview in root.view.subviews where subview !== target {
+        for subview in rootContainer.subviews where subview !== target && subview !== spotlightOverlay {
             subview.isHidden = true
             subview.removeFromSuperview()
         }
         target.isHidden = false
-        if target.superview !== root.view {
-            target.frame = root.view.bounds
-            SettingsLayout.fill(target, in: root.view)
+        if target.superview !== rootContainer {
+            target.frame = rootContainer.bounds
+            SettingsLayout.fill(target, in: rootContainer)
             if tab == .meetings, !didPositionMeetingsSidebar, let split = meetingsSplit {
                 let available = split.splitView.bounds.width
                 if available > 0 {
@@ -352,6 +400,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
                     let targetWidth = min(Self.initialSidebarWidth, max(180, available - 360))
                     split.splitView.setPosition(targetWidth, ofDividerAt: 0)
                 }
+            }
+            if let overlay = spotlightOverlay, overlay.superview === rootContainer {
+                rootContainer.addSubview(overlay, positioned: .above, relativeTo: target)
             }
         }
     }
@@ -434,6 +485,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     }
 
     private func updateHomeKeyViewLoop() {
+        if let overlay = spotlightOverlay {
+            let controls = overlay.controls
+            window?.initialFirstResponder = overlay.primaryButton
+            for (control, next) in zip(controls, controls.dropFirst() + controls.prefix(1)) {
+                control.nextKeyView = next
+            }
+            return
+        }
         let controls = homeView.controls
         window?.initialFirstResponder = controls.first
         guard controls.count > 1 else {
@@ -612,9 +671,15 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         _ = openFilingSheet()
     }
 
+    override func cancelOperation(_ sender: Any?) {
+        if spotlightPresenter.handleCancel() { return }
+        super.cancelOperation(sender)
+    }
+
     @discardableResult
     func openFilingSheet() -> KnowledgeBaseFilingSheetController? {
         guard selectedTab == .meetings,
+              spotlightOverlay == nil,
               let window,
               window.attachedSheet == nil,
               prepSheet == nil,
@@ -697,7 +762,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     }
 
     @objc func showFind(_ sender: Any?) {
-        guard selectedTab == .meetings else { return }
+        guard spotlightOverlay == nil, selectedTab == .meetings else { return }
         detail?.showFind()
     }
 
@@ -710,7 +775,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(WindowFinding.showFind(_:)) {
-            return selectedTab == .meetings && detail?.canShowFind == true
+            return spotlightOverlay == nil && selectedTab == .meetings && detail?.canShowFind == true
         }
         return true
     }
@@ -759,3 +824,17 @@ private extension MeetingViewerFiles {
         return page.duration
     }
 }
+
+#if DEBUG
+extension WorkspaceWindowController {
+    func makePreview(retaining retained: AnyObject? = nil, tab: Tab = .home) -> NSViewController {
+        let size = rootContainer.frame.size
+        window?.contentViewController = nil
+        let host = AppKitPreview.host(NSView(), size: size, retaining: [self, retained as Any] as NSArray)
+        host.addChild(root)
+        SettingsLayout.fill(rootContainer, in: host.view)
+        applyTabSelection(tab, triggerReload: false, finalize: true)
+        return host
+    }
+}
+#endif

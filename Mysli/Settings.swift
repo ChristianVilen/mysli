@@ -67,6 +67,11 @@ final class Settings {
         defaults.bool(forKey: "onboardingFinished")
     }
 
+    /// Version on which first-run setup finished, written once by `Onboarding.finish()`; nil before completion, on legacy installs, or on `0.0.0` builds.
+    var onboardingFinishedVersion: SemanticVersion? {
+        defaults.string(forKey: Onboarding.finishedVersionKey).flatMap(SemanticVersion.init)
+    }
+
     var screenshotShortcutsEnabled: Bool {
         get { defaults.object(forKey: "screenshotShortcutsEnabled") as? Bool ?? usesLegacyToolDefaults }
         set { defaults.set(newValue, forKey: "screenshotShortcutsEnabled") }

@@ -732,7 +732,7 @@ final class SettingsWindowControllerTests: XCTestCase {
         for page in SettingsPage.allCases {
             sut.show(page)
             let expected: [NSView] = switch page {
-            case .general: [sut.launchAtLogin, sut.restartSetup] + sut.updatesSection.controls
+            case .general: [sut.launchAtLogin, sut.restartSetup, sut.showWhatsNew] + sut.updatesSection.controls
             case .screenshots: [sut.screenshotShortcuts, sut.thumbnailDuration] + shortcuts(.screenshots) + guides(.screenshots)
             case .clipboard: [sut.clipboardHistory] + shortcuts(.clipboard) + guides(.clipboard)
             case .windows: [sut.windowTiling] + shortcuts(.windows) + guides(.windows)
@@ -975,6 +975,55 @@ final class SettingsWindowControllerTests: XCTestCase {
         }
     }
 
+    func testSpotlightSuppressesSheetsAndFindDismissesOnNavigationAndRestoresAccessibilityAndLoop() throws {
+        sut.show(.general)
+        let spotlight = try XCTUnwrap(FeatureSpotlight.spotlight(for: .teamsSpeakerNames))
+        sut.presentSpotlight(spotlight, canRemindLater: true, onPrimaryAction: {}, onRemindOrDismiss: {}, onDismissPermanently: {})
+        let overlay = try XCTUnwrap(sut.spotlightOverlay)
+
+        sut.showFind(nil)
+        XCTAssertFalse(sut.window?.firstResponder === sut.sidebar.searchField)
+
+        fire(sut.createBackground)
+        XCTAssertNil(sut.backgroundSheet)
+
+        sut.dismissSpotlight(animated: false, restoreFocus: true)
+        XCTAssertNil(sut.spotlightOverlay)
+        let restoredChildren = sut.window?.contentView?.accessibilityChildren() as? [NSView] ?? []
+        XCTAssertFalse(restoredChildren.contains { $0 === overlay })
+        XCTAssertTrue(sut.sidebar.searchField.nextKeyView === sut.sidebar.tableView)
+
+        sut.presentSpotlight(spotlight, canRemindLater: true, onPrimaryAction: {}, onRemindOrDismiss: {}, onDismissPermanently: {})
+        sut.show(.permissions)
+        XCTAssertNil(sut.spotlightOverlay)
+        XCTAssertEqual(sut.selectedPage, .permissions)
+
+        sut.presentSpotlight(spotlight, canRemindLater: true, onPrimaryAction: {}, onRemindOrDismiss: {}, onDismissPermanently: {})
+        sut.show(.general)
+        XCTAssertNil(sut.spotlightOverlay)
+        XCTAssertEqual(sut.selectedPage, .general)
+    }
+
+    func testRestartingOnboardingDismissesOpenSpotlight() throws {
+        let spotlight = try XCTUnwrap(FeatureSpotlight.spotlight(for: .teamsSpeakerNames))
+        let onboarding = Onboarding(settings: settings, defaults: defaults, screenshotConflicts: { [] })
+        onboarding.skip()
+        let withOnboarding = SettingsWindowController(
+            settings: settings, apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
+            onboarding: onboarding, permissionActions: .inert, meetingLanguages: FixedMeetingLanguages(),
+            openURL: { _ in }, chooseFolder: { _, _, completion in completion(nil) },
+            chooseContext: { _, _, completion in completion(nil) }, present: { _ in },
+            activation: OrdinaryWindowActivation(setPolicy: { _ in }, activateApp: {}, nextTurn: { $0() }),
+            isWindowVisible: { _ in false }
+        )
+        defer { withOnboarding.close() }
+        withOnboarding.show(.general)
+        withOnboarding.presentSpotlight(spotlight, canRemindLater: true, onPrimaryAction: {}, onRemindOrDismiss: {}, onDismissPermanently: {})
+        XCTAssertNotNil(withOnboarding.spotlightOverlay)
+        fire(withOnboarding.restartSetup)
+        XCTAssertNil(withOnboarding.spotlightOverlay)
+        XCTAssertFalse(onboarding.isFinished)
+    }
     private func assertKeyViewCycle(_ views: [NSView], file: StaticString = #filePath, line: UInt = #line) {
         for (view, next) in zip(views, views.dropFirst() + [views[0]]) {
             XCTAssertTrue(view.nextKeyView === next, "\(view) → \(next)", file: file, line: line)

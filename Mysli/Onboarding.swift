@@ -4,6 +4,8 @@ final class Onboarding {
     enum Step: String, CaseIterable { case tools, meetings, knowledgeBase, ai, screenshots, permissions }
     enum LaunchDestination { case onboarding, permissions, none }
 
+    static let finishedVersionKey = "onboardingFinishedVersion"
+
     private(set) var step: Step
     private(set) var selectedTools: Set<MysliTool>
     private(set) var isFinished: Bool
@@ -14,16 +16,20 @@ final class Onboarding {
     var onApplyChoices: ((ToolSelection) -> Void)?
     private let settings: Settings
     private let defaults: UserDefaults
+    private let currentVersion: () -> String
     /// The Mysli screenshot shortcuts that macOS uses now. The screenshot step and its guide both ask here.
     let screenshotConflicts: () -> Set<HotkeyShortcut>
     /// Asked again only on Choose tools, so the steps after it, and their dots, stay as they are.
     private var screenshotStepInRun: Bool
     private var isRestarted = false
 
-    init(settings: Settings, defaults: UserDefaults, screenshotConflicts: @escaping () -> Set<HotkeyShortcut>) {
+    init(settings: Settings, defaults: UserDefaults,
+         screenshotConflicts: @escaping () -> Set<HotkeyShortcut>,
+         currentVersion: @escaping () -> String = { Bundle.main.shortVersion }) {
         self.settings = settings
         self.defaults = defaults
         self.screenshotConflicts = screenshotConflicts
+        self.currentVersion = currentVersion
         let tools = defaults.stringArray(forKey: "onboardingTools").map { Set($0.compactMap(MysliTool.init(rawValue:))) }
             ?? MysliTool.defaultSelection
         selectedTools = tools
@@ -151,9 +157,15 @@ final class Onboarding {
     }
 
     private func finish() {
+        let shouldRecordVersion = !isRestarted && defaults.string(forKey: Self.finishedVersionKey) == nil
         isFinished = true
         toolsAreChosen = true
         isRestarted = false
         defaults.set(true, forKey: "onboardingFinished")
+        if shouldRecordVersion,
+           let version = SemanticVersion(currentVersion()),
+           version > SemanticVersion(0, 0, 0) {
+            defaults.set(version.description, forKey: Self.finishedVersionKey)
+        }
     }
 }

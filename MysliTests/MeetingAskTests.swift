@@ -407,4 +407,35 @@ final class MeetingAskTests: XCTestCase {
         let olderFilesAfter = Set(try FileManager.default.contentsOfDirectory(atPath: older.url.path))
         XCTAssertEqual(olderFilesAfter, olderFilesBefore)
     }
+
+    func testWorkspaceWindowShowAskOpensWindowOnAskTab() {
+        var presented = 0
+        let services = MeetingViewerServices(
+            meetingsFolder: { self.meetingsFolder },
+            recordingMeeting: { nil },
+            hasJob: { _ in false },
+            wordsToCheck: { _ in 0 },
+            knownWords: { .empty },
+            checkWords: { _ in },
+            canUpdateSummary: { _ in false },
+            updateSummary: { _, _ in },
+            updateNotes: { _ in },
+            canRetry: { _ in false },
+            retry: { _ in },
+            notesView: { _ in nil },
+            leftNotes: { _ in }
+        )
+        let workspace = WorkspaceWindowController(
+            services: services,
+            activation: OrdinaryWindowActivation(setPolicy: { _ in }, activateApp: {}, nextTurn: { $0() }),
+            present: { _ in presented += 1 },
+            presentSheet: { _, _ in }
+        )
+        defer { workspace.close() }
+
+        workspace.show(.ask)
+        XCTAssertEqual(presented, 1)
+        XCTAssertEqual(workspace.selectedTab, .ask)
+        XCTAssertNotNil(workspace.askController)
+    }
 }

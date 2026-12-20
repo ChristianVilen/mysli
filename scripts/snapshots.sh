@@ -25,6 +25,7 @@ Available snapshot surfaces:
   panel             MYSLI_PANEL_SNAPSHOTS            MeetingControlsPanelTests/testWritesAPictureOfEachState
   permission-guide  MYSLI_PERMISSION_GUIDE_SNAPSHOTS PermissionGuideTests/testWritesAPictureOfEachGuideState
   settings-search   MYSLI_SETTINGS_SEARCH_SNAPSHOTS  SettingsWindowControllerTests/testWritesSearchPictures
+  spotlights        MYSLI_SPOTLIGHT_SNAPSHOTS        FeatureSpotlightTests/testWritesSpotlightSnapshots
   thumbnail         MYSLI_THUMBNAIL_SNAPSHOTS        ThumbnailStackManagerTests/testWritesAPictureOfOneThumbnailAndAStack
   typed-notes       MYSLI_TYPED_NOTES_SNAPSHOTS      MeetingTypedNotesViewTests/testNativeSnapshots
   workspace         MYSLI_WORKSPACE_SNAPSHOTS        WorkspaceWindowTests/testWritesWorkspaceSnapshots
@@ -105,6 +106,10 @@ case "$surface" in
     settings-search)
         var=TEST_RUNNER_MYSLI_SETTINGS_SEARCH_SNAPSHOTS
         targets=(-only-testing:MysliTests/SettingsWindowControllerTests/testWritesSearchPictures)
+        ;;
+    spotlights)
+        var=TEST_RUNNER_MYSLI_SPOTLIGHT_SNAPSHOTS
+        targets=(-only-testing:MysliTests/FeatureSpotlightTests/testWritesSpotlightSnapshots)
         ;;
     thumbnail)
         var=TEST_RUNNER_MYSLI_THUMBNAIL_SNAPSHOTS
