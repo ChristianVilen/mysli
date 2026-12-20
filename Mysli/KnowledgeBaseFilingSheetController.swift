@@ -36,7 +36,6 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     let duplicateModeControl = NSSegmentedControl(labels: ["Draft Update / Merge", "File as New"],
                                                   trackingMode: .selectOne, target: nil, action: nil)
 
-    let pathTitleLabel = SettingsLayout.label("Target file path:", size: 12)
     let relativePathField = NSTextField()
     let pathValidationLabel = NSTextField(wrappingLabelWithString: "")
 
@@ -230,7 +229,6 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
             duplicateLabel.stringValue = "Existing page found: \(top.page.relativePath) (\(reasonText)). Mysli will not overwrite it without your approval."
             duplicateBanner.isHidden = false
             duplicateModeControl.selectedSegment = 0
-            openExistingButton.title = top.page.openURL?.isFileURL == false ? "Open in Browser" : "Open Existing"
             openExistingButton.isEnabled = top.page.openURL != nil
             if relativePathField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 relativePathField.stringValue = top.page.relativePath
@@ -321,15 +319,13 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         updateControls()
     }
 
-    /// Validates the target path/title and writes the current editor text to the selected KB.
+    /// Validates the path and writes the current editor text atomically to the selected KB.
     @discardableResult
     func saveDraft() -> Task<Void, Never>? {
         guard draftTask == nil, saveTask == nil else { return nil }
-        guard let validatedTarget = validatedTarget(for: relativePathField.stringValue) else {
+        guard let validatedPath = KnowledgeBaseFilingReply.validatedMarkdownRelativePath(relativePathField.stringValue) else {
             updateControls()
-            setStatus(selectedProfile.kind.isCloud
-                ? "Enter a page title before saving."
-                : "Enter a valid relative path inside the knowledge base folder.", isError: true)
+            setStatus("Enter a valid relative path inside the knowledge base folder.", isError: true)
             return nil
         }
         let body = markdownTextView.string
@@ -344,14 +340,13 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
 
         // Only emit `.update(existingID:)` when still targeting the matched existing page.
         let mode: KnowledgeBasePageDraft.Mode
-        if isUpdateMode, let existing = existingPageMatch,
-           validatedTarget == existing.page.relativePath || (selectedProfile.kind.isCloud && validatedTarget == existing.page.title) {
+        if isUpdateMode, let existing = existingPageMatch, validatedPath == existing.page.relativePath {
             mode = .update(existingID: existing.page.id)
         } else {
             mode = .create
         }
 
-        let pageDraft = KnowledgeBasePageDraft(relativePath: validatedTarget, markdown: body, mode: mode)
+        let pageDraft = KnowledgeBasePageDraft(relativePath: validatedPath, markdown: body, mode: mode)
         let profile = selectedProfile
         let store = callbacks.makeStore(profile)
         setStatus("Saving to \(profile.displayName)…", isError: false)
@@ -367,11 +362,8 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
                 guard !Task.isCancelled else { return }
                 self.savedResult = result
                 self.savedLabel.stringValue = "Saved to \(profile.displayName): \(result.id.rawValue)"
-                let isFileURL = result.openURL?.isFileURL == true
-                self.openSavedButton.title = isFileURL ? "Open File" : "Open in Browser"
                 self.openSavedButton.isEnabled = result.openURL != nil
-                self.revealSavedButton.isHidden = !isFileURL
-                self.revealSavedButton.isEnabled = isFileURL
+                self.revealSavedButton.isEnabled = result.openURL != nil
                 self.savedBanner.isHidden = false
                 self.cancelButton.title = "Done"
                 self.setStatus("", isError: false)
@@ -384,15 +376,6 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         saveTask = task
         updateControls()
         return task
-    }
-
-    private func validatedTarget(for raw: String) -> String? {
-        if selectedProfile.kind.isCloud {
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, !trimmed.utf8.contains(0) else { return nil }
-            return trimmed
-        }
-        return KnowledgeBaseFilingReply.validatedMarkdownRelativePath(raw)
     }
 
     // MARK: Validation & Rendering
@@ -428,18 +411,11 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
             progressIndicator.isHidden = true
         }
 
-        let isCloud = selectedProfile.kind.isCloud
-        pathTitleLabel.stringValue = isCloud ? "Target page title:" : "Target file path:"
-        relativePathField.placeholderString = isCloud ? "e.g. 2026-12-20 Weekly Sync" : "e.g. Meetings/2026-12-10-topic.md"
-        relativePathField.setAccessibilityLabel(isCloud ? "Target page title" : "Target relative path")
-
         let rawPath = relativePathField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let validPath = validatedTarget(for: rawPath) != nil
+        let validPath = KnowledgeBaseFilingReply.validatedMarkdownRelativePath(rawPath) != nil
         let showPathError = !rawPath.isEmpty && !validPath
         pathValidationLabel.stringValue = showPathError
-            ? (isCloud
-                ? "Page title cannot be empty or contain invalid characters."
-                : "Path must be relative inside the vault (no leading '/', '~', '\\', or '..').")
+            ? "Path must be relative inside the vault (no leading '/', '~', '\\', or '..')."
             : ""
         pathValidationLabel.isHidden = !showPathError
 
@@ -705,8 +681,9 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         configureBanner(duplicateBanner, label: duplicateLabel, controls: [duplicateModeControl, openExistingButton], stacked: true)
         duplicateBanner.isHidden = true
 
-        pathTitleLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        pathTitleLabel.setContentHuggingPriority(.required, for: .horizontal)
+        let pathTitle = SettingsLayout.label("Target file path:", size: 12)
+        pathTitle.font = .systemFont(ofSize: 12, weight: .medium)
+        pathTitle.setContentHuggingPriority(.required, for: .horizontal)
 
         relativePathField.placeholderString = "e.g. Meetings/2026-12-10-topic.md"
         relativePathField.usesSingleLineMode = true
@@ -717,7 +694,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         relativePathField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         relativePathField.setAccessibilityLabel("Target relative path")
 
-        let pathRow = horizontalRow([pathTitleLabel, relativePathField])
+        let pathRow = horizontalRow([pathTitle, relativePathField])
 
         pathValidationLabel.font = .systemFont(ofSize: 11)
         pathValidationLabel.textColor = .systemRed
@@ -840,7 +817,6 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 8
-        row.detachesHiddenViews = true
         return row
     }
 

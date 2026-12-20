@@ -5,8 +5,6 @@ import Cocoa
 @MainActor
 final class KnowledgeBasesSettingsView: NSView {
     let addLocalFolderButton = NSButton(title: "Add Local Folder…", target: nil, action: nil)
-    let addNotionButton = NSButton(title: "Add Notion…", target: nil, action: nil)
-    let addConfluenceButton = NSButton(title: "Add Confluence…", target: nil, action: nil)
     private let listStack = SettingsLayout.stack(spacing: 12)
     private let emptyCard: SettingsGlass
     private let privacyNote: SettingsNote
@@ -15,47 +13,39 @@ final class KnowledgeBasesSettingsView: NSView {
     private let apiKeys: APIKeys
     private let detector: any KnowledgeBaseSetupDetecting
     private let knownWordsFile: KnownWordsFile
-    private let tokens: any KnowledgeBaseTokenStoring
-    private let transport: any HTTPTransport
     private let makeStore: @Sendable (KnowledgeBaseProfile) -> any KnowledgeBaseStore
     private let chooseFolder: SettingsWindowController.Picker
     private var rowControls: [NSView] = []
     private(set) var editorSheet: KnowledgeBaseEditorSheetController?
-    private(set) var cloudEditorSheet: KnowledgeBaseCloudEditorSheetController?
     private(set) var glossarySheet: KnowledgeBaseGlossarySheetController?
-    private(set) var lastTokenRemovalTask: Task<Void, Never>?
 
     var onChange: (() -> Void)?
 
     var controls: [NSView] {
-        [addLocalFolderButton, addNotionButton, addConfluenceButton] + rowControls
+        [addLocalFolderButton] + rowControls
     }
 
     init(settings: Settings,
          apiKeys: APIKeys,
          detector: any KnowledgeBaseSetupDetecting,
          knownWordsFile: KnownWordsFile,
-         tokens: any KnowledgeBaseTokenStoring = InMemoryKnowledgeBaseTokenStore(),
-         transport: any HTTPTransport = URLSessionTransport(),
-         makeStore: (@Sendable (KnowledgeBaseProfile) -> any KnowledgeBaseStore)? = nil,
+         makeStore: @escaping @Sendable (KnowledgeBaseProfile) -> any KnowledgeBaseStore = { KnowledgeBaseStoreFactory.makeStore(for: $0) },
          chooseFolder: @escaping SettingsWindowController.Picker = SettingsWindowController.folderPicker) {
         self.settings = settings
         self.apiKeys = apiKeys
         self.detector = detector
         self.knownWordsFile = knownWordsFile
-        self.tokens = tokens
-        self.transport = transport
-        self.makeStore = makeStore ?? KnowledgeBaseStoreFactory.maker(tokens: tokens, transport: transport)
+        self.makeStore = makeStore
         self.chooseFolder = chooseFolder
         emptyCard = SettingsLayout.group([
             SettingsLayout.label("No knowledge bases configured yet.", size: 13),
             SettingsLayout.label(
-                "Add a local Markdown folder, Notion workspace, or Confluence space to pull relevant background into meeting summaries, widen Ask across your notes, and import glossary terms into Known Words.",
+                "Add a local Markdown folder (such as an Obsidian vault or documentation folder) to pull relevant background into meeting summaries, widen Ask across your notes, and import glossary terms into Known Words.",
                 size: 11, secondary: true
             ),
         ])
         privacyNote = SettingsNote(
-            "\(Bundle.main.appName) only reads and writes Markdown files inside folders you choose (never running git commands), and stores cloud API tokens only in the macOS Keychain. Summary context is off by default for each knowledge base; turning it on sends bounded relevant excerpts (up to 16 KiB) to your chosen summary tool."
+            "\(Bundle.main.appName) only reads and writes Markdown files inside folders you choose and never runs git commands. Summary context is off by default for each knowledge base; turning it on sends bounded relevant excerpts (up to 16 KiB) to your chosen summary tool."
         )
         super.init(frame: .zero)
         buildView()
@@ -73,22 +63,6 @@ final class KnowledgeBasesSettingsView: NSView {
                 keywords: ["knowledge base", "second brain", "vault", "obsidian", "markdown", "docs", "glossary", "ai setup"]
             )) { [unowned self] in
                 .init(view: addLocalFolderButton, control: addLocalFolderButton)
-            },
-            .init(item: .init(
-                page: .knowledgeBases,
-                title: "Add Notion…",
-                detail: "Connect a Notion workspace or database with an integration token in Keychain.",
-                keywords: ["knowledge base", "notion", "cloud", "wiki", "token", "database"]
-            )) { [unowned self] in
-                .init(view: addNotionButton, control: addNotionButton)
-            },
-            .init(item: .init(
-                page: .knowledgeBases,
-                title: "Add Confluence…",
-                detail: "Connect a Confluence Cloud space using HTTPS URL, email, and API token in Keychain.",
-                keywords: ["knowledge base", "confluence", "atlassian", "cloud", "wiki", "space", "token"]
-            )) { [unowned self] in
-                .init(view: addConfluenceButton, control: addConfluenceButton)
             }
         ]
     }
@@ -124,32 +98,17 @@ final class KnowledgeBasesSettingsView: NSView {
     }
 
     private func buildView() {
-        for (button, action, label) in [
-            (addLocalFolderButton, #selector(addLocalFolderClicked), "Add local knowledge base folder"),
-            (addNotionButton, #selector(addNotionClicked), "Add Notion knowledge base"),
-            (addConfluenceButton, #selector(addConfluenceClicked), "Add Confluence knowledge base"),
-        ] {
-            button.bezelStyle = .rounded
-            button.keyEquivalent = ""
-            button.target = self
-            button.action = action
-            button.setAccessibilityLabel(label)
-        }
-
-        let cloudButtons = NSStackView(views: [addNotionButton, addConfluenceButton])
-        cloudButtons.orientation = .horizontal
-        cloudButtons.spacing = 6
+        addLocalFolderButton.bezelStyle = .rounded
+        addLocalFolderButton.keyEquivalent = ""
+        addLocalFolderButton.target = self
+        addLocalFolderButton.action = #selector(addLocalFolderClicked)
+        addLocalFolderButton.setAccessibilityLabel("Add local knowledge base folder")
 
         let headerRow = SettingsLayout.group([
             SettingsLayout.row(
                 "Local Markdown vault",
                 detail: "Connect an Obsidian vault, documentation folder, or plain Markdown directory.",
                 control: addLocalFolderButton
-            ),
-            SettingsLayout.row(
-                "Cloud workspaces",
-                detail: "Connect a Notion workspace or Confluence Cloud space with tokens stored in Keychain.",
-                control: cloudButtons
             )
         ])
 
@@ -214,10 +173,8 @@ final class KnowledgeBasesSettingsView: NSView {
         importButton.identifier = NSUserInterfaceItemIdentifier(profile.id.uuidString)
         importButton.isEnabled = profile.isEnabled && !profile.glossaryFiles.isEmpty
         importButton.toolTip = profile.glossaryFiles.isEmpty
-            ? (profile.kind.isCloud
-                ? "Add glossary page IDs in Configure… first."
-                : "Add glossary or people files in Configure… first.")
-            : "Review terms from configured glossary \(profile.kind.isCloud ? "pages" : "files") and add them to Known Words."
+            ? "Add glossary or people files in Configure… first."
+            : "Review terms from glossary files and add them to Known Words."
         importButton.setAccessibilityLabel("Import glossary terms from \(profile.displayName)")
 
         let defaultButton = NSButton(title: "Make Default", target: self, action: #selector(makeDefaultClicked(_:)))
@@ -235,23 +192,19 @@ final class KnowledgeBasesSettingsView: NSView {
         buttons.spacing = 6
         buttons.detachesHiddenViews = true
 
-        let unit = profile.kind.isCloud ? ("page", "pages") : ("file", "files")
         var metaParts: [String] = []
         if !profile.instructionsFiles.isEmpty {
             let n = profile.instructionsFiles.count
-            metaParts.append("\(n) instruction \(n == 1 ? unit.0 : unit.1)")
+            metaParts.append("\(n) instruction \(n == 1 ? "file" : "files")")
         }
         if !profile.glossaryFiles.isEmpty {
             let n = profile.glossaryFiles.count
-            metaParts.append("\(n) glossary \(n == 1 ? unit.0 : unit.1)")
+            metaParts.append("\(n) glossary \(n == 1 ? "file" : "files")")
         }
         if let dest = profile.meetingsDestination, !dest.isEmpty {
             metaParts.append("Meetings: \(dest)")
         }
-        let emptyMeta = profile.kind.isCloud
-            ? "Token stored in Keychain. Configure optional glossary or destination IDs."
-            : "No skill, glossary, or meetings folder set yet."
-        let metaText = metaParts.isEmpty ? emptyMeta : metaParts.joined(separator: " · ")
+        let metaText = metaParts.isEmpty ? "No skill, glossary, or meetings folder set yet." : metaParts.joined(separator: " · ")
 
         let actionsRow = SettingsLayout.row("Setup", detail: metaText, control: buttons)
 
@@ -296,30 +249,6 @@ final class KnowledgeBasesSettingsView: NSView {
         }
     }
 
-    @objc private func addNotionClicked() {
-        let draft = KnowledgeBaseProfile(
-            name: "",
-            kind: .notion(workspaceName: "", rootID: ""),
-            isEnabled: true,
-            isDefault: settings.knowledgeBases.isEmpty,
-            useForSummaryContext: false,
-            useForAsk: true
-        )
-        openCloudEditorSheet(profile: draft, isNew: true)
-    }
-
-    @objc private func addConfluenceClicked() {
-        let draft = KnowledgeBaseProfile(
-            name: "",
-            kind: .confluence(baseURL: "", spaceKey: "", email: ""),
-            isEnabled: true,
-            isDefault: settings.knowledgeBases.isEmpty,
-            useForSummaryContext: false,
-            useForAsk: true
-        )
-        openCloudEditorSheet(profile: draft, isNew: true)
-    }
-
     @objc private func toggleEnabled(_ sender: NSSwitch) {
         updateProfiles(for: sender) { id, list in
             if let index = list.firstIndex(where: { $0.id == id }) { list[index].isEnabled = sender.state == .on }
@@ -345,12 +274,8 @@ final class KnowledgeBasesSettingsView: NSView {
     }
 
     @objc private func configureClicked(_ sender: NSButton) {
-        guard let target = profile(for: sender) else { return }
-        if let url = target.kind.localFolderURL {
-            openEditorSheet(profile: target, isNew: false, folderURL: url)
-        } else if target.kind.isCloud {
-            openCloudEditorSheet(profile: target, isNew: false)
-        }
+        guard let target = profile(for: sender), let url = target.kind.localFolderURL else { return }
+        openEditorSheet(profile: target, isNew: false, folderURL: url)
     }
 
     @objc private func importTermsClicked(_ sender: NSButton) {
@@ -371,36 +296,13 @@ final class KnowledgeBasesSettingsView: NSView {
     }
 
     @objc private func removeClicked(_ sender: NSButton) {
-        guard let target = profile(for: sender) else { return }
         updateProfiles(for: sender) { id, list in
             list.removeAll { $0.id == id }
         }
-        if target.kind.isCloud {
-            let tokens = self.tokens
-            let profileID = target.id
-            lastTokenRemovalTask = Task {
-                try? await tokens.removeAsync(for: profileID)
-            }
-        }
-    }
-
-    private func saveProfile(_ saved: KnowledgeBaseProfile) {
-        var list = settings.knowledgeBases
-        if saved.isDefault {
-            for index in list.indices { list[index].isDefault = false }
-        }
-        if let index = list.firstIndex(where: { $0.id == saved.id }) {
-            list[index] = saved
-        } else {
-            list.append(saved)
-        }
-        settings.knowledgeBases = list
-        refresh()
-        onChange?()
     }
 
     private func openEditorSheet(profile: KnowledgeBaseProfile, isNew: Bool, folderURL: URL) {
-        guard let parent = window, editorSheet == nil, cloudEditorSheet == nil else { return }
+        guard let parent = window, editorSheet == nil else { return }
         let controller = KnowledgeBaseEditorSheetController(
             profile: profile,
             isNew: isNew,
@@ -409,7 +311,19 @@ final class KnowledgeBasesSettingsView: NSView {
             apiKeys: apiKeys,
             detector: detector,
             onSave: { [weak self] saved in
-                self?.saveProfile(saved)
+                guard let self else { return }
+                var list = self.settings.knowledgeBases
+                if saved.isDefault {
+                    for index in list.indices { list[index].isDefault = false }
+                }
+                if let index = list.firstIndex(where: { $0.id == saved.id }) {
+                    list[index] = saved
+                } else {
+                    list.append(saved)
+                }
+                self.settings.knowledgeBases = list
+                self.refresh()
+                self.onChange?()
             },
             onDismiss: { [weak self, weak parent] sheetWindow in
                 parent?.endSheet(sheetWindow)
@@ -417,28 +331,6 @@ final class KnowledgeBasesSettingsView: NSView {
             }
         )
         editorSheet = controller
-        if let sheetWindow = controller.window {
-            parent.beginSheet(sheetWindow)
-            controller.focusInitialResponder()
-        }
-    }
-
-    private func openCloudEditorSheet(profile: KnowledgeBaseProfile, isNew: Bool) {
-        guard let parent = window, editorSheet == nil, cloudEditorSheet == nil,
-              let controller = KnowledgeBaseCloudEditorSheetController(
-                profile: profile,
-                isNew: isNew,
-                tokens: tokens,
-                transport: transport,
-                onSave: { [weak self] saved in
-                    self?.saveProfile(saved)
-                },
-                onDismiss: { [weak self, weak parent] sheetWindow in
-                    parent?.endSheet(sheetWindow)
-                    self?.cloudEditorSheet = nil
-                }
-              ) else { return }
-        cloudEditorSheet = controller
         if let sheetWindow = controller.window {
             parent.beginSheet(sheetWindow)
             controller.focusInitialResponder()

@@ -503,14 +503,14 @@ final class KnowledgeBaseTests: XCTestCase {
 
         let longDetail = String(repeating: "very long glossary description with details ", count: 15)
         let vault = tempDir.appendingPathComponent("vault")
-        _ = try writeFile("Docs/Glossary.md", content: "| **Conetic** | \(longDetail) |\n", in: vault)
+        _ = try writeFile("Docs/Glossary.md", content: "| **Widget** | \(longDetail) |\n", in: vault)
 
         let profile = KnowledgeBaseProfile(
-            name: "aero-aa-docs",
+            name: "team-docs",
             kind: .localFolder(path: vault.path),
             instructionsFiles: [
-                ".claude/skills/aa-docs-ingest/SKILL.md",
-                ".claude/skills/aa-docs-meeting/SKILL.md",
+                ".claude/skills/ingest/SKILL.md",
+                ".claude/skills/meeting/SKILL.md",
                 "Meta/Very-Long-Conventions-Document-Path-That-Must-Not-Widen-The-Sheet.md"
             ],
             glossaryFiles: ["Docs/Glossary.md"]

@@ -123,7 +123,6 @@ struct KnowledgeBaseContextProvider: Sendable {
             let glossarySet = Set(profile.glossaryFiles.map { $0.lowercased() })
             for page in pages {
                 let isGlossary = glossarySet.contains(page.relativePath.lowercased())
-                    || glossarySet.contains(page.id.rawValue.lowercased())
                 let score = Self.score(page: page, keywords: keywords)
                 if score > 0 || isGlossary {
                     ranked.append(RankedCandidate(store: store, page: page, isGlossary: isGlossary, score: score))
@@ -197,19 +196,17 @@ struct KnowledgeBaseContextProvider: Sendable {
     }
 
     static func truncateUTF8(_ text: String, maxBytes: Int) -> String {
-        guard maxBytes > 0, text.utf8.count > maxBytes else { return maxBytes > 0 ? text : "" }
-        let appendEllipsis = maxBytes > 16
-        let limit = appendEllipsis ? maxBytes - 4 : maxBytes
+        guard text.utf8.count > maxBytes, maxBytes > 16 else { return text }
         var end = text.startIndex
         var bytes = 0
+        let limit = maxBytes - 4
         for index in text.indices {
             let charBytes = String(text[index]).utf8.count
             if bytes + charBytes > limit { break }
             bytes += charBytes
             end = text.index(after: index)
         }
-        let prefix = String(text[..<end])
-        return appendEllipsis ? prefix.trimmingCharacters(in: .whitespacesAndNewlines) + "\n…" : prefix
+        return String(text[..<end]).trimmingCharacters(in: .whitespacesAndNewlines) + "\n…"
     }
 }
 

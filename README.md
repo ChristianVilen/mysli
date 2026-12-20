@@ -272,14 +272,7 @@ When you click **Generate Draft** in **Send to Knowledge Base…** from the [mee
 - when updating or merging an existing page, the bounded existing page content (capped at 24 KiB)
 - the meeting's plain typed notes (without image attachments, capped at 16 KiB), `summary.md` (capped at 24 KiB), and bounded transcript body without the known-words note (capped at 24 KiB)
 
-Mysli never writes any file or cloud page to your knowledge base until you review the preview, target, diff, and flags and click **Save to Knowledge Base**, and Mysli never runs `git` or shell commands inside a vault.
-
-When you connect a cloud [knowledge base](#knowledge-bases):
-
-- **Notion:** Mysli sends HTTPS requests to `https://api.notion.com/v1` (`Authorization: Bearer <token>`, `Notion-Version: 2022-06-28`) only when you click **Test Connection** or **Save**, run a meeting summary with **Use for summary context** turned on for that knowledge base, run **Ask** with **Knowledge Base** or **Both**, run **Import Terms…**, or approve filing a meeting.
-- **Confluence:** Mysli sends HTTPS requests only to your configured HTTPS Confluence Cloud site (`/wiki/api/v2/...` and `/wiki/rest/api/content/search`) with HTTP Basic auth (`email:token`) under the same actions.
-
-Cloud tokens are kept only in the macOS Keychain (`io.github.christianvilen.mysli.kb-tokens`), are never written to preferences, files, or logs, are never shown again after saving, and are removed when you remove the knowledge base from Settings.
+Mysli never writes any file to your knowledge base until you review the preview, path, diff, and flags and click **Save to Knowledge Base**, and Mysli never runs `git` or shell commands inside a vault.
 
 `agy` sends this input to Google and keeps the prompt in its conversation history. `claude` sends it to Anthropic and saves no session. **Claude API** sends it to Anthropic, and **Gemini API** sends it to Google. The API terms of the provider decide how long the provider keeps the input. With **Automatic**, the input can reach both providers through `agy` and `claude`. To use one provider for each summary, choose a tool other than Automatic under **Summary tool**. Mysli uses only the selected tool for that job, even if it fails.
 
@@ -337,14 +330,13 @@ Mysli tells the summary tool to use the file as background and take decisions an
 
 ### Knowledge bases
 
-Open **Settings → Knowledge Bases** to connect local Markdown vaults (such as an Obsidian vault or a documentation folder) or cloud workspaces (**Notion** and **Confluence Cloud**). For local vaults, Mysli reads and writes Markdown files only and never runs `git` commands.
+Open **Settings → Knowledge Bases** to connect one or more local Markdown vaults (such as an Obsidian vault or a documentation folder). Mysli reads and writes Markdown files only and never runs `git` commands inside a vault.
 
 - Click **Add Local Folder…** to pick a folder. Mysli pre-fills obvious conventions, skill files, glossary files, and meeting folders locally, and offers an optional **Detect Setup with AI…** helper to refine those fields for your review before saving.
-- Click **Add Notion…** to connect an internal Notion integration (optional root database or page ID), or **Add Confluence…** to connect a Confluence Cloud space (HTTPS site URL, account email, and space key). Tokens stay in the macOS Keychain, are never shown again, and are checked only when you click **Test Connection** or **Save**.
-- **Use for summary context** starts off for every knowledge base. When turned on, Mysli selects up to 16 KiB of matching pages and glossary entries for each summary and passes them to the summary tool as background evidence.
-- **Include in Ask** lets you switch the meeting viewer's **Ask** bar between **Meetings**, **Knowledge Base**, and **Both**, with clickable citations that open the meeting, local Markdown file, or cloud page URL in your browser.
-- **Import Terms…** reads your configured glossary or people files (or cloud glossary page IDs) and lets you review and append canonical spellings to `known-words.md` without editing existing lines.
-- **Send to Knowledge Base…** in the meeting viewer toolbar and **More** menu (available for finished meetings when at least one knowledge base is enabled) checks for unanswered Check Words questions and existing duplicate pages, drafts a formatted Markdown page using your knowledge base's configured instruction/skill pages through the summary tool in effect, and opens a preview, edit, diff, and review-flags sheet (with one-click additions to `known-words.md` and an optional copy-ready short summary). Nothing is written until you click **Save to Knowledge Base**, which saves atomically (or creates/updates the Notion or Confluence page) and updates the subtle **Filed in \<KB\>** indicator in the meeting viewer subtitle.
+- **Use for summary context** starts off for every knowledge base. When turned on, Mysli selects up to 16 KiB of matching pages and glossary entries locally for each summary and passes them to the summary tool as background evidence.
+- **Include in Ask** lets you switch the meeting viewer's **Ask** bar between **Meetings**, **Knowledge Base**, and **Both**, with clickable citations that open the meeting or Markdown file.
+- **Import Terms…** reads your configured glossary or people files locally and lets you review and append canonical spellings to `known-words.md` without editing existing lines.
+- **Send to Knowledge Base…** in the meeting viewer toolbar and **More** menu (available for finished meetings when at least one knowledge base is enabled) checks locally for unanswered Check Words questions and existing duplicate pages, drafts a formatted Markdown page using your vault's configured instruction/skill files through the summary tool in effect, and opens a preview, edit, diff, and review-flags sheet (with one-click additions to `known-words.md` and an optional copy-ready short summary). Nothing is written until you click **Save to Knowledge Base**, which writes the file atomically and updates the subtle **Filed in \<KB\>** indicator in the meeting viewer subtitle.
 
 ### Get calendar reminders
 

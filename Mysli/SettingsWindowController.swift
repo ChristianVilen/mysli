@@ -81,8 +81,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     private let backgroundGenerator: any MeetingBackgroundGenerating
     private let knowledgeBaseDetector: any KnowledgeBaseSetupDetecting
     private let knownWordsFile: KnownWordsFile
-    private let knowledgeBaseTokens: any KnowledgeBaseTokenStoring
-    private let httpTransport: any HTTPTransport
     private let makeKnowledgeBaseStore: @Sendable (KnowledgeBaseProfile) -> any KnowledgeBaseStore
     private let chooseFolder: Picker
     private let chooseContext: Picker
@@ -116,8 +114,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
     private lazy var knowledgeBases = SettingsLazy { [unowned self] in
         let page = KnowledgeBasesSettingsView(settings: settings, apiKeys: apiKeys, detector: knowledgeBaseDetector,
-                                              knownWordsFile: knownWordsFile, tokens: knowledgeBaseTokens,
-                                              transport: httpTransport, makeStore: makeKnowledgeBaseStore,
+                                              knownWordsFile: knownWordsFile, makeStore: makeKnowledgeBaseStore,
                                               chooseFolder: chooseFolder)
         page.onChange = { [weak self] in self?.knowledgeBasesDidChange() }
         return page
@@ -157,9 +154,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
          backgroundGenerator: any MeetingBackgroundGenerating = InertMeetingBackgroundGenerator(),
          knowledgeBaseDetector: any KnowledgeBaseSetupDetecting = InertKnowledgeBaseSetupDetector(),
          knownWordsFile: KnownWordsFile? = nil,
-         knowledgeBaseTokens: any KnowledgeBaseTokenStoring = InMemoryKnowledgeBaseTokenStore(),
-         httpTransport: any HTTPTransport = URLSessionTransport(),
-         makeKnowledgeBaseStore: (@Sendable (KnowledgeBaseProfile) -> any KnowledgeBaseStore)? = nil,
+         makeKnowledgeBaseStore: @escaping @Sendable (KnowledgeBaseProfile) -> any KnowledgeBaseStore = { KnowledgeBaseStoreFactory.makeStore(for: $0) },
          onboarding: Onboarding? = nil,
          permissionActions: PermissionActions = .inert,
          microphones: any DictationMicrophoneListing = FixedMicrophones(),
@@ -189,9 +184,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         self.backgroundGenerator = backgroundGenerator
         self.knowledgeBaseDetector = knowledgeBaseDetector
         self.knownWordsFile = knownWordsFile ?? KnownWordsFile(url: { settings.knownWordsFile })
-        self.knowledgeBaseTokens = knowledgeBaseTokens
-        self.httpTransport = httpTransport
-        self.makeKnowledgeBaseStore = makeKnowledgeBaseStore ?? KnowledgeBaseStoreFactory.maker(tokens: knowledgeBaseTokens, transport: httpTransport)
+        self.makeKnowledgeBaseStore = makeKnowledgeBaseStore
         meetingLanguage = MeetingLanguagePopUp(settings: settings, languages: meetingLanguages)
         dictationLanguage = DictationLanguagePopUp(settings: settings)
         self.chooseFolder = chooseFolder
