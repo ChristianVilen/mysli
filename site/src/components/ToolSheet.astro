@@ -5,7 +5,7 @@ import CaptureDemo from "./demos/CaptureDemo.astro";
 import ClipboardDemo from "./demos/ClipboardDemo.astro";
 import DictationDemo from "./demos/DictationDemo.astro";
 import LauncherDemo from "./demos/LauncherDemo.astro";
-import MeetingDemo from "./demos/MeetingDemo.astro";
+import MeetingKbDemo from "./demos/MeetingKbDemo.astro";
 import TilingDemo from "./demos/TilingDemo.astro";
 import Keys from "./Keys.astro";
 
@@ -18,21 +18,21 @@ const demos = {
 	clipboard: ClipboardDemo,
 	windows: TilingDemo,
 	awake: AwakeDemo,
-	meetings: MeetingDemo,
+	meetings: MeetingKbDemo,
 	dictation: DictationDemo,
 	launcher: LauncherDemo,
 } satisfies Record<ToolId, unknown>;
 const Demo = demos[tool.id];
 ---
 <section class="tool-sheet" id={`sheet-${tool.id}`} data-sheet={tool.id} aria-labelledby={`sheet-${tool.id}-title`}>
-	<button type="button" class="sheet-back" data-close><span aria-hidden="true">←</span> Back to the whole mix</button>
+	<button type="button" class="sheet-back" data-close><span aria-hidden="true">←</span> Back to the bowl</button>
 	<h2 id={`sheet-${tool.id}-title`} tabindex="-1">{tool.name}</h2>
 	<p class="hand sheet-note">{tool.note}</p>
 	<p class="sheet-pitch">{tool.pitch}</p>
 	<Demo />
 	<div class="sheet-facts">
 		<Keys tool={tool} />
-		<a class="sheet-more" href={`#tool-${tool.id}`}>See it in the tool list</a>
+		<a class="sheet-more" href={`#tool-${tool.id}`}>See details</a>
 	</div>
 </section>
 
@@ -121,6 +121,24 @@ const Demo = demos[tool.id];
 		margin-top: 0.7rem;
 		color: var(--ink-soft);
 		line-height: 1.65;
+	}
+	.tool-sheet > :global(.kb-demo) {
+		margin-top: 0.85rem;
+		font-size: 0.8rem;
+	}
+	.tool-sheet > :global(.kb-demo) :global(.kb-bar),
+	.tool-sheet > :global(.kb-demo) :global(.kb-tabs [role="tab"]) {
+		min-height: 2.2rem;
+	}
+	.tool-sheet > :global(.kb-demo) :global(.kb-panels) {
+		padding: 0.75rem 0.9rem 0.85rem;
+	}
+	.tool-sheet > :global(.kb-demo) :global(.kb-context),
+	.tool-sheet > :global(.kb-demo) :global(.kb-label) {
+		margin-top: 0.55rem;
+	}
+	.tool-sheet > :global(.kb-demo) :global(.kb-note) {
+		display: none;
 	}
 	.sheet-facts {
 		display: flex;

@@ -1,21 +1,21 @@
 ---
 import { pieceArt, restingPlaces } from "../art/pieces";
-import { description, headline } from "../data/copy";
-import { tools } from "../data/tools";
+import { description, headline, heroFinePrint, heroNote } from "../data/copy";
+import { bowlTools, coreTools, utilityTools } from "../data/tools";
 import Bowl from "./Bowl.astro";
 import ToolSheet from "./ToolSheet.astro";
 ---
 <section class="bowl-hero page-width" aria-labelledby="hero-heading" data-bowl>
 	<div class="hero-intro">
-		<p class="hand hero-note">A little of everything you need.</p>
+		<p class="hand hero-note">{heroNote}</p>
 		<h1 id="hero-heading">{headline[0]}<br />{headline[1]}<span class="full-stop">.</span></h1>
 		<svg class="headline-mark" viewBox="0 0 300 20" aria-hidden="true" focusable="false"><path data-pencil d="M4 12C67 3 148 5 296 8M36 17c93-6 175-5 236-4" /></svg>
 		<p class="hero-description">{description}</p>
 		<div class="hero-actions">
 			<a class="button-primary" href="#install">Get Mysli for Mac</a>
-			<a class="text-button" href="#tools" data-start="screenshots">Meet the mix</a>
+			<a class="text-button" href="#meetings-kb">See how it works</a>
 		</div>
-		<p class="fine-print">Free and open source. For macOS 26 or later.</p>
+		<p class="fine-print">{heroFinePrint}</p>
 	</div>
 
 	<div class="bowl-column">
@@ -25,23 +25,23 @@ import ToolSheet from "./ToolSheet.astro";
 				<g class="scribble-arrows"><path data-pencil d="M125 84c5 14 25 19 38 31m-11-3 11 3-1-10" /><path data-pencil d="M520 83c-4 23-20 35-38 41m12-1-12 1 5-10" /><path data-pencil d="M86 252c-13-5-18-17-17-26m-5 8 5-8 6 6" /><path data-pencil d="M529 354c18-6 24-17 22-29m-5 8 5-8 6 8" /></g>
 				<g class="scribble-marks"><path data-pencil d="m116 344 8 8m-9 0 10-8m415-226 8 8m-8 0 8-8" /><path data-pencil d="M577 231q8-11 13 0-5 8-13 0M163 56l1 7m-5-4 8-1" /></g>
 			</svg>
-			<p class="hand scene-note scene-note-left" aria-hidden="true">a few everyday<br />favourites</p>
+			<p class="hand scene-note scene-note-left" aria-hidden="true">meetings and voice<br />up front</p>
 			<p class="hand scene-note scene-note-right pick-note" aria-hidden="true">pick a piece!</p>
 			<Bowl>
 				<div class="piece-layer">
-					{tools.map((tool) => {
+					{bowlTools.map((tool) => {
 						const home = restingPlaces[tool.id];
 						return (
 							<button
 								type="button"
-								class="piece"
+								class:list={["piece", `piece-${tool.tier}`]}
 								tabindex="-1"
 								aria-hidden="true"
 								data-piece={tool.id}
 								data-left={home.left}
 								data-top={home.top}
 								data-turn={home.turn}
-								style={`left: ${home.left}%; top: ${home.top}%; --turn: ${home.turn}deg`}
+								style={`left: ${home.left}%; top: ${home.top}%; width: ${home.size}%; --turn: ${home.turn}deg`}
 							>
 								<Fragment set:html={pieceArt(tool.id)} />
 								<span class="hand piece-label">{tool.name}</span>
@@ -51,17 +51,30 @@ import ToolSheet from "./ToolSheet.astro";
 				</div>
 			</Bowl>
 			<svg class="selected-orbit" viewBox="0 0 200 160" aria-hidden="true" focusable="false"><path d="M24 96C-8 30 112-8 176 41c60 44-22 130-97 99-30-13-51-37-49-62" /></svg>
-			<p class="hand bowl-caption">A mix of good things.</p>
+			<p class="hand bowl-caption">Mysli means muesli in Finnish.</p>
 		</div>
 	</div>
 
-	<div class="tool-picker" role="group" aria-label="Explore a tool">
-		{tools.map((tool) => (
-			<button type="button" aria-expanded="false" aria-controls={`sheet-${tool.id}`} data-open={tool.id} style={`--tool-color: ${tool.color}`}>{tool.name}</button>
-		))}
+	<div class="tiered-picker" role="group" aria-label="Explore Mysli features">
+		<div class="picker-group picker-core">
+			<span class="picker-label">Core</span>
+			{coreTools.map((tool) => (
+				<button type="button" aria-expanded="false" aria-controls={`sheet-${tool.id}`} data-open={tool.id} style={`--tool-color: ${tool.color}`}>
+					<strong>{tool.name}</strong>
+				</button>
+			))}
+		</div>
+		<div class="picker-group picker-extras">
+			<span class="picker-label">More tools</span>
+			{utilityTools.map((tool) => (
+				<button type="button" aria-expanded="false" aria-controls={`sheet-${tool.id}`} data-open={tool.id} style={`--tool-color: ${tool.color}`}>
+					{tool.name}
+				</button>
+			))}
+		</div>
 	</div>
 
-	{tools.map((tool) => <ToolSheet tool={tool} />)}
+	{bowlTools.map((tool) => <ToolSheet tool={tool} />)}
 </section>
 
 <script>
@@ -71,26 +84,27 @@ import ToolSheet from "./ToolSheet.astro";
 <style>
 	.hero-note {
 		display: inline-block;
-		margin-bottom: 1.1rem;
-		font-size: 1.65rem;
+		margin-bottom: 1rem;
+		font-size: 1.6rem;
 		line-height: 1.1;
 		color: var(--pencil);
-		transform: rotate(-3deg);
+		transform: rotate(-2.5deg);
 		transform-origin: left bottom;
 	}
 	h1 {
-		font-size: clamp(3rem, 5.4vw, 4.6rem);
+		font-size: clamp(2.55rem, 4.5vw, 3.9rem);
 		font-weight: 650;
-		line-height: 0.98;
-		letter-spacing: -0.06em;
+		line-height: 1.02;
+		letter-spacing: -0.055em;
+		text-wrap: balance;
 	}
 	.full-stop {
 		color: var(--accent);
 	}
 	.headline-mark {
-		width: min(17.5rem, 72%);
-		height: 1.25rem;
-		margin: 0.75rem 0 1.5rem 0.2rem;
+		width: min(17rem, 70%);
+		height: 1.2rem;
+		margin: 0.7rem 0 1.25rem 0.2rem;
 		color: var(--accent);
 		transform: rotate(-1deg);
 		overflow: visible;
@@ -102,9 +116,9 @@ import ToolSheet from "./ToolSheet.astro";
 		stroke-linecap: round;
 	}
 	.hero-description {
-		max-width: 26em;
-		font-size: clamp(1.05rem, 1.35vw, 1.2rem);
-		line-height: 1.7;
+		max-width: 29em;
+		font-size: clamp(1rem, 1.25vw, 1.12rem);
+		line-height: 1.68;
 		color: var(--ink-soft);
 	}
 	.hero-actions {
@@ -112,7 +126,7 @@ import ToolSheet from "./ToolSheet.astro";
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.75rem 1.75rem;
-		margin-top: 2rem;
+		margin-top: 1.75rem;
 	}
 	.bowl-column {
 		min-width: 0;
@@ -156,22 +170,22 @@ import ToolSheet from "./ToolSheet.astro";
 	.scene-note {
 		position: absolute;
 		z-index: 2;
-		font-size: clamp(1.3rem, 1.9vw, 1.6rem);
+		font-size: clamp(1.25rem, 1.75vw, 1.5rem);
 		line-height: 0.95;
 		color: var(--pencil);
 		pointer-events: none;
 		transition: opacity 0.25s ease;
 	}
 	.scene-note-left {
-		left: 8%;
+		left: 7%;
 		top: 8%;
-		transform: rotate(-8deg);
+		transform: rotate(-7deg);
 	}
 	.scene-note-right {
 		right: 7%;
 		top: 10%;
 		color: var(--accent);
-		transform: rotate(8deg);
+		transform: rotate(7deg);
 	}
 	.has-sheet .scene-note-right {
 		opacity: 0;
@@ -201,10 +215,10 @@ import ToolSheet from "./ToolSheet.astro";
 		left: 15%;
 		bottom: -1%;
 		z-index: 7;
-		font-size: clamp(1.3rem, 1.9vw, 1.6rem);
+		font-size: clamp(1.25rem, 1.8vw, 1.45rem);
 		white-space: nowrap;
 		color: var(--pencil);
-		transform: rotate(-3deg);
+		transform: rotate(-2.5deg);
 	}
 
 	/* The pieces */
@@ -217,7 +231,6 @@ import ToolSheet from "./ToolSheet.astro";
 	.piece {
 		position: absolute;
 		z-index: 4;
-		width: 23%;
 		aspect-ratio: 1;
 		pointer-events: none;
 		transform: translate(-50%, -50%) rotate(var(--turn));
@@ -225,6 +238,10 @@ import ToolSheet from "./ToolSheet.astro";
 		transition: filter 0.2s ease;
 		-webkit-tap-highlight-color: transparent;
 		touch-action: manipulation;
+	}
+	.piece-core {
+		z-index: 5;
+		filter: drop-shadow(4px 11px 6px var(--shadow));
 	}
 	.piece :global(svg) {
 		width: 100%;
@@ -260,7 +277,7 @@ import ToolSheet from "./ToolSheet.astro";
 		left: 50%;
 		top: -4px;
 		padding: 0.15rem 0.5rem;
-		font-size: 1.35rem;
+		font-size: 1.3rem;
 		line-height: 1;
 		white-space: nowrap;
 		color: var(--ink-soft);
@@ -275,61 +292,77 @@ import ToolSheet from "./ToolSheet.astro";
 		opacity: 1;
 	}
 
-	/* The tool picker */
+	/* The tiered picker */
 
-	.tool-picker {
+	.tiered-picker {
 		display: flex;
-		flex-wrap: wrap;
-		justify-content: center;
-		gap: 0.25rem 2rem;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.25rem;
 		margin-top: 1.75rem;
 		padding-top: 0.9rem;
 		border-top: 1px solid var(--rule);
 	}
-	/* While the bowl script loads, or if it fails, the picker keeps its space but cannot be seen or used, so the page below does not move. */
-	:global(html:not(.js)) .tool-picker {
+	/* While the bowl script loads, or if it fails, the picker keeps its space without jumping the page. */
+	:global(html:not(.js)) .tiered-picker {
 		display: none;
 	}
-	:global(html.js:not(.js-ready)) .tool-picker {
+	:global(html.js:not(.js-ready)) .tiered-picker {
 		visibility: hidden;
 	}
-	/* The note asks for a click, so it waits for the bowl script as the picker does. */
 	:global(html:not(.js-ready)) .pick-note {
 		display: none;
 	}
-	.tool-picker button {
+	.picker-group {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: center;
+		gap: 0.15rem 1.35rem;
+	}
+	.picker-label {
+		font-size: 0.72rem;
+		font-weight: 650;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: var(--pencil);
+	}
+	.tiered-picker button {
 		position: relative;
 		display: inline-flex;
 		align-items: center;
-		gap: 0.55rem;
+		gap: 0.5rem;
 		min-height: 2.75rem;
 		padding-inline: 0.15rem;
-		color: var(--ink-soft);
-		font-size: 0.95rem;
+		font-size: 0.92rem;
 		font-weight: 500;
+		color: var(--ink-soft);
 		cursor: pointer;
 		transition: color 0.2s ease;
 	}
-	.tool-picker button::before {
+	.picker-core button {
+		color: var(--ink);
+	}
+	.tiered-picker button::before {
 		content: "";
-		width: 0.6rem;
-		height: 0.6rem;
+		width: 0.58rem;
+		height: 0.58rem;
 		border-radius: 50%;
 		background: var(--tool-color);
 		transition: transform 0.25s ease;
 	}
-	.tool-picker button:hover,
-	.tool-picker button[aria-expanded="true"] {
+	.tiered-picker button:hover,
+	.tiered-picker button[aria-expanded="true"] {
 		color: var(--ink);
 	}
-	.tool-picker button:hover::before,
-	.tool-picker button[aria-expanded="true"]::before {
+	.tiered-picker button:hover::before,
+	.tiered-picker button[aria-expanded="true"]::before {
 		transform: scale(1.35);
 	}
-	.tool-picker button[aria-expanded="true"]::after {
+	.tiered-picker button[aria-expanded="true"]::after {
 		content: "";
 		position: absolute;
-		left: 1.25rem;
+		left: 1.1rem;
 		right: 0;
 		bottom: 0.4rem;
 		height: 2px;
@@ -342,13 +375,13 @@ import ToolSheet from "./ToolSheet.astro";
 	@media (min-width: 901px) {
 		.bowl-hero {
 			display: grid;
-			grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.25fr);
+			grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.2fr);
 			grid-template-areas:
 				"copy bowl"
 				"picker picker";
 			column-gap: clamp(1rem, 3vw, 3rem);
 			align-items: center;
-			padding-top: clamp(0.5rem, 2vw, 1.5rem);
+			padding-top: clamp(0.75rem, 2.2vw, 1.75rem);
 		}
 		.hero-intro,
 		.bowl-hero > :global(.tool-sheet) {
@@ -361,12 +394,13 @@ import ToolSheet from "./ToolSheet.astro";
 		.bowl-column {
 			grid-area: bowl;
 		}
-		.tool-picker {
+		.tiered-picker {
 			grid-area: picker;
 		}
 		/* Closed sheets keep their space, so the hero keeps its height when the visitor changes tools. */
 		:global(html.js) .bowl-hero > :global(.tool-sheet:not(.is-open)) {
 			visibility: hidden;
+			pointer-events: none;
 		}
 		.hero-intro {
 			transition:
@@ -425,11 +459,16 @@ import ToolSheet from "./ToolSheet.astro";
 		.fine-print {
 			order: 7;
 		}
-		.tool-picker {
+		.tiered-picker {
 			order: 8;
 			align-self: stretch;
-			gap: 0 1.25rem;
+			align-items: flex-start;
+			gap: 0.4rem;
 			margin-top: 1.75rem;
+		}
+		.picker-group {
+			justify-content: flex-start;
+			gap: 0 1rem;
 		}
 		.bowl-hero > :global(.tool-sheet) {
 			order: 9;
@@ -446,7 +485,7 @@ import ToolSheet from "./ToolSheet.astro";
 	}
 	@media (max-width: 760px) {
 		h1 {
-			font-size: clamp(2.8rem, 11.5vw, 4rem);
+			font-size: clamp(2.4rem, 10vw, 3.6rem);
 		}
 		.hero-note {
 			margin-bottom: 0.75rem;
@@ -460,7 +499,7 @@ import ToolSheet from "./ToolSheet.astro";
 		.bowl-caption {
 			left: 6%;
 			bottom: -5%;
-			font-size: 1.2rem;
+			font-size: 1.15rem;
 		}
 		.scene-note-left {
 			left: 3%;

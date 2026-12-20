@@ -10,8 +10,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { grain } from "../src/art/paper.ts";
 import { bowlArt, pieceArt, restingPlaces } from "../src/art/pieces.ts";
-import { description, headline } from "../src/data/copy.ts";
-import { tools } from "../src/data/tools.ts";
+import { description, headline, heroNote } from "../src/data/copy.ts";
+import { bowlTools } from "../src/data/tools.ts";
 
 const chrome = process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const publicFolder = fileURLToPath(new URL("../public/", import.meta.url));
@@ -39,10 +39,10 @@ function screenshot(name: string, html: string, width: number, height: number) {
 	return image;
 }
 
-const pieces = tools
+const pieces = bowlTools
 	.map((tool) => {
 		const place = restingPlaces[tool.id];
-		return `<div class="piece" style="left:${place.left}%;top:${place.top}%;transform:translate(-50%,-50%) rotate(${place.turn}deg)">${pieceArt(tool.id)}</div>`;
+		return `<div class="piece" style="left:${place.left}%;top:${place.top}%;width:${place.size}%;transform:translate(-50%,-50%) rotate(${place.turn}deg)">${pieceArt(tool.id)}</div>`;
 	})
 	.join("");
 
@@ -51,15 +51,15 @@ const card = `<!doctype html><html><head><meta charset="utf-8"><link rel="styles
 * { box-sizing: border-box; margin: 0; }
 html, body { width: 1200px; height: 630px; overflow: hidden; }
 body { position: relative; background: #f7f7f5 ${grain}; color: #272b2c; font-family: "DM Sans", sans-serif; -webkit-font-smoothing: antialiased; }
-.copy { position: absolute; left: 76px; top: 66px; width: 520px; }
+.copy { position: absolute; left: 72px; top: 56px; width: 560px; }
 .brand { display: flex; align-items: center; gap: 14px; font-size: 34px; font-weight: 700; letter-spacing: -0.055em; }
 .brand svg { width: 52px; height: 52px; padding: 2px; background: #f5f5f7; border-radius: 14px; box-shadow: 0 1px 3px #0000002a; }
 .dot, .stop { color: #3d4ab8; }
-.note { margin-top: 58px; font: 500 34px/1 Caveat, cursive; color: #687a82; transform: rotate(-3deg); transform-origin: left; }
-h1 { margin-top: 18px; font-size: 90px; font-weight: 650; line-height: 0.98; letter-spacing: -0.06em; }
+.note { margin-top: 48px; font: 500 32px/1 Caveat, cursive; color: #687a82; transform: rotate(-3deg); transform-origin: left; }
+h1 { margin-top: 16px; font-size: 54px; font-weight: 650; line-height: 1.04; letter-spacing: -0.05em; }
 .mark { display: block; width: 300px; height: 20px; margin-top: 12px; color: #3d4ab8; overflow: visible; }
 .mark path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-.description { width: 470px; margin-top: 24px; font-size: 25px; line-height: 1.5; color: #596264; }
+.description { width: 500px; margin-top: 22px; font-size: 21px; line-height: 1.55; color: #596264; }
 .stage { position: absolute; right: 44px; top: 70px; width: 600px; aspect-ratio: 640 / 500; }
 .wash { position: absolute; inset: 15% 1% 5%; background: radial-gradient(ellipse, #8cabb321 0%, transparent 70%); }
 .bowl { position: absolute; left: 0; bottom: 0; width: 100%; }
@@ -71,12 +71,12 @@ h1 { margin-top: 18px; font-size: 90px; font-weight: 650; line-height: 0.98; let
 </style></head><body>
 <div class="copy">
 <div class="brand">${appIcon}<span>Mysli<span class="dot">.</span></span></div>
-<p class="note">A little of everything you need.</p>
+<p class="note">${heroNote}</p>
 <h1>${headline[0]}<br>${headline[1]}<span class="stop">.</span></h1>
 <svg class="mark" viewBox="0 0 300 20"><path d="M4 12C67 3 148 5 296 8M36 17c93-6 175-5 236-4"/></svg>
 <p class="description">${description}</p>
 </div>
-<div class="stage"><div class="wash"></div><div class="bowl">${bowlArt("back")}</div>${pieces}<div class="bowl">${bowlArt("front")}</div><p class="caption">a mix of good things.</p></div>
+<div class="stage"><div class="wash"></div><div class="bowl">${bowlArt("back")}</div>${pieces}<div class="bowl">${bowlArt("front")}</div><p class="caption">Mysli means muesli in Finnish.</p></div>
 </body></html>`;
 
 const icon = `<!doctype html><html><head><meta charset="utf-8"><style>

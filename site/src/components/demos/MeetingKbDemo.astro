@@ -1,0 +1,745 @@
+---
+// Random so that two copies on one page do not share tab ids or a radio group.
+const uid = `kb-${Math.random().toString(36).slice(2, 8)}`;
+const steps = [
+	{ key: "summary", label: "Summary" },
+	{ key: "ask", label: "Ask" },
+	{ key: "save", label: "Save" },
+];
+const tabId = (key: string) => `${uid}-tab-${key}`;
+const panelId = (key: string) => `${uid}-panel-${key}`;
+---
+<div class="kb-demo" data-kb-demo>
+	<div class="kb-bar">
+		<span class="kb-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+		<div class="kb-tabs" role="tablist" aria-label="Steps">
+			{steps.map((step, index) => (
+				<button
+					type="button"
+					role="tab"
+					id={tabId(step.key)}
+					aria-controls={panelId(step.key)}
+					aria-selected={index === 0 ? "true" : "false"}
+					tabindex={index === 0 ? 0 : -1}
+				>{step.label}</button>
+			))}
+		</div>
+	</div>
+
+	<div class="kb-panels">
+		<div class="kb-panel is-current" id={panelId("summary")} role="tabpanel" aria-labelledby={tabId("summary")} tabindex="0">
+			<p class="kb-panel-label" aria-hidden="true">Summary</p>
+			<div class="kb-head">
+				<div>
+					<p class="kb-title">Konvio handoff</p>
+					<p class="kb-meta">18 December 2026 · 34 min · Aino, Leo, and you</p>
+				</div>
+				<p class="hand kb-note">
+					<svg viewBox="0 0 34 24" aria-hidden="true" focusable="false">
+						<path d="M31 4C22 5 14 10 9 20m0 0-.5-6.5M9 20l5.5-3" />
+					</svg>
+					Your own docs, read first.
+				</p>
+			</div>
+			<div class="kb-context">
+				<span class="kb-context-label" id={`${uid}-context`}>Context from</span>
+				<ul class="kb-chips" aria-labelledby={`${uid}-context`}>
+					<li class="kb-chip kb-chip-page">Projects/Konvio.md</li>
+					<li class="kb-chip kb-chip-page">Glossary.md</li>
+				</ul>
+			</div>
+			<p class="kb-label">Decisions</p>
+			<ul class="kb-decisions">
+				<li>Move the handoff to Friday.</li>
+				<li>Keep the phase 2 scope from the project plan.</li>
+			</ul>
+			<p class="kb-label">Action items</p>
+			<ul class="kb-actions">
+				<li>
+					<span class="kb-box" aria-hidden="true"></span>
+					<span class="kb-action-text">Send the updated timeline</span>
+					<span class="kb-owner"><span class="visually-hidden">Owner: </span>Aino</span>
+				</li>
+				<li>
+					<span class="kb-box" aria-hidden="true"></span>
+					<span class="kb-action-text">Book the review with the Konvio team</span>
+					<span class="kb-owner"><span class="visually-hidden">Owner: </span>Leo</span>
+				</li>
+				<li>
+					<span class="kb-box" aria-hidden="true"></span>
+					<span class="kb-action-text">Add the new terms to the glossary</span>
+					<span class="kb-owner"><span class="visually-hidden">Owner: </span>You</span>
+				</li>
+			</ul>
+		</div>
+
+		<div class="kb-panel kb-ask" id={panelId("ask")} role="tabpanel" aria-labelledby={tabId("ask")}>
+			<p class="kb-panel-label" aria-hidden="true">Ask</p>
+			<fieldset class="kb-scope">
+				<legend class="visually-hidden">Ask in</legend>
+				<label><input type="radio" name={`${uid}-scope`} value="meetings" />Meetings</label>
+				<label><input type="radio" name={`${uid}-scope`} value="kb" />Knowledge Base</label>
+				<label><input type="radio" name={`${uid}-scope`} value="both" checked />Both</label>
+			</fieldset>
+			<p class="kb-question">
+				<span class="kb-lens" aria-hidden="true"></span>
+				<span><span class="visually-hidden">Question: </span>What did we decide about the Konvio handoff?</span>
+			</p>
+			<p class="kb-answer">
+				<span class="visually-hidden">Answer: </span>You agreed to move the handoff to Friday and keep the phase 2 scope from the project plan. Aino sends the updated timeline, and Leo books the review with the Konvio team.
+			</p>
+			<div class="kb-sources">
+				<span class="kb-sources-label" id={`${uid}-sources`}>Sources</span>
+				<ul class="kb-chips" aria-labelledby={`${uid}-sources`}>
+					<li class="kb-chip kb-chip-meeting" data-source="meeting">Konvio handoff, 18 Dec</li>
+					<li class="kb-chip kb-chip-page" data-source="page">Projects/Konvio.md</li>
+				</ul>
+			</div>
+		</div>
+
+		<div class="kb-panel kb-save" id={panelId("save")} role="tabpanel" aria-labelledby={tabId("save")} data-kb-save>
+			<p class="kb-panel-label" aria-hidden="true">Save</p>
+			<p class="kb-target">
+				<span class="kb-vault">Work vault</span>
+				<span class="kb-path">Meetings/2026-12-18 Konvio handoff.md</span>
+				<span class="kb-file-state" data-kb-file-state>New file</span>
+			</p>
+			<ol class="kb-diff" aria-label="Lines to add">
+				<li><span aria-hidden="true">+</span><code>---</code></li>
+				<li><span aria-hidden="true">+</span><code>tags: [meeting, konvio]</code></li>
+				<li><span aria-hidden="true">+</span><code>project: "[[Konvio]]"</code></li>
+				<li><span aria-hidden="true">+</span><code>---</code></li>
+				<li><span aria-hidden="true">+</span><code>- Move the handoff to Friday.</code></li>
+				<li><span aria-hidden="true">+</span><code>- [ ] Aino: send the updated timeline</code></li>
+			</ol>
+			<div class="kb-save-row">
+				<p class="kb-save-status" aria-live="polite" data-kb-save-status>Nothing is written until you click Save.</p>
+				<button type="button" class="kb-save-button" data-kb-save-button>Save to Knowledge Base</button>
+			</div>
+		</div>
+	</div>
+</div>
+
+<script>
+	import { reduceMotion } from "../../scripts/spring";
+
+	type Step = { tab: HTMLButtonElement; panel: HTMLElement };
+
+	const keyTargets: Record<string, (current: number, count: number) => number> = {
+		ArrowRight: (current, count) => (current + 1) % count,
+		ArrowLeft: (current, count) => (current - 1 + count) % count,
+		Home: () => 0,
+		End: (_, count) => count - 1,
+	};
+
+	function setUpTabs(root: HTMLElement) {
+		const steps: Step[] = [];
+		for (const tab of root.querySelectorAll<HTMLButtonElement>('[role="tab"]')) {
+			const panel = document.getElementById(tab.getAttribute("aria-controls") ?? "");
+			if (panel) steps.push({ tab, panel });
+		}
+		let current = Math.max(
+			0,
+			steps.findIndex(({ tab }) => tab.getAttribute("aria-selected") === "true"),
+		);
+		const select = (index: number) => {
+			if (index === current) return;
+			current = index;
+			steps.forEach(({ tab, panel }, i) => {
+				const on = i === index;
+				tab.setAttribute("aria-selected", String(on));
+				tab.tabIndex = on ? 0 : -1;
+				panel.classList.toggle("is-current", on);
+			});
+			if (reduceMotion.matches) return;
+			steps[index].panel.animate(
+				[
+					{ opacity: 0, transform: "translateY(4px)" },
+					{ opacity: 1, transform: "none" },
+				],
+				{ duration: 240, easing: "cubic-bezier(.2,.8,.2,1)" },
+			);
+		};
+		steps.forEach(({ tab }, index) => {
+			tab.addEventListener("click", () => select(index));
+			tab.addEventListener("keydown", (event) => {
+				const target = keyTargets[event.key];
+				if (!target) return;
+				event.preventDefault();
+				const next = target(current, steps.length);
+				select(next);
+				steps[next].tab.focus();
+			});
+		});
+	}
+
+	function setUpSave(root: HTMLElement) {
+		const panel = root.querySelector<HTMLElement>("[data-kb-save]");
+		const button = panel?.querySelector<HTMLButtonElement>("[data-kb-save-button]");
+		const status = panel?.querySelector<HTMLElement>("[data-kb-save-status]");
+		const fileState = panel?.querySelector<HTMLElement>("[data-kb-file-state]");
+		if (!panel || !button || !status || !fileState) return;
+		const start = {
+			button: button.textContent,
+			status: status.textContent,
+			fileState: fileState.textContent,
+		};
+		let saved = false;
+		button.addEventListener("click", () => {
+			saved = !saved;
+			panel.classList.toggle("is-saved", saved);
+			button.textContent = saved ? "Undo" : start.button;
+			status.textContent = saved ? "Saved to your vault." : start.status;
+			fileState.textContent = saved ? "Saved" : start.fileState;
+		});
+	}
+
+	for (const root of document.querySelectorAll<HTMLElement>("[data-kb-demo]")) {
+		setUpTabs(root);
+		setUpSave(root);
+	}
+</script>
+
+<style>
+	/* A light paper window, also on the dark page, like the demos on the tool sheets. */
+	.kb-demo {
+		--kb-paper: #fffefb;
+		--kb-bar: #f0f3f2;
+		--kb-rule: #dbe1df;
+		--kb-shadow: #2031361f;
+		--kb-meetings: #ba3851;
+		--accent: #3d4ab8;
+		color-scheme: light;
+		container-type: inline-size;
+		font-size: 0.875rem;
+		line-height: 1.5;
+		color: #45585a;
+		background: var(--kb-paper);
+		border: 1px solid var(--kb-rule);
+		border-radius: 8px;
+		box-shadow:
+			0 1px 1px #0000000f,
+			2px 12px 24px -12px var(--kb-shadow);
+	}
+	@media (prefers-color-scheme: dark) {
+		.kb-demo {
+			--kb-paper: #ecebe4;
+			--kb-bar: #e2e5e0;
+			--kb-rule: #cfd2cc;
+			--kb-shadow: #000000a6;
+		}
+	}
+
+	/* Window bar and tabs */
+	.kb-bar {
+		display: grid;
+		grid-template-columns: 1fr auto 1fr;
+		align-items: center;
+		gap: 0.75rem;
+		min-height: 2.6rem;
+		padding-inline: 0.85rem;
+		background: var(--kb-bar);
+		border-bottom: 1px solid var(--kb-rule);
+		border-radius: 7px 7px 0 0;
+	}
+	.kb-dots {
+		display: flex;
+		gap: 0.35rem;
+	}
+	.kb-dots span {
+		width: 0.6rem;
+		height: 0.6rem;
+		background: #d6dddb;
+		border: 1px solid #c3ccc9;
+		border-radius: 50%;
+	}
+	.kb-tabs {
+		display: flex;
+		gap: 1.25rem;
+	}
+	.kb-tabs [role="tab"] {
+		position: relative;
+		min-height: 2.6rem;
+		padding-inline: 0.2rem;
+		font-size: 0.85rem;
+		font-weight: 550;
+		color: #56615f;
+		cursor: pointer;
+		transition: color 0.2s ease;
+	}
+	.kb-tabs [role="tab"]::after {
+		content: "";
+		position: absolute;
+		inset: auto 0 -1px;
+		height: 2px;
+		background: var(--accent);
+		border-radius: 2px;
+		transform: scaleX(0);
+		transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+	}
+	.kb-tabs [role="tab"]:hover,
+	.kb-tabs [role="tab"][aria-selected="true"] {
+		color: #272b2c;
+	}
+	.kb-tabs [role="tab"][aria-selected="true"]::after {
+		transform: scaleX(1);
+	}
+	.kb-tabs [role="tab"]:focus-visible {
+		outline-offset: -2px;
+	}
+	:global(html:not(.js)) .kb-tabs {
+		display: none;
+	}
+
+	/* Panels. With JavaScript they share one grid cell, so the window keeps the height of
+	   the tallest panel and the page below does not jump when the tab changes. */
+	.kb-panels {
+		padding: 1rem 1.1rem 1.1rem;
+	}
+	:global(html.js) .kb-panels {
+		display: grid;
+	}
+	:global(html.js) .kb-panel {
+		grid-area: 1 / 1;
+		min-width: 0;
+	}
+	:global(html.js) .kb-panel:not(.is-current) {
+		visibility: hidden;
+	}
+	:global(html.js) .kb-panel-label {
+		display: none;
+	}
+	:global(html:not(.js)) .kb-panel + .kb-panel {
+		margin-top: 1.1rem;
+		padding-top: 1rem;
+		border-top: 1px dashed var(--kb-rule);
+	}
+	.kb-panel-label {
+		margin-bottom: 0.5rem;
+		font-size: 0.75rem;
+		font-weight: 650;
+		color: var(--accent);
+	}
+
+	/* Shared chips */
+	.kb-chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.35rem;
+	}
+	.kb-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		padding: 0.1rem 0.55rem;
+		font-size: 0.75rem;
+		font-weight: 550;
+		white-space: nowrap;
+		border: 1px solid;
+		border-radius: 99px;
+	}
+	.kb-chip-page {
+		color: #343f9c;
+		background: #ffffff;
+		border-color: #d3d8f1;
+	}
+	.kb-chip-page::before {
+		content: "";
+		width: 0.5rem;
+		height: 0.65rem;
+		border: 1.5px solid currentColor;
+		border-radius: 1.5px;
+		opacity: 0.75;
+	}
+	.kb-chip-meeting {
+		color: #93304a;
+		background: #fdf3f5;
+		border-color: #efd3da;
+	}
+	.kb-chip-meeting::before {
+		content: "";
+		width: 0.45rem;
+		height: 0.45rem;
+		background: var(--kb-meetings);
+		border-radius: 50%;
+	}
+
+	/* Summary */
+	.kb-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		justify-content: space-between;
+		gap: 0.2rem 1rem;
+	}
+	.kb-title {
+		font-size: 1.15rem;
+		font-weight: 650;
+		line-height: 1.25;
+		letter-spacing: -0.02em;
+		color: #272b2c;
+	}
+	.kb-meta {
+		margin-top: 0.1rem;
+		font-size: 0.78rem;
+		font-variant-numeric: tabular-nums;
+		color: #5f6b6a;
+	}
+	.kb-note {
+		display: inline-flex;
+		align-items: flex-end;
+		gap: 0.15rem;
+		font-size: 1.3rem;
+		line-height: 1;
+		color: var(--accent);
+		transform: rotate(-3deg);
+		transform-origin: right bottom;
+	}
+	.kb-note svg {
+		flex: none;
+		width: 1.9rem;
+		height: 1.35rem;
+		margin-bottom: -0.45rem;
+		overflow: visible;
+	}
+	.kb-note path {
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.4;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	.kb-context {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem 0.6rem;
+		margin-top: 0.7rem;
+		padding: 0.5rem 0.65rem;
+		background: #f1f2fb;
+		border: 1px solid #dde0f3;
+		border-radius: 6px;
+	}
+	.kb-context-label {
+		font-size: 0.75rem;
+		font-weight: 600;
+		color: #444e98;
+	}
+	.kb-label {
+		margin-top: 0.9rem;
+		font-size: 0.78rem;
+		font-weight: 650;
+		color: #272b2c;
+	}
+	.kb-decisions,
+	.kb-actions {
+		display: grid;
+		gap: 0.25rem;
+		margin-top: 0.3rem;
+		color: #34403f;
+	}
+	.kb-decisions li {
+		position: relative;
+		padding-left: 0.95rem;
+	}
+	.kb-decisions li::before {
+		content: "";
+		position: absolute;
+		left: 0.15rem;
+		top: 0.6em;
+		width: 0.35rem;
+		height: 0.35rem;
+		background: var(--kb-meetings);
+		border-radius: 50%;
+	}
+	.kb-actions li {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.55rem;
+	}
+	.kb-box {
+		flex: none;
+		width: 0.8rem;
+		height: 0.8rem;
+		margin-top: 0.3em;
+		border: 1.5px solid #a9b5b2;
+		border-radius: 3px;
+	}
+	.kb-action-text {
+		flex: 1;
+		min-width: 0;
+	}
+	.kb-owner {
+		flex: none;
+		padding: 0.05rem 0.5rem;
+		font-size: 0.72rem;
+		font-weight: 600;
+		color: #4d5958;
+		background: #eef1f0;
+		border-radius: 99px;
+	}
+
+	/* Ask */
+	.kb-scope {
+		display: inline-flex;
+		flex-wrap: wrap;
+		padding: 2px;
+		background: #eef1f0;
+		border: 1px solid var(--kb-rule);
+		border-radius: 7px;
+	}
+	.kb-scope label {
+		position: relative;
+		display: inline-flex;
+		align-items: center;
+		min-height: 1.85rem;
+		padding: 0.15rem 0.7rem;
+		font-size: 0.78rem;
+		font-weight: 550;
+		color: #56615f;
+		cursor: pointer;
+		border-radius: 5px;
+		transition:
+			color 0.2s ease,
+			background-color 0.2s ease,
+			box-shadow 0.2s ease;
+	}
+	.kb-scope label:hover {
+		color: #272b2c;
+	}
+	.kb-scope input {
+		position: absolute;
+		inset: 0;
+		margin: 0;
+		opacity: 0;
+		cursor: pointer;
+	}
+	.kb-scope label:has(input:checked) {
+		color: #272b2c;
+		background: #ffffff;
+		box-shadow:
+			0 1px 2px #0000001a,
+			0 0 0 1px #00000008;
+	}
+	.kb-scope label:has(input:focus-visible) {
+		outline: 2px solid var(--accent);
+		outline-offset: 1px;
+	}
+	.kb-question {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.6rem;
+		margin-top: 0.7rem;
+		padding: 0.55rem 0.75rem;
+		font-weight: 550;
+		color: #272b2c;
+		background: #ffffff;
+		border: 1px solid #cfd8d5;
+		border-radius: 7px;
+		box-shadow: 0 1px 2px #0000000a;
+	}
+	.kb-lens {
+		position: relative;
+		flex: none;
+		width: 0.75rem;
+		height: 0.75rem;
+		margin-top: 0.3em;
+		border: 1.8px solid var(--kb-meetings);
+		border-radius: 50%;
+	}
+	.kb-lens::after {
+		content: "";
+		position: absolute;
+		right: -0.25rem;
+		bottom: -0.22rem;
+		width: 0.32rem;
+		height: 1.8px;
+		background: var(--kb-meetings);
+		border-radius: 2px;
+		transform: rotate(45deg);
+	}
+	.kb-answer {
+		margin-top: 0.8rem;
+		padding-left: 0.8rem;
+		line-height: 1.6;
+		color: #34403f;
+		border-left: 2px solid #e8cdd3;
+	}
+	.kb-sources {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem 0.6rem;
+		margin-top: 0.8rem;
+	}
+	.kb-sources-label {
+		font-size: 0.75rem;
+		font-weight: 600;
+		color: #5f6b6a;
+	}
+	/* The scope switch works without JavaScript. A chip that comes back fades in, because
+	   an animation starts again when an element goes from display: none to shown. */
+	.kb-ask:has(input[value="meetings"]:checked) [data-source="page"],
+	.kb-ask:has(input[value="kb"]:checked) [data-source="meeting"] {
+		display: none;
+	}
+	.kb-sources [data-source] {
+		animation: kb-chip-in 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+	}
+	@keyframes kb-chip-in {
+		from {
+			opacity: 0;
+			transform: translateY(3px);
+		}
+	}
+
+	/* Save */
+	.kb-target {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.3rem 0.5rem;
+		font-size: 0.8rem;
+	}
+	.kb-vault {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		color: #5f6b6a;
+	}
+	.kb-vault::before {
+		content: "";
+		width: 0.75rem;
+		height: 0.6rem;
+		border: 1.5px solid #8d9b98;
+		border-top-width: 2.5px;
+		border-radius: 2px;
+	}
+	.kb-path {
+		min-width: 0;
+		font-weight: 600;
+		color: #272b2c;
+		overflow-wrap: anywhere;
+	}
+	.kb-file-state {
+		padding: 0.05rem 0.5rem;
+		font-size: 0.72rem;
+		font-weight: 600;
+		color: #2f6b3f;
+		background: #e3f1e6;
+		border-radius: 99px;
+	}
+	.kb-diff {
+		margin-top: 0.55rem;
+		padding-block: 0.35rem;
+		font: 0.75rem/1.6 var(--font-mono);
+		background: #f8faf9;
+		border: 1px solid var(--kb-rule);
+		border-radius: 6px;
+	}
+	.kb-diff li {
+		display: grid;
+		grid-template-columns: 1.6rem minmax(0, 1fr);
+		color: #24452d;
+		background: #e9f5ec;
+		transition:
+			background-color 0.3s ease,
+			color 0.3s ease;
+	}
+	.kb-diff li > span {
+		text-align: center;
+		color: #3f8a53;
+		user-select: none;
+		transition: color 0.3s ease;
+	}
+	.kb-diff code {
+		padding-right: 0.65rem;
+		font: inherit;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.is-saved .kb-diff li {
+		color: #45585a;
+		background: transparent;
+	}
+	.is-saved .kb-diff li > span {
+		color: #b4bdbb;
+	}
+	.kb-save-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.6rem 1rem;
+		margin-top: 0.85rem;
+	}
+	.kb-save-status {
+		font-size: 0.8rem;
+		color: #4d5958;
+	}
+	.is-saved .kb-save-status {
+		font-weight: 600;
+		color: #2f6b3f;
+	}
+	.kb-save-button {
+		min-height: 2.25rem;
+		padding: 0.4rem 0.9rem;
+		font-size: 0.85rem;
+		font-weight: 600;
+		color: #ffffff;
+		cursor: pointer;
+		background: var(--accent);
+		border: 1px solid #343fa0;
+		border-radius: 5px;
+		box-shadow: 0 1px 0 #2a3383;
+		transition:
+			background-color 0.15s ease,
+			transform 0.15s ease,
+			box-shadow 0.15s ease;
+	}
+	.kb-save-button:hover {
+		background: #3642a8;
+	}
+	.kb-save-button:active {
+		transform: translateY(1px);
+		box-shadow: none;
+	}
+	.is-saved .kb-save-button {
+		color: #3f5250;
+		background: #ffffff;
+		border-color: #c4ceca;
+		box-shadow: 0 1px 0 #c4ceca;
+	}
+	.is-saved .kb-save-button:hover {
+		border-color: #98aaa5;
+	}
+
+	@media (pointer: coarse) {
+		.kb-tabs [role="tab"] {
+			min-height: 2.75rem;
+		}
+		.kb-scope label {
+			min-height: 2.5rem;
+		}
+		.kb-save-button {
+			min-height: 2.75rem;
+		}
+	}
+	@container (width < 24rem) {
+		.kb-bar {
+			grid-template-columns: 1fr;
+		}
+		.kb-dots {
+			display: none;
+		}
+		.kb-tabs {
+			justify-content: space-around;
+		}
+		.kb-panels {
+			padding: 0.85rem;
+		}
+		.kb-scope label {
+			padding-inline: 0.5rem;
+		}
+	}
+</style>

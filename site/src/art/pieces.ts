@@ -4,18 +4,21 @@ const ink = "#303333";
 let serial = 0;
 
 /**
- * Where each piece rests in the bowl: its centre as a percentage of a 640 × 500 stage, and its tilt in degrees.
- * The hero paints the pieces in the order of `tools`, a later one over an earlier one, so the first three lean
- * at the back and the last three sit in front.
+ * Where each piece rests in the bowl: its centre as a percentage of a 640 × 500 stage, its tilt
+ * in degrees, and its width percentage. The hero paints `bowlTools` in order, so utilities form
+ * the back arc and Dictation and Meetings sit larger in front.
  */
-export const restingPlaces: Record<ToolId, { left: number; top: number; turn: number }> = {
-	screenshots: { left: 77, top: 40, turn: 14 },
-	clipboard: { left: 57, top: 36, turn: -19 },
-	windows: { left: 34, top: 39, turn: -11 },
-	awake: { left: 22, top: 51, turn: -25 },
-	meetings: { left: 41, top: 52, turn: 8 },
-	dictation: { left: 60, top: 52, turn: 10 },
-	launcher: { left: 78, top: 49, turn: -16 },
+export const restingPlaces: Record<
+	ToolId,
+	{ left: number; top: number; turn: number; size: number }
+> = {
+	screenshots: { left: 21, top: 44, turn: -17, size: 21 },
+	clipboard: { left: 37, top: 36, turn: -12, size: 21 },
+	windows: { left: 53, top: 35, turn: 8, size: 21 },
+	awake: { left: 69, top: 38, turn: 16, size: 21 },
+	launcher: { left: 80, top: 47, turn: -14, size: 21 },
+	dictation: { left: 63, top: 53, turn: 9, size: 25 },
+	meetings: { left: 40, top: 51, turn: -5, size: 28 },
 };
 
 function specks(seed: number, count: number, bounds: number[], color: string, opacity = 0.3) {

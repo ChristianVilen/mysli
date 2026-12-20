@@ -7,9 +7,9 @@ const isChangelog = Astro.url.pathname.replace(/\/$/, "") === changelog.replace(
 <header class="site-header">
 	<nav class="site-nav page-width" aria-label="Main navigation">
 		<Brand />
-		<p class="hand nav-note">Little tools. Good company.</p>
+		<p class="hand nav-note">Meetings and voice for Mac.</p>
 		<div class="nav-links">
-			<a class="nav-link tools-link" href={`${home}#tools`}>The tools</a>
+			<a class="nav-link tools-link" href={`${home}#meetings-kb`}>Meetings</a>
 			<a class="nav-link" href={changelog} aria-current={isChangelog ? "page" : undefined}>What's new</a>
 			<a class="nav-link github-link" href="https://github.com/ChristianVilen/mysli">GitHub</a>
 			<a class="button-primary button-small" href={`${home}#install`}>Get Mysli</a>

@@ -1,148 +1,390 @@
 ---
 import { pieceArt } from "../art/pieces";
-import { tools } from "../data/tools";
+import { tools, utilityTools } from "../data/tools";
+import MeetingKbDemo from "./demos/MeetingKbDemo.astro";
 import Keys from "./Keys.astro";
+
+const dictationTool = tools.find((tool) => tool.id === "dictation");
+if (!dictationTool) {
+	throw new Error("Missing dictation tool data");
+}
 ---
-<section id="tools" class="section split page-width" aria-labelledby="tools-heading">
+<!-- Band 1: Meetings and knowledge bases -->
+<section id="meetings-kb" class="section split page-width" aria-labelledby="meetings-heading">
 	<div class="section-heading sticky-heading">
-		<p class="hand kicker">the ingredients</p>
-		<h2 id="tools-heading">Seven tools. One small home.</h2>
-		<p>Turn on the tools you want. Leave the rest off.</p>
+		<p class="hand kicker">meetings and docs</p>
+		<h2 id="meetings-heading">Meeting notes connected to your knowledge base.</h2>
+		<p>Connect a Markdown folder such as an Obsidian vault, a Notion workspace, or a Confluence space. A knowledge base is optional, and Mysli works without one.</p>
 	</div>
-	<div>
-		<ul class="tool-list">
-			{tools.map((tool) => (
-				<li class="tool-row" id={`tool-${tool.id}`}>
-					<span class="tool-art" set:html={pieceArt(tool.id)} />
-					<div class="tool-text">
-						<h3>{tool.name}</h3>
-						<p>{tool.description}</p>
-					</div>
-					<Keys tool={tool} />
-				</li>
-			))}
-		</ul>
-		<aside class="privacy-note" aria-labelledby="privacy-heading">
-			<h3 id="privacy-heading">Your audio and files stay on your Mac.</h3>
-			<p>Meeting transcription, echo cancellation and live translation run locally. For AI summaries, Mysli sends the transcript and your typed notes to the tool you choose (Claude API, Gemini API, Claude Code or Antigravity). If you add a meeting-context file, it goes too. Screenshot attachments stay on your Mac.</p>
-			<p>Dictation also transcribes on your Mac. Use <strong>Local only</strong> to keep everything offline, or polish with Claude or Gemini (sending only your words, known-word spellings, front app name, and optional text before the cursor). Launcher runs completely offline and never opens Desktop, Documents or Downloads until you allow it.</p>
-		</aside>
+	<div class="kb-steps" id="tool-meetings">
+		<MeetingKbDemo />
+		<article class="kb-step-card">
+			<span class="step-num">1</span>
+			<div>
+				<h3>Record the call</h3>
+				<p>Mysli records your microphone and the sound of your Mac, removes speaker echo, and writes the transcript. You can type notes during the call and turn on live translation.</p>
+			</div>
+		</article>
+		<article class="kb-step-card">
+			<span class="step-num">2</span>
+			<div>
+				<h3>Summarize with AI and your own docs</h3>
+				<p>When the call ends, Mysli sends the transcript and the matching pages from your knowledge base to the AI tool you chose. The summary then uses the names and terms from your docs.</p>
+			</div>
+		</article>
+		<article class="kb-step-card">
+			<span class="step-num">3</span>
+			<div>
+				<h3>Ask AI across meetings and docs</h3>
+				<p>Ask a question about past meetings, your knowledge base, or both. Each answer links to the meetings and pages it used.</p>
+			</div>
+		</article>
+		<article class="kb-step-card">
+			<span class="step-num">4</span>
+			<div>
+				<h3>Review the draft before saving</h3>
+				<p>Send to Knowledge Base drafts a page in the format of your vault. You see the exact changes first, and nothing is written until you click Save.</p>
+			</div>
+		</article>
 	</div>
 </section>
 
-<style>
-	.tool-list {
-		border-top: 1px solid var(--rule);
+<!-- Band 2: Your own AI -->
+<section id="your-ai" class="section page-width" aria-labelledby="your-ai-heading">
+	<div class="utilities-header">
+		<div>
+			<p class="hand kicker">your AI, not ours</p>
+			<h2 id="your-ai-heading">You bring the AI.</h2>
+		</div>
+		<p class="utilities-lead">
+			Mysli has no AI of its own and no account to sign up for. It uses the Claude or Gemini that you, or your company, already chose. Your text goes from your Mac to that provider, under the plan and the terms you already have.
+		</p>
+	</div>
+	<div class="ai-grid">
+		<article class="ai-card">
+			<h3>Your plan</h3>
+			<p>Mysli runs the Claude Code or Antigravity app that you are logged in to on this Mac. A work plan that your company approved works the same way.</p>
+		</article>
+		<article class="ai-card">
+			<h3>Your API key</h3>
+			<p>Or add a Claude or Gemini API key. It stays in the macOS Keychain, and Mysli uses it only when you select that tool.</p>
+		</article>
+		<article class="ai-card">
+			<h3>Or no AI</h3>
+			<p>Recording, transcripts, and live translation need no AI tool. Dictation works offline, or with Apple on-device AI.</p>
+		</article>
+	</div>
+</section>
+
+<!-- Band 3: Dictation -->
+<section id="dictation" class="section split page-width" aria-labelledby="dictation-heading">
+	<div class="section-heading">
+		<p class="hand kicker">dictation</p>
+		<h2 id="dictation-heading">Hold a key and speak.</h2>
+		<p>Hold the key, speak, and let go. Mysli pastes clean text where you were typing, and spells names the same way as in your meeting notes. It works offline, or with polish from Apple on-device AI, Claude, or Gemini.</p>
+		<div class="dictation-keys">
+			<Keys tool={dictationTool} />
+		</div>
+	</div>
+	<div class="dictation-panel" id="tool-dictation" data-dict-panel>
+		<div class="dict-field">
+			<span class="dict-placeholder" data-dict-ph>Message</span>
+			<span class="dict-result" data-dict-res hidden>Can we move the Konvio handoff to Friday?</span>
+		</div>
+		<p class="hand dict-heard" data-dict-heard><span class="dict-heard-label">heard:</span> um… can we move the convio handoff to friday question mark</p>
+		<div class="dict-controls">
+			<button type="button" class="button-primary button-small" data-dict-btn>Try dictation</button>
+			<span class="dict-meta">Mysli never saves dictation audio.</span>
+		</div>
+	</div>
+</section>
+
+<!-- Band 4: Built-in Mac utilities -->
+<section id="utilities" class="section page-width" aria-labelledby="utilities-heading">
+	<div class="utilities-header">
+		<div>
+			<p class="hand kicker">more tools</p>
+			<h2 id="utilities-heading">Five Mac utilities, included.</h2>
+		</div>
+		<p class="utilities-lead">
+			Launcher, Screenshots, Clipboard history, Window tiling, and Keep Awake come in the same app. Choose the ones you want during setup, and turn any of them on or off later in Settings.
+		</p>
+	</div>
+
+	<div class="utilities-grid">
+		{utilityTools.map((tool) => (
+			<article class="utility-card" id={`tool-${tool.id}`}>
+				<div class="utility-card-top">
+					<span class="utility-art" set:html={pieceArt(tool.id)} />
+					<div>
+						<h3>{tool.name}</h3>
+						<p class="hand utility-note">{tool.note}</p>
+					</div>
+				</div>
+				<p class="utility-desc">{tool.pitch}</p>
+				<div class="utility-keys">
+					<Keys tool={tool} />
+				</div>
+			</article>
+		))}
+	</div>
+</section>
+
+<script>
+	const panel = document.querySelector<HTMLElement>("[data-dict-panel]");
+	if (panel) {
+		const button = panel.querySelector<HTMLButtonElement>("[data-dict-btn]");
+		const placeholder = panel.querySelector<HTMLElement>("[data-dict-ph]");
+		const result = panel.querySelector<HTMLElement>("[data-dict-res]");
+		const heard = panel.querySelector<HTMLElement>("[data-dict-heard]");
+		let active = false;
+		button?.addEventListener("click", () => {
+			active = !active;
+			if (placeholder) placeholder.hidden = active;
+			if (result) result.hidden = !active;
+			heard?.classList.toggle("is-shown", active);
+			button.textContent = active ? "Clear" : "Try dictation";
+		});
 	}
-	.tool-row {
-		position: relative;
-		isolation: isolate;
-		display: grid;
-		grid-template-columns: 4.5rem minmax(0, 1fr) auto;
-		gap: 1.4rem;
-		align-items: center;
-		padding-block: 1.35rem;
-		border-bottom: 1px solid var(--rule);
+</script>
+
+<style>
+	/* KB steps */
+	.kb-steps {
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
 		scroll-margin-top: 2rem;
 	}
-	.tool-row::before {
-		content: "";
-		position: absolute;
-		inset: 0 -1rem;
-		z-index: -1;
-		border-radius: 8px;
-		background: var(--accent-soft);
-		opacity: 0;
-	}
-	.tool-row:target::before {
-		animation: row-found 2s ease-out;
-	}
-	@keyframes row-found {
-		0%,
-		35% {
-			opacity: 1;
-		}
-		100% {
-			opacity: 0;
-		}
-	}
-	.tool-art {
-		display: block;
-		width: 4.5rem;
-		height: 4.5rem;
-		filter: drop-shadow(2px 5px 3px var(--shadow));
-		transition: transform 0.4s cubic-bezier(0.3, 1.5, 0.5, 1);
-	}
-	.tool-art :global(svg) {
-		width: 100%;
-		height: 100%;
-		overflow: visible;
-	}
-	.tool-row:hover .tool-art {
-		transform: translateY(-4px) rotate(-6deg) scale(1.05);
-	}
-	.tool-text h3 {
-		font-size: 1.2rem;
-		font-weight: 600;
-		letter-spacing: -0.02em;
-	}
-	.tool-text p {
-		margin-top: 0.2rem;
-		color: var(--ink-soft);
-	}
-	.privacy-note {
-		position: relative;
-		margin-top: 2.75rem;
-		padding: 1.5rem 1.6rem 1.4rem;
+	.kb-step-card {
+		display: grid;
+		grid-template-columns: 2.2rem 1fr;
+		gap: 1rem;
+		padding: 1.3rem 1.45rem;
 		background: var(--paper-raised);
 		border: 1px solid var(--rule);
-		box-shadow: 2px 10px 22px -12px var(--shadow);
-		transform: rotate(-0.5deg);
+		border-radius: 6px;
 	}
-	.privacy-note::before {
-		content: "";
-		position: absolute;
-		top: -0.7rem;
-		left: 2rem;
-		width: 5.5rem;
-		height: 1.35rem;
-		background: var(--tape);
-		border-inline: 1px dashed #c7b96566;
-		transform: rotate(-4deg);
+	.step-num {
+		width: 2rem;
+		height: 2rem;
+		border-radius: 50%;
+		background: var(--paper-sunk);
+		border: 1px solid var(--rule-strong);
+		display: grid;
+		place-items: center;
+		font-size: 0.85rem;
+		font-weight: 650;
 	}
-	.privacy-note h3 {
-		font-size: 1.05rem;
-		font-weight: 600;
+	.kb-step-card h3 {
+		font-size: 1.12rem;
+		font-weight: 650;
+		letter-spacing: -0.02em;
 	}
-	.privacy-note p {
-		margin-top: 0.45rem;
+	.kb-step-card p {
+		margin-top: 0.3rem;
+		font-size: 0.95rem;
+		color: var(--ink-soft);
+		line-height: 1.65;
+	}
+
+	/* Your own AI */
+	.ai-grid {
+		margin-top: 2.25rem;
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 1.25rem;
+	}
+	.ai-card {
+		padding: 1.3rem 1.45rem;
+		background: var(--paper-raised);
+		border: 1px solid var(--rule);
+		border-radius: 6px;
+	}
+	.ai-card h3 {
+		font-size: 1.12rem;
+		font-weight: 650;
+		letter-spacing: -0.02em;
+	}
+	.ai-card p {
+		margin-top: 0.3rem;
 		font-size: 0.95rem;
 		line-height: 1.65;
 		color: var(--ink-soft);
 	}
-	@media (max-width: 760px) {
-		.tool-row {
-			grid-template-columns: 3.5rem minmax(0, 1fr);
-			gap: 0.4rem 1rem;
-			align-items: start;
-		}
-		.tool-art {
-			width: 3.5rem;
-			height: 3.5rem;
-		}
-		.tool-row > :global(.keys) {
-			grid-column: 2;
-		}
-		.tool-row :global(.keycaps) {
-			justify-content: flex-start;
-		}
-		.tool-row :global(.keys-words) {
-			text-align: left;
+
+	/* Dictation panel */
+	.dictation-keys {
+		margin-top: 1.25rem;
+	}
+	.dictation-keys :global(.keycaps) {
+		justify-content: flex-start;
+	}
+	.dictation-keys :global(.keys-words) {
+		text-align: left;
+	}
+	.dictation-panel {
+		padding: 1.5rem 1.65rem;
+		background: var(--paper-raised);
+		border: 1px solid var(--rule);
+		border-radius: 6px;
+		box-shadow: 2px 10px 22px -12px var(--shadow);
+		scroll-margin-top: 2rem;
+	}
+	.dict-field {
+		min-height: 3.1rem;
+		padding: 0.75rem 1rem;
+		background: var(--sheet);
+		color: var(--sheet-ink);
+		border: 1px solid var(--sheet-rule);
+		border-radius: 5px;
+		font-size: 0.98rem;
+		display: flex;
+		align-items: center;
+	}
+	.dict-placeholder {
+		color: #889594;
+	}
+	.dict-heard {
+		margin-top: 0.85rem;
+		font-size: 1.35rem;
+		color: #7c67ad;
+		opacity: 0;
+		transition: opacity 0.2s ease;
+	}
+	.dict-heard-label {
+		color: var(--pencil);
+	}
+	.dict-heard.is-shown {
+		opacity: 1;
+	}
+	.dict-controls {
+		margin-top: 1rem;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.75rem 1.2rem;
+	}
+	.dict-meta {
+		font-size: 0.85rem;
+		color: var(--ink-soft);
+	}
+
+	/* Utilities header & grid */
+	.utilities-header {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+		gap: 1.5rem 3rem;
+		align-items: end;
+	}
+	.utilities-header h2 {
+		font-size: clamp(2rem, 3.2vw, 2.65rem);
+		font-weight: 650;
+		line-height: 1.08;
+		letter-spacing: -0.045em;
+	}
+	.utilities-lead {
+		font-size: 1.02rem;
+		line-height: 1.65;
+		color: var(--ink-soft);
+	}
+	.utilities-grid {
+		margin-top: 2.25rem;
+		display: grid;
+		grid-template-columns: repeat(6, minmax(0, 1fr));
+		gap: 1.25rem;
+	}
+	.utility-card:nth-child(1),
+	.utility-card:nth-child(2),
+	.utility-card:nth-child(3) {
+		grid-column: span 2;
+	}
+	.utility-card:nth-child(4),
+	.utility-card:nth-child(5) {
+		grid-column: span 3;
+	}
+	.utility-card {
+		position: relative;
+		padding: 1.35rem 1.45rem;
+		background: var(--paper-raised);
+		border: 1px solid var(--rule);
+		border-radius: 6px;
+		display: flex;
+		flex-direction: column;
+		gap: 0.75rem;
+		scroll-margin-top: 2rem;
+		transition:
+			border-color 0.2s ease,
+			transform 0.2s ease;
+	}
+	.utility-card:hover {
+		border-color: var(--rule-strong);
+		transform: translateY(-2px);
+	}
+	.utility-card:target,
+	.dictation-panel:target {
+		animation: card-found 2s ease-out;
+	}
+	@keyframes card-found {
+		0%,
+		35% {
+			border-color: var(--accent);
+			box-shadow: 0 0 0 3px var(--accent-soft);
 		}
 	}
-	@media (max-width: 480px) {
-		.privacy-note {
-			padding: 1.4rem 1.25rem 1.25rem;
+	.utility-card-top {
+		display: flex;
+		align-items: center;
+		gap: 0.9rem;
+	}
+	.utility-art {
+		flex: none;
+		width: 3.4rem;
+		height: 3.4rem;
+		filter: drop-shadow(2px 4px 3px var(--shadow));
+	}
+	.utility-art :global(svg) {
+		width: 100%;
+		height: 100%;
+		overflow: visible;
+	}
+	.utility-card h3 {
+		font-size: 1.12rem;
+		font-weight: 650;
+		letter-spacing: -0.02em;
+	}
+	.utility-note {
+		font-size: 1.25rem;
+		line-height: 1;
+		color: var(--pencil);
+	}
+	.utility-desc {
+		font-size: 0.93rem;
+		line-height: 1.6;
+		color: var(--ink-soft);
+	}
+	.utility-keys {
+		margin-top: auto;
+		padding-top: 0.5rem;
+		border-top: 1px dashed var(--rule);
+	}
+	.utility-keys :global(.keycaps) {
+		justify-content: flex-start;
+	}
+	.utility-keys :global(.keys-words) {
+		text-align: left;
+	}
+
+	@media (max-width: 900px) {
+		.utilities-header {
+			grid-template-columns: 1fr;
+		}
+		.utilities-grid,
+		.ai-grid {
+			grid-template-columns: 1fr;
+		}
+		.utility-card:nth-child(n) {
+			grid-column: span 1;
 		}
 	}
 </style>
