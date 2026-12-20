@@ -217,6 +217,8 @@ Do not put the meetings folder in `~/Documents` or `~/Desktop` when iCloud syncs
 
 To download a speech model, Mysli connects to Hugging Face, where the Whisper and room-label models are. This happens when you turn on Meetings or Dictation, at launch, and when you change the meeting language, while a model that a tool that is on needs is missing. Hugging Face gets your IP address and the name of the model. An Apple speech model comes from Apple.
 
+To check for updates, released builds fetch `https://updates.getmysli.app/appcast.xml`, where a proxy counts daily active Macs per app version for 90 days using a daily rotated one-way hash and stores no IP addresses, User-Agent strings, or cross-day identifiers.
+
 ### Change the folder or the language
 
 To keep new meetings in another folder, click **Choose…** beside **Meetings folder** in Settings. Mysli does not move existing meetings, and a meeting in progress finishes in its original folder.
@@ -510,7 +512,7 @@ To see each update before it installs, turn off **Install updates automatically*
 
 If you installed Mysli with Homebrew, `brew upgrade` also updates it.
 
-Once a day, Mysli asks GitHub for the newest version. When there is an update, Mysli downloads it from GitHub. GitHub gets your IP address and the Mysli version.
+Once a day, Mysli checks `https://updates.getmysli.app/appcast.xml` for the newest version (which proxies GitHub Releases and counts aggregate daily active Macs per version for 90 days using a daily rotated one-way hash, storing no IP addresses, User-Agent strings, or cross-day identifiers). When there is an update, Mysli downloads it from GitHub, which gets your IP address and the Mysli version.
 
 ## Permissions
 
@@ -562,7 +564,6 @@ To watch the messages in the macOS log, run:
 
 ## Known limitations
 
-- You cannot change the shortcut keys, except for the dictation key.
 - Mysli takes its shortcuts in every app while the tool is on, also in apps that use the same keys. Turn the tool off to give the keys back.
 - With the macOS screenshot shortcuts off, `Shift+Command+3` and `Shift+Command+4` do nothing after you quit Mysli. Turn them on again in System Settings.
 - Password fields and apps that block simulated paste can prevent automatic paste. For clipboard history, the selected item stays on the clipboard, so you can press Command-V. For dictation, Mysli restores the previous clipboard contents. To try the dictation again, choose **Paste last dictation again**.

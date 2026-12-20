@@ -59,5 +59,11 @@ const shareImage = new URL(shareCard, Astro.site);
     <script>
       import '../scripts/copy.ts';
     </script>
+    <script
+      is:inline
+      type="module"
+      src="https://static.cloudflareinsights.com/beacon.min.js"
+      data-cf-beacon='{"token": "5ae406e5269b4160896783449089e6ed"}'
+    ></script>
   </body>
 </html>

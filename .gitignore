@@ -25,6 +25,9 @@ DerivedData/
 node_modules/
 site/dist/
 site/.astro/
+.wrangler/
+.cloudflare/
+.dev.vars
 
 # Design-skill project memory
 site/.hallmark/

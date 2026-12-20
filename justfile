@@ -53,6 +53,10 @@ site-check:
     python3 scripts/test-changelog.py
     cd site && pnpm run check && pnpm run build
 
+# Run the Cloudflare Worker unit tests
+worker-test:
+    cd workers/appcast && npm test
+
 # Clean build artifacts
 clean:
     xcodebuild -project Mysli.xcodeproj -scheme Mysli clean

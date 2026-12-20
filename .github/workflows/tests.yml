@@ -7,10 +7,12 @@ on:
     branches: [main]
     paths-ignore:
       - 'site/**'
+      - 'workers/**'
   pull_request:
     branches: [main]
     paths-ignore:
       - 'site/**'
+      - 'workers/**'
   workflow_dispatch:
 
 concurrency:

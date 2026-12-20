@@ -48,7 +48,7 @@ if [ -n "$VERSION" ]; then
     fi
     # Sparkle compares CFBundleVersion, so it gets the same value.
     RELEASE_SETTINGS=(MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$VERSION"
-        MYSLI_UPDATE_FEED_URL=https://github.com/ChristianVilen/mysli/releases/latest/download/appcast.xml)
+        MYSLI_UPDATE_FEED_URL=https://updates.getmysli.app/appcast.xml)
 fi
 
 xcodebuild -project Mysli.xcodeproj -scheme Mysli -configuration Release \

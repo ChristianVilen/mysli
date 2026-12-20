@@ -1,0 +1,21 @@
+{
+  "name": "mysli-appcast-worker",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.20.0",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "dev": "cf dev",
+    "build": "cf build",
+    "deploy": "cf deploy",
+    "migrate:local": "cf d1 migrations apply 6dea5821-1203-4ca7-a112-e0b13166aef8 --local",
+    "migrate:remote": "cf d1 migrations apply 6dea5821-1203-4ca7-a112-e0b13166aef8"
+  },
+  "devDependencies": {
+    "cf": "^1.2.0",
+    "wrangler": "^4.176.0"
+  }
+}
