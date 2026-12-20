@@ -476,7 +476,7 @@ Launcher is an opt-in, offline, keyboard-first search bar for launching apps, fi
 
 ## Settings
 
-**Settings…** in the menu, or Command-comma, opens the Mysli window. Its sidebar has General, then **Tools** with one page for each tool, then **App** with AI, Permissions, and Help. General holds **Launch at login**, **Show Setup Again**, and the updates. Each tool page holds the switch of the tool, its settings, its shortcuts, and a guide. The AI page holds every AI choice: the summary tool and its model, the polish tool and its model, the API keys, and whether Claude Code and Antigravity are installed. It also shows the speech models. Changes save immediately. A tool that is off has no menu section.
+**Settings…** in the menu, or Command-comma, opens the Mysli window. Its sidebar has General, then **Tools** with one page for each tool, then **App** with AI, Knowledge Bases, Permissions, and Help. General holds **Launch at login**, **Show Setup Again**, and the updates. Each tool page holds the switch of the tool, its settings, its shortcuts, and a guide. The AI page lets you choose your preferred AI solution and adapts to show only the models, API key, or command-line tool status that it needs, with an option to use a different tool for dictation. Any saved API key for an unselected provider stays in a collapsed **Other saved API keys** disclosure so you can remove it anytime. The page also shows the speech models. Changes save immediately. A tool that is off has no menu section.
 
 **Search Settings**, or Command-F, finds a setting, a shortcut, a permission, or a guide. Search accepts partial words, common names such as "startup", and one typing mistake in a longer word.
 
@@ -484,13 +484,15 @@ Launcher is an opt-in, offline, keyboard-first search bar for launching apps, fi
 
 The **AI** page holds one key for the Claude API and one key for the Gemini API. The provider bills you for each request.
 
-1. Create a key in the Claude Console or in Google AI Studio.
-2. Paste the key into the field of the provider, and click **Save**.
-3. Read the line below the field. Mysli sends one free request to the provider to check the key.
+1. Select **Claude API** or **Gemini API** under **AI solution** (or under **Polish tool** if using a different tool for dictation) to reveal that provider's key field.
+2. Create a key in the Claude Console or in Google AI Studio.
+3. Paste the key into the field, and click **Save**.
+4. Read the line below the field. Mysli sends one free request to the provider to check the key.
    - If the key works, Mysli saves it.
    - If the provider does not accept the key, Mysli does not save it.
    - If Mysli cannot reach the provider, it saves the key and tells you that the key has no check.
-4. Select **Claude API** or **Gemini API** under **Summary tool** (for meeting summaries) or **Polish tool** (for dictation) on the same page. Saving a key never switches a tool that you selected. Until you choose a polish tool, a saved Claude API key makes dictation use the Claude API.
+
+Saving a key never switches a tool that you selected. Until you choose a polish tool, a saved Claude API key makes dictation use the Claude API. If you switch away from a provider while its key is still saved, it stays accessible under **Other saved API keys** so you can remove it.
 
 Mysli keeps each key in the macOS Keychain, sends it only to its provider, and never shows it again. Mysli reads each key one time and keeps it in memory until it quits. **Remove** deletes the key. After an update of Mysli, macOS can ask you to allow access to the key. If macOS does not let Mysli read a key, the page shows **Key not readable**. Open the Mysli window again to try again.
 

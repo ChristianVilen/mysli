@@ -14,21 +14,65 @@ final class SettingsAPIKeysView: NSStackView, NSTextFieldDelegate {
         let getKey = NSButton(title: "Get a key…", target: nil, action: nil)
         let status = SettingsNote()
         let container = SettingsLayout.stack(spacing: 8)
+        let group: NSView
         var message = ""
         var busy = false
         var hadFocus = false
 
-        init(_ provider: LLMProvider) { self.provider = provider }
+        init(_ provider: LLMProvider, target: SettingsAPIKeysView) {
+            self.provider = provider
+            let title = provider.title
+            field.placeholderString = "Paste an API key"
+            field.controlSize = .small
+            field.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
+            // Return saves, but leaving the field must not send the key for a check.
+            field.cell?.sendsActionOnEndEditing = false
+            field.delegate = target
+            field.target = target
+            field.action = #selector(SettingsAPIKeysView.saveClicked(_:))
+            field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            keyLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            for (button, action) in [(save, #selector(SettingsAPIKeysView.saveClicked(_:))),
+                                     (remove, #selector(SettingsAPIKeysView.removeClicked(_:))),
+                                     (getKey, #selector(SettingsAPIKeysView.getKeyClicked(_:)))] {
+                button.controlSize = .small
+                button.target = target
+                button.action = action
+                button.setContentHuggingPriority(.required, for: .horizontal)
+                button.setContentCompressionResistancePriority(.required, for: .horizontal)
+            }
+            field.setAccessibilityLabel("\(title) key")
+            save.setAccessibilityLabel("Save \(title) key")
+            remove.setAccessibilityLabel("Remove \(title) key")
+            getKey.setAccessibilityLabel("Get a \(title) key")
+            let keyLine = NSStackView(views: [field, save, keyLabel, remove])
+            keyLine.alignment = .centerY
+            keyLine.distribution = .fill
+            keyLine.spacing = 8
+            keyLine.edgeInsets = NSEdgeInsets(top: 4, left: 0, bottom: 4, right: 0)
+            // Before the first read every view of the line is hidden, and the line keeps its height.
+            let controlHeight = [field, save, remove].map(\.intrinsicContentSize.height).max() ?? 0
+            let insets = keyLine.edgeInsets.top + keyLine.edgeInsets.bottom
+            keyLine.heightAnchor.constraint(greaterThanOrEqualToConstant: controlHeight + insets).isActive = true
+            group = SettingsLayout.group([
+                SettingsLayout.row(title, detail: provider.keyUsage, control: getKey), keyLine
+            ])
+            SettingsLayout.add(group, to: container)
+            SettingsLayout.add(status, to: container)
+        }
     }
 
     private let keys: APIKeys
     private let openURL: (URL) -> Void
-    private let rows: [ProviderRow]
+    private var rows: [ProviderRow] = []
+    private let footerNote = SettingsNote("\(Bundle.main.appName) keeps each key in the macOS Keychain and sends it only to its provider. "
+                                          + "The provider bills you for each request.")
     private(set) var visibleProviders: Set<LLMProvider>
-    private(set) var searchDestinations: [SettingsSearchDestination] = []
 
     var controls: [NSView] {
-        rows.filter { visibleProviders.contains($0.provider) }.flatMap { row in
+        guard !isHidden else { return [] }
+        return rows.filter { visibleProviders.contains($0.provider) }.flatMap { row in
             [row.getKey, row.field, row.save, row.remove].filter { !$0.isHidden }
         }
     }
@@ -36,59 +80,17 @@ final class SettingsAPIKeysView: NSStackView, NSTextFieldDelegate {
     init(keys: APIKeys, providers: [LLMProvider] = LLMProvider.allCases, openURL: @escaping (URL) -> Void) {
         self.keys = keys
         self.openURL = openURL
-        rows = providers.map { ProviderRow($0) }
         visibleProviders = Set(providers)
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
         spacing = 8
+        rows = providers.map { ProviderRow($0, target: self) }
         for row in rows {
-            let title = row.provider.title
-            row.field.placeholderString = "Paste an API key"
-            row.field.controlSize = .small
-            row.field.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
-            // Return saves, but leaving the field must not send the key for a check.
-            row.field.cell?.sendsActionOnEndEditing = false
-            row.field.delegate = self
-            row.field.target = self
-            row.field.action = #selector(saveClicked(_:))
-            row.field.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            row.field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            row.keyLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            for (button, action) in [(row.save, #selector(saveClicked(_:))), (row.remove, #selector(removeClicked(_:))),
-                                     (row.getKey, #selector(getKeyClicked(_:)))] {
-                button.controlSize = .small
-                button.target = self
-                button.action = action
-                button.setContentHuggingPriority(.required, for: .horizontal)
-                button.setContentCompressionResistancePriority(.required, for: .horizontal)
-            }
-            row.field.setAccessibilityLabel("\(title) key")
-            row.save.setAccessibilityLabel("Save \(title) key")
-            row.remove.setAccessibilityLabel("Remove \(title) key")
-            row.getKey.setAccessibilityLabel("Get a \(title) key")
-            let keyLine = NSStackView(views: [row.field, row.save, row.keyLabel, row.remove])
-            keyLine.alignment = .centerY
-            keyLine.distribution = .fill
-            keyLine.spacing = 8
-            keyLine.edgeInsets = NSEdgeInsets(top: 4, left: 0, bottom: 4, right: 0)
-            // Before the first read every view of the line is hidden, and the line keeps its height.
-            let controlHeight = [row.field, row.save, row.remove].map(\.intrinsicContentSize.height).max() ?? 0
-            let insets = keyLine.edgeInsets.top + keyLine.edgeInsets.bottom
-            keyLine.heightAnchor.constraint(greaterThanOrEqualToConstant: controlHeight + insets).isActive = true
-            let group = SettingsLayout.group([
-                SettingsLayout.row(title, detail: row.provider.keyUsage, control: row.getKey), keyLine
-            ])
-            SettingsLayout.add(group, to: row.container)
-            SettingsLayout.add(row.status, to: row.container)
             SettingsLayout.add(row.container, to: self)
-            searchDestinations.append(.init(item: .init(page: .ai, title: title, detail: row.provider.keyUsage,
-                                                        keywords: [row.provider.searchWords]),
-                                            view: group, control: row.field, otherControl: row.remove))
             render(row)
         }
-        SettingsLayout.add(SettingsNote("Mysli keeps each key in the macOS Keychain and sends it only to its provider. "
-                                        + "The provider bills you for each request."), to: self)
+        SettingsLayout.add(footerNote, to: self)
         keys.addObserver { [weak self] in
             guard let self else { return }
             for row in rows { render(row) }
@@ -102,12 +104,25 @@ final class SettingsAPIKeysView: NSStackView, NSTextFieldDelegate {
         for row in rows { row.container.isHidden = !providers.contains(row.provider) }
     }
 
+    func setShowsFooterNote(_ shown: Bool) {
+        footerNote.isHidden = !shown
+    }
+
+    func refresh() {
+        for row in rows { render(row) }
+    }
+
+    func searchTarget(for provider: LLMProvider) -> SettingsSearchTarget? {
+        guard let row = rows.first(where: { $0.provider == provider }) else { return nil }
+        return SettingsSearchTarget(view: row.group, control: row.field, otherControl: row.remove)
+    }
+
     func controlTextDidChange(_ notification: Notification) {
         guard let row = rows.first(where: { $0.field === notification.object as? NSTextField }) else { return }
         render(row)
     }
 
-    @objc private func saveClicked(_ sender: NSControl) {
+    @objc fileprivate func saveClicked(_ sender: NSControl) {
         guard let row = rows.first(where: { $0.field === sender || $0.save === sender }),
               !row.busy, !hasKey(row) else { return }
         let text = row.field.stringValue
@@ -134,7 +149,7 @@ final class SettingsAPIKeysView: NSStackView, NSTextFieldDelegate {
         finishEdit(row, message: message)
     }
 
-    @objc private func removeClicked(_ sender: NSButton) {
+    @objc fileprivate func removeClicked(_ sender: NSButton) {
         guard let row = rows.first(where: { $0.remove === sender }), !row.busy else { return }
         startEdit(row, message: "")
         Task { [weak self, keys] in
@@ -144,7 +159,7 @@ final class SettingsAPIKeysView: NSStackView, NSTextFieldDelegate {
         }
     }
 
-    @objc private func getKeyClicked(_ sender: NSButton) {
+    @objc fileprivate func getKeyClicked(_ sender: NSButton) {
         guard let row = rows.first(where: { $0.getKey === sender }) else { return }
         openURL(row.provider.keyPage)
     }

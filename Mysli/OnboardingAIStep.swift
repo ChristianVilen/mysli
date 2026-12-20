@@ -5,7 +5,7 @@ import Cocoa
 /// the user clicks an option or changes a model.
 @MainActor
 final class OnboardingAIStep: NSStackView {
-    static let summaryOptions: [SummaryTool] = [.claudeAPI, .geminiAPI, .claude, .antigravity]
+    static let summaryOptions: [SummaryTool] = SummaryTool.explicitChoices
     static let dictationOptions: [DictationPolishTool] = [.claudeAPI, .geminiAPI, .claudeCode, .appleOnDevice, .localOnly]
 
     let speechModels: SpeechModelRow
@@ -62,22 +62,12 @@ final class OnboardingAIStep: NSStackView {
         guard hasDictation else { return false }
         guard hasMeetings else { return true }
         guard let summary = selectedSummaryTool else { return false }
-        guard let matching = Self.polishTool(matching: summary) else { return true }
+        guard let matching = summary.matchingPolishTool else { return true }
         return dictationTool != matching
     }
 
     /// True when the summary tool also polishes dictation.
     private var summaryPolishesDictation: Bool { hasDictation && !showsSeparateDictation }
-
-    /// The polish tool that a click on a summary option saves, or nil for a summary tool that cannot polish.
-    private static func polishTool(matching tool: SummaryTool) -> DictationPolishTool? {
-        switch tool {
-        case .claudeAPI: .claudeAPI
-        case .geminiAPI: .geminiAPI
-        case .claude: .claudeCode
-        case .antigravity, .automatic: nil
-        }
-    }
 
     var controls: [NSView] {
         var result: [NSView] = []
@@ -379,7 +369,7 @@ final class OnboardingAIStep: NSStackView {
         guard Self.summaryOptions.indices.contains(sender.tag) else { return }
         let tool = Self.summaryOptions[sender.tag]
         settings.summaryTool = tool
-        if hasDictation, let matching = Self.polishTool(matching: tool) {
+        if hasDictation, let matching = tool.matchingPolishTool {
             settings.dictationPolishTool = matching
             onPolishToolChanged?()
         }

@@ -11,6 +11,7 @@ cd "$(dirname "$0")/.."
 list_surfaces() {
     cat <<'EOF'
 Available snapshot surfaces:
+  ai                MYSLI_AI_SETTINGS_SNAPSHOTS      SettingsWindowControllerTests/testWritesAISettingsPictures
   clipboard         MYSLI_CLIPBOARD_SNAPSHOTS        ClipboardHistoryControllerTests/testWritesAPictureOfEachPanelState
   combined          MYSLI_COMBINED_SNAPSHOTS         MeetingCombinedPanelTests
   dictation         MYSLI_DICTATION_SNAPSHOTS        DictationPanelTests/testWritesPictures + SettingsWindowControllerTests/testWritesDictationSettingsPictures
@@ -44,6 +45,10 @@ out_dir=$2
 shift 2
 
 case "$surface" in
+    ai)
+        var=TEST_RUNNER_MYSLI_AI_SETTINGS_SNAPSHOTS
+        targets=(-only-testing:MysliTests/SettingsWindowControllerTests/testWritesAISettingsPictures)
+        ;;
     clipboard)
         var=TEST_RUNNER_MYSLI_CLIPBOARD_SNAPSHOTS
         targets=(-only-testing:MysliTests/ClipboardHistoryControllerTests/testWritesAPictureOfEachPanelState)

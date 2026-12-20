@@ -36,6 +36,58 @@ final class SettingsWindowControllerTests: XCTestCase {
         }
     }
 
+    // TEST_RUNNER_MYSLI_AI_SETTINGS_SNAPSHOTS=<folder> xcodebuild -project Mysli.xcodeproj -scheme Mysli test -only-testing:MysliTests/SettingsWindowControllerTests/testWritesAISettingsPictures
+    func testWritesAISettingsPictures() async throws {
+        guard let path = ProcessInfo.processInfo.environment["MYSLI_AI_SETTINGS_SNAPSHOTS"] else {
+            throw XCTSkip("Set MYSLI_AI_SETTINGS_SNAPSHOTS to write native renders.")
+        }
+        let folder = URL(fileURLWithPath: path)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let keys = APIKeys(store: InMemoryAPIKeyStore([.anthropic: "sk-ant-demo", .google: "AIza-gem-demo"]), check: { _, _ in })
+        await keys.load()
+        let controller = SettingsWindowController(
+            settings: settings, apiKeys: keys,
+            microphones: microphones, meetingLanguages: FixedMeetingLanguages.sample,
+            onDeviceAvailable: { true },
+            chooseFolder: { _, _, completion in completion(nil) },
+            chooseContext: { _, _, completion in completion(nil) },
+            present: { _ in },
+            activation: .fake()
+        )
+        let window = try XCTUnwrap(controller.window)
+        window.orderFront(nil)
+        let cases: [(String, SummaryTool, DictationPolishTool?, Bool)] = [
+            ("claude-api-unified", .claudeAPI, .claudeAPI, false),
+            ("claude-api-other-keys-expanded", .claudeAPI, .claudeAPI, true),
+            ("claude-code-unified", .claude, .claudeCode, false),
+            ("antigravity-local-dictation", .antigravity, .localOnly, false),
+            ("automatic-default", .automatic, nil, false)
+        ]
+        for (name, summary, polish, expandOther) in cases {
+            settings.summaryTool = summary
+            settings.dictationPolishTool = polish
+            controller.show(.ai)
+            if controller.aiPage.otherSavedKeysDisclosure.isAccessibilityExpanded() != expandOther,
+               !controller.aiPage.otherSavedKeysSection.isHidden {
+                controller.aiPage.otherSavedKeysDisclosure.performClick(nil)
+            }
+            for size in [NSSize(width: 760, height: 700), NSSize(width: 640, height: 420)] {
+                window.setContentSize(size)
+                for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                    window.appearance = NSAppearance(named: appearance)
+                    controller.applyDisplayOptions(.init(reduceTransparency: true, increaseContrast: false))
+                    let view = try XCTUnwrap(window.contentView)
+                    view.layoutSubtreeIfNeeded()
+                    window.displayIfNeeded()
+                    let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                    view.cacheDisplay(in: view.bounds, to: bitmap)
+                    let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                    try data.write(to: folder.appendingPathComponent("ai-\(name)-\(Int(size.width))-\(theme).png"))
+                }
+            }
+        }
+    }
+
     // Set TEST_RUNNER_MYSLI_DICTATION_SNAPSHOTS for synthetic native Settings renders.
     func testWritesDictationSettingsPictures() throws {
         guard let path = ProcessInfo.processInfo.environment["MYSLI_DICTATION_SNAPSHOTS"] else {
@@ -66,6 +118,7 @@ final class SettingsWindowControllerTests: XCTestCase {
     }
     private var defaults: UserDefaults!
     private var settings: Settings!
+    private var apiKeys: APIKeys!
     private var login: FakeLoginItem!
     private var sut: SettingsWindowController!
     private var picked: URL?
@@ -85,7 +138,8 @@ final class SettingsWindowControllerTests: XCTestCase {
         policies = []
         activations = 0
         microphones = DictationTestMicrophones()
-        sut = SettingsWindowController(settings: settings, apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
+        apiKeys = APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in })
+        sut = SettingsWindowController(settings: settings, apiKeys: apiKeys,
                                        microphones: microphones, meetingLanguages: FixedMeetingLanguages.sample,
             chooseFolder: { [unowned self] _, _, completion in completion(picked) },
             chooseContext: { [unowned self] _, _, completion in completion(picked) },
@@ -568,7 +622,7 @@ final class SettingsWindowControllerTests: XCTestCase {
     func testSearchUsesCommonWordsForSettings() {
         for (query, title) in [
             ("startup", "Launch at login"), ("sleep", "Keep Awake"),
-            ("ai provider", "AI"), ("fn key", "Hold to dictate"),
+            ("ai provider", "AI solution"), ("fn key", "Hold to dictate"),
             ("save location", "Meetings folder"), ("voice", "Dictation"),
             ("paste", "Clipboard history"), ("bug", "Something went wrong"),
             ("feedback", "Share an idea")
@@ -657,7 +711,7 @@ final class SettingsWindowControllerTests: XCTestCase {
             case .dictation: [sut.dictationEnabled, sut.changePolishTool, sut.dictationKey, sut.dictationLanguage,
                               sut.dictationMicrophone, sut.dictationNearbyText, sut.dictationKeyboard] + shortcuts(.dictation) + guides(.dictation)
             case .launcher: sut.launcherPage.controls + shortcuts(.launcher) + guides(.launcher)
-            case .ai: [sut.aiPage.summaryTool, sut.aiPage.dictationPolishTool] + sut.aiPage.apiKeyRows.controls
+            case .ai: sut.aiPage.controls
             case .knowledgeBases: sut.knowledgeBasesPage.controls
             case .help: sut.helpPage.controls
             }
@@ -666,25 +720,48 @@ final class SettingsWindowControllerTests: XCTestCase {
                 XCTAssertFalse(control.accessibilityLabel()?.isEmpty ?? true, "\(page): \(control) has no VoiceOver label")
             }
         }
+        sut.show(.ai)
+        for (summary, polish) in [(SummaryTool.claudeAPI, DictationPolishTool.claudeAPI),
+                                  (.claude, .claudeCode),
+                                  (.antigravity, .geminiAPI)] {
+            settings.summaryTool = summary
+            settings.dictationPolishTool = polish
+            sut.refresh()
+            assertKeyViewCycle([sut.sidebar.searchField, sut.sidebar.tableView] + sut.aiPage.controls)
+            for control in sut.aiPage.controls {
+                XCTAssertFalse(control.accessibilityLabel()?.isEmpty ?? true, "\(summary): \(control) has no VoiceOver label")
+            }
+        }
     }
 
     func testEveryPageKeepsItsControlsInsideTheCompactViewport() throws {
         let window = try XCTUnwrap(sut.window)
         window.setContentSize(NSSize(width: 640, height: 420))
+        let root = try XCTUnwrap(window.contentView)
+        func assertControlsInside(_ page: SettingsPage, _ context: String) throws {
+            root.layoutSubtreeIfNeeded()
+            let document = try XCTUnwrap(sut.pages.scrollView(for: page).documentView)
+            for control in descendants(document).compactMap({ $0 as? NSControl }) where !control.isHiddenOrHasHiddenAncestor {
+                let rect = control.convert(control.bounds, to: document)
+                XCTAssertGreaterThanOrEqual(rect.minX, -1, "\(context): \(control)")
+                XCTAssertLessThanOrEqual(rect.maxX, document.bounds.width + 1, "\(context): \(control)")
+            }
+        }
         for hasBackground in [false, true] {
             settings.meetingContextFile = hasBackground ? URL(fileURLWithPath: "/Users/example/background.md") : nil
             for page in SettingsPage.allCases {
                 sut.show(page)
-                let root = try XCTUnwrap(window.contentView)
-                root.layoutSubtreeIfNeeded()
-                let scroll = sut.pages.scrollView(for: page)
-                let document = try XCTUnwrap(scroll.documentView)
-                for control in descendants(document).compactMap({ $0 as? NSControl }) where !control.isHiddenOrHasHiddenAncestor {
-                    let rect = control.convert(control.bounds, to: document)
-                    XCTAssertGreaterThanOrEqual(rect.minX, -1, "\(page): \(control)")
-                    XCTAssertLessThanOrEqual(rect.maxX, document.bounds.width + 1, "\(page): \(control)")
-                }
+                try assertControlsInside(page, "\(page)")
             }
+        }
+        sut.show(.ai)
+        for (summary, polish) in [(SummaryTool.claudeAPI, DictationPolishTool.claudeAPI),
+                                  (.claude, .claudeCode),
+                                  (.antigravity, .geminiAPI)] {
+            settings.summaryTool = summary
+            settings.dictationPolishTool = polish
+            sut.refresh()
+            try assertControlsInside(.ai, "ai/\(summary)/\(polish)")
         }
     }
 

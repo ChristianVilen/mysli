@@ -152,6 +152,19 @@ enum SummaryTool: String, CaseIterable, Sendable {
     case claudeAPI = "claude-api"
     case geminiAPI = "gemini-api"
 
+    /// Explicit provider/CLI choices in user-facing order (excluding Automatic).
+    static let explicitChoices: [SummaryTool] = [.claudeAPI, .geminiAPI, .claude, .antigravity]
+
+    /// The matching dictation polish tool when this solution also polishes dictation, or nil when dictation is separate.
+    var matchingPolishTool: DictationPolishTool? {
+        switch self {
+        case .claudeAPI: .claudeAPI
+        case .geminiAPI: .geminiAPI
+        case .claude: .claudeCode
+        case .antigravity, .automatic: nil
+        }
+    }
+
     var title: String {
         switch self {
         case .automatic: "Automatic"
