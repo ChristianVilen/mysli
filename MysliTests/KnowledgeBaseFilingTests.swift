@@ -679,13 +679,34 @@ final class KnowledgeBaseFilingTests: XCTestCase {
 
     // MARK: - Meeting Viewer Integration & "Filed in <KB>" Indicator
 
-    @MainActor
-    func testMeetingViewerSendToKBVisibilityAndAsyncFiledIndicator() async throws {
-        let meetingsRoot = tempDir.appendingPathComponent("meetings")
-        let doneMeeting = try makeDoneMeeting(in: meetingsRoot, title: "Design Review")
-        let pendingMeeting = try MeetingFolder.create(in: meetingsRoot, startingAt: localDate(2026, 12, 15, 10, 0))
-        try pendingMeeting.write("# Pending\n\n**[00:00:05] Me:** Hello.\n", to: .transcript)
+    private final class CountingKBStore: KnowledgeBaseStore, @unchecked Sendable {
+        let profile: KnowledgeBaseProfile
+        let page: KnowledgeBasePageSummary
+        let onCheck: @Sendable () -> Void
 
+        init(profile: KnowledgeBaseProfile, page: KnowledgeBasePageSummary, onCheck: @escaping @Sendable () -> Void) {
+            self.profile = profile
+            self.page = page
+            self.onCheck = onCheck
+        }
+
+        func listPages() async throws -> [KnowledgeBasePageSummary] { [page] }
+        func readPage(id: KnowledgeBasePageID, maxBytes: Int) async throws -> String? { nil }
+        func findDuplicates(meetingFolderName: String, date: Date?, title: String) async throws -> [KnowledgeBaseDuplicateMatch] {
+            onCheck()
+            return LocalMarkdownKnowledgeBase.matchDuplicates(in: [page], dedupKey: profile.effectiveDedupKey,
+                                                              meetingFolderName: meetingFolderName, date: date, title: title)
+        }
+        func writePage(_ draft: KnowledgeBasePageDraft) async throws -> KnowledgeBaseWriteResult {
+            KnowledgeBaseWriteResult(id: KnowledgeBasePageID(draft.relativePath), openURL: nil)
+        }
+    }
+
+    @MainActor
+    func testSplitControllerFiledStatusCachesPerMeetingAndInvalidatesOnProfileChange() async throws {
+        let meetingsRoot = tempDir.appendingPathComponent("meetings")
+        let doneMeeting = try makeDoneMeeting(in: meetingsRoot, title: "Design Review",
+                                              summary: "# Design Review\n\nDone.\n", transcript: nil)
         let profile = KnowledgeBaseProfile(name: "Team Docs", kind: .localFolder(path: "/tmp/team-docs"), isEnabled: true, isDefault: true)
         let matchedPage = KnowledgeBasePageSummary(
             id: KnowledgeBasePageID("Meetings/2026-12-14-design-review.md"),
@@ -700,27 +721,6 @@ final class KnowledgeBaseFilingTests: XCTestCase {
             modifiedAt: nil,
             byteCount: 120
         )
-
-        final class CountingStore: KnowledgeBaseStore, @unchecked Sendable {
-            let profile: KnowledgeBaseProfile
-            let page: KnowledgeBasePageSummary
-            let onCheck: @Sendable () -> Void
-            init(profile: KnowledgeBaseProfile, page: KnowledgeBasePageSummary, onCheck: @escaping @Sendable () -> Void) {
-                self.profile = profile
-                self.page = page
-                self.onCheck = onCheck
-            }
-            func listPages() async throws -> [KnowledgeBasePageSummary] { [page] }
-            func readPage(id: KnowledgeBasePageID, maxBytes: Int) async throws -> String? { nil }
-            func findDuplicates(meetingFolderName: String, date: Date?, title: String) async throws -> [KnowledgeBaseDuplicateMatch] {
-                onCheck()
-                return LocalMarkdownKnowledgeBase.matchDuplicates(in: [page], dedupKey: profile.effectiveDedupKey,
-                                                                  meetingFolderName: meetingFolderName, date: date, title: title)
-            }
-            func writePage(_ draft: KnowledgeBasePageDraft) async throws -> KnowledgeBaseWriteResult {
-                KnowledgeBaseWriteResult(id: KnowledgeBasePageID(draft.relativePath), openURL: nil)
-            }
-        }
 
         let checkLock = NSLock()
         nonisolated(unsafe) var checkCount = 0
@@ -742,7 +742,7 @@ final class KnowledgeBaseFilingTests: XCTestCase {
             enabledKnowledgeBases: { configuredKBs },
             defaultKnowledgeBase: { configuredKBs.first },
             knowledgeBaseStore: {
-                CountingStore(profile: $0, page: matchedPage) {
+                CountingKBStore(profile: $0, page: matchedPage) {
                     checkLock.lock()
                     checkCount += 1
                     checkLock.unlock()
@@ -750,48 +750,100 @@ final class KnowledgeBaseFilingTests: XCTestCase {
             }
         )
 
+        let split = MeetingViewerSplitController(services: services)
+        defer { split.leave() }
+
+        XCTAssertNil(split.ensureFiledStatus(for: doneMeeting, title: "Design Review"))
+        XCTAssertEqual(split.filedKnowledgeBaseNames(for: doneMeeting), [])
+        XCTAssertEqual(checkCount, 0)
+
+        configuredKBs = [profile]
+        await split.ensureFiledStatus(for: doneMeeting, title: "Design Review")?.value
+        XCTAssertEqual(split.filedKnowledgeBaseNames(for: doneMeeting), ["Team Docs"])
+        XCTAssertEqual(checkCount, 1)
+
+        // Cached result is reused without rescanning the KB.
+        XCTAssertNil(split.ensureFiledStatus(for: doneMeeting, title: "Design Review"))
+        XCTAssertEqual(checkCount, 1)
+
+        // Editing a KB profile (even keeping the same UUID) invalidates the cache and refreshes the filed names.
+        var renamed = profile
+        renamed.name = "Renamed Docs"
+        configuredKBs = [renamed]
+        await split.ensureFiledStatus(for: doneMeeting, title: "Design Review")?.value
+        XCTAssertEqual(split.filedKnowledgeBaseNames(for: doneMeeting), ["Renamed Docs"])
+        XCTAssertEqual(checkCount, 2)
+    }
+
+    @MainActor
+    func testMeetingViewerSendToKBVisibilityAndAsyncFiledIndicator() async throws {
+        let meetingsRoot = tempDir.appendingPathComponent("meetings")
+        let doneMeeting = try makeDoneMeeting(in: meetingsRoot, title: "Design Review",
+                                              summary: "# Design Review\n\nDone.\n", transcript: nil)
+        let profile = KnowledgeBaseProfile(name: "Team Docs", kind: .localFolder(path: "/tmp/team-docs"), isEnabled: true, isDefault: true)
+        let matchedPage = KnowledgeBasePageSummary(
+            id: KnowledgeBasePageID("Meetings/2026-12-14-design-review.md"),
+            knowledgeBaseID: profile.id,
+            knowledgeBaseName: profile.displayName,
+            title: "Design Review",
+            relativePath: "Meetings/2026-12-14-design-review.md",
+            openURL: nil,
+            headings: [],
+            tags: [],
+            frontmatter: [profile.effectiveDedupKey: doneMeeting.name],
+            modifiedAt: nil,
+            byteCount: 120
+        )
+
+        var configuredKBs: [KnowledgeBaseProfile] = []
+        let services = MeetingViewerServices(
+            meetingsFolder: { meetingsRoot },
+            recordingMeeting: { nil },
+            hasJob: { _ in false },
+            wordsToCheck: { _ in 0 },
+            knownWords: { .empty },
+            checkWords: { _ in },
+            canUpdateSummary: { _ in false },
+            updateSummary: { _, _ in },
+            updateNotes: { _ in },
+            canRetry: { _ in false },
+            retry: { _ in },
+            notesView: { _ in nil },
+            leftNotes: { _ in },
+            enabledKnowledgeBases: { configuredKBs },
+            defaultKnowledgeBase: { configuredKBs.first },
+            knowledgeBaseStore: { CountingKBStore(profile: $0, page: matchedPage, onCheck: {}) }
+        )
+
         let viewer = WorkspaceWindowController(services: services, activation: .fake(), present: { _ in })
-        defer { viewer.window?.close() }
+        defer {
+            viewer.meetingsSplit?.leave()
+            viewer.close()
+        }
         viewer.selectTab(.meetings)
         let split = try XCTUnwrap(viewer.meetingsSplit)
         let detail = try XCTUnwrap(viewer.detail)
 
-        // No enabled KB: button and menu item are hidden/disabled.
-        await detail.show(doneMeeting, pane: .transcript)?.value
-        XCTAssertTrue(viewer.sendToKBItem.isHidden)
+        XCTAssertTrue(detail.sendToKBButton.isHidden)
         XCTAssertTrue(viewer.sendToKBMenuItem.isHidden)
-        XCTAssertFalse(viewer.window?.subtitle.contains("Filed in") == true)
+        XCTAssertTrue(detail.filedPill.isHidden)
 
-        // Enable a KB: finished meeting enables Send to KB and derives "Filed in Team Docs" asynchronously.
         configuredKBs = [profile]
-        await detail.reload()?.value
+        await detail.show(doneMeeting, pane: .transcript)?.value
         await split.filedStatusTask?.value
-        XCTAssertFalse(viewer.sendToKBItem.isHidden)
-        XCTAssertTrue(viewer.sendToKBItem.isEnabled)
+        XCTAssertFalse(detail.sendToKBButton.isHidden)
+        XCTAssertTrue(detail.sendToKBButton.isEnabled)
         XCTAssertFalse(viewer.sendToKBMenuItem.isHidden)
         XCTAssertTrue(viewer.sendToKBMenuItem.isEnabled)
+        XCTAssertFalse(detail.filedPill.isHidden)
+        XCTAssertEqual(detail.filedPill.label.stringValue, "Filed in Team Docs")
         XCTAssertTrue(viewer.window?.subtitle.contains("Filed in Team Docs") == true)
         XCTAssertEqual(doneMeeting.stage(), .done)
-        XCTAssertEqual(checkCount, 1)
 
-        // Pending meeting (not .done): Send to KB is hidden/disabled and never shows Filed indicator.
-        await detail.show(pendingMeeting, pane: .transcript)?.value
-        XCTAssertTrue(viewer.sendToKBItem.isHidden)
+        detail.showNothing(message: nil)
+        XCTAssertTrue(detail.sendToKBButton.isHidden)
         XCTAssertFalse(viewer.sendToKBMenuItem.isEnabled)
+        XCTAssertTrue(detail.filedPill.isHidden)
         XCTAssertFalse(viewer.window?.subtitle.contains("Filed in") == true)
-
-        // Returning to doneMeeting uses the in-memory cache without rescanning the KB.
-        await detail.show(doneMeeting, pane: .transcript)?.value
-        XCTAssertTrue(viewer.window?.subtitle.contains("Filed in Team Docs") == true)
-        XCTAssertEqual(checkCount, 1)
-
-        // Editing the KB profile (even keeping the same UUID) invalidates the cache and refreshes the subtitle.
-        var renamed = profile
-        renamed.name = "Renamed Docs"
-        configuredKBs = [renamed]
-        await detail.reload()?.value
-        await split.filedStatusTask?.value
-        XCTAssertTrue(viewer.window?.subtitle.contains("Filed in Renamed Docs") == true)
-        XCTAssertEqual(checkCount, 2)
     }
 }

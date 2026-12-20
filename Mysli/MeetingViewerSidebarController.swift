@@ -54,7 +54,7 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 700))
+        let root = NSView(frame: .zero)
         view = root
 
         modeControl.selectedSegment = 0
@@ -62,6 +62,7 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
         modeControl.target = self
         modeControl.action = #selector(modeChanged)
         modeControl.setAccessibilityLabel("Sidebar view")
+        modeControl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         modeControl.isHidden = !actionItemsEnabled
 
         filterField.placeholderString = "Search"
@@ -69,6 +70,7 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
         filterField.sendsSearchStringImmediately = true
         filterField.sendsWholeSearchString = false
         filterField.maximumRecents = 0
+        filterField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         filterField.target = self
         filterField.action = #selector(filterChanged)
 
@@ -114,19 +116,19 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
         ]
 
         NSLayoutConstraint.activate([
-            modeControl.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 8),
-            modeControl.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            modeControl.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            modeControl.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 10),
+            modeControl.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            modeControl.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
             meetingsContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             meetingsContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             meetingsContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             actionItemsView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             actionItemsView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             actionItemsView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            filterField.topAnchor.constraint(equalTo: meetingsContainer.topAnchor, constant: 8),
-            filterField.leadingAnchor.constraint(equalTo: meetingsContainer.leadingAnchor, constant: 10),
-            filterField.trailingAnchor.constraint(equalTo: meetingsContainer.trailingAnchor, constant: -10),
-            scroll.topAnchor.constraint(equalTo: filterField.bottomAnchor, constant: 8),
+            filterField.topAnchor.constraint(equalTo: meetingsContainer.topAnchor, constant: 10),
+            filterField.leadingAnchor.constraint(equalTo: meetingsContainer.leadingAnchor, constant: 12),
+            filterField.trailingAnchor.constraint(equalTo: meetingsContainer.trailingAnchor, constant: -12),
+            scroll.topAnchor.constraint(equalTo: filterField.bottomAnchor, constant: 10),
             scroll.leadingAnchor.constraint(equalTo: meetingsContainer.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: meetingsContainer.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: meetingsContainer.bottomAnchor),
@@ -136,6 +138,15 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
         ])
         NSLayoutConstraint.activate(actionItemsEnabled ? contentTopToModeControl : contentTopToSafeArea)
         applyModeVisibility()
+    }
+
+    func applyDisplayOptions(_ options: SettingsDisplayOptions) {
+        guard isViewLoaded else { return }
+        tableView.enumerateAvailableRowViews { rowView, _ in
+            for column in 0..<rowView.numberOfColumns {
+                (rowView.view(atColumn: column) as? MeetingLibraryCell)?.applyDisplayOptions(options)
+            }
+        }
     }
 
     /// The title of `meeting` in the last list.
@@ -344,6 +355,10 @@ private final class MeetingLibraryCell: NSTableCellView {
         }
     }
 
+    func applyDisplayOptions(_ options: SettingsDisplayOptions) {
+        mark.applyDisplayOptions(options)
+    }
+
     func show(_ result: MeetingLibraryResult, dateText: String) {
         title.stringValue = result.row.title
         date.stringValue = dateText
@@ -437,6 +452,10 @@ private final class MeetingLibraryMark: NSView {
                                   width: ringSide, height: ringSide)
         pulseLayer.cornerRadius = ringSide / 2
         CATransaction.commit()
+    }
+
+    func applyDisplayOptions(_ options: SettingsDisplayOptions) {
+        updatePulse()
     }
 
     private func updatePulse() {

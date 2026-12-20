@@ -26,14 +26,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     }
 
     private static let tabsID = NSToolbarItem.Identifier("workspaceTabs")
-    private static let retryID = NSToolbarItem.Identifier("retry")
-    private static let copySummaryID = NSToolbarItem.Identifier("copySummary")
-    private static let sendToKBID = NSToolbarItem.Identifier("sendToKnowledgeBase")
-    private static let checkWordsID = NSToolbarItem.Identifier("checkWords")
-    private static let moreID = NSToolbarItem.Identifier("more")
     private static let settingsID = NSToolbarItem.Identifier("settings")
+    private static let initialSidebarWidth: CGFloat = 232
 
-    let homeView = HomeView()
+    var homeView: HomeView { ensureHomeView() }
     private(set) var selectedTab: Tab = .home
     /// Built lazily on user action so opening Home never reads the meetings folder.
     private(set) var meetingsSplit: MeetingViewerSplitController?
@@ -44,7 +40,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private(set) var filingSheet: KnowledgeBaseFilingSheetController?
 
     var homeActions = HomeActions() {
-        didSet { homeView.actions = homeActions }
+        didSet { homeViewStorage?.actions = homeActions }
     }
     var onHomeShown: (() -> Void)?
     var onHomeVisibilityChanged: ((Bool) -> Void)?
@@ -58,7 +54,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private let presentSheet: @MainActor (NSWindow, NSWindow) -> Void
     private let isWindowVisible: (NSWindow) -> Bool
     private let root = NSViewController()
-    private let homeBackground = SettingsBackground()
+    private var homeViewStorage: HomeView?
+    private var homeBackground: SettingsBackground?
     private var askBackground: SettingsBackground?
     private var displayOptions = SettingsDisplayOptions.current
     private var displayObserver: NSObjectProtocol?
@@ -66,6 +63,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private var homeVisible = false
     private var wasShown = false
     private var isPresenting = false
+    private var didPositionMeetingsSidebar = false
 
     private(set) lazy var tabControl: NSSegmentedControl = makeTabControl()
     private lazy var tabsItem: NSToolbarItem = {
@@ -74,16 +72,6 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         item.label = "Sections"
         return item
     }()
-    private(set) lazy var retryItem = makeButton(Self.retryID, label: "Retry", symbol: "arrow.clockwise", toolTip: "Retry",
-                                                 action: #selector(retryClicked))
-    private(set) lazy var copySummaryItem = makeButton(Self.copySummaryID, label: "Copy Summary", symbol: "doc.on.doc",
-                                                       toolTip: "Copy the text of summary.md",
-                                                       action: #selector(copySummaryClicked))
-    private(set) lazy var sendToKBItem = makeButton(Self.sendToKBID, label: "Send to Knowledge Base", symbol: "tray.and.arrow.up",
-                                                    toolTip: "Send to Knowledge Base…",
-                                                    action: #selector(sendToKBClicked))
-    private(set) lazy var checkWordsItem = makeButton(Self.checkWordsID, label: "Check Words", symbol: "text.magnifyingglass",
-                                                      toolTip: "Check Words", action: #selector(checkWordsClicked))
     private lazy var showInFinderItem = makeMenuItem("Show in Finder", #selector(showInFinderClicked))
     private lazy var openInDefaultAppItem = makeMenuItem("Open in Default App", #selector(openInDefaultAppClicked))
     private(set) lazy var sendToKBMenuItem = makeMenuItem("Send to Knowledge Base…", #selector(sendToKBClicked))
@@ -91,7 +79,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private lazy var updateSummaryAsItem = makeUpdateSummaryAsItem()
     private lazy var updateNotesItem = makeMenuItem("Update Notes", #selector(updateNotesClicked))
     private lazy var meetingSettingsItem = makeMenuItem("Meeting Settings…", #selector(meetingSettingsClicked))
-    private(set) lazy var moreItem = makeMoreItem()
+    private(set) lazy var moreMenu = makeMoreMenu()
     private(set) lazy var settingsItem = makeButton(Self.settingsID, label: "Settings", symbol: "gearshape",
                                                     toolTip: "Open Settings (⌘,)", action: #selector(settingsClicked))
 
@@ -118,6 +106,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.tabbingMode = .disallowed
+        window.collectionBehavior.insert(.fullScreenPrimary)
         window.title = Bundle.main.appName
         window.titleVisibility = .hidden
         super.init(window: window)
@@ -125,13 +114,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         root.view = NSView(frame: window.contentLayoutRect)
         window.contentViewController = root
         window.setContentSize(NSSize(width: 1060, height: 700))
-        window.contentMinSize = NSSize(width: 760, height: 480)
-
-        let homeScroll = SettingsLayout.scroll(homeView, maxWidth: SettingsLayout.pageMaxWidth)
-        SettingsLayout.fill(homeScroll, in: homeBackground)
-        homeView.onControlsChanged = { [weak self] in
-            if self?.selectedTab == .home { self?.updateHomeKeyViewLoop() }
-        }
+        window.contentMinSize = NSSize(width: 640, height: 460)
 
         let toolbar = NSToolbar(identifier: "MysliWorkspace")
         toolbar.delegate = self
@@ -141,7 +124,6 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         window.toolbarStyle = .unified
         window.delegate = self
 
-        installTabView(.home)
         updateWindow()
 
         displayObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -290,9 +272,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
 
     func applyDisplayOptions(_ options: SettingsDisplayOptions) {
         displayOptions = options
-        homeBackground.apply(options)
-        homeView.applyDisplayOptions(options)
+        homeBackground?.apply(options)
+        homeViewStorage?.applyDisplayOptions(options)
         prepSheet?.applyDisplayOptions(options)
+        meetingsSplit?.applyDisplayOptions(options)
         askBackground?.apply(options)
         askController?.view.applyDisplayOptions(options)
     }
@@ -348,7 +331,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         let target: NSView
         switch tab {
         case .home:
-            target = homeBackground
+            target = ensureHomeContainer()
         case .meetings:
             target = ensureMeetingsSplit().view
         case .ask:
@@ -360,8 +343,40 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         }
         target.isHidden = false
         if target.superview !== root.view {
+            target.frame = root.view.bounds
             SettingsLayout.fill(target, in: root.view)
+            if tab == .meetings, !didPositionMeetingsSidebar, let split = meetingsSplit {
+                let available = split.splitView.bounds.width
+                if available > 0 {
+                    didPositionMeetingsSidebar = true
+                    let targetWidth = min(Self.initialSidebarWidth, max(180, available - 360))
+                    split.splitView.setPosition(targetWidth, ofDividerAt: 0)
+                }
+            }
         }
+    }
+
+    @discardableResult
+    private func ensureHomeView() -> HomeView {
+        if let homeViewStorage { return homeViewStorage }
+        let view = HomeView()
+        view.actions = homeActions
+        view.onControlsChanged = { [weak self] in
+            if self?.selectedTab == .home { self?.updateHomeKeyViewLoop() }
+        }
+        view.applyDisplayOptions(displayOptions)
+        homeViewStorage = view
+        return view
+    }
+
+    private func ensureHomeContainer() -> SettingsBackground {
+        if let homeBackground { return homeBackground }
+        let background = SettingsBackground()
+        let homeScroll = SettingsLayout.scroll(ensureHomeView(), maxWidth: SettingsLayout.pageMaxWidth)
+        SettingsLayout.fill(homeScroll, in: background)
+        background.apply(displayOptions)
+        homeBackground = background
+        return background
     }
 
     @discardableResult
@@ -370,6 +385,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         let split = MeetingViewerSplitController(services: services, now: now)
         split.detail.onChange = { [weak self] in self?.updateWindow() }
         split.onFiledStatusChange = { [weak self] in self?.updateWindow() }
+        split.detail.configureHeader(actions: MeetingDetailHeaderActions(
+            onRetry: { [weak self] in self?.retryClicked() },
+            onCheckWords: { [weak self] in self?.checkWordsClicked() },
+            onSendToKB: { [weak self] in self?.sendToKBClicked() },
+            onCopySummary: { [weak self] in self?.copySummaryClicked() },
+            moreMenu: moreMenu
+        ))
+        split.applyDisplayOptions(displayOptions)
         root.addChild(split)
         meetingsSplit = split
         return split
@@ -423,8 +446,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .flexibleSpace, Self.tabsID, .flexibleSpace,
-         Self.retryID, Self.copySummaryID, Self.sendToKBID, Self.checkWordsID, Self.moreID, Self.settingsID]
+        [.toggleSidebar, .flexibleSpace, Self.tabsID, .flexibleSpace, Self.settingsID]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -435,11 +457,6 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         switch itemIdentifier {
         case Self.tabsID: return tabsItem
-        case Self.retryID: return retryItem
-        case Self.copySummaryID: return copySummaryItem
-        case Self.sendToKBID: return sendToKBItem
-        case Self.checkWordsID: return checkWordsItem
-        case Self.moreID: return moreItem
         case Self.settingsID: return settingsItem
         default: return nil
         }
@@ -455,31 +472,22 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         guard isMeetings else {
             window.title = selectedTab == .home ? Bundle.main.appName : Tab.ask.title
             window.subtitle = ""
-            for item in [retryItem, copySummaryItem, sendToKBItem, checkWordsItem, moreItem] {
-                item.isHidden = true
-            }
             return
         }
 
-        copySummaryItem.isHidden = false
-        moreItem.isHidden = false
         meetingSettingsItem.isEnabled = true
 
         let enabledKBs = services.enabledKnowledgeBases()
         guard let split = meetingsSplit, let meeting = split.detail.meeting else {
             window.title = Tab.meetings.title
             window.subtitle = ""
-            copySummaryItem.isEnabled = false
-            sendToKBItem.isHidden = true
-            sendToKBItem.isEnabled = false
             sendToKBMenuItem.isHidden = enabledKBs.isEmpty
             sendToKBMenuItem.isEnabled = false
             for item in [openInDefaultAppItem, showInFinderItem, updateSummaryItem, updateSummaryAsItem, updateNotesItem] {
                 item.isEnabled = false
             }
             updateSummaryAsItem.submenu?.items.forEach { $0.isEnabled = false }
-            checkWordsItem.isHidden = true
-            retryItem.isHidden = true
+            meetingsSplit?.detail.updateHeader(MeetingDetailHeaderState())
             return
         }
 
@@ -490,18 +498,16 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         let hasJob = services.hasJob(meeting)
         let isDone = canAct && files?.stage == .done
         let canSendToKB = isDone && !hasJob && !enabledKBs.isEmpty
-        sendToKBItem.isHidden = !canSendToKB
-        sendToKBItem.isEnabled = canSendToKB
         sendToKBMenuItem.isHidden = enabledKBs.isEmpty
         sendToKBMenuItem.isEnabled = canSendToKB
         if isDone {
             split.ensureFiledStatus(for: meeting, title: title)
         }
+        let filedIn = isDone ? split.filedKnowledgeBaseNames(for: meeting) : []
         window.subtitle = Self.subtitle(of: meeting,
                                         duration: files?.transcriptDuration,
-                                        filedIn: isDone ? split.filedKnowledgeBaseNames(for: meeting) : [])
+                                        filedIn: filedIn)
         let hasSummary = canAct && files?.summary.markdown != nil
-        copySummaryItem.isEnabled = hasSummary
         openInDefaultAppItem.isEnabled = hasSummary
         showInFinderItem.isEnabled = files?.folderExists != false
         let canUpdate = canAct && services.canUpdateSummary(meeting)
@@ -509,12 +515,17 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         updateSummaryAsItem.isEnabled = canUpdate
         updateSummaryAsItem.submenu?.items.forEach { $0.isEnabled = canUpdate }
         updateNotesItem.isEnabled = isDone && !hasJob
-        retryItem.isHidden = !(canAct && services.canRetry(meeting))
+        let canRetry = canAct && services.canRetry(meeting)
         let words = canAct ? services.wordsToCheck(meeting) : 0
-        checkWordsItem.isHidden = words == 0
-        checkWordsItem.label = "Check Words (\(words))"
-        checkWordsItem.toolTip = checkWordsItem.label
-        checkWordsItem.badge = words == 0 ? nil : .count(words)
+        split.detail.updateHeader(MeetingDetailHeaderState(
+            metadataText: Self.metadataText(of: meeting, duration: files?.transcriptDuration),
+            filedInNames: filedIn,
+            canRetry: canRetry,
+            wordsToCheck: words,
+            canSendToKB: canSendToKB,
+            canCopySummary: hasSummary,
+            hasMeeting: true
+        ))
     }
 
     private func makeTabControl() -> NSSegmentedControl {
@@ -549,7 +560,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         return item
     }
 
-    private func makeMoreItem() -> NSMenuToolbarItem {
+    private func makeMoreMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         for item in [showInFinderItem, openInDefaultAppItem, sendToKBMenuItem, .separator(),
@@ -557,13 +568,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             menu.addItem(item)
         }
         updateNotesItem.toolTip = "Makes the transcript and the summary again with the known words. It replaces changes that you made to the transcript by hand."
-        let item = NSMenuToolbarItem(itemIdentifier: Self.moreID)
-        item.menu = menu
-        item.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: "More")
-        item.label = "More"
-        item.toolTip = "More"
-        item.showsIndicator = false
-        return item
+        return menu
     }
 
     private func makeMenuItem(_ title: String, _ action: Selector) -> NSMenuItem {
@@ -710,9 +715,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         return true
     }
 
-    /// "Tue 8 Dec 2026, 10:30 · 42 min · Filed in Team Docs": the start from the folder name,
-    /// the transcript's duration, and any enabled knowledge bases that already contain this meeting.
-    static func subtitle(of meeting: MeetingFolder, duration: String?, filedIn: [String] = []) -> String {
+    /// "Tue 8 Dec 2026, 10:30 · 42 min": the start from the folder name and the transcript's duration.
+    static func metadataText(of meeting: MeetingFolder, duration: String?) -> String {
         var parts: [String] = []
         if let start = meeting.start(calendar: .current) {
             parts.append(start.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year().hour().minute()))
@@ -720,6 +724,17 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         if let seconds = duration.flatMap(TranscriptPage.seconds(from:)) {
             let units: Set<Duration.UnitsFormatStyle.Unit> = seconds < 60 ? [.seconds] : [.hours, .minutes]
             parts.append(Duration.seconds(seconds).formatted(.units(allowed: units, width: .abbreviated)))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// "Tue 8 Dec 2026, 10:30 · 42 min · Filed in Team Docs": the start from the folder name,
+    /// the transcript's duration, and any enabled knowledge bases that already contain this meeting.
+    static func subtitle(of meeting: MeetingFolder, duration: String?, filedIn: [String] = []) -> String {
+        var parts: [String] = []
+        let metadata = metadataText(of: meeting, duration: duration)
+        if !metadata.isEmpty {
+            parts.append(metadata)
         }
         if !filedIn.isEmpty {
             parts.append("Filed in \(filedIn.joined(separator: ", "))")

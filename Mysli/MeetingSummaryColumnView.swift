@@ -33,12 +33,12 @@ extension NSTextView {
     }
 }
 
-/// The left reading column of the meeting viewer: scrollable stack of meeting title,
+/// The summary reading view of the meeting viewer: scrollable stack of meeting title,
 /// optional collapsible Executive Summary card, and rendered summary body, with unified `Cmd+F` find.
 @MainActor
 final class MeetingSummaryColumnView: NSView {
     /// The longest summary line, for comfortable reading.
-    private static let readingWidth: CGFloat = 640
+    private static let readingWidth: CGFloat = 680
 
     var titleTextView: NSTextView { titleView }
     var executiveSummaryView: MeetingExecutiveSummaryView { executiveSummary }
@@ -79,6 +79,7 @@ final class MeetingSummaryColumnView: NSView {
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
         scroll.drawsBackground = false
+        scroll.automaticallyAdjustsContentInsets = false
         scroll.findBarPosition = .aboveContent
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.onLayout = { [weak self] in
@@ -115,6 +116,10 @@ final class MeetingSummaryColumnView: NSView {
     override func layout() {
         super.layout()
         relayoutDocument()
+    }
+
+    func applyDisplayOptions(_ options: SettingsDisplayOptions) {
+        executiveSummary.applyDisplayOptions(options)
     }
 
     func clear() {
@@ -260,7 +265,8 @@ final class MeetingSummaryColumnView: NSView {
         guard viewport.width > 0 else { return }
         isLayingOutDocument = true
         defer { isLayingOutDocument = false }
-        let side = max(28, floor((viewport.width - Self.readingWidth) / 2))
+        let minSide: CGFloat = viewport.width < 460 ? 18 : 26
+        let side = max(minSide, floor((viewport.width - Self.readingWidth) / 2))
         let contentWidth = max(1, viewport.width - 2 * side)
         var y: CGFloat = 18
 

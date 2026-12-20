@@ -385,6 +385,9 @@ final class MeetingProcessingCardView: NSView {
         shimmerTiltLayer.addSublayer(shimmerLayer)
         layer?.addSublayer(shimmerTiltLayer)
 
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
         let steps = NSStackView(views: [transcribePill, summarizePill, readyPill])
         steps.orientation = .horizontal
         steps.spacing = 8

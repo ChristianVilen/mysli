@@ -303,7 +303,6 @@ final class MeetingViewerNavigationTests: XCTestCase {
         )
 
         let controller = WorkspaceWindowController(services: services, activation: .fake(), present: { _ in })
-        let window = try XCTUnwrap(controller.window)
         defer {
             controller.meetingsSplit?.leave()
             controller.close()
@@ -314,10 +313,11 @@ final class MeetingViewerNavigationTests: XCTestCase {
         var openedSettingsPages: [SettingsPage] = []
         controller.onOpenSettings = { openedSettingsPages.append($0) }
 
-        let moreItem = try XCTUnwrap(window.toolbar?.items.compactMap { $0 as? NSMenuToolbarItem }.first)
-        let updateSummary = try XCTUnwrap(moreItem.menu.items.first { $0.title == "Update Summary" })
-        let updateAs = try XCTUnwrap(moreItem.menu.items.first { $0.title == "Update Summary As" })
-        let meetingSettings = try XCTUnwrap(moreItem.menu.items.first { $0.title == "Meeting Settings…" })
+        let moreMenu = try XCTUnwrap(detail.headerMoreMenu)
+        XCTAssertTrue(moreMenu === controller.moreMenu)
+        let updateSummary = try XCTUnwrap(moreMenu.items.first { $0.title == "Update Summary" })
+        let updateAs = try XCTUnwrap(moreMenu.items.first { $0.title == "Update Summary As" })
+        let meetingSettings = try XCTUnwrap(moreMenu.items.first { $0.title == "Meeting Settings…" })
         let styleItems = try XCTUnwrap(updateAs.submenu?.items)
         XCTAssertEqual(styleItems.map(\.title), SummaryStyle.allCases.map(\.title))
         XCTAssertTrue(meetingSettings.isEnabled)

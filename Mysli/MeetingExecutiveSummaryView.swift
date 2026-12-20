@@ -31,6 +31,7 @@ final class MeetingExecutiveSummaryView: NSView {
     private var tracking: NSTrackingArea?
     private var trackedRect: NSRect = .zero
     private var isHovered = false
+    private var displayOptions = SettingsDisplayOptions.current
     var trackedHoverRect: NSRect { trackedRect }
 
     override var isFlipped: Bool { true }
@@ -157,12 +158,18 @@ final class MeetingExecutiveSummaryView: NSView {
         refreshTrackingAreaIfNeeded()
     }
 
+    func applyDisplayOptions(_ options: SettingsDisplayOptions) {
+        displayOptions = options
+        needsDisplay = true
+    }
+
     override func updateLayer() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = MeetingControlsPanel.Colors.drawer.cgColor
-            layer?.borderColor = NSColor.separatorColor.cgColor
+            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(displayOptions.increaseContrast ? 0.07 : 0.045).cgColor
+            layer?.borderWidth = displayOptions.increaseContrast ? 1.0 : 0.5
+            layer?.borderColor = NSColor.labelColor.withAlphaComponent(displayOptions.increaseContrast ? 0.35 : 0.10).cgColor
             headerHover.layer?.backgroundColor = isHovered
-                ? MeetingControlsPanel.Colors.button.cgColor
+                ? NSColor.labelColor.withAlphaComponent(0.06).cgColor
                 : NSColor.clear.cgColor
         }
     }

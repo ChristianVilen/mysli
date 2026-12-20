@@ -25,6 +25,7 @@ final class MeetingViewerSplitController: NSSplitViewController {
     private var filedProfilesSnapshot: [KnowledgeBaseProfile] = []
     private var filedKnowledgeBases: [MeetingFolder: [String]] = [:]
     private var activeFiledCheck: (meeting: MeetingFolder, title: String)?
+    private var displayOptions: SettingsDisplayOptions?
 
     init(services: MeetingViewerServices, now: @escaping () -> Date = Date.init) {
         self.services = services
@@ -39,9 +40,9 @@ final class MeetingViewerSplitController: NSSplitViewController {
         let list = NSSplitViewItem(sidebarWithViewController: sidebar)
         list.canCollapse = true
         list.minimumThickness = 180
-        list.maximumThickness = 400
+        list.maximumThickness = 340
         let meeting = NSSplitViewItem(viewController: detail)
-        meeting.minimumThickness = 480
+        meeting.minimumThickness = 360
         addSplitViewItem(list)
         addSplitViewItem(meeting)
         sidebar.onSelect = { [weak self] in self?.showSelected($0) }
@@ -52,6 +53,13 @@ final class MeetingViewerSplitController: NSSplitViewController {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func applyDisplayOptions(_ options: SettingsDisplayOptions) {
+        displayOptions = options
+        sidebar.applyDisplayOptions(options)
+        detail.applyDisplayOptions(options)
+        askController?.view.applyDisplayOptions(options)
+    }
 
     /// Shows `meeting` and selects its row. The filter is cleared, so that the row shows.
     @discardableResult
@@ -206,6 +214,9 @@ final class MeetingViewerSplitController: NSSplitViewController {
             onClose: { [weak self] in self?.hideAsk() },
             onOpenMeeting: { [weak self] meeting in self?.openCitedMeeting(meeting) }
         )
+        if let displayOptions {
+            controller.view.applyDisplayOptions(displayOptions)
+        }
         askController = controller
         return controller
     }
@@ -287,7 +298,7 @@ final class MeetingViewerSplitController: NSSplitViewController {
     }
 
     /// A title/date or summary click keeps the current pane; a Notes or Transcript body match switches
-    /// the right-hand pane and scrolls to / highlights the first match.
+    /// to that pane (unhiding the inspector in wide mode or selecting its tab in compact mode) and highlights the first match.
     private func showSelected(_ result: MeetingLibraryResult) {
         let targetPane: MeetingViewerPane
         switch result.bodyMatch?.source {
@@ -298,7 +309,7 @@ final class MeetingViewerSplitController: NSSplitViewController {
         case .summary, nil:
             targetPane = detail.pane
         }
-        detail.show(result.row.meeting, pane: targetPane, highlight: result.bodyMatch)
+        detail.show(result.row.meeting, pane: targetPane, highlight: result.bodyMatch, preserveCompactTab: result.bodyMatch == nil)
     }
 
     private func jumpToActionItem(_ item: MeetingActionItem) {

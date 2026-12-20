@@ -1,67 +1,18 @@
 import AppKit
 
-enum MeetingViewerPane: Equatable {
-    case transcript
-    case notes
-}
-
-/// What the viewer reads from a meeting folder. The stage comes from the files at each read.
-struct MeetingViewerFiles: Equatable {
-    enum Document<Page: Equatable>: Equatable {
-        case page(Page, markdown: String)
-        case missing
-        case unreadable(String)
-
-        var markdown: String? {
-            guard case .page(_, let markdown) = self else { return nil }
-            return markdown
-        }
-    }
-
-    var folderExists: Bool
-    var stage: MeetingStage?
-    var title: String
-    var summary: Document<SummaryPage>
-    var transcript: Document<TranscriptPage>
-    /// `error.md`, read only while the stage is failed. Missing at any other stage.
-    var failure: Document<FailureReason>
-    var needsUpdateNotes: Bool
-    var actionItemOverrides: [String: Bool] = [:]
-
-    @concurrent
-    static func read(_ meeting: MeetingFolder, knownWords: KnownWordsList) async -> MeetingViewerFiles {
-        var isFolder: ObjCBool = false
-        let exists = FileManager.default.fileExists(atPath: meeting.url.path, isDirectory: &isFolder) && isFolder.boolValue
-        let stage = meeting.stage()
-        var failure = Document<FailureReason>.missing
-        if case .failed = stage { failure = document(.failure, of: meeting, parse: FailureReason.init(markdown:)) }
-        return MeetingViewerFiles(folderExists: exists, stage: stage, title: meeting.title,
-                                  summary: document(.summary, of: meeting, parse: SummaryPage.init(markdown:)),
-                                  transcript: document(.transcript, of: meeting, parse: TranscriptPage.init(markdown:)),
-                                  failure: failure,
-                                  needsUpdateNotes: meeting.needsUpdateNotes(knownWords: knownWords),
-                                  actionItemOverrides: MeetingActionItemStateStore.readOverrides(for: meeting))
-    }
-
-    private static func document<Page>(_ document: MeetingDocument, of meeting: MeetingFolder,
-                                       parse: (String) -> Page) -> Document<Page> {
-        do {
-            let markdown = try meeting.read(document)
-            return .page(parse(markdown), markdown: markdown)
-        } catch CocoaError.fileReadNoSuchFile {
-            return .missing
-        } catch {
-            return .unreadable(error.localizedDescription)
-        }
-    }
-}
-
-/// The viewer's content for one meeting: the summary column, and a card on the right with the
-/// transcript or the typed notes. It is a view controller of its own, so a split view can hold it
-/// beside a list of meetings.
+/// Displays one meeting's summary and transcript/notes, switching between a two-card split
+/// and a compact 3-tab single card at `compactBreakpoint`.
 @MainActor
 final class MeetingViewerDetailController: NSViewController {
-    private static let margin: CGFloat = 10
+    enum CompactTab: Int, CaseIterable {
+        case summary = 0
+        case transcript = 1
+        case notes = 2
+    }
+
+    static let compactBreakpoint: CGFloat = 700
+    private static let margin: CGFloat = 12
+    private static let gutter: CGFloat = 12
     private static let highlightColor = NSColor(srgbRed: 0.39, green: 0.56, blue: 1.0, alpha: 0.28)
 
     private let services: MeetingViewerServices
@@ -72,22 +23,22 @@ final class MeetingViewerDetailController: NSViewController {
     private(set) var isRecording = false
     /// Fires when the meeting, its files, or its recording state changes.
     var onChange: (() -> Void)?
-    /// The read of the files that runs now, or the last one.
     private(set) var loadTask: Task<Void, Never>?
-    /// What the detail says while it shows no meeting.
     private var emptyMessage: String?
-    /// A search match waiting to be scrolled to and highlighted once the document is rendered.
     private var pendingHighlight: MeetingSearchSnippet?
-    /// The last search or timestamp-jump highlight applied in the detail view.
     private(set) var highlightedSource: MeetingSearchSource?
     private(set) var highlightedRange: NSRange?
     private var highlightClearCancel: (() -> Void)?
     private var renderedTranscriptLines: [RenderedTranscript.LineRange] = []
 
+    private(set) var isCompactLayout = false
+    private(set) var isInspectorVisible = true
+    private(set) var compactTab: CompactTab = .summary
+
     var pane: MeetingViewerPane { panes.selectedSegment == 1 ? .notes : .transcript }
     var canShowFind: Bool {
-        if case .meeting = content { return true }
-        return false
+        guard case .meeting = content else { return false }
+        return focusedFindTarget() != nil
     }
     var summaryTextView: NSTextView { summaryColumn.bodyTextView }
     var summaryTitleTextView: NSTextView { summaryColumn.titleTextView }
@@ -99,28 +50,60 @@ final class MeetingViewerDetailController: NSViewController {
     var isSummaryFindBarVisible: Bool { summaryColumn.isFindBarVisible }
     var isTranscriptFindBarVisible: Bool { transcriptScroll.isFindBarVisible }
     var isNotesFindBarVisible: Bool { notesView?.isFindBarVisible == true }
+    var isUpdateNotesBarVisible: Bool { !updateNotesBar.isHidden }
+    var headerMoreMenu: NSMenu? { headerBar.actions?.moreMenu }
 
+    let headerBar = MeetingDetailHeaderBar()
+    var metadataLabel: NSTextField { headerBar.metadataLabel }
+    var filedPill: MeetingHeaderFiledPill { headerBar.filedPill }
+    var retryButton: MeetingHeaderPillButton { headerBar.retryButton }
+    var checkWordsButton: MeetingHeaderPillButton { headerBar.checkWordsButton }
+    var sendToKBButton: MeetingHeaderIconButton { headerBar.sendToKBButton }
+    var copySummaryButton: MeetingHeaderIconButton { headerBar.copySummaryButton }
+    var moreButton: MeetingHeaderIconButton { headerBar.moreButton }
+    var inspectorToggleButton: MeetingHeaderIconButton { headerBar.inspectorToggleButton }
+    let compactTabs = NSSegmentedControl(labels: ["Summary", "Transcript", "Notes"],
+                                         trackingMode: .selectOne, target: nil, action: nil)
+    var processingCard: MeetingProcessingCardView { ensureProcessingCard() }
+    private var processingCardView: MeetingProcessingCardView?
+    private var activeProcessingStep: MeetingProcessingCardView.Step?
+
+    private let background = SettingsBackground()
+    private let summaryCard = SettingsGlass(radius: 14)
+    private let inspectorCard = SettingsGlass(radius: 14)
+    private let summaryContentView = NSView()
+    private let inspectorContentView = NSView()
+    private let compactHeader = NSView()
+    private let wideInspectorHeader = NSView()
     private let summaryColumn = MeetingSummaryColumnView()
     private let transcriptScroll = NSTextView.scrollableTextView()
     private let transcriptView: NSTextView
     private let panes = NSSegmentedControl(labels: ["Transcript", "Notes"], trackingMode: .selectOne,
                                            target: nil, action: nil)
-    private let card = MeetingViewerCard()
     private let notesHolder = NSView()
     private let notesMessage = NSTextField.makeWrappingLabel(size: 13, color: .secondaryLabelColor)
     private let wholeMessage = NSTextField.makeWrappingLabel(size: 15, color: .secondaryLabelColor)
-    let processingCard = MeetingProcessingCardView()
+    private let bodyGuide = NSLayoutGuide()
     private var askSlotView: NSView?
     var isAskVisible: Bool { askSlotView != nil }
-    private let bodyGuide = NSLayoutGuide()
     private var notesView: MeetingTypedNotesView?
-    /// Between the pane control and the pane, while the meeting needs Update Notes.
+    /// Shown above transcript/notes in wide mode and below the 3-tab bar in compact mode while Update Notes is pending.
     private let updateNotesBar = NSView()
     private lazy var updateNotesButton = NSButton(title: "Update Notes", target: self, action: #selector(updateNotesClicked))
-    private var panesBelowControl: [NSLayoutConstraint] = []
+    private var headerState = MeetingDetailHeaderState()
+    private var displayOptions: SettingsDisplayOptions?
+    private var isInLayoutPass = false
+
+    private var topLayoutConstraints: [NSLayoutConstraint] = []
+    private var appliedTopLayout: (showHeader: Bool, askView: ObjectIdentifier?)?
+    private var appliedLayout: (compact: Bool, inspectorVisible: Bool, showUpdateNotesBar: Bool)?
+    private var wideSplitConstraints: [NSLayoutConstraint] = []
+    private var fullWidthSummaryConstraints: [NSLayoutConstraint] = []
+    private var summaryTopConstraint: NSLayoutConstraint?
+    private var inspectorContentConstraints: [NSLayoutConstraint] = []
+    private var updateNotesBarConstraints: [NSLayoutConstraint] = []
+    private var panesAtInspectorTop: [NSLayoutConstraint] = []
     private var panesBelowUpdateNotesBar: [NSLayoutConstraint] = []
-    private var contentWithoutAsk: [NSLayoutConstraint] = []
-    private var askSlotConstraints: [NSLayoutConstraint] = []
 
     init(services: MeetingViewerServices,
          scheduleHighlightClear: @escaping (@escaping @MainActor () -> Void) -> () -> Void = MeetingViewerDetailController.afterHighlightDelay) {
@@ -133,153 +116,224 @@ final class MeetingViewerDetailController: NSViewController {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func loadView() {
-        let root = MeetingViewerBackground(frame: NSRect(x: 0, y: 0, width: 1100, height: 700))
+        let root = MeetingDetailCanvasView(frame: .zero)
+        root.onSizeChanged = { [weak self] in
+            self?.handleCanvasResize()
+        }
         view = root
+        SettingsLayout.fill(background, in: root)
         let safe = root.safeAreaLayoutGuide
 
         Self.makeReadOnly(transcriptView, label: "Transcript")
         transcriptView.textContainerInset = NSSize(width: 14, height: 10)
         transcriptScroll.drawsBackground = false
         transcriptScroll.findBarPosition = .aboveContent
-        // The card already sits below the toolbar.
+        // The glass card already sits below the toolbar and header bar.
         transcriptScroll.automaticallyAdjustsContentInsets = false
 
         panes.selectedSegment = 0
         panes.target = self
         panes.action = #selector(paneChanged)
         panes.setAccessibilityLabel("Transcript or notes")
+        panes.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(490), for: .horizontal)
+
+        compactTabs.selectedSegment = compactTab.rawValue
+        compactTabs.target = self
+        compactTabs.action = #selector(compactTabChanged)
+        compactTabs.setAccessibilityLabel("Meeting sections")
+        compactTabs.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(490), for: .horizontal)
+
         notesMessage.alignment = .center
+        notesMessage.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         wholeMessage.alignment = .center
         wholeMessage.preferredMaxLayoutWidth = 440
+        wholeMessage.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         wholeMessage.isHidden = true
-        processingCard.isHidden = true
 
-        let edge = MeetingPanelFill(color: .separatorColor, rounded: .none)
-        let updateNotesNote = NSTextField.makeWrappingLabel(size: 12, color: .secondaryLabelColor)
-        updateNotesNote.stringValue =
-            "The known-words list learned words from this meeting. Update Notes applies them to the transcript."
-        updateNotesButton.toolTip = "Makes the transcript and the summary again with the known words. It replaces changes that you made to the transcript by hand."
-        let updateNotesEdge = MeetingPanelFill(color: .separatorColor, rounded: .none)
-        for child in [updateNotesNote, updateNotesButton, updateNotesEdge] {
+        headerBar.onToggleInspector = { [weak self] in self?.toggleInspector() }
+        buildUpdateNotesBar()
+        buildWideInspectorHeader()
+        buildCompactHeader()
+
+        summaryColumn.translatesAutoresizingMaskIntoConstraints = false
+        summaryContentView.addSubview(summaryColumn)
+        for child in [transcriptScroll, notesHolder, notesMessage] {
             child.translatesAutoresizingMaskIntoConstraints = false
-            updateNotesBar.addSubview(child)
+            inspectorContentView.addSubview(child)
         }
-        for child in [panes, edge, updateNotesBar, transcriptScroll, notesHolder, notesMessage] {
+        updateNotesBar.translatesAutoresizingMaskIntoConstraints = false
+        for child in [compactHeader, summaryContentView] {
             child.translatesAutoresizingMaskIntoConstraints = false
-            card.addSubview(child)
+            summaryCard.content.addSubview(child)
         }
-        for child in [summaryColumn, processingCard, card, wholeMessage] {
+        wideInspectorHeader.translatesAutoresizingMaskIntoConstraints = false
+        inspectorCard.content.addSubview(wideInspectorHeader)
+
+        for child in [headerBar, summaryCard, inspectorCard, wholeMessage] {
             child.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(child)
         }
         root.addLayoutGuide(bodyGuide)
 
-        let cardWidth = card.widthAnchor.constraint(equalTo: safe.widthAnchor, multiplier: 0.4)
-        cardWidth.priority = .defaultHigh
-        contentWithoutAsk = [
-            summaryColumn.topAnchor.constraint(equalTo: root.topAnchor),
-            card.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.margin),
-            bodyGuide.topAnchor.constraint(equalTo: safe.topAnchor),
+        let wholeMessageLeading = wholeMessage.leadingAnchor.constraint(greaterThanOrEqualTo: bodyGuide.leadingAnchor, constant: 24)
+        wholeMessageLeading.priority = NSLayoutConstraint.Priority(480)
+        let wholeMessageTrailing = wholeMessage.trailingAnchor.constraint(lessThanOrEqualTo: bodyGuide.trailingAnchor, constant: -24)
+        wholeMessageTrailing.priority = NSLayoutConstraint.Priority(480)
+
+        let inspectorProportional = inspectorCard.widthAnchor.constraint(equalTo: bodyGuide.widthAnchor, multiplier: 0.38)
+        inspectorProportional.priority = NSLayoutConstraint.Priority(480)
+        let inspectorMin = inspectorCard.widthAnchor.constraint(greaterThanOrEqualToConstant: 280)
+        inspectorMin.priority = NSLayoutConstraint.Priority(490)
+        let inspectorMax = inspectorCard.widthAnchor.constraint(lessThanOrEqualToConstant: 480)
+
+        wideSplitConstraints = [
+            summaryCard.trailingAnchor.constraint(equalTo: inspectorCard.leadingAnchor, constant: -Self.gutter),
+            inspectorProportional,
+            inspectorMin,
+            inspectorMax,
         ]
-        var constraints = [
-            bodyGuide.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
-            bodyGuide.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            bodyGuide.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            summaryColumn.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
-            summaryColumn.trailingAnchor.constraint(equalTo: card.leadingAnchor, constant: -Self.margin / 2),
-            summaryColumn.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            processingCard.centerXAnchor.constraint(equalTo: summaryColumn.centerXAnchor),
-            processingCard.centerYAnchor.constraint(equalTo: summaryColumn.centerYAnchor),
-            processingCard.leadingAnchor.constraint(greaterThanOrEqualTo: summaryColumn.leadingAnchor, constant: 24),
-            processingCard.trailingAnchor.constraint(lessThanOrEqualTo: summaryColumn.trailingAnchor, constant: -24),
-            card.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -Self.margin),
-            card.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -Self.margin),
-            cardWidth,
-            card.widthAnchor.constraint(greaterThanOrEqualToConstant: 320),
-            card.widthAnchor.constraint(lessThanOrEqualToConstant: 460),
-            panes.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
-            panes.centerXAnchor.constraint(equalTo: card.centerXAnchor),
-            edge.topAnchor.constraint(equalTo: panes.bottomAnchor, constant: 10),
-            edge.leadingAnchor.constraint(equalTo: card.leadingAnchor),
-            edge.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-            edge.heightAnchor.constraint(equalToConstant: 0.5),
+        fullWidthSummaryConstraints = [
+            summaryCard.trailingAnchor.constraint(equalTo: bodyGuide.trailingAnchor),
+        ]
+
+        var constraints: [NSLayoutConstraint] = [
+            bodyGuide.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: Self.margin),
+            bodyGuide.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -Self.margin),
+            bodyGuide.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -Self.margin),
+
+            summaryCard.topAnchor.constraint(equalTo: bodyGuide.topAnchor),
+            summaryCard.leadingAnchor.constraint(equalTo: bodyGuide.leadingAnchor),
+            summaryCard.bottomAnchor.constraint(equalTo: bodyGuide.bottomAnchor),
+
+            inspectorCard.topAnchor.constraint(equalTo: bodyGuide.topAnchor),
+            inspectorCard.trailingAnchor.constraint(equalTo: bodyGuide.trailingAnchor),
+            inspectorCard.bottomAnchor.constraint(equalTo: bodyGuide.bottomAnchor),
+
+            compactHeader.topAnchor.constraint(equalTo: summaryCard.content.topAnchor),
+            compactHeader.leadingAnchor.constraint(equalTo: summaryCard.content.leadingAnchor),
+            compactHeader.trailingAnchor.constraint(equalTo: summaryCard.content.trailingAnchor),
+
+            summaryContentView.leadingAnchor.constraint(equalTo: summaryCard.content.leadingAnchor),
+            summaryContentView.trailingAnchor.constraint(equalTo: summaryCard.content.trailingAnchor),
+            summaryContentView.bottomAnchor.constraint(equalTo: summaryCard.content.bottomAnchor),
+
+            summaryColumn.topAnchor.constraint(equalTo: summaryContentView.topAnchor),
+            summaryColumn.leadingAnchor.constraint(equalTo: summaryContentView.leadingAnchor),
+            summaryColumn.trailingAnchor.constraint(equalTo: summaryContentView.trailingAnchor),
+            summaryColumn.bottomAnchor.constraint(equalTo: summaryContentView.bottomAnchor),
+
+            wideInspectorHeader.topAnchor.constraint(equalTo: inspectorCard.content.topAnchor),
+            wideInspectorHeader.leadingAnchor.constraint(equalTo: inspectorCard.content.leadingAnchor),
+            wideInspectorHeader.trailingAnchor.constraint(equalTo: inspectorCard.content.trailingAnchor),
+
             notesMessage.centerYAnchor.constraint(equalTo: notesHolder.centerYAnchor),
-            notesMessage.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 24),
-            notesMessage.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -24),
+            notesMessage.leadingAnchor.constraint(equalTo: inspectorContentView.leadingAnchor, constant: 24),
+            notesMessage.trailingAnchor.constraint(equalTo: inspectorContentView.trailingAnchor, constant: -24),
+
             wholeMessage.centerXAnchor.constraint(equalTo: bodyGuide.centerXAnchor),
             wholeMessage.centerYAnchor.constraint(equalTo: bodyGuide.centerYAnchor),
             wholeMessage.widthAnchor.constraint(lessThanOrEqualToConstant: 440),
-            wholeMessage.leadingAnchor.constraint(greaterThanOrEqualTo: bodyGuide.leadingAnchor, constant: 40),
-            updateNotesBar.topAnchor.constraint(equalTo: edge.bottomAnchor),
-            updateNotesBar.leadingAnchor.constraint(equalTo: card.leadingAnchor),
-            updateNotesBar.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-            updateNotesNote.topAnchor.constraint(equalTo: updateNotesBar.topAnchor, constant: 10),
-            updateNotesNote.leadingAnchor.constraint(equalTo: updateNotesBar.leadingAnchor, constant: 14),
-            updateNotesNote.trailingAnchor.constraint(equalTo: updateNotesBar.trailingAnchor, constant: -14),
-            updateNotesButton.topAnchor.constraint(equalTo: updateNotesNote.bottomAnchor, constant: 6),
-            updateNotesButton.leadingAnchor.constraint(equalTo: updateNotesNote.leadingAnchor),
-            updateNotesEdge.topAnchor.constraint(equalTo: updateNotesButton.bottomAnchor, constant: 10),
-            updateNotesEdge.leadingAnchor.constraint(equalTo: updateNotesBar.leadingAnchor),
-            updateNotesEdge.trailingAnchor.constraint(equalTo: updateNotesBar.trailingAnchor),
-            updateNotesEdge.bottomAnchor.constraint(equalTo: updateNotesBar.bottomAnchor),
-            updateNotesEdge.heightAnchor.constraint(equalToConstant: 0.5),
+            wholeMessageLeading,
+            wholeMessageTrailing,
         ]
-        for pane in [transcriptScroll, notesHolder] {
+
+        for paneView in [transcriptScroll, notesHolder] {
             constraints += [
-                pane.leadingAnchor.constraint(equalTo: card.leadingAnchor),
-                pane.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-                pane.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+                paneView.leadingAnchor.constraint(equalTo: inspectorContentView.leadingAnchor),
+                paneView.trailingAnchor.constraint(equalTo: inspectorContentView.trailingAnchor),
+                paneView.bottomAnchor.constraint(equalTo: inspectorContentView.bottomAnchor),
             ]
-            panesBelowControl.append(pane.topAnchor.constraint(equalTo: edge.bottomAnchor))
-            panesBelowUpdateNotesBar.append(pane.topAnchor.constraint(equalTo: updateNotesBar.bottomAnchor))
+            panesAtInspectorTop.append(paneView.topAnchor.constraint(equalTo: inspectorContentView.topAnchor))
         }
+
         NSLayoutConstraint.activate(constraints)
         if let pendingAsk = askSlotView {
-            attachAskSlotView(pendingAsk)
-        } else {
-            NSLayoutConstraint.activate(contentWithoutAsk)
+            pendingAsk.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(pendingAsk)
+        }
+        updateTopLayoutConstraints()
+        if let displayOptions {
+            applyDisplayOptions(displayOptions)
         }
         updateLayout()
     }
 
-    /// Installs or removes a top Ask panel above the summary and transcript/notes card.
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        isInLayoutPass = true
+        defer { isInLayoutPass = false }
+        updateResponsiveLayoutIfNeeded()
+    }
+
+    func configureHeader(actions: MeetingDetailHeaderActions?) {
+        headerBar.actions = actions
+        guard isViewLoaded else { return }
+        updateTopLayoutConstraints()
+        applyHeaderState()
+    }
+
+    func updateHeader(_ state: MeetingDetailHeaderState) {
+        headerState = state
+        guard isViewLoaded else { return }
+        updateTopLayoutConstraints()
+        applyHeaderState()
+    }
+
+    func applyDisplayOptions(_ options: SettingsDisplayOptions) {
+        displayOptions = options
+        background.apply(options)
+        summaryCard.apply(options)
+        inspectorCard.apply(options)
+        summaryColumn.applyDisplayOptions(options)
+        headerBar.applyDisplayOptions(options)
+        if let step = activeProcessingStep, let card = processingCardView {
+            card.show(step: step, reducedMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        }
+    }
+
+    func toggleInspector() {
+        isInspectorVisible.toggle()
+        guard isViewLoaded else { return }
+        updateLayout()
+        view.needsLayout = true
+    }
+
+    func selectCompactTab(_ tab: CompactTab) {
+        setCompactTab(tab)
+        if isViewLoaded {
+            switch tab {
+            case .summary: break
+            case .transcript: panes.selectedSegment = 0
+            case .notes: panes.selectedSegment = 1
+            }
+            updateLayout()
+            if tab == .notes { focusNotes() }
+        }
+    }
+
     func setAskView(_ newView: NSView?) {
         guard askSlotView !== newView else { return }
         if isViewLoaded {
-            NSLayoutConstraint.deactivate(askSlotConstraints)
-            askSlotConstraints = []
             askSlotView?.removeFromSuperview()
         }
         askSlotView = newView
         guard isViewLoaded else { return }
         if let newView {
-            NSLayoutConstraint.deactivate(contentWithoutAsk)
-            attachAskSlotView(newView)
-        } else {
-            NSLayoutConstraint.activate(contentWithoutAsk)
+            newView.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(newView)
         }
+        updateTopLayoutConstraints()
         view.needsLayout = true
-    }
-
-    private func attachAskSlotView(_ ask: NSView) {
-        let safe = view.safeAreaLayoutGuide
-        ask.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(ask)
-        askSlotConstraints = [
-            ask.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.margin),
-            ask.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: Self.margin),
-            ask.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -Self.margin),
-            summaryColumn.topAnchor.constraint(equalTo: ask.bottomAnchor),
-            card.topAnchor.constraint(equalTo: ask.bottomAnchor, constant: Self.margin),
-            bodyGuide.topAnchor.constraint(equalTo: ask.bottomAnchor),
-        ]
-        NSLayoutConstraint.activate(askSlotConstraints)
     }
 
     /// Shows `meeting` and reads its files. The task ends when the files are on screen.
     @discardableResult
-    func show(_ meeting: MeetingFolder, pane: MeetingViewerPane, highlight: MeetingSearchSnippet? = nil) -> Task<Void, Never>? {
+    func show(_ meeting: MeetingFolder,
+              pane: MeetingViewerPane,
+              highlight: MeetingSearchSnippet? = nil,
+              preserveCompactTab: Bool = false) -> Task<Void, Never>? {
         loadViewIfNeeded()
+        updateResponsiveLayoutIfNeeded()
         clearHighlights()
         if meeting != self.meeting {
             leave()
@@ -289,6 +343,25 @@ final class MeetingViewerDetailController: NSViewController {
         }
         pendingHighlight = highlight
         panes.selectedSegment = pane == .notes ? 1 : 0
+        if let source = highlight?.source {
+            switch source {
+            case .summary:
+                setCompactTab(.summary)
+            case .transcript:
+                setCompactTab(.transcript)
+                isInspectorVisible = true
+            case .notes:
+                setCompactTab(.notes)
+                isInspectorVisible = true
+            }
+        } else if !preserveCompactTab {
+            if pane == .notes {
+                setCompactTab(.notes)
+                isInspectorVisible = true
+            } else {
+                setCompactTab(.summary)
+            }
+        }
         return reload()
     }
 
@@ -341,14 +414,20 @@ final class MeetingViewerDetailController: NSViewController {
     }
 
     func focusNotes() {
+        if isCompactLayout {
+            if compactTab != .notes {
+                selectCompactTab(.notes)
+                return
+            }
+        } else if !isInspectorVisible {
+            isInspectorVisible = true
+            updateLayout()
+        }
         notesView?.focus()
     }
 
-    /// Opens the native AppKit find bar on whichever detail pane currently has focus,
-    /// defaulting to Summary when focus is outside the detail panes (for example in the sidebar).
     func showFind() {
-        guard canShowFind else { return }
-        let target = focusedFindTarget()
+        guard canShowFind, let target = focusedFindTarget() else { return }
         hideFindBars(except: target)
         switch target {
         case .summary: summaryColumn.showFind()
@@ -357,13 +436,30 @@ final class MeetingViewerDetailController: NSViewController {
         }
     }
 
-    /// Switches the right-hand pane to Transcript and scrolls to (with a brief highlight)
-    /// the nearest spoken line at or before `timestamp`.
     func jumpToTranscript(at timestamp: TimeInterval) {
         guard case .meeting = content else { return }
         clearHighlights()
-        if pane != .transcript {
-            panes.selectedSegment = 0
+        var layoutChanged = false
+        if isCompactLayout {
+            if compactTab != .transcript {
+                setCompactTab(.transcript)
+                layoutChanged = true
+            }
+            if pane != .transcript {
+                panes.selectedSegment = 0
+                layoutChanged = true
+            }
+        } else {
+            if !isInspectorVisible {
+                isInspectorVisible = true
+                layoutChanged = true
+            }
+            if pane != .transcript {
+                panes.selectedSegment = 0
+                layoutChanged = true
+            }
+        }
+        if layoutChanged {
             updateLayout()
         }
         view.layoutSubtreeIfNeeded()
@@ -381,22 +477,41 @@ final class MeetingViewerDetailController: NSViewController {
         case notes
     }
 
-    private func focusedFindTarget() -> FindTarget {
-        guard let responder = view.window?.firstResponder as? NSView else { return .summary }
-        if !transcriptScroll.isHidden, responder === transcriptView || responder.isDescendant(of: transcriptScroll) {
-            return .transcript
+    private func visibleInspectorFindTarget() -> FindTarget? {
+        switch pane {
+        case .transcript: return .transcript
+        case .notes: return notesView != nil ? .notes : nil
         }
-        if !notesHolder.isHidden, notesView != nil, responder.isDescendant(of: notesHolder) {
-            return .notes
+    }
+
+    private func focusedFindTarget() -> FindTarget? {
+        guard case .meeting = content else { return nil }
+        if isCompactLayout {
+            switch compactTab {
+            case .summary: return summaryColumn.isHidden ? nil : .summary
+            case .transcript: return .transcript
+            case .notes: return notesView != nil ? .notes : nil
+            }
         }
-        if responder.isDescendant(of: summaryColumn) {
-            return .summary
+        let summaryAvailable = !summaryColumn.isHidden
+        guard isInspectorVisible else {
+            return summaryAvailable ? .summary : nil
         }
-        if responder.isDescendant(of: card) {
-            if pane == .notes, notesView != nil { return .notes }
-            if pane == .transcript { return .transcript }
+        if let responder = view.window?.firstResponder as? NSView {
+            if !transcriptScroll.isHidden, responder === transcriptView || responder.isDescendant(of: transcriptScroll) {
+                return .transcript
+            }
+            if !notesHolder.isHidden, notesView != nil, responder.isDescendant(of: notesHolder) {
+                return .notes
+            }
+            if summaryAvailable, responder.isDescendant(of: summaryColumn) {
+                return .summary
+            }
+            if responder.isDescendant(of: inspectorCard), let target = visibleInspectorFindTarget() {
+                return target
+            }
         }
-        return .summary
+        return summaryAvailable ? .summary : visibleInspectorFindTarget()
     }
 
     private func showFindBar(in textView: NSTextView) {
@@ -507,15 +622,16 @@ final class MeetingViewerDetailController: NSViewController {
     }
 
     private func summaryContent(_ files: MeetingViewerFiles) -> (title: String, executiveSummary: SummaryPage.ExecutiveSummary?, body: NSAttributedString) {
+        let appName = Bundle.main.appName
         if case .failed(let step) = files.stage {
             var reason: FailureReason
             switch files.failure {
             case .page(let found, _):
                 reason = found
             case .unreadable(let why):
-                reason = FailureReason(markdown: "Mysli could not read the reason. \(why)")
+                reason = FailureReason(markdown: "\(appName) could not read the reason. \(why)")
             case .missing:
-                reason = FailureReason(markdown: "Mysli could not read the reason.")
+                reason = FailureReason(markdown: "\(appName) could not read the reason.")
             }
             reason.heading = reason.heading ?? step.failureHeading
             return (files.title, nil, MeetingDocumentRenderer.failureBody(reason))
@@ -526,7 +642,7 @@ final class MeetingViewerDetailController: NSViewController {
             let blocks = MeetingActionItems.applyingOverrides(files.actionItemOverrides, to: split.bodyBlocks)
             return (page.title ?? files.title, split.executiveSummary, MeetingDocumentRenderer.summaryBody(blocks))
         case .unreadable(let reason):
-            return (files.title, nil, MeetingDocumentRenderer.summaryMessageBody("\(Bundle.main.appName) could not read summary.md. \(reason)"))
+            return (files.title, nil, MeetingDocumentRenderer.summaryMessageBody("\(appName) could not read summary.md. \(reason)"))
         case .missing:
             return (files.title, nil, MeetingDocumentRenderer.summaryMessageBody("The summary is not ready yet."))
         }
@@ -537,7 +653,7 @@ final class MeetingViewerDetailController: NSViewController {
         case .page(let page, _):
             return MeetingDocumentRenderer.renderedTranscript(page)
         case .unreadable(let reason):
-            return RenderedTranscript(text: MeetingDocumentRenderer.message("Mysli could not read transcript.md. \(reason)"), lines: [])
+            return RenderedTranscript(text: MeetingDocumentRenderer.message("\(Bundle.main.appName) could not read transcript.md. \(reason)"), lines: [])
         case .missing:
             let text = MeetingDocumentRenderer.message(files.stage == .done ? "This meeting has no transcript."
                                                                             : "The transcript is not ready yet.")
@@ -553,13 +669,10 @@ final class MeetingViewerDetailController: NSViewController {
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
-    /// What the detail shows.
     private enum Content {
-        /// No meeting: only the message in the middle, or nothing while it is nil.
         case nothing(message: String?)
         case recording
         case folderMissing
-        /// The summary column and the card.
         case meeting(MeetingFolder)
     }
 
@@ -568,6 +681,275 @@ final class MeetingViewerDetailController: NSViewController {
         if isRecording { return .recording }
         if files?.folderExists == false { return .folderMissing }
         return .meeting(meeting)
+    }
+
+    private var shouldShowHeaderBar: Bool {
+        headerBar.actions != nil || !headerState.metadataText.isEmpty || !headerState.filedInNames.isEmpty
+    }
+
+    private func buildUpdateNotesBar() {
+        let updateNotesNote = NSTextField.makeWrappingLabel(size: 12, color: .secondaryLabelColor)
+        updateNotesNote.stringValue =
+            "The known-words list learned words from this meeting. Update Notes applies them to the transcript."
+        updateNotesNote.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        updateNotesButton.keyEquivalent = ""
+        updateNotesButton.toolTip = "Makes the transcript and the summary again with the known words. It replaces changes that you made to the transcript by hand."
+        let updateNotesEdge = MeetingPanelFill(color: .separatorColor, rounded: .none)
+        for child in [updateNotesNote, updateNotesButton, updateNotesEdge] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            updateNotesBar.addSubview(child)
+        }
+        NSLayoutConstraint.activate([
+            updateNotesNote.topAnchor.constraint(equalTo: updateNotesBar.topAnchor, constant: 10),
+            updateNotesNote.leadingAnchor.constraint(equalTo: updateNotesBar.leadingAnchor, constant: 14),
+            updateNotesNote.trailingAnchor.constraint(equalTo: updateNotesBar.trailingAnchor, constant: -14),
+            updateNotesButton.topAnchor.constraint(equalTo: updateNotesNote.bottomAnchor, constant: 6),
+            updateNotesButton.leadingAnchor.constraint(equalTo: updateNotesNote.leadingAnchor),
+            updateNotesEdge.topAnchor.constraint(equalTo: updateNotesButton.bottomAnchor, constant: 10),
+            updateNotesEdge.leadingAnchor.constraint(equalTo: updateNotesBar.leadingAnchor),
+            updateNotesEdge.trailingAnchor.constraint(equalTo: updateNotesBar.trailingAnchor),
+            updateNotesEdge.bottomAnchor.constraint(equalTo: updateNotesBar.bottomAnchor),
+            updateNotesEdge.heightAnchor.constraint(equalToConstant: 0.5),
+        ])
+    }
+
+    private func buildWideInspectorHeader() {
+        let edge = MeetingPanelFill(color: .separatorColor, rounded: .none)
+        for child in [panes, edge] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            wideInspectorHeader.addSubview(child)
+        }
+        NSLayoutConstraint.activate([
+            panes.topAnchor.constraint(equalTo: wideInspectorHeader.topAnchor, constant: 10),
+            panes.centerXAnchor.constraint(equalTo: wideInspectorHeader.centerXAnchor),
+            panes.leadingAnchor.constraint(greaterThanOrEqualTo: wideInspectorHeader.leadingAnchor, constant: 10),
+            panes.trailingAnchor.constraint(lessThanOrEqualTo: wideInspectorHeader.trailingAnchor, constant: -10),
+            edge.topAnchor.constraint(equalTo: panes.bottomAnchor, constant: 10),
+            edge.leadingAnchor.constraint(equalTo: wideInspectorHeader.leadingAnchor),
+            edge.trailingAnchor.constraint(equalTo: wideInspectorHeader.trailingAnchor),
+            edge.bottomAnchor.constraint(equalTo: wideInspectorHeader.bottomAnchor),
+            edge.heightAnchor.constraint(equalToConstant: 0.5),
+        ])
+    }
+
+    private func buildCompactHeader() {
+        let edge = MeetingPanelFill(color: .separatorColor, rounded: .none)
+        for child in [compactTabs, edge] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            compactHeader.addSubview(child)
+        }
+        NSLayoutConstraint.activate([
+            compactTabs.topAnchor.constraint(equalTo: compactHeader.topAnchor, constant: 10),
+            compactTabs.centerXAnchor.constraint(equalTo: compactHeader.centerXAnchor),
+            compactTabs.leadingAnchor.constraint(greaterThanOrEqualTo: compactHeader.leadingAnchor, constant: 10),
+            compactTabs.trailingAnchor.constraint(lessThanOrEqualTo: compactHeader.trailingAnchor, constant: -10),
+            edge.topAnchor.constraint(equalTo: compactTabs.bottomAnchor, constant: 10),
+            edge.leadingAnchor.constraint(equalTo: compactHeader.leadingAnchor),
+            edge.trailingAnchor.constraint(equalTo: compactHeader.trailingAnchor),
+            edge.bottomAnchor.constraint(equalTo: compactHeader.bottomAnchor),
+            edge.heightAnchor.constraint(equalToConstant: 0.5),
+        ])
+    }
+
+    private func updateTopLayoutConstraints() {
+        guard isViewLoaded else { return }
+        let showHeader = shouldShowHeaderBar
+        let askID = askSlotView.map(ObjectIdentifier.init)
+        if let applied = appliedTopLayout, applied.showHeader == showHeader, applied.askView == askID {
+            return
+        }
+        appliedTopLayout = (showHeader, askID)
+        NSLayoutConstraint.deactivate(topLayoutConstraints)
+        topLayoutConstraints = []
+        let safe = view.safeAreaLayoutGuide
+        headerBar.isHidden = !showHeader
+
+        var topAnchor = safe.topAnchor
+        var topSpacing: CGFloat = Self.margin
+
+        if let ask = askSlotView {
+            topLayoutConstraints += [
+                ask.topAnchor.constraint(equalTo: safe.topAnchor, constant: 10),
+                ask.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: Self.margin),
+                ask.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -Self.margin),
+            ]
+            topAnchor = ask.bottomAnchor
+            topSpacing = 10
+        }
+
+        if showHeader {
+            topLayoutConstraints += [
+                headerBar.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+                headerBar.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: Self.margin),
+                headerBar.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -Self.margin),
+                bodyGuide.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: 8),
+            ]
+        } else {
+            topLayoutConstraints += [
+                bodyGuide.topAnchor.constraint(equalTo: topAnchor, constant: topSpacing),
+            ]
+        }
+        NSLayoutConstraint.activate(topLayoutConstraints)
+    }
+
+    private func setCompactTab(_ tab: CompactTab) {
+        compactTab = tab
+        if isViewLoaded {
+            compactTabs.selectedSegment = tab.rawValue
+        }
+    }
+
+    private func handleCanvasResize() {
+        isInLayoutPass = true
+        defer { isInLayoutPass = false }
+        updateResponsiveLayoutIfNeeded()
+    }
+
+    private func updateResponsiveLayoutIfNeeded() {
+        let width = view.bounds.width
+        guard width > 0 else { return }
+        let compact = width < Self.compactBreakpoint
+        guard compact != isCompactLayout else { return }
+
+        let window = view.window
+        let inspectorResponder = focusedInspectorResponder(in: window)
+
+        if compact {
+            if isInspectorVisible && (inspectorResponder != nil || pane == .notes) {
+                setCompactTab(pane == .notes ? .notes : .transcript)
+            } else {
+                setCompactTab(.summary)
+            }
+        } else {
+            switch compactTab {
+            case .summary:
+                break
+            case .transcript:
+                panes.selectedSegment = 0
+                isInspectorVisible = true
+            case .notes:
+                panes.selectedSegment = 1
+                isInspectorVisible = true
+            }
+        }
+
+        isCompactLayout = compact
+        updateLayout()
+
+        if let inspectorResponder, !inspectorResponder.isHiddenOrHasHiddenAncestor {
+            window?.makeFirstResponder(inspectorResponder)
+        }
+    }
+
+    private func focusedInspectorResponder(in window: NSWindow?) -> NSView? {
+        guard let responder = window?.firstResponder as? NSView else { return nil }
+        guard responder === inspectorContentView || responder.isDescendant(of: inspectorContentView) else { return nil }
+        return responder
+    }
+
+    private func applyLayout(showUpdateNotesBar: Bool) {
+        guard isViewLoaded else { return }
+        if let applied = appliedLayout,
+           applied.compact == isCompactLayout,
+           applied.inspectorVisible == isInspectorVisible,
+           applied.showUpdateNotesBar == showUpdateNotesBar {
+            return
+        }
+        appliedLayout = (isCompactLayout, isInspectorVisible, showUpdateNotesBar)
+
+        NSLayoutConstraint.deactivate(wideSplitConstraints)
+        NSLayoutConstraint.deactivate(fullWidthSummaryConstraints)
+        NSLayoutConstraint.deactivate(panesAtInspectorTop)
+        NSLayoutConstraint.deactivate(panesBelowUpdateNotesBar)
+        panesBelowUpdateNotesBar = []
+        NSLayoutConstraint.deactivate(updateNotesBarConstraints)
+        updateNotesBarConstraints = []
+        NSLayoutConstraint.deactivate(inspectorContentConstraints)
+        inspectorContentConstraints = []
+        summaryTopConstraint?.isActive = false
+        summaryTopConstraint = nil
+
+        updateNotesBar.isHidden = !showUpdateNotesBar
+
+        if isCompactLayout {
+            compactHeader.isHidden = false
+            NSLayoutConstraint.activate(fullWidthSummaryConstraints)
+
+            reparent(updateNotesBar, into: summaryCard.content)
+            updateNotesBarConstraints = [
+                updateNotesBar.topAnchor.constraint(equalTo: compactHeader.bottomAnchor),
+                updateNotesBar.leadingAnchor.constraint(equalTo: summaryCard.content.leadingAnchor),
+                updateNotesBar.trailingAnchor.constraint(equalTo: summaryCard.content.trailingAnchor),
+            ]
+            NSLayoutConstraint.activate(updateNotesBarConstraints)
+
+            let bodyTop = showUpdateNotesBar ? updateNotesBar.bottomAnchor : compactHeader.bottomAnchor
+            summaryTopConstraint = summaryContentView.topAnchor.constraint(equalTo: bodyTop)
+            summaryTopConstraint?.isActive = true
+
+            mountInspectorContent(in: summaryCard.content, below: bodyTop)
+            NSLayoutConstraint.activate(panesAtInspectorTop)
+        } else {
+            compactHeader.isHidden = true
+            summaryTopConstraint = summaryContentView.topAnchor.constraint(equalTo: summaryCard.content.topAnchor)
+            summaryTopConstraint?.isActive = true
+            NSLayoutConstraint.activate(isInspectorVisible ? wideSplitConstraints : fullWidthSummaryConstraints)
+
+            mountInspectorContent(in: inspectorCard.content, below: wideInspectorHeader.bottomAnchor)
+            reparent(updateNotesBar, into: inspectorContentView)
+            updateNotesBarConstraints = [
+                updateNotesBar.topAnchor.constraint(equalTo: inspectorContentView.topAnchor),
+                updateNotesBar.leadingAnchor.constraint(equalTo: inspectorContentView.leadingAnchor),
+                updateNotesBar.trailingAnchor.constraint(equalTo: inspectorContentView.trailingAnchor),
+            ]
+            NSLayoutConstraint.activate(updateNotesBarConstraints)
+
+            panesBelowUpdateNotesBar = [transcriptScroll, notesHolder].map {
+                $0.topAnchor.constraint(equalTo: updateNotesBar.bottomAnchor)
+            }
+            NSLayoutConstraint.activate(showUpdateNotesBar ? panesBelowUpdateNotesBar : panesAtInspectorTop)
+        }
+    }
+
+    private func reparent(_ child: NSView, into container: NSView) {
+        guard child.superview !== container else { return }
+        child.removeFromSuperview()
+        child.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(child)
+    }
+
+    private func mountInspectorContent(in container: NSView, below topAnchor: NSLayoutYAxisAnchor) {
+        if inspectorContentView.superview !== container {
+            let window = view.window
+            let previousResponder = focusedInspectorResponder(in: window)
+            inspectorContentView.removeFromSuperview()
+            inspectorContentView.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(inspectorContentView)
+            if let previousResponder, !previousResponder.isHiddenOrHasHiddenAncestor {
+                window?.makeFirstResponder(previousResponder)
+            }
+        }
+        inspectorContentConstraints = [
+            inspectorContentView.topAnchor.constraint(equalTo: topAnchor),
+            inspectorContentView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            inspectorContentView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            inspectorContentView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ]
+        NSLayoutConstraint.activate(inspectorContentConstraints)
+    }
+
+    private func applyHeaderState() {
+        guard isViewLoaded else { return }
+        let isShowingMeeting: Bool
+        if case .meeting = content {
+            isShowingMeeting = true
+        } else {
+            isShowingMeeting = false
+        }
+        headerBar.update(headerState,
+                         isCompactLayout: isCompactLayout,
+                         isShowingMeeting: isShowingMeeting,
+                         isInspectorVisible: isInspectorVisible)
     }
 
     private func updateLayout() {
@@ -579,12 +961,13 @@ final class MeetingViewerDetailController: NSViewController {
         case .recording:
             (shown, message) = (nil, "This meeting is recording now. Its notes are in the floating meeting panel.")
         case .folderMissing:
-            (shown, message) = (nil, "Mysli cannot find this meeting. Its folder was moved or deleted.")
+            (shown, message) = (nil, "\(Bundle.main.appName) cannot find this meeting. Its folder was moved or deleted.")
         case .meeting(let meeting):
             (shown, message) = (meeting, nil)
         }
         wholeMessage.stringValue = message ?? ""
         wholeMessage.isHidden = message == nil
+
         let processingStep: MeetingProcessingCardView.Step?
         if shown != nil, files?.summary == .missing {
             switch files?.stage {
@@ -595,35 +978,72 @@ final class MeetingViewerDetailController: NSViewController {
         } else {
             processingStep = nil
         }
+        activeProcessingStep = processingStep
+
+        let needsUpdateNotes = shown.map { files?.needsUpdateNotes == true && !services.hasJob($0) } ?? false
+        applyLayout(showUpdateNotesBar: needsUpdateNotes)
+
+        summaryCard.isHidden = shown == nil
+        inspectorCard.isHidden = shown == nil || isCompactLayout || !isInspectorVisible
+
+        let showingSummary = shown != nil && (!isCompactLayout || compactTab == .summary)
+        let showingInspectorContent = shown != nil && (isCompactLayout ? (compactTab != .summary) : isInspectorVisible)
+        let showingNotes = showingInspectorContent && (isCompactLayout ? compactTab == .notes : pane == .notes)
+        let showingTranscript = showingInspectorContent && !showingNotes
+
+        summaryContentView.isHidden = !showingSummary
         if let processingStep {
-            processingCard.show(step: processingStep,
-                                reducedMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-            processingCard.isHidden = false
+            let card = ensureProcessingCard()
+            card.show(step: processingStep,
+                      reducedMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            card.isHidden = !showingSummary
             summaryColumn.isHidden = true
         } else {
-            processingCard.isHidden = true
-            summaryColumn.isHidden = shown == nil
+            processingCardView?.isHidden = true
+            summaryColumn.isHidden = !showingSummary
         }
-        card.isHidden = shown == nil
-        // A job for the meeting can be the Update Notes that the bar asked for.
-        let needsUpdateNotes = shown.map { files?.needsUpdateNotes == true && !services.hasJob($0) } ?? false
-        updateNotesBar.isHidden = !needsUpdateNotes
-        NSLayoutConstraint.deactivate(needsUpdateNotes ? panesBelowControl : panesBelowUpdateNotesBar)
-        NSLayoutConstraint.activate(needsUpdateNotes ? panesBelowUpdateNotesBar : panesBelowControl)
-        let showsNotes = pane == .notes
-        transcriptScroll.isHidden = showsNotes
-        notesHolder.isHidden = !showsNotes
+
+        inspectorContentView.isHidden = !showingInspectorContent
+        transcriptScroll.isHidden = !showingTranscript
+        notesHolder.isHidden = !showingNotes
+
         if shown == nil {
             hideFindBars()
         } else {
-            hideFindBar(for: showsNotes ? .transcript : .notes)
+            if !showingSummary { hideFindBar(for: .summary) }
+            if !showingTranscript { hideFindBar(for: .transcript) }
+            if !showingNotes { hideFindBar(for: .notes) }
         }
-        if showsNotes, let shown {
+
+        if showingNotes, let shown {
             requestNotesView(for: shown)
             notesMessage.isHidden = notesView != nil
         } else {
             notesMessage.isHidden = true
         }
+
+        applyHeaderState()
+    }
+
+    private func ensureProcessingCard() -> MeetingProcessingCardView {
+        if let processingCardView { return processingCardView }
+        loadViewIfNeeded()
+        let card = MeetingProcessingCardView()
+        card.isHidden = true
+        card.translatesAutoresizingMaskIntoConstraints = false
+        summaryContentView.addSubview(card)
+        let leading = card.leadingAnchor.constraint(greaterThanOrEqualTo: summaryContentView.leadingAnchor, constant: 16)
+        leading.priority = NSLayoutConstraint.Priority(480)
+        let trailing = card.trailingAnchor.constraint(lessThanOrEqualTo: summaryContentView.trailingAnchor, constant: -16)
+        trailing.priority = NSLayoutConstraint.Priority(480)
+        NSLayoutConstraint.activate([
+            card.centerXAnchor.constraint(equalTo: summaryContentView.centerXAnchor),
+            card.centerYAnchor.constraint(equalTo: summaryContentView.centerYAnchor),
+            leading,
+            trailing,
+        ])
+        processingCardView = card
+        return card
     }
 
     /// Call only while the Notes pane shows, because a notes session locks the notes of its meeting.
@@ -646,7 +1066,9 @@ final class MeetingViewerDetailController: NSViewController {
         view.onTimestampClick = { [weak self] position in
             self?.jumpToTranscript(at: position)
         }
-        self.view.layoutSubtreeIfNeeded()
+        if notesHolder.bounds.isEmpty, !isInLayoutPass, self.view.bounds.width > 0 {
+            self.view.layoutSubtreeIfNeeded()
+        }
         view.translatesAutoresizingMaskIntoConstraints = true
         view.autoresizingMask = [.width, .height]
         view.frame = notesHolder.bounds
@@ -659,8 +1081,16 @@ final class MeetingViewerDetailController: NSViewController {
     }
 
     @objc private func paneChanged() {
+        if compactTab != .summary {
+            setCompactTab(pane == .notes ? .notes : .transcript)
+        }
         updateLayout()
         if pane == .notes { focusNotes() }
+    }
+
+    @objc private func compactTabChanged() {
+        guard let tab = CompactTab(rawValue: compactTabs.selectedSegment) else { return }
+        selectCompactTab(tab)
     }
 
     private static func makeReadOnly(_ text: NSTextView, label: String) {
@@ -681,33 +1111,15 @@ final class MeetingViewerDetailController: NSViewController {
     }
 }
 
-/// The reading surface behind the summary.
-private final class MeetingViewerBackground: NSView {
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.textBackgroundColor.setFill()
-        dirtyRect.fill()
-    }
-}
+@MainActor
+private final class MeetingDetailCanvasView: NSView {
+    var onSizeChanged: (() -> Void)?
 
-/// The transcript and the notes sit on the drawer's solid colour, as in the meeting panel.
-private final class MeetingViewerCard: NSView {
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        layer?.cornerRadius = MeetingControlsPanel.Layout.cornerRadius
-        layer?.cornerCurve = .continuous
-        layer?.masksToBounds = true
-        layer?.borderWidth = 0.5
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    override var wantsUpdateLayer: Bool { true }
-
-    override func updateLayer() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = MeetingControlsPanel.Colors.drawer.cgColor
-            layer?.borderColor = NSColor.separatorColor.cgColor
+    override func setFrameSize(_ newSize: NSSize) {
+        let previousWidth = frame.width
+        super.setFrameSize(newSize)
+        if newSize.width != previousWidth {
+            onSizeChanged?()
         }
     }
 }

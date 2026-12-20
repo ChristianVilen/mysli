@@ -22,7 +22,13 @@ final class WorkspaceWindowTests: XCTestCase {
         meetingsFolder: (() -> URL)? = nil,
         hasJob: @escaping (MeetingFolder) -> Bool = { _ in false },
         wordsToCheck: @escaping (MeetingFolder) -> Int = { _ in 0 },
+        knownWords: @escaping () -> KnownWordsList = { .empty },
+        checkWords: @escaping (MeetingFolder) -> Void = { _ in },
         canRetry: @escaping (MeetingFolder) -> Bool = { _ in false },
+        retry: @escaping (MeetingFolder) -> Void = { _ in },
+        notesView: @escaping (MeetingFolder) throws -> MeetingTypedNotesView? = { _ in nil },
+        leftNotes: @escaping (MeetingFolder) -> Void = { _ in },
+        copy: @escaping (String) -> Void = { _ in },
         askKnowledgeBases: @escaping () -> [KnowledgeBaseProfile] = { [] },
         enabledKnowledgeBases: @escaping () -> [KnowledgeBaseProfile] = { [] },
         defaultKnowledgeBase: @escaping () -> KnowledgeBaseProfile? = { nil },
@@ -35,24 +41,37 @@ final class WorkspaceWindowTests: XCTestCase {
             recordingMeeting: { nil },
             hasJob: hasJob,
             wordsToCheck: wordsToCheck,
-            knownWords: { .empty },
-            checkWords: { _ in },
+            knownWords: knownWords,
+            checkWords: checkWords,
             canUpdateSummary: { _ in false },
             updateSummary: { _, _ in },
             updateNotes: { _ in },
             canRetry: canRetry,
-            retry: { _ in },
-            notesView: { _ in nil },
-            leftNotes: { _ in },
+            retry: retry,
+            notesView: notesView,
+            leftNotes: leftNotes,
             openURL: { _ in },
             showInFinder: { _ in },
-            copy: { _ in },
+            copy: copy,
             summaryEngines: { [.cli(.claude)] },
             askKnowledgeBases: askKnowledgeBases,
             enabledKnowledgeBases: enabledKnowledgeBases,
             defaultKnowledgeBase: defaultKnowledgeBase,
             asker: asker,
             knowledgeBaseStore: knowledgeBaseStore
+        )
+    }
+
+    @MainActor
+    private func makeNotesServices() -> MeetingViewerServices {
+        var openSession: MeetingTypedNotesSession?
+        return makeServices(
+            notesView: { folder in
+                let session = try openSession ?? MeetingTypedNotesSession(meeting: folder)
+                openSession = session
+                return MeetingTypedNotesView(session: session, requestUpdate: {})
+            },
+            leftNotes: { _ in openSession = nil }
         )
     }
 
@@ -124,7 +143,7 @@ final class WorkspaceWindowTests: XCTestCase {
     }
 
     @MainActor
-    func testSwitchingTabsUpdatesToolbarVisibilityTitlesAndAskStyle() async throws {
+    func testSwitchingTabsUpdatesToolbarVisibilityTitlesAndAskStyle() throws {
         let meeting = try makeMeeting(title: "Quarterly Sync", at: localDate(2026, 12, 18, 10, 30))
         let controller = WorkspaceWindowController(
             services: makeServices(wordsToCheck: { _ in 2 }),
@@ -132,7 +151,10 @@ final class WorkspaceWindowTests: XCTestCase {
             present: { _ in },
             presentSheet: { _, _ in }
         )
-        defer { controller.close() }
+        defer {
+            controller.meetingsSplit?.leave()
+            controller.close()
+        }
 
         let window = try XCTUnwrap(controller.window)
         var openedSettings: [SettingsPage] = []
@@ -142,42 +164,436 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertEqual(window.title, Bundle.main.appName)
         XCTAssertEqual(window.subtitle, "")
         XCTAssertEqual(controller.toggleSidebarItem?.isHidden, true)
-        XCTAssertTrue(controller.retryItem.isHidden)
-        XCTAssertTrue(controller.copySummaryItem.isHidden)
-        XCTAssertTrue(controller.sendToKBItem.isHidden)
-        XCTAssertTrue(controller.checkWordsItem.isHidden)
-        XCTAssertTrue(controller.moreItem.isHidden)
         XCTAssertFalse(controller.settingsItem.isHidden)
+        XCTAssertEqual(window.toolbar?.items.map(\.itemIdentifier),
+                       [.toggleSidebar, .flexibleSpace, NSToolbarItem.Identifier("workspaceTabs"), .flexibleSpace, NSToolbarItem.Identifier("settings")])
 
         _ = (controller.settingsItem.target as? NSObject)?.perform(controller.settingsItem.action, with: controller.settingsItem)
         XCTAssertEqual(openedSettings, [.general])
 
+        let beforeTabSwitch = window.frame
         controller.showMeeting(meeting)
         let split = try XCTUnwrap(controller.meetingsSplit)
-        await split.detail.loadTask?.value
+        let detail = split.detail
+        XCTAssertEqual(window.frame, beforeTabSwitch)
         XCTAssertEqual(controller.selectedTab, .meetings)
         XCTAssertEqual(controller.tabControl.selectedSegment, WorkspaceWindowController.Tab.meetings.rawValue)
         XCTAssertEqual(controller.toggleSidebarItem?.isHidden, false)
-        XCTAssertFalse(controller.copySummaryItem.isHidden)
-        XCTAssertFalse(controller.moreItem.isHidden)
-        XCTAssertFalse(controller.checkWordsItem.isHidden)
         XCTAssertFalse(controller.settingsItem.isHidden)
+        XCTAssertFalse(detail.headerBar.isHidden)
+        XCTAssertFalse(detail.metadataLabel.stringValue.isEmpty)
+        XCTAssertTrue(detail.retryButton.isHidden)
+        XCTAssertTrue(detail.sendToKBButton.isHidden)
+        XCTAssertFalse(detail.copySummaryButton.isHidden)
+        XCTAssertFalse(detail.moreButton.isHidden)
+        XCTAssertTrue(detail.headerMoreMenu === controller.moreMenu)
+        for button: NSButton in [detail.retryButton, detail.checkWordsButton, detail.sendToKBButton,
+                                 detail.copySummaryButton, detail.moreButton, detail.inspectorToggleButton] {
+            XCTAssertEqual(button.keyEquivalent, "", "header buttons must never own window-local key equivalents")
+            XCTAssertFalse(button.accessibilityLabel()?.isEmpty ?? true)
+            XCTAssertFalse(button.toolTip?.isEmpty ?? true)
+        }
         XCTAssertEqual(window.title, "Quarterly Sync")
         XCTAssertFalse(window.subtitle.isEmpty)
 
         controller.tabControl.selectedSegment = WorkspaceWindowController.Tab.ask.rawValue
         _ = controller.tabControl.sendAction(controller.tabControl.action, to: controller.tabControl.target)
+        XCTAssertEqual(window.frame, beforeTabSwitch)
         XCTAssertEqual(controller.selectedTab, .ask)
         XCTAssertEqual(window.title, "Ask")
         XCTAssertEqual(window.subtitle, "")
         XCTAssertEqual(controller.toggleSidebarItem?.isHidden, true)
-        XCTAssertTrue(controller.copySummaryItem.isHidden)
-        XCTAssertTrue(controller.moreItem.isHidden)
-        XCTAssertTrue(controller.checkWordsItem.isHidden)
         XCTAssertFalse(controller.settingsItem.isHidden)
         let askView = try XCTUnwrap(controller.askView)
         XCTAssertEqual(askView.style, .fullPage)
         XCTAssertTrue(askView.closeButton.isHidden)
+    }
+
+    @MainActor
+    func testSwitchingTabsNeverResizesWindowAcrossCompactDefaultAndWideSizes() throws {
+        let meeting = try makeMeeting(title: "Quarterly Sync", at: localDate(2026, 12, 18, 10, 30))
+        let controller = WorkspaceWindowController(
+            services: makeServices(wordsToCheck: { _ in 2 }),
+            activation: .fake(),
+            present: { _ in },
+            presentSheet: { _, _ in }
+        )
+        defer {
+            controller.meetingsSplit?.leave()
+            controller.close()
+        }
+        let window = try XCTUnwrap(controller.window)
+
+        let defaultFrame = window.frame
+        controller.selectTab(.meetings)
+        controller.detail?.show(meeting, pane: .transcript)
+        window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertEqual(window.frame, defaultFrame, "Default Meetings changed frame")
+
+        window.setContentSize(NSSize(width: 1400, height: 900))
+        let wideFrame = window.frame
+        window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertEqual(window.frame, wideFrame, "Wide Meetings changed frame")
+        controller.selectTab(.home)
+        XCTAssertEqual(window.frame, wideFrame, "Wide Home changed frame")
+
+        window.setContentSize(NSSize(width: 640, height: 480))
+        let compactFrame = window.frame
+        controller.selectTab(.meetings)
+        window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertEqual(window.frame, compactFrame, "Compact Meetings after shrink changed frame")
+        controller.selectTab(.home)
+        XCTAssertEqual(window.frame, compactFrame, "Compact Home changed frame")
+    }
+
+    @MainActor
+    func testResizingWorkspaceWindowFluidlyAcrossScreenSizes() throws {
+        let meeting = try makeMeeting(title: "Fluid Resize Sync", at: localDate(2026, 12, 18, 10, 30))
+        let controller = WorkspaceWindowController(
+            services: makeServices(),
+            activation: .fake(),
+            present: { _ in },
+            presentSheet: { _, _ in }
+        )
+        defer {
+            controller.meetingsSplit?.leave()
+            controller.close()
+        }
+        let window = try XCTUnwrap(controller.window)
+
+        controller.selectTab(.meetings)
+        controller.detail?.show(meeting, pane: .transcript)
+
+        for target in [NSSize(width: 640, height: 460),
+                       NSSize(width: 756, height: 900),
+                       NSSize(width: 1060, height: 700),
+                       NSSize(width: 1600, height: 1000)] {
+            window.setContentSize(target)
+            window.contentView?.layoutSubtreeIfNeeded()
+            XCTAssertEqual(window.contentRect(forFrameRect: window.frame).size, target, "Failed to resize cleanly to \(target)")
+        }
+    }
+
+    @MainActor
+    func testMeetingsDetailResponsiveCompactAndWideLayoutTransitions() async throws {
+        let meeting = try makeMeeting(title: "Responsive Review", at: localDate(2026, 12, 18, 10, 30))
+        try meeting.write(MeetingNoteDocument.render([
+            MeetingNoteEntry(time: .recording(5), text: "Follow up on compact mode"),
+        ]), to: .notes)
+
+        let detail = MeetingViewerDetailController(services: makeNotesServices(), scheduleHighlightClear: { _ in {} })
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 650),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = detail
+        window.setContentSize(NSSize(width: 1000, height: 650))
+        defer {
+            detail.leave()
+            window.close()
+        }
+
+        await detail.show(meeting, pane: .transcript)?.value
+        detail.view.layoutSubtreeIfNeeded()
+
+        XCTAssertFalse(detail.isCompactLayout)
+        XCTAssertTrue(detail.isInspectorVisible)
+        XCTAssertFalse(detail.inspectorToggleButton.isHidden)
+        let wideSummaryWidth = detail.summaryTextView.superview?.superview?.frame.width ?? 0
+
+        detail.toggleInspector()
+        detail.view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(detail.isInspectorVisible)
+        let expandedSummaryWidth = detail.summaryTextView.superview?.superview?.frame.width ?? 0
+        XCTAssertGreaterThan(expandedSummaryWidth, wideSummaryWidth)
+
+        detail.jumpToTranscript(at: 5)
+        XCTAssertTrue(detail.isInspectorVisible)
+        XCTAssertEqual(detail.pane, .transcript)
+        XCTAssertEqual(detail.highlightedSource, .transcript)
+
+        // Focus outside inspector in wide Transcript lands on compact Summary.
+        window.makeFirstResponder(detail.summaryTextView)
+        window.setContentSize(NSSize(width: 520, height: 650))
+        detail.view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(detail.isCompactLayout)
+        XCTAssertTrue(detail.inspectorToggleButton.isHidden)
+        XCTAssertEqual(detail.compactTab, .summary)
+        XCTAssertEqual(detail.compactTabs.selectedSegment, MeetingViewerDetailController.CompactTab.summary.rawValue)
+
+        detail.selectCompactTab(.notes)
+        detail.view.layoutSubtreeIfNeeded()
+        XCTAssertNotNil(detail.embeddedNotesView)
+
+        detail.selectCompactTab(.summary)
+        detail.jumpToTranscript(at: 5)
+        XCTAssertEqual(detail.compactTab, .transcript)
+        XCTAssertEqual(detail.highlightedSource, .transcript)
+
+        detail.show(meeting, pane: .notes)
+        XCTAssertEqual(detail.compactTab, .notes)
+
+        window.setContentSize(NSSize(width: 900, height: 650))
+        detail.view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(detail.isCompactLayout)
+        XCTAssertFalse(detail.inspectorToggleButton.isHidden)
+        XCTAssertEqual(detail.pane, .notes)
+    }
+
+    @MainActor
+    func testCompactModeShowFindTargetsActivePane() throws {
+        let meeting = try makeMeeting(title: "Compact Find", at: localDate(2026, 12, 18, 10, 30))
+        try meeting.write(MeetingNoteDocument.render([
+            MeetingNoteEntry(time: .recording(5), text: "Notes needle"),
+        ]), to: .notes)
+
+        let detail = MeetingViewerDetailController(services: makeNotesServices(), scheduleHighlightClear: { _ in {} })
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 650),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = detail
+        window.setContentSize(NSSize(width: 520, height: 650))
+        defer {
+            detail.leave()
+            window.close()
+        }
+
+        detail.show(meeting, pane: .transcript)
+        detail.view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(detail.isCompactLayout)
+
+        detail.showFind()
+        XCTAssertTrue(detail.isSummaryFindBarVisible)
+        XCTAssertFalse(detail.isTranscriptFindBarVisible)
+
+        detail.selectCompactTab(.transcript)
+        XCTAssertFalse(detail.isSummaryFindBarVisible)
+        detail.showFind()
+        XCTAssertTrue(detail.isTranscriptFindBarVisible)
+
+        detail.selectCompactTab(.notes)
+        XCTAssertFalse(detail.isTranscriptFindBarVisible)
+        detail.showFind()
+        XCTAssertTrue(detail.isNotesFindBarVisible)
+    }
+
+    @MainActor
+    func testMeetingDetailBreakpointBoundaryCollapsedPersistenceFirstResponderAndPreserveTab() throws {
+        let first = try makeMeeting(title: "Alpha", at: localDate(2026, 12, 18, 10, 0))
+        let second = try makeMeeting(title: "Beta", at: localDate(2026, 12, 19, 10, 0))
+        try first.write(MeetingNoteDocument.render([
+            MeetingNoteEntry(time: .recording(5), text: "Alpha note"),
+        ]), to: .notes)
+        try second.write(MeetingNoteDocument.render([
+            MeetingNoteEntry(time: .recording(5), text: "Beta note"),
+        ]), to: .notes)
+
+        let detail = MeetingViewerDetailController(services: makeNotesServices(), scheduleHighlightClear: { _ in {} })
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 650),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = detail
+        window.setContentSize(NSSize(width: 700, height: 650))
+        defer {
+            detail.leave()
+            window.close()
+        }
+
+        detail.show(first, pane: .transcript)
+        detail.view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(detail.isCompactLayout, "700pt width must stay in wide mode")
+
+        // Collapsed inspector persists across wide -> compact (.summary) -> wide.
+        detail.toggleInspector()
+        XCTAssertFalse(detail.isInspectorVisible)
+        window.setContentSize(NSSize(width: 699, height: 650))
+        detail.view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(detail.isCompactLayout, "699pt width must enter compact mode")
+        XCTAssertEqual(detail.compactTab, .summary)
+
+        window.setContentSize(NSSize(width: 700, height: 650))
+        detail.view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(detail.isCompactLayout)
+        XCTAssertFalse(detail.isInspectorVisible)
+
+        // focusNotes() unhides collapsed inspector in wide mode, and narrowing while editing Notes preserves tab + first responder.
+        detail.show(first, pane: .notes)
+        detail.toggleInspector()
+        XCTAssertFalse(detail.isInspectorVisible)
+        detail.focusNotes()
+        XCTAssertTrue(detail.isInspectorVisible)
+        let notesEditor = try XCTUnwrap(detail.embeddedNotesView?.editor(for: try XCTUnwrap(detail.embeddedNotesView?.session.entries.first?.id)))
+        window.makeFirstResponder(notesEditor)
+        XCTAssertTrue(window.firstResponder === notesEditor)
+
+        window.setContentSize(NSSize(width: 600, height: 650))
+        detail.view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(detail.isCompactLayout)
+        XCTAssertEqual(detail.compactTab, .notes)
+        XCTAssertTrue(window.firstResponder === notesEditor, "wide -> compact must keep typing focus in Notes")
+
+        window.setContentSize(NSSize(width: 800, height: 650))
+        detail.view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(detail.isCompactLayout)
+        XCTAssertEqual(detail.pane, .notes)
+        XCTAssertTrue(window.firstResponder === notesEditor, "compact -> wide must keep typing focus in Notes")
+
+        // focusNotes() switches compact Summary to Notes, preserveCompactTab keeps it, and a transcript match overrides it.
+        window.setContentSize(NSSize(width: 600, height: 650))
+        detail.selectCompactTab(.summary)
+        detail.focusNotes()
+        XCTAssertEqual(detail.compactTab, .notes)
+
+        detail.show(second, pane: .notes, preserveCompactTab: true)
+        XCTAssertEqual(detail.compactTab, .notes)
+
+        let match = MeetingSearchSnippet(source: .transcript, text: "Hello.", matchTerm: "Hello")
+        detail.show(first, pane: .transcript, highlight: match)
+        XCTAssertEqual(detail.compactTab, .transcript)
+        XCTAssertTrue(detail.isInspectorVisible)
+    }
+
+    @MainActor
+    func testMeetingDetailFindDuringProcessingAndUnavailableNotes() async throws {
+        let pending = try MeetingFolder.create(in: tempDir, startingAt: localDate(2026, 12, 18, 12, 0))
+        FileManager.default.createFile(atPath: pending.audioURL(.microphone).path, contents: Data())
+
+        let detail = MeetingViewerDetailController(services: makeServices(notesView: { _ in nil }),
+                                                   scheduleHighlightClear: { _ in {} })
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = detail
+        window.setContentSize(NSSize(width: 900, height: 650))
+        defer {
+            detail.leave()
+            window.close()
+        }
+
+        await detail.show(pending, pane: .transcript)?.value
+        detail.view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(detail.processingCard.isHidden)
+
+        // While processing, summaryColumn is hidden so Cmd+F falls back to visible Transcript.
+        XCTAssertTrue(detail.canShowFind)
+        detail.showFind()
+        XCTAssertTrue(detail.isTranscriptFindBarVisible)
+        XCTAssertFalse(detail.isSummaryFindBarVisible)
+
+        // With inspector collapsed during processing, no findable pane is visible.
+        detail.toggleInspector()
+        XCTAssertFalse(detail.canShowFind)
+
+        // In compact mode, processing Summary and unavailable Notes (notesView == nil) disable Find.
+        window.setContentSize(NSSize(width: 520, height: 650))
+        detail.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(detail.compactTab, .summary)
+        XCTAssertFalse(detail.canShowFind)
+
+        detail.selectCompactTab(.transcript)
+        XCTAssertTrue(detail.canShowFind)
+
+        detail.selectCompactTab(.notes)
+        XCTAssertNil(detail.embeddedNotesView)
+        XCTAssertFalse(detail.canShowFind)
+    }
+
+    @MainActor
+    func testCompactModeShowsUpdateNotesBarOnSummaryAndTranscript() async throws {
+        let needsUpdate = try makeMeeting(title: "Needs Update", at: localDate(2026, 12, 19, 12, 0))
+        try needsUpdate.write("# Needs Update\n\n**[00:00:05] Me:** Kubrnetes.\n", to: .transcript)
+        try needsUpdate.write(#"{"questions": [{"heard": "Kubrnetes", "kind": "term", "quote": "Kubrnetes."}]}"#,
+                              to: .questions)
+        let known = KnownWordsList(markdown: "- Kubrnetes → **Kubernetes** ✓\n")
+        let detail = MeetingViewerDetailController(services: makeServices(knownWords: { known }),
+                                                   scheduleHighlightClear: { _ in {} })
+        detail.view.frame = NSRect(x: 0, y: 0, width: 520, height: 650)
+        defer { detail.leave() }
+
+        await detail.show(needsUpdate, pane: .transcript)?.value
+        detail.view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(detail.isCompactLayout)
+        XCTAssertEqual(detail.compactTab, .summary)
+        XCTAssertTrue(detail.isUpdateNotesBarVisible)
+
+        detail.selectCompactTab(.transcript)
+        XCTAssertTrue(detail.isUpdateNotesBarVisible)
+    }
+
+    @MainActor
+    func testMeetingDetailHeaderEmptyStateActionsAndDisplayOptions() throws {
+        let meeting = try makeMeeting(title: "Header Wiring", at: localDate(2026, 12, 18, 10, 30))
+        let detail = MeetingViewerDetailController(services: makeServices(), scheduleHighlightClear: { _ in {} })
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = detail
+        window.setContentSize(NSSize(width: 900, height: 650))
+        defer {
+            detail.leave()
+            window.close()
+        }
+
+        var fired: [String] = []
+        let menu = NSMenu()
+        detail.configureHeader(actions: MeetingDetailHeaderActions(
+            onRetry: { fired.append("retry") },
+            onCheckWords: { fired.append("checkWords") },
+            onSendToKB: { fired.append("sendToKB") },
+            onCopySummary: { fired.append("copySummary") },
+            moreMenu: menu
+        ))
+
+        // Empty state hides Copy Summary and Inspector toggle while keeping More available.
+        detail.updateHeader(MeetingDetailHeaderState())
+        XCTAssertTrue(detail.copySummaryButton.isHidden)
+        XCTAssertTrue(detail.inspectorToggleButton.isHidden)
+        XCTAssertFalse(detail.moreButton.isHidden)
+
+        detail.show(meeting, pane: .transcript)
+        detail.updateHeader(MeetingDetailHeaderState(
+            metadataText: "Fri 18 Dec 2026, 10:30 · 15 min",
+            filedInNames: ["Team Docs"],
+            canRetry: true,
+            wordsToCheck: 3,
+            canSendToKB: true,
+            canCopySummary: true,
+            hasMeeting: true
+        ))
+        XCTAssertFalse(detail.copySummaryButton.isHidden)
+        XCTAssertFalse(detail.inspectorToggleButton.isHidden)
+
+        detail.retryButton.performClick(nil)
+        detail.checkWordsButton.performClick(nil)
+        detail.sendToKBButton.performClick(nil)
+        detail.copySummaryButton.performClick(nil)
+        XCTAssertEqual(fired, ["retry", "checkWords", "sendToKB", "copySummary"])
+
+        let wasVisible = detail.isInspectorVisible
+        detail.inspectorToggleButton.performClick(nil)
+        XCTAssertEqual(detail.isInspectorVisible, !wasVisible)
+
+        // Display options propagate to filedPill, header buttons, and executiveSummaryView.
+        let highContrast = SettingsDisplayOptions(reduceTransparency: true, increaseContrast: true)
+        detail.applyDisplayOptions(highContrast)
+        detail.filedPill.updateLayer()
+        detail.checkWordsButton.updateLayer()
+        detail.copySummaryButton.updateLayer()
+        detail.executiveSummaryView.updateLayer()
+        XCTAssertGreaterThan(detail.filedPill.layer?.borderWidth ?? 0, 0.5)
+        XCTAssertGreaterThan(detail.checkWordsButton.layer?.borderWidth ?? 0, 0.75)
+        XCTAssertGreaterThan(detail.copySummaryButton.layer?.borderWidth ?? 0, 0)
+        XCTAssertGreaterThan(detail.executiveSummaryView.layer?.borderWidth ?? 0, 0.5)
+
+        let standard = SettingsDisplayOptions(reduceTransparency: false, increaseContrast: false)
+        detail.applyDisplayOptions(standard)
+        detail.filedPill.updateLayer()
+        detail.checkWordsButton.updateLayer()
+        detail.copySummaryButton.updateLayer()
+        detail.executiveSummaryView.updateLayer()
+        XCTAssertEqual(detail.filedPill.layer?.borderWidth, 0.5)
+        XCTAssertEqual(detail.checkWordsButton.layer?.borderWidth, 0.75)
+        XCTAssertEqual(detail.copySummaryButton.layer?.borderWidth, 0)
+        XCTAssertEqual(detail.executiveSummaryView.layer?.borderWidth, 0.5)
     }
 
     @MainActor
@@ -188,7 +604,10 @@ final class WorkspaceWindowTests: XCTestCase {
             present: { _ in },
             presentSheet: { _, _ in }
         )
-        defer { controller.close() }
+        defer {
+            controller.meetingsSplit?.leave()
+            controller.close()
+        }
 
         let window = try XCTUnwrap(controller.window)
         let toggleItem = try XCTUnwrap(controller.toggleSidebarItem)
@@ -238,7 +657,10 @@ final class WorkspaceWindowTests: XCTestCase {
             present: { _ in },
             presentSheet: { _, _ in }
         )
-        defer { controller.close() }
+        defer {
+            controller.meetingsSplit?.leave()
+            controller.close()
+        }
         let window = try XCTUnwrap(controller.window)
 
         controller.homeActions.onOpenMeeting = { [weak controller] folder in
@@ -289,7 +711,10 @@ final class WorkspaceWindowTests: XCTestCase {
             presentSheet: { _, _ in },
             isWindowVisible: { _ in visible }
         )
-        defer { controller.close() }
+        defer {
+            controller.meetingsSplit?.leave()
+            controller.close()
+        }
 
         controller.refreshMeetings()
         XCTAssertEqual(presentCount, 0)
@@ -351,8 +776,30 @@ final class WorkspaceWindowTests: XCTestCase {
     }
 
     @MainActor
-    func testClosingWindowLeavesMeetingsCancelsAskAndUpdatesActivation() async throws {
+    func testClosingWindowLeavesMeetingsAndUpdatesActivation() throws {
         let meeting = try makeMeeting(title: "Wrap-up", at: localDate(2026, 12, 18, 11, 0))
+        var policies: [NSApplication.ActivationPolicy] = []
+        let controller = WorkspaceWindowController(
+            services: makeServices(),
+            activation: .fake(setPolicy: { policies.append($0) }, activateApp: {}),
+            present: { _ in },
+            presentSheet: { _, _ in }
+        )
+        defer {
+            controller.meetingsSplit?.leave()
+            controller.close()
+        }
+
+        controller.showMeeting(meeting)
+        XCTAssertEqual(controller.detail?.meeting, meeting)
+
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: controller.window))
+        XCTAssertNil(controller.detail?.meeting, "meetingsSplit.leave() clears the shown meeting")
+        XCTAssertEqual(policies, [.regular, .accessory])
+    }
+
+    @MainActor
+    func testClosingWindowCancelsAskAndUpdatesActivation() async throws {
         let gate = BlockingWorkspaceAsker()
         var policies: [NSApplication.ActivationPolicy] = []
         let controller = WorkspaceWindowController(
@@ -363,10 +810,7 @@ final class WorkspaceWindowTests: XCTestCase {
         )
         defer { controller.close() }
 
-        controller.showMeeting(meeting)
-        XCTAssertEqual(controller.detail?.meeting, meeting)
-
-        controller.selectTab(.ask)
+        controller.show(.ask)
         let ask = try XCTUnwrap(controller.askController)
         let inFlight = ask.submit("Pending question?")
         await gate.waitForStart()
@@ -376,7 +820,6 @@ final class WorkspaceWindowTests: XCTestCase {
         await gate.waitForCancellation()
         await inFlight?.value
 
-        XCTAssertNil(controller.detail?.meeting, "meetingsSplit.leave() clears the shown meeting")
         XCTAssertFalse(ask.view.isAsking)
         XCTAssertEqual(ask.view.questionText, "")
         XCTAssertEqual(policies, [.regular, .accessory])
@@ -491,6 +934,50 @@ final class WorkspaceWindowTests: XCTestCase {
     }
 
     @MainActor
+    func testApplyDisplayOptionsPropagatesToLazyAndLoadedMeetings() throws {
+        let controller = WorkspaceWindowController(
+            services: makeServices(),
+            activation: .fake(),
+            present: { _ in },
+            presentSheet: { _, _ in }
+        )
+        defer {
+            controller.meetingsSplit?.leave()
+            controller.close()
+        }
+
+        let highContrast = SettingsDisplayOptions(reduceTransparency: true, increaseContrast: true)
+        controller.applyDisplayOptions(highContrast)
+
+        controller.selectTab(.meetings)
+        let meetingsView = try XCTUnwrap(controller.meetingsSplit?.view)
+        let detail = try XCTUnwrap(controller.detail)
+        let meetingsBackgrounds = descendants(meetingsView).compactMap { $0 as? SettingsBackground }
+        XCTAssertEqual(meetingsBackgrounds.count, 1)
+        XCTAssertNotNil(meetingsBackgrounds[0].layer?.backgroundColor)
+        let meetingsGlass = descendants(meetingsView).compactMap { $0 as? SettingsGlass }
+        XCTAssertEqual(meetingsGlass.count, 2)
+        for group in meetingsGlass {
+            XCTAssertNotNil(group.layer?.backgroundColor)
+        }
+        detail.filedPill.updateLayer()
+        detail.executiveSummaryView.updateLayer()
+        XCTAssertGreaterThan(detail.filedPill.layer?.borderWidth ?? 0, 0.5)
+        XCTAssertGreaterThan(detail.executiveSummaryView.layer?.borderWidth ?? 0, 0.5)
+
+        let standard = SettingsDisplayOptions(reduceTransparency: false, increaseContrast: false)
+        controller.applyDisplayOptions(standard)
+        XCTAssertNil(meetingsBackgrounds[0].layer?.backgroundColor)
+        for group in meetingsGlass {
+            XCTAssertNil(group.layer?.backgroundColor)
+        }
+        detail.filedPill.updateLayer()
+        detail.executiveSummaryView.updateLayer()
+        XCTAssertEqual(detail.filedPill.layer?.borderWidth, 0.5)
+        XCTAssertEqual(detail.executiveSummaryView.layer?.borderWidth, 0.5)
+    }
+
+    @MainActor
     func testPrepSheetDoublePresentGuardAndWindowCloseDismissal() throws {
         let controller = WorkspaceWindowController(
             services: makeServices(),
@@ -539,7 +1026,10 @@ final class WorkspaceWindowTests: XCTestCase {
             present: { _ in },
             presentSheet: { _, _ in }
         )
-        defer { controller.close() }
+        defer {
+            controller.meetingsSplit?.leave()
+            controller.close()
+        }
 
         controller.show(.home)
         XCTAssertNil(controller.openFilingSheet(), "filing sheet must not open off the Meetings tab")
@@ -567,7 +1057,10 @@ final class WorkspaceWindowTests: XCTestCase {
             present: { _ in },
             presentSheet: { _, _ in }
         )
-        defer { controller.close() }
+        defer {
+            controller.meetingsSplit?.leave()
+            controller.close()
+        }
 
         controller.selectTab(.meetings)
         let detail = try XCTUnwrap(controller.detail)
@@ -597,6 +1090,7 @@ final class WorkspaceWindowTests: XCTestCase {
     @MainActor
     func testFilingSheetBlocksPrepSheetAndDismissesOnWindowClose() async throws {
         let meeting = try makeMeeting(title: "Alpha Sync", at: localDate(2026, 12, 18, 9, 0))
+        let second = try makeMeeting(title: "Beta Sync", at: localDate(2026, 12, 19, 9, 0))
         let profile = KnowledgeBaseProfile(name: "Team Docs", kind: .localFolder(path: "/tmp/team-docs"), isEnabled: true, isDefault: true)
         let controller = WorkspaceWindowController(
             services: makeServices(
@@ -608,7 +1102,10 @@ final class WorkspaceWindowTests: XCTestCase {
             present: { _ in },
             presentSheet: { _, _ in }
         )
-        defer { controller.close() }
+        defer {
+            controller.meetingsSplit?.leave()
+            controller.close()
+        }
 
         controller.selectTab(.meetings)
         await controller.detail?.show(meeting, pane: .transcript)?.value
@@ -622,58 +1119,19 @@ final class WorkspaceWindowTests: XCTestCase {
         blockedPrep.dismiss()
         XCTAssertTrue(controller.filingSheet === filing)
 
+        controller.selectTab(.home)
+        XCTAssertNil(controller.filingSheet, "switching tabs must dismiss active filing sheet")
+
+        controller.selectTab(.meetings)
+        XCTAssertNotNil(controller.openFilingSheet())
+        controller.showMeeting(second)
+        XCTAssertNil(controller.filingSheet, "showMeeting must dismiss active filing sheet")
+        XCTAssertEqual(controller.detail?.meeting, second)
+
+        await controller.detail?.loadTask?.value
+        XCTAssertNotNil(controller.openFilingSheet())
         controller.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: controller.window))
         XCTAssertNil(controller.filingSheet)
-    }
-
-    @MainActor
-    func testSwitchingTabsDismissesFilingSheet() async throws {
-        let meeting = try makeMeeting(title: "Alpha Sync", at: localDate(2026, 12, 18, 9, 0))
-        let profile = KnowledgeBaseProfile(name: "Team Docs", kind: .localFolder(path: "/tmp/team-docs"), isEnabled: true, isDefault: true)
-        let controller = WorkspaceWindowController(
-            services: makeServices(
-                enabledKnowledgeBases: { [profile] },
-                defaultKnowledgeBase: { profile },
-                knowledgeBaseStore: { FakeWorkspaceKBStore(profile: $0) }
-            ),
-            activation: .fake(),
-            present: { _ in },
-            presentSheet: { _, _ in }
-        )
-        defer { controller.close() }
-
-        controller.selectTab(.meetings)
-        await controller.detail?.show(meeting, pane: .transcript)?.value
-        XCTAssertNotNil(controller.openFilingSheet())
-
-        controller.selectTab(.home)
-        XCTAssertNil(controller.filingSheet)
-    }
-
-    @MainActor
-    func testShowMeetingDismissesFilingSheet() async throws {
-        let first = try makeMeeting(title: "Alpha Sync", at: localDate(2026, 12, 18, 9, 0))
-        let second = try makeMeeting(title: "Beta Sync", at: localDate(2026, 12, 19, 9, 0))
-        let profile = KnowledgeBaseProfile(name: "Team Docs", kind: .localFolder(path: "/tmp/team-docs"), isEnabled: true, isDefault: true)
-        let controller = WorkspaceWindowController(
-            services: makeServices(
-                enabledKnowledgeBases: { [profile] },
-                defaultKnowledgeBase: { profile },
-                knowledgeBaseStore: { FakeWorkspaceKBStore(profile: $0) }
-            ),
-            activation: .fake(),
-            present: { _ in },
-            presentSheet: { _, _ in }
-        )
-        defer { controller.close() }
-
-        controller.selectTab(.meetings)
-        await controller.detail?.show(first, pane: .transcript)?.value
-        XCTAssertNotNil(controller.openFilingSheet())
-
-        controller.showMeeting(second)
-        XCTAssertNil(controller.filingSheet)
-        XCTAssertEqual(controller.detail?.meeting, second)
     }
 
     @MainActor
@@ -774,7 +1232,10 @@ final class WorkspaceWindowTests: XCTestCase {
             present: { _ in },
             presentSheet: { _, _ in }
         )
-        defer { controller.close() }
+        defer {
+            controller.meetingsSplit?.leave()
+            controller.close()
+        }
 
         let window = try XCTUnwrap(controller.window)
         window.setContentSize(NSSize(width: 1060, height: 700))
@@ -828,6 +1289,13 @@ final class WorkspaceWindowTests: XCTestCase {
         await split.reload().value
         try writeWindowPictures(named: "workspace-meetings")
 
+        window.setContentSize(NSSize(width: 720, height: 620))
+        try writeWindowPictures(named: "workspace-meetings-compact")
+
+        window.setContentSize(NSSize(width: 1440, height: 860))
+        try writeWindowPictures(named: "workspace-meetings-wide")
+
+        window.setContentSize(NSSize(width: 1060, height: 700))
         controller.selectTab(.ask)
         let askView = try XCTUnwrap(controller.askView)
         let doneMeetings = split.sidebar.rows.filter { $0.state == .done }.map(\.meeting)
