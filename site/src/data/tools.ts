@@ -38,7 +38,7 @@ export const tools: Tool[] = [
 			"Mysli records and transcribes your calls on your Mac. Claude or Gemini writes the summary with context from your knowledge base, and you approve every page before it is saved.",
 		shortcut: "Start from the menu bar",
 		limit:
-			"Recording, transcription, and live translation run on your Mac. Summaries, Ask, and knowledge base drafts send text to Claude or Gemini.",
+			"Recording, transcription, and live translation run on your Mac. Summaries can run on your Mac with Apple on-device AI, or send text to Claude or Gemini. Ask and knowledge base drafts use Claude or Gemini.",
 		color: "#ba3851",
 	},
 	{
