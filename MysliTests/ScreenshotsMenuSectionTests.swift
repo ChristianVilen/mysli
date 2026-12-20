@@ -79,12 +79,7 @@ final class ScreenshotsMenuSectionTests: XCTestCase {
         ])
 
         statusMenu.menuWillOpen(statusMenu.menu)
-        XCTAssertNotNil(statusMenu.menu.item(withTitle: "Show thumbnail for"))
-        statusMenu.menuDidClose(statusMenu.menu)
-
-        settings.screenshotShortcutsEnabled = false
-        statusMenu.menuWillOpen(statusMenu.menu)
-        XCTAssertNil(statusMenu.menu.item(withTitle: "Show thumbnail for"))
+        XCTAssertNil(statusMenu.menu.item(withTitle: "Show thumbnail for"), "off by default on a new install")
         statusMenu.menuDidClose(statusMenu.menu)
 
         settings.screenshotShortcutsEnabled = true
@@ -93,6 +88,11 @@ final class ScreenshotsMenuSectionTests: XCTestCase {
         let item = try XCTUnwrap(statusMenu.menu.item(withTitle: "Show thumbnail for"))
         let submenu = try XCTUnwrap(item.submenu)
         XCTAssertEqual(submenu.items.filter { $0.state == .on }.map(\.title), ["15 seconds"])
+        statusMenu.menuDidClose(statusMenu.menu)
+
+        settings.screenshotShortcutsEnabled = false
+        statusMenu.menuWillOpen(statusMenu.menu)
+        XCTAssertNil(statusMenu.menu.item(withTitle: "Show thumbnail for"))
         statusMenu.menuDidClose(statusMenu.menu)
     }
 

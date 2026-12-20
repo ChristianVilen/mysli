@@ -1,18 +1,31 @@
 import Cocoa
 
-/// The pages of the Mysli window: General, one page for each tool, then AI, Knowledge Bases, Permissions, and Help.
+/// The pages of the Mysli window: General, Core (Meetings, Knowledge Bases, Dictation, AI),
+/// Utilities (in `MysliTool` order), then Permissions and Help.
 enum SettingsPage: CaseIterable {
-    case general, screenshots, clipboard, windows, keepAwake, meetings, dictation, launcher, ai, knowledgeBases, permissions, help
+    case general, meetings, knowledgeBases, dictation, ai, launcher, screenshots, clipboard, windows, keepAwake, permissions, help
 
-    var tool: MysliTool? {
-        switch self {
+    static func page(for tool: MysliTool) -> Self {
+        switch tool {
+        case .meetings: .meetings
+        case .dictation: .dictation
+        case .launcher: .launcher
         case .screenshots: .screenshots
         case .clipboard: .clipboard
         case .windows: .windows
         case .keepAwake: .keepAwake
+        }
+    }
+
+    var tool: MysliTool? {
+        switch self {
         case .meetings: .meetings
         case .dictation: .dictation
         case .launcher: .launcher
+        case .screenshots: .screenshots
+        case .clipboard: .clipboard
+        case .windows: .windows
+        case .keepAwake: .keepAwake
         case .general, .ai, .knowledgeBases, .permissions, .help: nil
         }
     }
@@ -37,7 +50,7 @@ enum SettingsPage: CaseIterable {
         case .clipboard: "Find and paste what you copied before."
         case .windows: "Move the active window with the keyboard."
         case .keepAwake: "Keep your Mac awake while a long task runs."
-        case .meetings: "Record a call. \(Bundle.main.appName) writes a transcript and a summary on this Mac."
+        case .meetings: "Record calls on this Mac. Your chosen AI writes summaries with optional knowledge base context."
         case .dictation: "Hold a key, speak, then release to paste."
         case .launcher: "Launch apps, search local files and front-app menus, insert emoji & symbols, run offline calculations, and trigger \(Bundle.main.appName) actions from the keyboard."
         case .ai: "Choose the AI tools and providers for meeting summaries and dictation."

@@ -165,12 +165,42 @@ final class SettingsWindowControllerTests: XCTestCase {
         let before = defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary
         let window = sut.window
         sut.show()
+        XCTAssertFalse(sut.sidebar.isDrawerExpanded, "inactive utilities start collapsed in the drawer")
+        XCTAssertNil(sut.sidebar.row(of: .screenshots))
+        sut.sidebar.setDrawerExpanded(true)
         for page in SettingsPage.allCases {
             sut.sidebar.tableView.selectRowIndexes(IndexSet(integer: try XCTUnwrap(sut.sidebar.row(of: page))), byExtendingSelection: false)
             XCTAssertEqual(sut.selectedPage, page)
             XCTAssertTrue(sut.window === window)
         }
         XCTAssertEqual(defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary, before)
+    }
+
+    func testSidebarDrawerHidesDisabledToolsAndAutoExpandsWhenSelectedOrSearched() throws {
+        sut.show()
+        XCTAssertFalse(sut.sidebar.isDrawerExpanded)
+        XCTAssertNotNil(sut.sidebar.row(of: .meetings))
+        XCTAssertNotNil(sut.sidebar.row(of: .knowledgeBases))
+        XCTAssertNotNil(sut.sidebar.row(of: .dictation))
+        XCTAssertNil(sut.sidebar.row(of: .clipboard))
+        let toggleRow = try XCTUnwrap(sut.sidebar.drawerToggleRow)
+        XCTAssertFalse(sut.sidebar.tableView(sut.sidebar.tableView, shouldSelectRow: toggleRow))
+        XCTAssertTrue(sut.sidebar.isDrawerExpanded)
+        XCTAssertNotNil(sut.sidebar.row(of: .clipboard))
+
+        // Collapsing hides disabled tools again; selecting one via show() or Search auto-expands.
+        sut.sidebar.setDrawerExpanded(false)
+        XCTAssertNil(sut.sidebar.row(of: .clipboard))
+        sut.show(.clipboard)
+        XCTAssertTrue(sut.sidebar.isDrawerExpanded)
+        XCTAssertEqual(sut.selectedPage, .clipboard)
+
+        // Enabling Clipboard promotes it out of the drawer; collapsing keeps it visible in Utilities.
+        sut.clipboardHistory.performClick(nil)
+        XCTAssertTrue(settings.clipboardHistoryEnabled)
+        sut.sidebar.setDrawerExpanded(false)
+        XCTAssertNotNil(sut.sidebar.row(of: .clipboard))
+        XCTAssertNil(sut.sidebar.row(of: .screenshots))
     }
 
     func testSwitchesSavePreferencesAndApplyTypedEffects() {
@@ -184,12 +214,12 @@ final class SettingsWindowControllerTests: XCTestCase {
             control.performClick(nil)
         }
         XCTAssertTrue(settings.launchAtLogin)
-        XCTAssertFalse(settings.screenshotShortcutsEnabled)
-        XCTAssertFalse(settings.windowTilingEnabled)
-        XCTAssertFalse(settings.clipboardHistoryEnabled)
+        XCTAssertTrue(settings.screenshotShortcutsEnabled)
+        XCTAssertTrue(settings.windowTilingEnabled)
+        XCTAssertTrue(settings.clipboardHistoryEnabled)
         XCTAssertFalse(settings.keepDisplayAwake)
         XCTAssertTrue(settings.teamsSpeakerNamesEnabled)
-        XCTAssertEqual(toolEffects, [false, false, false])
+        XCTAssertEqual(toolEffects, [true, true, true])
         XCTAssertEqual(effects, [false])
         XCTAssertEqual(calendar, [true])
         XCTAssertNil(defaults.object(forKey: "calendarRecordingRemindersEnabled"),
@@ -200,9 +230,9 @@ final class SettingsWindowControllerTests: XCTestCase {
         sut.show()
         sut.keepAwakeEnabled.performClick(nil)
         sut.meetingsEnabled.performClick(nil)
-        XCTAssertFalse(settings.keepAwakeEnabled)
+        XCTAssertTrue(settings.keepAwakeEnabled)
         XCTAssertFalse(settings.meetingsEnabled)
-        XCTAssertEqual(toolEffects, [false, false])
+        XCTAssertEqual(toolEffects, [true, false])
         XCTAssertFalse(sut.calendarReminders.isEnabled)
         sut.meetingsEnabled.performClick(nil)
         XCTAssertTrue(sut.calendarReminders.isEnabled)
@@ -562,7 +592,8 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertEqual(defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary, before)
         sut.sidebar.searchField.stringValue = ""
         fire(sut.sidebar.searchField)
-        XCTAssertEqual(sut.sidebar.tableView.numberOfRows, SettingsSidebarRow.navigation.count)
+        XCTAssertEqual(sut.sidebar.tableView.numberOfRows,
+                       SettingsSidebarRow.navigation(enabledTools: settings.enabledTools, drawerExpanded: sut.sidebar.isDrawerExpanded).count)
         XCTAssertEqual(sut.sidebar.tableView.selectedRow, sut.sidebar.row(of: .meetings))
     }
 
@@ -576,7 +607,8 @@ final class SettingsWindowControllerTests: XCTestCase {
         sut.close()
         sut.show()
         XCTAssertEqual(sut.sidebar.searchField.stringValue, "")
-        XCTAssertEqual(sut.sidebar.tableView.numberOfRows, SettingsSidebarRow.navigation.count)
+        XCTAssertEqual(sut.sidebar.tableView.numberOfRows,
+                       SettingsSidebarRow.navigation(enabledTools: settings.enabledTools, drawerExpanded: sut.sidebar.isDrawerExpanded).count)
         XCTAssertEqual(sut.selectedPage, .general)
     }
 
@@ -684,6 +716,8 @@ final class SettingsWindowControllerTests: XCTestCase {
         sut.sidebar.searchField.stringValue = "screenshot shortcuts"
         fire(sut.sidebar.searchField)
         XCTAssertFalse(sut.sidebar.resultItems.contains { $0.title == "macOS shortcuts" })
+        settings.screenshotShortcutsEnabled = true
+        sut.refresh()
         sut.showScreenshotConflicts([.captureArea])
         XCTAssertTrue(sut.sidebar.resultItems.contains { $0.title == "macOS shortcuts" })
         settings.screenshotShortcutsEnabled = false

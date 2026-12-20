@@ -10,6 +10,10 @@ import SwiftUI
     onboardingPreview(startingAt: .meetings)
 }
 
+#Preview("Onboarding · Knowledge base", traits: .fixedLayout(width: 760, height: 700)) {
+    onboardingPreview(startingAt: .knowledgeBase)
+}
+
 #Preview("Onboarding · AI", traits: .fixedLayout(width: 760, height: 700)) {
     onboardingPreview(startingAt: .ai)
 }

@@ -202,38 +202,59 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(sut.meetingContextFile?.path, "/other/context.md")
     }
 
-    func testWindowTilingDefaultsToTrueAndRoundTrips() {
-        XCTAssertTrue(sut.windowTilingEnabled)
-        sut.windowTilingEnabled = false
+    func testWindowTilingDefaultsToFalseOnNewInstallAndRoundTrips() {
         XCTAssertFalse(sut.windowTilingEnabled)
+        sut.windowTilingEnabled = true
+        XCTAssertTrue(sut.windowTilingEnabled)
+        XCTAssertTrue(Settings(defaults: defaults, loginItem: loginItem).windowTilingEnabled)
+        sut.windowTilingEnabled = false
         XCTAssertFalse(Settings(defaults: defaults, loginItem: loginItem).windowTilingEnabled)
     }
 
-    func testScreenshotShortcutsDefaultToOnAndRoundTrip() {
-        XCTAssertTrue(sut.screenshotShortcutsEnabled)
+    func testScreenshotShortcutsDefaultToOffOnNewInstallAndRoundTrip() {
+        XCTAssertFalse(sut.screenshotShortcutsEnabled)
+        sut.screenshotShortcutsEnabled = true
+        XCTAssertEqual(defaults.object(forKey: "screenshotShortcutsEnabled") as? Bool, true)
+        XCTAssertTrue(Settings(defaults: defaults, loginItem: loginItem).screenshotShortcutsEnabled)
         sut.screenshotShortcutsEnabled = false
         XCTAssertEqual(defaults.object(forKey: "screenshotShortcutsEnabled") as? Bool, false)
-        XCTAssertFalse(Settings(defaults: defaults, loginItem: loginItem).screenshotShortcutsEnabled)
     }
 
-    func testClipboardHistoryEnabledDefaultsToTrueAndRoundTrips() {
-        XCTAssertTrue(sut.clipboardHistoryEnabled)
-        sut.clipboardHistoryEnabled = false
+    func testClipboardHistoryEnabledDefaultsToFalseOnNewInstallAndRoundTrips() {
         XCTAssertFalse(sut.clipboardHistoryEnabled)
+        sut.clipboardHistoryEnabled = true
+        XCTAssertTrue(sut.clipboardHistoryEnabled)
+        XCTAssertTrue(Settings(defaults: defaults, loginItem: loginItem).clipboardHistoryEnabled)
+        sut.clipboardHistoryEnabled = false
         XCTAssertFalse(Settings(defaults: defaults, loginItem: loginItem).clipboardHistoryEnabled)
     }
 
     func testToolSwitchesReadWithoutWritingAndPersistWithTheirKeys() {
-        for (key, property) in [("keepAwakeEnabled", \Settings.keepAwakeEnabled),
-                                ("meetingsEnabled", \Settings.meetingsEnabled)] {
-            XCTAssertTrue(sut[keyPath: property])
-            XCTAssertNil(defaults.object(forKey: key))
-            sut[keyPath: property] = false
-            XCTAssertEqual(defaults.object(forKey: key) as? Bool, false)
-            XCTAssertFalse(Settings(defaults: defaults, loginItem: loginItem)[keyPath: property])
-            sut[keyPath: property] = true
-            XCTAssertEqual(defaults.object(forKey: key) as? Bool, true)
+        for (key, property, expectedDefault) in [
+            ("meetingsEnabled", \Settings.meetingsEnabled, true),
+            ("dictationEnabled", \Settings.dictationEnabled, true),
+            ("keepAwakeEnabled", \Settings.keepAwakeEnabled, false)
+        ] {
+            XCTAssertEqual(sut[keyPath: property], expectedDefault, key)
+            XCTAssertNil(defaults.object(forKey: key), key)
+            sut[keyPath: property] = !expectedDefault
+            XCTAssertEqual(defaults.object(forKey: key) as? Bool, !expectedDefault, key)
+            XCTAssertEqual(Settings(defaults: defaults, loginItem: loginItem)[keyPath: property], !expectedDefault, key)
+            sut[keyPath: property] = expectedDefault
+            XCTAssertEqual(defaults.object(forKey: key) as? Bool, expectedDefault, key)
         }
+    }
+
+    func testExistingInstallWithFinishedOnboardingPreservesLegacyDefaultsWithoutWriting() {
+        defaults.set(true, forKey: "onboardingFinished")
+        defaults.set(false, forKey: "clipboardHistoryEnabled")
+        let before = defaults.persistentDomain(forName: "SettingsTests")! as NSDictionary
+        let upgraded = Settings(defaults: defaults, loginItem: loginItem)
+
+        XCTAssertEqual(upgraded.enabledTools, [.screenshots, .windows, .keepAwake, .meetings])
+        XCTAssertFalse(upgraded.dictationEnabled)
+        XCTAssertFalse(upgraded.launcherEnabled)
+        XCTAssertEqual(defaults.persistentDomain(forName: "SettingsTests")! as NSDictionary, before)
     }
 
     func testMeetingsFolderDefaultsToMysliMeetingsInTheHomeFolderAndPreservesExistingLegacyFolder() {

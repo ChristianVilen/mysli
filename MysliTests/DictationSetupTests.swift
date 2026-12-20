@@ -94,27 +94,27 @@ final class DictationSetupTests: XCTestCase {
             f.controller.shutdown()
         }
     }
-    func testOptInAndPreferenceKeysSurviveReloadWithoutReadWrites() {
+    func testDefaultSelectionAndPreferenceKeysSurviveReloadWithoutReadWrites() {
         let suite = "DictationSetupTests.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
-        XCTAssertFalse(settings.enabledTools.contains(.dictation))
+        XCTAssertTrue(settings.enabledTools.contains(.dictation))
         XCTAssertEqual(settings.dictationKeyMode, .fn)
         XCTAssertTrue(settings.dictationNearbyText)
         let onboarding = Onboarding(settings: settings, defaults: defaults, screenshotConflicts: { [] })
-        XCTAssertFalse(onboarding.selectedTools.contains(.dictation))
+        XCTAssertTrue(onboarding.selectedTools.contains(.dictation))
         XCTAssertTrue(defaults.persistentDomain(forName: suite)?.isEmpty ?? true)
         onboarding.skip()
-        XCTAssertFalse(onboarding.selectedTools.contains(.dictation))
-        settings.setEnabled(.dictation, enabled: true)
+        XCTAssertTrue(onboarding.selectedTools.contains(.dictation))
+        settings.setEnabled(.dictation, enabled: false)
         settings.dictationKeyMode = .carbon
         settings.dictationNearbyText = false
-        XCTAssertEqual(defaults.object(forKey: "dictationEnabled") as? Bool, true)
+        XCTAssertEqual(defaults.object(forKey: "dictationEnabled") as? Bool, false)
         XCTAssertEqual(defaults.string(forKey: "dictationKeyMode"), "carbon")
         XCTAssertEqual(defaults.object(forKey: "dictationNearbyText") as? Bool, false)
         let reloaded = Settings(defaults: defaults, loginItem: FakeLoginItem())
-        XCTAssertTrue(reloaded.enabledTools.contains(.dictation))
+        XCTAssertFalse(reloaded.enabledTools.contains(.dictation))
         XCTAssertEqual(reloaded.dictationKeyMode, .carbon)
         XCTAssertFalse(reloaded.dictationNearbyText)
     }

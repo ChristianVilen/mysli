@@ -27,7 +27,7 @@ final class DictationMenuSection: NSObject, MenuSection, NSMenuItemValidation {
     }
 
     func buildMenuSection(into menu: NSMenu) {
-        menu.addItem(.sectionHeader(title: "Dictation"))
+        menu.addItem(.toolHeader(.dictation))
         for item in polishWarning {
             item.isEnabled = false
             menu.addItem(item)

@@ -7,7 +7,9 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
     /// Runs at the first search, so that the pages behind the results can wait until then.
     var makeCatalog: () -> [SettingsSearchDestination] = { [] }
     private lazy var catalog = makeCatalog()
-    private var rows = SettingsSidebarRow.navigation
+    private var enabledTools: Set<MysliTool> = MysliTool.defaultSelection
+    private(set) var isDrawerExpanded = false
+    private var rows: [SettingsSidebarRow] = []
     private var selectedPage: SettingsPage = .general
     /// Whether each catalog entry was available at the last search.
     private var searchedAvailability: [Bool] = []
@@ -22,6 +24,7 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
         let navigationTable = SettingsNavigationTable()
         tableView = navigationTable
         super.init(nibName: nil, bundle: nil)
+        rows = SettingsSidebarRow.navigation(enabledTools: enabledTools, drawerExpanded: isDrawerExpanded)
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 210, height: 700))
         view = root
         tableView.style = .sourceList
@@ -37,7 +40,7 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
         tableView.dataSource = self
         tableView.delegate = self
         tableView.target = self
-        tableView.action = #selector(activateResult)
+        tableView.action = #selector(activateRow)
         navigationTable.onReturn = { [weak self] in
             self?.handle(#selector(NSResponder.insertNewline(_:))) ?? false
         }
@@ -83,19 +86,71 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func select(_ page: SettingsPage) {
-        selectedPage = page
-        guard !isSearching, let row = row(of: page), tableView.selectedRow != row else { return }
-        tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        tableView.scrollRowToVisible(row)
+    func updateEnabledTools(_ tools: Set<MysliTool>) {
+        guard tools != enabledTools else { return }
+        enabledTools = tools
+        // If the currently viewed tool was just turned off, keep it visible inside the drawer.
+        if let activeTool = selectedPage.tool, !enabledTools.contains(activeTool) {
+            isDrawerExpanded = true
+        }
+        if !isSearching { reloadNavigationRows() }
     }
 
-    /// The table row of `page`, or nil while search results replace the pages.
+    func setDrawerExpanded(_ expanded: Bool) {
+        guard expanded != isDrawerExpanded else { return }
+        isDrawerExpanded = expanded
+        if !isSearching { reloadNavigationRows() }
+    }
+
+    func toggleDrawer() {
+        setDrawerExpanded(!isDrawerExpanded)
+    }
+
+    func select(_ page: SettingsPage) {
+        selectedPage = page
+        if !isSearching, let tool = page.tool, !enabledTools.contains(tool), !isDrawerExpanded {
+            isDrawerExpanded = true
+            reloadNavigationRows()
+            return
+        }
+        guard !isSearching, let row = row(of: page), tableView.selectedRow != row else { return }
+        reloading = true
+        tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        tableView.scrollRowToVisible(row)
+        reloading = false
+    }
+
+    /// The table row of `page`, or nil while search results replace the pages or the tool is in the closed drawer.
     func row(of page: SettingsPage) -> Int? {
         rows.firstIndex {
             if case .page(let candidate) = $0 { return candidate == page }
             return false
         }
+    }
+
+    /// The table row of the turned-off tools drawer toggle, or nil when all tools are enabled or while searching.
+    var drawerToggleRow: Int? {
+        rows.firstIndex {
+            if case .drawerToggle = $0 { return true }
+            return false
+        }
+    }
+
+    private func reloadNavigationRows() {
+        let nextRows = SettingsSidebarRow.navigation(enabledTools: enabledTools, drawerExpanded: isDrawerExpanded)
+        reloading = true
+        rows = nextRows
+        tableView.reloadData()
+        if let row = row(of: selectedPage) {
+            tableView.allowsEmptySelection = false
+            tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            tableView.scrollRowToVisible(row)
+        } else {
+            tableView.allowsEmptySelection = true
+            tableView.deselectAll(nil)
+        }
+        reloading = false
+        NSAccessibility.post(element: tableView, notification: .layoutChanged)
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
@@ -106,7 +161,15 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        !self.tableView(tableView, isGroupRow: row)
+        guard rows.indices.contains(row) else { return false }
+        switch rows[row] {
+        case .header: return false
+        case .drawerToggle:
+            // Clicking the drawer row toggles the turned-off tools without losing the active page.
+            toggleDrawer()
+            return false
+        case .page, .result: return true
+        }
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
@@ -120,6 +183,7 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
         let page: SettingsPage
         switch rows[row] {
         case .header(let title): return headerCell(title)
+        case .drawerToggle(let count, let expanded): return drawerToggleCell(count: count, expanded: expanded)
         case .page(let shown): page = shown
         case .result(let destination): page = destination.item.page
         }
@@ -162,8 +226,11 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
                 copy.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
             ])
         }
+        let isDisabledTool = item == nil && page.tool.map { !enabledTools.contains($0) } == true
         cell.imageView?.image = page.icon(size: 20)
+        cell.imageView?.alphaValue = isDisabledTool ? 0.55 : 1
         cell.textField?.stringValue = item?.title ?? page.title
+        cell.textField?.textColor = isDisabledTool ? .secondaryLabelColor : .labelColor
         if let item {
             cell.pageLabel.stringValue = switch item.kind {
             case .setting: page.title
@@ -172,6 +239,10 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
             }
             cell.toolTip = "\(page.title) > \(item.title)"
             cell.setAccessibilityLabel("\(item.title), \(cell.pageLabel.stringValue)")
+        } else if isDisabledTool {
+            cell.setAccessibilityLabel("\(page.title), off")
+        } else {
+            cell.setAccessibilityLabel(page.title)
         }
         return cell
     }
@@ -198,6 +269,49 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
         return cell
     }
 
+    private func drawerToggleCell(count: Int, expanded: Bool) -> NSView {
+        let identifier = NSUserInterfaceItemIdentifier("drawerToggleCell")
+        let cell: NSTableCellView
+        if let reused = tableView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView {
+            cell = reused
+        } else {
+            cell = NSTableCellView()
+            cell.identifier = identifier
+            let chevron = NSImageView()
+            chevron.setAccessibilityElement(false)
+            chevron.contentTintColor = .secondaryLabelColor
+            let label = NSTextField(labelWithString: "")
+            label.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+            label.textColor = .secondaryLabelColor
+            label.lineBreakMode = .byTruncatingTail
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            cell.imageView = chevron
+            cell.textField = label
+            for child in [chevron, label] {
+                child.translatesAutoresizingMaskIntoConstraints = false
+                cell.addSubview(child)
+            }
+            NSLayoutConstraint.activate([
+                chevron.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
+                chevron.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+                chevron.widthAnchor.constraint(equalToConstant: 14),
+                chevron.heightAnchor.constraint(equalToConstant: 14),
+                label.leadingAnchor.constraint(equalTo: chevron.trailingAnchor, constant: 6),
+                label.trailingAnchor.constraint(equalTo: cell.trailingAnchor),
+                label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
+            ])
+        }
+        let symbolName = expanded ? "chevron.down" : "chevron.right"
+        let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+        cell.imageView?.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config)
+        let title = "More tools (\(count))"
+        cell.textField?.stringValue = title
+        cell.setAccessibilityRole(.disclosureTriangle)
+        cell.setAccessibilityLabel("\(title), \(expanded ? "expanded" : "collapsed")")
+        return cell
+    }
+
     func clearSearch() {
         guard isSearching || !searchField.stringValue.isEmpty else { return }
         searchField.stringValue = ""
@@ -209,7 +323,9 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
         searchedAvailability = catalog.map { $0.isAvailable() }
         let available = zip(catalog, searchedAvailability).filter(\.1).map(\.0)
         let results = SettingsSearch.matches(searchField.stringValue, in: available.map(\.item)).map { available[$0] }
-        let nextRows = searching ? results.map(SettingsSidebarRow.result) : SettingsSidebarRow.navigation
+        let nextRows = searching
+            ? results.map(SettingsSidebarRow.result)
+            : SettingsSidebarRow.navigation(enabledTools: enabledTools, drawerExpanded: isDrawerExpanded)
         reloading = true
         tableView.allowsEmptySelection = true
         tableView.deselectAll(nil)
@@ -229,7 +345,7 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
             tableView.selectRowIndexes(IndexSet(integer: selection), byExtendingSelection: false)
             tableView.scrollRowToVisible(selection)
         }
-        tableView.allowsEmptySelection = isSearching
+        tableView.allowsEmptySelection = isSearching || selection == nil
         resultStatus.isHidden = !isSearching
         resultStatus.stringValue = rows.isEmpty ? "No results. Try another word."
             : "\(rows.count) \(rows.count == 1 ? "result" : "results")"
@@ -244,7 +360,7 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
         refreshSearchResults()
     }
 
-    @objc private func activateResult() {
+    @objc private func activateRow() {
         let row = tableView.selectedRow
         guard rows.indices.contains(row), case .result = rows[row] else { return }
         onSelect?(rows[row])
@@ -258,7 +374,7 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
         guard isSearching else { return false }
         switch command {
         case #selector(NSResponder.insertNewline(_:)):
-            activateResult()
+            activateRow()
         case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)):
             guard !rows.isEmpty else { return true }
             let step = command == #selector(NSResponder.moveDown(_:)) ? 1 : -1
@@ -281,7 +397,7 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
         name.font = .systemFont(ofSize: 15, weight: .semibold)
         let words = SettingsLayout.stack(spacing: 2)
         SettingsLayout.add(name, to: words)
-        SettingsLayout.add(SettingsLayout.label("A daily mix of Mac tools", size: 11, secondary: true), to: words)
+        SettingsLayout.add(SettingsLayout.label("Meetings and voice for Mac", size: 11, secondary: true), to: words)
         words.setHuggingPriority(.defaultLow, for: .horizontal)
         let header = NSStackView(views: [icon, words])
         header.distribution = .fill
@@ -296,12 +412,36 @@ enum SettingsSidebarRow {
     /// A section title. It cannot be selected.
     case header(String)
     case page(SettingsPage)
+    /// Expands or collapses the drawer of turned-off tools.
+    case drawerToggle(count: Int, expanded: Bool)
     case result(SettingsSearchDestination)
 
-    /// The rows while nobody searches: General without a header, then the tools, then the app.
-    static let navigation: [SettingsSidebarRow] = [.page(.general), .header("Tools")]
-        + SettingsPage.allCases.filter { $0.tool != nil }.map(SettingsSidebarRow.page)
-        + [.header("App"), .page(.ai), .page(.knowledgeBases), .page(.permissions), .page(.help)]
+    /// General, then Core (Meetings, Knowledge Bases, Dictation, AI), then enabled Utilities,
+    /// then any turned-off tools inside a collapsible drawer, then App (Permissions, Help).
+    static func navigation(enabledTools: Set<MysliTool>, drawerExpanded: Bool) -> [SettingsSidebarRow] {
+        var result: [SettingsSidebarRow] = [.page(.general), .header("Core")]
+        if enabledTools.contains(.meetings) { result.append(.page(.meetings)) }
+        result.append(.page(.knowledgeBases))
+        if enabledTools.contains(.dictation) { result.append(.page(.dictation)) }
+        result.append(.page(.ai))
+
+        let activeUtilities = MysliTool.utilityTools.filter { enabledTools.contains($0) }
+        if !activeUtilities.isEmpty {
+            result.append(.header("Utilities"))
+            result += activeUtilities.map { .page(SettingsPage.page(for: $0)) }
+        }
+
+        let disabledTools = MysliTool.allCases.filter { !enabledTools.contains($0) }
+        if !disabledTools.isEmpty {
+            result.append(.drawerToggle(count: disabledTools.count, expanded: drawerExpanded))
+            if drawerExpanded {
+                result += disabledTools.map { .page(SettingsPage.page(for: $0)) }
+            }
+        }
+
+        result += [.header("App"), .page(.permissions), .page(.help)]
+        return result
+    }
 
     var item: SettingsSearchItem? {
         guard case .result(let destination) = self else { return nil }

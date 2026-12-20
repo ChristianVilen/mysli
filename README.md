@@ -1,6 +1,6 @@
 # Mysli
 
-Mysli is a macOS menu bar app with seven tools: screenshots, clipboard history, window tiling, Keep Awake, meeting notes, dictation, and Launcher. The name is Finnish for muesli.
+Mysli is a macOS menu bar app built around local AI meeting notes with knowledge base integration and hold-to-talk dictation, alongside five optional Mac utilities: Launcher, screenshots, clipboard history, window tiling, and Keep Awake. The name is Finnish for muesli.
 
 Website: [getmysli.app](https://getmysli.app)
 
@@ -31,92 +31,22 @@ brew install --cask mysli
 
 The first launch shows these steps. Mysli shows only the steps for the tools that you choose, and the dots at the bottom count only those steps:
 
-1. **Choose your tools.** Opens directly with a welcome header. No tool starts selected. Select at least one tool to continue. A tool that you clear turns off and releases its shortcuts. When you select Dictation, choose its key here: **Fn / Globe** or **Control + Option + D**.
+1. **Choose your tools.** Opens directly with a welcome header. **Meetings** and **Dictation** start selected, and the five Mac utilities (**Launcher**, **Screenshots**, **Clipboard**, **Windows**, and **Keep Awake**) sit in a collapsible **More Mac utilities** group. Select at least one tool to continue. A tool that you clear turns off and releases its shortcuts. When **Dictation** is selected, choose its key here: **Fn / Globe** or **Control + Option + D**.
 2. **Set up Meetings**, when you select Meetings. Choose the meetings folder, the meeting language, and **Calendar reminders**, which starts off. When reminders are on, you can also choose **Remind me**, the time of the reminder. A new folder is for new meetings only. Mysli moves no files.
-3. **Choose your AI tools**, when you select Meetings or Dictation. Pick the AI tool you want to use (Claude API, Gemini API, Claude Code, or Antigravity for Meetings; Claude API, Gemini API, Claude Code, Apple on-device when available on this Mac, or Local only for Dictation). Mysli shows only the API key, model, or CLI setup that your choice needs. You can also continue and set this up later on the **AI** page in Settings.
-4. **Screenshot shortcuts**, when you select Screenshots and macOS uses `Shift+Command+3` or `Shift+Command+4`. It shows how to turn off those macOS shortcuts, and each row changes to **Ready** when you turn its shortcut off. You can continue and do this later on the **Screenshots** page in Settings.
-5. **Allow access.** Grant the permissions for your tools. **Finish** works even when some permissions are missing.
+3. **Connect a knowledge base**, when you select Meetings. Optional step to add a local Markdown folder (such as an Obsidian vault) so summaries use your docs and Ask searches both. You can also skip this and configure knowledge bases later on the **Knowledge Bases** page in Settings.
+4. **Choose your AI tools**, when you select Meetings or Dictation. Pick the AI tool you want to use (Claude API, Gemini API, Claude Code, or Antigravity for Meetings; Claude API, Gemini API, Claude Code, Apple on-device when available on this Mac, or Local only for Dictation). Mysli shows only the API key, model, or CLI setup that your choice needs. You can also continue and set this up later on the **AI** page in Settings.
+5. **Screenshot shortcuts**, when you select Screenshots and macOS uses `Shift+Command+3` or `Shift+Command+4`. It shows how to turn off those macOS shortcuts, and each row changes to **Ready** when you turn its shortcut off. You can continue and do this later on the **Screenshots** page in Settings.
+6. **Allow access.** Grant the permissions for your tools. **Finish** works even when some permissions are missing.
 
 The tools that you choose apply when you click **Continue** on **Choose your tools**. The dictation key and the choices on the later steps save immediately, as in Settings. **Back** does not undo them.
 
-When you click **Continue** on **Choose your tools**, Mysli starts to download the speech models that your tools need: the models of the meeting language if you selected Meetings, and the Whisper model if you selected Dictation. Nothing downloads before that click, unless you click **Skip setup**, which turns on Meetings. The AI step shows the state of the download in its **Speech models** section, for example "Mysli is downloading the speech models (about 1.5 GB) in the background. You can continue." The download continues after setup closes. If it fails, click **Try Again**. If speech recognition does not support the meeting language, the section says so.
+When you click **Continue** on **Choose your tools**, Mysli starts to download the speech models that your tools need: the models of the meeting language if you selected Meetings, and the Whisper model if you selected Dictation. Nothing downloads before that click, unless you click **Skip setup**, which turns on Meetings and Dictation. The AI step shows the state of the download in its **Speech models** section, for example "Mysli is downloading the speech models (about 1.5 GB) in the background. You can continue." The download continues after setup closes. If it fails, click **Try Again**. If speech recognition does not support the meeting language, the section says so.
 
 Mysli saves the step and your choices. If macOS asks you to quit and reopen Mysli after you grant Screen Recording, setup continues at the saved step. If that step no longer applies, setup continues at **Choose your tools**.
 
-**Skip setup** turns on the five default tools (Screenshots, Clipboard, Windows, Keep Awake, and Meetings) and leaves Dictation and Launcher off. After **Show Setup Again**, Skip setup keeps your current tools. You can change the tools later in **Settings…**. After setup, Mysli opens the **Permissions** page at launch when an enabled tool lacks access.
+**Skip setup** turns on the two core tools (**Meetings** and **Dictation**) and leaves the five utilities off. Existing installs keep their saved tool choices. After **Show Setup Again**, Skip setup keeps your current tools. You can change the tools later in **Settings…**. After setup, Mysli opens the **Permissions** page at launch when an enabled tool lacks access.
 
 Mysli has no Dock icon while only the menu is in use. The Dock icon appears while a Mysli window is open.
-
-## Screenshots
-
-| Shortcut          | Action                                                                                     |
-| ----------------- | ------------------------------------------------------------------------------------------ |
-| `Shift+Command+4` | Drag to capture an area. Press Space before you click to capture a window. Escape cancels. |
-| `Shift+Command+3` | Capture the screen under the pointer.                                                      |
-
-Mysli saves each screenshot as a PNG in `~/Screenshots/`, for example `Screenshot_2026-02-23_at_14-30-00.png`, and copies it to the clipboard.
-
-A thumbnail then appears in the bottom-right corner for 5 seconds. **Show thumbnail for** in the menu bar or Settings changes the time to 3, 5, or 15 seconds, or Forever. Click the thumbnail to open the editor:
-
-- Pick **Draw**, **Arrow**, **Rectangle**, or **Pixelate** in the toolbar. Draw, Arrow, and Rectangle use the selected color (red, yellow, blue, or black).
-- **Undo** or `Command+Z` removes the last stroke, arrow, rectangle, or pixelated region.
-- Pick **Crop** and drag a box. Drag its handles to resize it, or drag inside it to move it.
-- Pick **Select Text** to drag-select text in the screenshot with on-device Live Text and copy it with `Command+C`, or use the Live Text button in the corner to copy all text. Switching back to a drawing or crop tool pauses text selection.
-- **Done** saves the result over the file and updates the clipboard.
-- While a meeting is recording or paused, **Attach to Meeting** appears on the thumbnail and in the editor toolbar. Clicking it saves the screenshot (or the current edited and cropped image in the editor) into the active meeting's `attachments` folder and adds a timestamped row to `notes.md`.
-- The trash button, on the thumbnail or in the editor, deletes the file and its clipboard entry.
-
-Up to five thumbnails stay in a stack. Click **Combine** between two adjacent thumbnails to join those screenshots into one image. Active thumbnails and **Combine** buttons are excluded from new screenshots, so back-to-back captures never include the corner stack.
-
-If macOS already uses the two shortcuts, Mysli lists the conflict in its menu. Click that menu line to open the **Screenshots** page in Settings. While a conflict exists, the page has a **macOS shortcuts** section, with a row for each shortcut that shows **macOS uses this** or **Ready**. After setup, Mysli opens this page one time by itself, unless you already saw the **Screenshot shortcuts** step. Choose **Open Keyboard Settings…**, then **Keyboard Shortcuts… → Screenshots**, and turn off these two macOS shortcuts:
-
-- **Save picture of screen as a file**
-- **Save picture of selected area as a file**
-
-Mysli tries again within a few seconds, and the rows change. It never changes macOS settings for you. To keep the macOS screenshot tool, turn off **Use Mysli for screenshots** in Settings.
-
-## Clipboard history
-
-Press `Shift+Command+C` to open a list of recent copies, newest first. Type to filter the list, select an item with the arrow keys, and press Return to paste it into the app that you used. A preview pane on the right shows the selected item — full scrollable text or a larger image preview — along with compact metadata such as character count or dimensions and when it was copied. For formatted text, Mysli first asks whether to keep the formatting. Paste without formatting is selected, so a second Return pastes plain text.
-
-Mysli records text and images, including its own screenshots. It skips empty copies, text that is only white space, and copies that a password manager marks as concealed or transient.
-
-The history stays in memory and is never written to disk, so a restart empties it. It holds at most 100 items and about 100 MB of images, and it drops the oldest images first. Mysli does not record an item over 50 MB.
-
-Turning **Clipboard history** off in Settings clears the history and releases the shortcut.
-
-## Window tiling
-
-| Shortcut                     | Action                                                                                       |
-| ---------------------------- | -------------------------------------------------------------------------------------------- |
-| `Control+Option+Left Arrow`  | Fill the left half of the display. Press again to step across into the next display left.    |
-| `Control+Option+Right Arrow` | Fill the right half of the display. Press again to step across into the next display right.  |
-| `Control+Option+Up Arrow`    | Fill the top half of the display. Press again to step across into a display above.           |
-| `Control+Option+Down Arrow`  | Fill the bottom half of the display. Press again to step across into a display below.        |
-| `Control+Option+Return`      | Maximize the window. Press again to restore its previous frame.                              |
-| `Control+Option+C`           | Center the window without changing its size.                                                 |
-
-With more than one display, Mysli tiles the window on the screen that it overlaps the most. Repeating a half shortcut steps across the edge onto the near half of the next display along that axis, with wrap-around (so side-by-side monitors step left/right through every half without vertical shortcuts jumping sideways). Screenshots follow the pointer instead.
-
-Each successful tile or display hop flashes a brief translucent target outline at the destination frame (a quick opacity fade when Reduce Motion is on).
-
-When two windows are tiled side-by-side on a display, dragging their shared middle edge resizes both windows together so their edges stay flush.
-
-When Stage Manager is on with its recent-apps strip shown and a display has two or more windows, halves and maximize leave room for the Stage Manager strip on the left and a small gap on the other sides on every display, and center centers within that area without changing the window's size.
-
-Turn **Window tiling** off in Settings to release the shortcuts.
-
-### Customize or unbind shortcuts
-
-On any tool's Settings page (**Screenshots**, **Clipboard**, **Windows**, **Dictation**, or **Launcher**), click a shortcut to record a new key combination, or press Escape to cancel. Custom shortcuts require at least one modifier key (Control, Option, Shift, or Command) and cannot duplicate another Mysli shortcut. Use the clear button beside a shortcut to unbind it individually without turning off the tool, or the reset button to restore its default. Mysli never changes macOS keyboard preferences.
-
-## Keep Awake
-
-In the **Keep Awake** section of the menu, choose 30m, 1h, 2h, 4h, or ∞ (until you turn it off). **Turn Off** ends the session. A blue dot at the lower right of the menu bar icon marks an active session, and the menu shows the time left.
-
-**Keep screen on** starts on. Turn it off to let the display sleep and lock on its normal schedule. The change applies to an active session without restarting its timer.
-
-Closing the lid of a laptop still sleeps the Mac, unless the laptop has power and an external display.
 
 ## Meeting notes
 
@@ -466,9 +396,80 @@ Launcher is an opt-in, offline, keyboard-first search bar for launching apps, fi
 - **Spotlight shortcut conflict:** if macOS uses `Command+Space` for Spotlight, the **Launcher** page in Settings shows live status and step-by-step instructions to turn off **Show Spotlight search** in Keyboard Settings, or you can bind a different shortcut. Mysli never modifies macOS keyboard preferences.
 - **History:** Launcher stores compact local frecency rankings in `~/Library/Application Support/Mysli/launcher-history.json` (short-prefix learning never records meeting titles or file paths). Click **Clear Launcher History** on the Launcher Settings page to erase it.
 
+## Screenshots
+
+| Shortcut          | Action                                                                                     |
+| ----------------- | ------------------------------------------------------------------------------------------ |
+| `Shift+Command+4` | Drag to capture an area. Press Space before you click to capture a window. Escape cancels. |
+| `Shift+Command+3` | Capture the screen under the pointer.                                                      |
+
+Mysli saves each screenshot as a PNG in `~/Screenshots/`, for example `Screenshot_2026-02-23_at_14-30-00.png`, and copies it to the clipboard.
+
+A thumbnail then appears in the bottom-right corner for 5 seconds. **Show thumbnail for** in the menu bar or Settings changes the time to 3, 5, or 15 seconds, or Forever. Click the thumbnail to open the editor:
+
+- Pick **Draw**, **Arrow**, **Rectangle**, or **Pixelate** in the toolbar. Draw, Arrow, and Rectangle use the selected color (red, yellow, blue, or black).
+- **Undo** or `Command+Z` removes the last stroke, arrow, rectangle, or pixelated region.
+- Pick **Crop** and drag a box. Drag its handles to resize it, or drag inside it to move it.
+- Pick **Select Text** to drag-select text in the screenshot with on-device Live Text and copy it with `Command+C`, or use the Live Text button in the corner to copy all text. Switching back to a drawing or crop tool pauses text selection.
+- **Done** saves the result over the file and updates the clipboard.
+- While a meeting is recording or paused, **Attach to Meeting** appears on the thumbnail and in the editor toolbar. Clicking it saves the screenshot (or the current edited and cropped image in the editor) into the active meeting's `attachments` folder and adds a timestamped row to `notes.md`.
+- The trash button, on the thumbnail or in the editor, deletes the file and its clipboard entry.
+
+Up to five thumbnails stay in a stack. Click **Combine** between two adjacent thumbnails to join those screenshots into one image. Active thumbnails and **Combine** buttons are excluded from new screenshots, so back-to-back captures never include the corner stack.
+
+If macOS already uses the two shortcuts, Mysli lists the conflict in its menu. Click that menu line to open the **Screenshots** page in Settings. While a conflict exists, the page has a **macOS shortcuts** section, with a row for each shortcut that shows **macOS uses this** or **Ready**. After setup, Mysli opens this page one time by itself, unless you already saw the **Screenshot shortcuts** step. Choose **Open Keyboard Settings…**, then **Keyboard Shortcuts… → Screenshots**, and turn off these two macOS shortcuts:
+
+- **Save picture of screen as a file**
+- **Save picture of selected area as a file**
+
+Mysli tries again within a few seconds, and the rows change. It never changes macOS settings for you. To keep the macOS screenshot tool, turn off **Use Mysli for screenshots** in Settings.
+
+## Clipboard history
+
+Press `Shift+Command+C` to open a list of recent copies, newest first. Type to filter the list, select an item with the arrow keys, and press Return to paste it into the app that you used. A preview pane on the right shows the selected item — full scrollable text or a larger image preview — along with compact metadata such as character count or dimensions and when it was copied. For formatted text, Mysli first asks whether to keep the formatting. Paste without formatting is selected, so a second Return pastes plain text.
+
+Mysli records text and images, including its own screenshots. It skips empty copies, text that is only white space, and copies that a password manager marks as concealed or transient.
+
+The history stays in memory and is never written to disk, so a restart empties it. It holds at most 100 items and about 100 MB of images, and it drops the oldest images first. Mysli does not record an item over 50 MB.
+
+Turning **Clipboard history** off in Settings clears the history and releases the shortcut.
+
+## Window tiling
+
+| Shortcut                     | Action                                                                                       |
+| ---------------------------- | -------------------------------------------------------------------------------------------- |
+| `Control+Option+Left Arrow`  | Fill the left half of the display. Press again to step across into the next display left.    |
+| `Control+Option+Right Arrow` | Fill the right half of the display. Press again to step across into the next display right.  |
+| `Control+Option+Up Arrow`    | Fill the top half of the display. Press again to step across into a display above.           |
+| `Control+Option+Down Arrow`  | Fill the bottom half of the display. Press again to step across into a display below.        |
+| `Control+Option+Return`      | Maximize the window. Press again to restore its previous frame.                              |
+| `Control+Option+C`           | Center the window without changing its size.                                                 |
+
+With more than one display, Mysli tiles the window on the screen that it overlaps the most. Repeating a half shortcut steps across the edge onto the near half of the next display along that axis, with wrap-around (so side-by-side monitors step left/right through every half without vertical shortcuts jumping sideways). Screenshots follow the pointer instead.
+
+Each successful tile or display hop flashes a brief translucent target outline at the destination frame (a quick opacity fade when Reduce Motion is on).
+
+When two windows are tiled side-by-side on a display, dragging their shared middle edge resizes both windows together so their edges stay flush.
+
+When Stage Manager is on with its recent-apps strip shown and a display has two or more windows, halves and maximize leave room for the Stage Manager strip on the left and a small gap on the other sides on every display, and center centers within that area without changing the window's size.
+
+Turn **Window tiling** off in Settings to release the shortcuts.
+
+### Customize or unbind shortcuts
+
+On any tool's Settings page (**Screenshots**, **Clipboard**, **Windows**, **Dictation**, or **Launcher**), click a shortcut to record a new key combination, or press Escape to cancel. Custom shortcuts require at least one modifier key (Control, Option, Shift, or Command) and cannot duplicate another Mysli shortcut. Use the clear button beside a shortcut to unbind it individually without turning off the tool, or the reset button to restore its default. Mysli never changes macOS keyboard preferences.
+
+## Keep Awake
+
+In the **Utilities → Keep Awake** submenu of the menu bar, choose 30m, 1h, 2h, 4h, or ∞ (until you turn it off). While a session is active, Mysli shows the remaining time and **Turn Off** at the top level of the menu bar menu so you can stop it in one click, and marks the menu bar icon with a blue dot at the lower right.
+
+**Keep screen on** starts on. Turn it off to let the display sleep and lock on its normal schedule. The change applies to an active session without restarting its timer.
+
+Closing the lid of a laptop still sleeps the Mac, unless the laptop has power and an external display.
+
 ## Settings
 
-**Settings…** in the menu, or Command-comma, opens the Mysli window. Its sidebar has General, then **Tools** with one page for each tool, then **App** with AI, Knowledge Bases, Permissions, and Help. General holds **Launch at login**, **Show Setup Again**, and the updates. Each tool page holds the switch of the tool, its settings, its shortcuts, and a guide. The AI page lets you choose your preferred AI solution and adapts to show only the models, API key, or command-line tool status that it needs, with an option to use a different tool for dictation. Any saved API key for an unselected provider stays in a collapsed **Other saved API keys** disclosure so you can remove it anytime. The page also shows the speech models. Changes save immediately. A tool that is off has no menu section.
+**Settings…** in the menu, or Command-comma, opens the Mysli window. Its sidebar has General, then **Core** (Meetings, Knowledge Bases, Dictation, and AI), then **Utilities** for any enabled utility tools, a collapsible **More tools** drawer for any tools that are currently off, and **App** with Permissions and Help. General holds **Launch at login**, **Show Setup Again**, and the updates. Each tool page holds the switch of the tool, its settings, its shortcuts, and a guide. The AI page lets you choose your preferred AI solution and adapts to show only the models, API key, or command-line tool status that it needs, with an option to use a different tool for dictation. Any saved API key for an unselected provider stays in a collapsed **Other saved API keys** disclosure so you can remove it anytime. The page also shows the speech models. Changes save immediately. A tool that is off has no menu section; enabled menu utilities (Screenshots and Keep Awake) live under the **Utilities** submenu, with an active Keep Awake session surfaced at the top level.
 
 **Search Settings**, or Command-F, finds a setting, a shortcut, a permission, or a guide. Search accepts partial words, common names such as "startup", and one typing mistake in a longer word.
 
@@ -508,17 +509,17 @@ Once a day, Mysli asks GitHub for the newest version. When there is an update, M
 
 ## Permissions
 
-| Tool or choice     | Access                       |
-| ------------------ | ---------------------------- |
-| Screenshots        | Screen Recording             |
-| Clipboard          | Accessibility                |
-| Windows            | Accessibility                |
-| Keep Awake         | None                         |
-| Meetings           | Microphone, Screen Recording |
-| Dictation          | Microphone, Accessibility    |
-| Fn dictation       | Input Monitoring also        |
+| Tool or choice     | Access                           |
+| ------------------ | -------------------------------- |
+| Meetings           | Microphone, Screen Recording     |
+| Calendar reminders | Calendar, Notifications          |
+| Dictation          | Microphone, Accessibility        |
+| Fn dictation       | Input Monitoring also            |
 | Launcher           | Accessibility, Files and Folders |
-| Calendar reminders | Calendar, Notifications      |
+| Screenshots        | Screen Recording                 |
+| Clipboard          | Accessibility                    |
+| Windows            | Accessibility                    |
+| Keep Awake         | None                             |
 
 The **Permissions** page in Settings shows only the rows that your tools need, and the rows update while the page is open. Click **Allow** or **Grant** on a row.
 

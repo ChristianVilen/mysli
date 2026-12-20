@@ -39,24 +39,27 @@ final class ToolControllerTests: XCTestCase {
 
     func testSelectionSavesAllToolsBeforeApplyingLiveEffects() async {
         sut = makeController()
-        let selection = ToolSelection(tools: [.meetings], calendarReminders: true)
+        let selection = ToolSelection(tools: [.meetings, .screenshots], calendarReminders: true)
         await sut.apply(selection).value
 
-        XCTAssertEqual(settings.enabledTools, [.meetings])
-        XCTAssertEqual(effects, [Change(tool: .screenshots, enabled: false),
-                                 Change(tool: .clipboard, enabled: false),
-                                 Change(tool: .windows, enabled: false), Change(tool: .keepAwake, enabled: false)])
-        XCTAssertEqual(savedAtEffect, [[.meetings], [.meetings], [.meetings], [.meetings]])
+        XCTAssertEqual(settings.enabledTools, [.meetings, .screenshots])
+        XCTAssertEqual(effects, [Change(tool: .dictation, enabled: false),
+                                 Change(tool: .screenshots, enabled: true)])
+        XCTAssertEqual(savedAtEffect, [[.meetings, .screenshots], [.meetings, .screenshots]])
+        for key in ["meetingsEnabled", "dictationEnabled", "launcherEnabled", "screenshotShortcutsEnabled",
+                    "clipboardHistoryEnabled", "windowTilingEnabled", "keepAwakeEnabled"] {
+            XCTAssertNotNil(defaults.object(forKey: key), "full apply locks in \(key)")
+        }
         XCTAssertEqual(reminderChanges, [true])
         XCTAssertTrue(settings.calendarRecordingRemindersEnabled)
     }
 
     func testSingleToolChangeKeepsOtherChoicesAndDoesNotApplyAnUnchangedToolAgain() async {
         sut = makeController()
-        await sut.setEnabled(.windows, enabled: false).value
-        await sut.setEnabled(.windows, enabled: false).value
-        XCTAssertEqual(settings.enabledTools, [.screenshots, .clipboard, .keepAwake, .meetings])
-        XCTAssertEqual(effects, [Change(tool: .windows, enabled: false)])
+        await sut.setEnabled(.windows, enabled: true).value
+        await sut.setEnabled(.windows, enabled: true).value
+        XCTAssertEqual(settings.enabledTools, [.meetings, .dictation, .windows])
+        XCTAssertEqual(effects, [Change(tool: .windows, enabled: true)])
         XCTAssertTrue(reminderChanges.isEmpty)
     }
 

@@ -71,6 +71,7 @@ final class SettingsPermissionsTests: XCTestCase {
     }
 
     func testSettingsSuppliesChoicesActionsAndGrantsWithoutWritingPreferences() throws {
+        settings.dictationEnabled = false
         settings.clipboardHistoryEnabled = false
         settings.windowTilingEnabled = false
         settings.calendarRecordingRemindersEnabled = true
@@ -89,6 +90,8 @@ final class SettingsPermissionsTests: XCTestCase {
     }
 
     func testPermissionRefreshRemovesHiddenRowsFromTheKeyboardOrder() throws {
+        settings.screenshotShortcutsEnabled = true
+        settings.dictationEnabled = false
         controller.show(.permissions)
         settings.meetingsEnabled = false
         controller.renderPermissions(.init(accessibility: true, screenRecording: false, microphone: .notDetermined,
@@ -98,6 +101,7 @@ final class SettingsPermissionsTests: XCTestCase {
     }
 
     func testShortcutSetupRequiresAVisibleScreenshotConflictAndRunsOnce() {
+        settings.screenshotShortcutsEnabled = true
         XCTAssertFalse(controller.showScreenshotSetupIfNeeded(issues: []))
         XCTAssertFalse(controller.showScreenshotSetupIfNeeded(issues: [
             .init(shortcut: .tileLeft, failure: .systemConflict),

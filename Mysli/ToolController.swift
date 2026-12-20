@@ -31,20 +31,23 @@ final class ToolController {
     func setEnabled(_ tool: MysliTool, enabled: Bool) -> Task<Void, Never> {
         var tools = settings.enabledTools
         if enabled { tools.insert(tool) } else { tools.remove(tool) }
-        return apply(ToolSelection(tools: tools, calendarReminders: requestedReminders))
+        return apply(ToolSelection(tools: tools, calendarReminders: requestedReminders), persistAll: false)
     }
 
     @discardableResult
     func setCalendarReminders(_ enabled: Bool) -> Task<Void, Never> {
-        apply(ToolSelection(tools: settings.enabledTools, calendarReminders: enabled))
+        apply(ToolSelection(tools: settings.enabledTools, calendarReminders: enabled), persistAll: false)
     }
 
+    /// Saves the selected tools before running live effects. `persistAll` writes every tool's
+    /// choice so finishing setup locks in the new-install defaults independently of upgrades.
     @discardableResult
-    func apply(_ selection: ToolSelection) -> Task<Void, Never> {
+    func apply(_ selection: ToolSelection, persistAll: Bool = true) -> Task<Void, Never> {
         let before = settings.enabledTools
         let changed = MysliTool.allCases.filter { before.contains($0) != selection.tools.contains($0) }
         requestedReminders = selection.calendarReminders
-        for tool in changed { settings.setEnabled(tool, enabled: selection.tools.contains(tool)) }
+        let toSave = persistAll ? MysliTool.allCases : changed
+        for tool in toSave { settings.setEnabled(tool, enabled: selection.tools.contains(tool)) }
         for tool in changed { applyEffect(tool, selection.tools.contains(tool)) }
         if !changed.isEmpty { onChange?() }
         return Task { [weak self] in

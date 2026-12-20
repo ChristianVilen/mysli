@@ -27,7 +27,11 @@ final class OnboardingView: NSView {
     let skipButton = NSButton(title: "Skip setup", target: nil, action: nil)
     private(set) var toolButtons: [MysliTool: OnboardingCheckmarkButton] = [:]
     private(set) var toolCards: [MysliTool: SettingsGlass] = [:]
-    private var toolControls: [NSButton] = []
+    private var coreToolControls: [NSButton] = []
+    private var utilityToolControls: [NSButton] = []
+    let optionalUtilitiesToggle = NSButton(title: "", target: nil, action: nil)
+    private let optionalUtilitiesStack = SettingsLayout.stack(spacing: 8)
+    private(set) var isOptionalUtilitiesExpanded = false
     let dictationKey = DictationKeyPopUp()
     private let permissionActions: PermissionActions
     private lazy var permissionListLazy = SettingsLazy { [unowned self] in
@@ -39,6 +43,7 @@ final class OnboardingView: NSView {
     let completionRing = OnboardingCompletionRing()
     /// Built when the flow first shows the step, so that opening setup lays out only the pages it shows.
     private(set) var meetingsStep: OnboardingMeetingsStep?
+    private(set) var knowledgeBaseStep: OnboardingKnowledgeBaseStep?
     private(set) var aiStep: OnboardingAIStep?
     private(set) var screenshotGuide: SystemShortcutConflictGuide?
     var onChange: (() -> Void)?
@@ -56,11 +61,13 @@ final class OnboardingView: NSView {
     private let onDeviceAvailable: @MainActor () -> Bool
     private let openURL: (URL) -> Void
     private let meetingLanguages: any MeetingLanguageListing
+    private let makeKnowledgeBaseStep: @MainActor () -> OnboardingKnowledgeBaseStep
     private let openKeyboardSettings: () -> Void
     private let repeatingCheck: RepeatingCheck
     private var stopScreenshotCheck: (() -> Void)?
     private let tools = SettingsLayout.stack(spacing: 14)
     private let meetings = SettingsLayout.stack(spacing: 0)
+    private let knowledgeBase = SettingsLayout.stack(spacing: 0)
     private let ai = SettingsLayout.stack(spacing: 0)
     private let screenshots = SettingsLayout.stack(spacing: 16)
     private let access = SettingsLayout.stack(spacing: 16)
@@ -91,6 +98,7 @@ final class OnboardingView: NSView {
     init(model: Onboarding, settings: Settings, actions: OnboardingActions, permissionActions: PermissionActions,
          apiKeys: APIKeys, shellPaths: ShellToolPaths, meetingLanguages: any MeetingLanguageListing,
          speechModels: any SpeechModelDownloading, onDeviceAvailable: @escaping @MainActor () -> Bool = { false },
+         makeKnowledgeBaseStep: (@MainActor () -> OnboardingKnowledgeBaseStep)? = nil,
          openURL: @escaping (URL) -> Void, repeatingCheck: @escaping RepeatingCheck) {
         self.model = model
         self.settings = settings
@@ -101,6 +109,7 @@ final class OnboardingView: NSView {
         self.onDeviceAvailable = onDeviceAvailable
         self.openURL = openURL
         self.meetingLanguages = meetingLanguages
+        self.makeKnowledgeBaseStep = makeKnowledgeBaseStep ?? { OnboardingKnowledgeBaseStep(settings: settings, apiKeys: apiKeys) }
         self.repeatingCheck = repeatingCheck
         self.permissionActions = permissionActions
         openKeyboardSettings = permissionActions.keyboardSettings
@@ -182,8 +191,14 @@ final class OnboardingView: NSView {
         let leadingFooter = model.step == .tools ? skipButton : backButton
         let footer = [leadingFooter, nextButton].filter(\.isEnabled)
         return switch model.step {
-        case .tools: toolControls + (dictationKeyRow.isHidden ? [] : [dictationKey]) + footer
+        case .tools:
+            coreToolControls
+                + (dictationKeyRow.isHidden ? [] : [dictationKey])
+                + [optionalUtilitiesToggle]
+                + (isOptionalUtilitiesExpanded ? utilityToolControls : [])
+                + footer
         case .meetings: (meetingsStep?.controls ?? []) + footer
+        case .knowledgeBase: (knowledgeBaseStep?.controls ?? []) + footer
         case .ai: (aiStep?.controls ?? []) + footer
         case .screenshots: (screenshotGuide?.controls ?? []) + footer
         case .permissions: (permissionListLazy.made?.controls.filter(\.isEnabled) ?? []) + footer
@@ -219,6 +234,10 @@ final class OnboardingView: NSView {
         let dictationSelected = model.selectedTools.contains(.dictation)
         dictationKeyRow.isHidden = !dictationSelected
         dictationKeySeparator.isHidden = !dictationSelected
+        if !isOptionalUtilitiesExpanded && !model.selectedTools.isDisjoint(with: MysliTool.utilityTools) {
+            isOptionalUtilitiesExpanded = true
+        }
+        renderOptionalUtilities()
         meshBackdrop.isHidden = model.step != .tools
         updateMeshAnimation()
         renderDictationKey()
@@ -236,8 +255,15 @@ final class OnboardingView: NSView {
     /// Shows the saved values again, for example after the menu or the folder picker changed one. Writes nothing.
     func showSavedSettings() {
         meetingsStep?.refresh()
+        knowledgeBaseStep?.refresh()
         aiStep?.refresh()
         renderDictationKey()
+        updateKeyViewLoop()
+    }
+
+    func setOptionalUtilitiesExpanded(_ expanded: Bool) {
+        isOptionalUtilitiesExpanded = expanded
+        renderOptionalUtilities()
         updateKeyViewLoop()
     }
 
@@ -247,6 +273,15 @@ final class OnboardingView: NSView {
             let step = OnboardingMeetingsStep(settings: settings, languages: meetingLanguages, actions: actions)
             SettingsLayout.add(step, to: meetings)
             meetingsStep = step
+        case .knowledgeBase where knowledgeBaseStep == nil:
+            let step = makeKnowledgeBaseStep()
+            let existing = step.onChange
+            step.onChange = { [weak self] in
+                existing?()
+                self?.updateKeyViewLoop()
+            }
+            SettingsLayout.add(step, to: knowledgeBase)
+            knowledgeBaseStep = step
         case .ai where aiStep == nil:
             let step = OnboardingAIStep(settings: settings, apiKeys: apiKeys, shellPaths: shellPaths,
                                         speechModels: speechModels, selectedTools: model.selectedTools,
@@ -273,6 +308,7 @@ final class OnboardingView: NSView {
         enteredStep = model.step
         switch model.step {
         case .meetings: meetingsStep?.refresh()
+        case .knowledgeBase: knowledgeBaseStep?.refresh()
         case .ai:
             aiStep?.configure(for: model.selectedTools)
             aiStep?.lookForTools()
@@ -339,6 +375,7 @@ final class OnboardingView: NSView {
         switch step {
         case .tools: tools
         case .meetings: meetings
+        case .knowledgeBase: knowledgeBase
         case .ai: ai
         case .screenshots: screenshots
         case .permissions: access
@@ -352,9 +389,9 @@ final class OnboardingView: NSView {
         let icon = NSImageView(image: NSApp.applicationIconImage)
         icon.widthAnchor.constraint(equalToConstant: 44).isActive = true
         icon.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        let title = SettingsLayout.label("Welcome to \(appName) — choose your tools", size: 24)
+        let title = SettingsLayout.label("Welcome to \(appName)", size: 24)
         title.font = .systemFont(ofSize: 24, weight: .bold)
-        let subtitle = SettingsLayout.label("Choose the tools you want. \(appName) asks only for the permissions those tools need, and you can change everything later in Settings.", secondary: true)
+        let subtitle = SettingsLayout.label("Start with Meetings and Dictation, and turn on any extra Mac utilities you want. \(appName) asks only for the permissions your tools need, and you can change everything later in Settings.", secondary: true)
         let headerCopy = SettingsLayout.stack(spacing: 4)
         SettingsLayout.add(title, to: headerCopy)
         SettingsLayout.add(subtitle, to: headerCopy)
@@ -369,21 +406,19 @@ final class OnboardingView: NSView {
             self?.actions.setDictationKey(mode)
             self?.render()
         }
-        let cardsStack = SettingsLayout.stack(spacing: 8)
-        for (index, tool) in MysliTool.allCases.enumerated() {
+        func makeToolCard(for tool: MysliTool, index: Int) -> (SettingsGlass, OnboardingCheckmarkButton) {
             let detail = switch tool {
+            case .meetings: "Record calls on this Mac. Summarize with your chosen AI and optional knowledge base context."
+            case .dictation: "Hold a key to dictate. Transcribe speech on this Mac, optionally polish it, and paste it."
+            case .launcher: "Launch apps, find local files, search menus, insert emoji & symbols, run calculations, and trigger \(appName) actions with Command + Space."
             case .screenshots: "Capture with Shift + Command + 3 and 4, then draw, crop, or combine."
             case .clipboard: "Search and paste recent copies with Shift + Command + C."
             case .windows: "Tile windows with Control + Option and the arrow keys."
             case .keepAwake: "Keep the Mac awake for a set time."
-            case .meetings: "Record calls on this Mac. The summary tool you choose gets the transcript and your typed notes."
-            case .dictation: "Hold a key to dictate. Transcribe speech on this Mac, optionally polish it, and paste it."
-            case .launcher: "Launch apps, find local files, search menus, insert emoji & symbols, run calculations, and trigger \(appName) actions with Command + Space."
             }
             let button = OnboardingCheckmarkButton(title: tool.title, accent: tool.onboardingTint, target: self, action: #selector(toolChanged(_:)))
             button.tag = index
             toolButtons[tool] = button
-            toolControls.append(button)
             let needs: NSTextField
             if tool == .dictation {
                 needs = dictationNeeds
@@ -403,10 +438,50 @@ final class OnboardingView: NSView {
             } else {
                 SettingsLayout.fill(row, in: card.content, inset: 12)
             }
-            SettingsLayout.add(card, to: cardsStack)
+            return (card, button)
         }
-        SettingsLayout.add(cardsStack, to: tools)
+
+        let coreStack = SettingsLayout.stack(spacing: 8)
+        for (index, tool) in MysliTool.allCases.enumerated() {
+            let (card, button) = makeToolCard(for: tool, index: index)
+            if tool.tier == .core {
+                coreToolControls.append(button)
+                SettingsLayout.add(card, to: coreStack)
+            } else {
+                utilityToolControls.append(button)
+                SettingsLayout.add(card, to: optionalUtilitiesStack)
+            }
+        }
+        SettingsLayout.add(coreStack, to: tools)
+
+        optionalUtilitiesToggle.isBordered = false
+        optionalUtilitiesToggle.alignment = .left
+        optionalUtilitiesToggle.imagePosition = .imageLeading
+        optionalUtilitiesToggle.imageHugsTitle = true
+        optionalUtilitiesToggle.font = .systemFont(ofSize: 13, weight: .semibold)
+        optionalUtilitiesToggle.contentTintColor = .secondaryLabelColor
+        optionalUtilitiesToggle.target = self
+        optionalUtilitiesToggle.action = #selector(toggleOptionalUtilities)
+        tools.addArrangedSubview(optionalUtilitiesToggle)
+        SettingsLayout.add(optionalUtilitiesStack, to: tools)
         SettingsLayout.add(toolsHint, to: tools)
+        renderOptionalUtilities()
+    }
+
+    private func renderOptionalUtilities() {
+        let count = MysliTool.utilityTools.count
+        let selectedCount = MysliTool.utilityTools.filter { model.selectedTools.contains($0) }.count
+        let suffix = selectedCount > 0 ? " · \(selectedCount) selected" : ""
+        optionalUtilitiesToggle.title = "More Mac utilities (\(count))\(suffix)"
+        let symbol = isOptionalUtilitiesExpanded ? "chevron.down" : "chevron.right"
+        optionalUtilitiesToggle.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
+        optionalUtilitiesToggle.setAccessibilityExpanded(isOptionalUtilitiesExpanded)
+        optionalUtilitiesStack.isHidden = !isOptionalUtilitiesExpanded
+    }
+
+    @objc private func toggleOptionalUtilities() {
+        setOptionalUtilitiesExpanded(!isOptionalUtilitiesExpanded)
     }
 
     private func choiceRow(title: String, detail: String, needs: NSTextField, icon: NSImage, button: NSButton) -> ClickableButtonRow {

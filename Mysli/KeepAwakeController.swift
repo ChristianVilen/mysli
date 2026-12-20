@@ -41,6 +41,14 @@ final class KeepAwakeController: NSObject {
         sessionLabel(at: now())
     }
 
+    var activeRekkuStatusLabel: String? {
+        rekku.flatMap { Self.formatRekkuStatus($0.state, now: now()) }
+    }
+
+    var canCancelRekkuTimer: Bool {
+        rekku?.state.hasFutureManualTimer(now: now()) ?? false
+    }
+
     init(wakeManager: WakeManager = WakeManager(),
          now: @escaping () -> Date = { Date() },
          keepDisplayAwake: Bool,
@@ -181,8 +189,12 @@ final class KeepAwakeController: NSObject {
         deactivate()
     }
 
-    @objc private func cancelRekkuTimer(_ sender: NSMenuItem) {
+    func cancelRekkuTimer() {
         rekku?.cancelManualTimer()
+    }
+
+    @objc private func cancelRekkuTimer(_ sender: NSMenuItem) {
+        cancelRekkuTimer()
     }
 
     private func handleStateChange() {

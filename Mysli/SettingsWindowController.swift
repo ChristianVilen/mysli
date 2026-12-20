@@ -267,10 +267,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                                         setDictationKey: { [weak self] in self?.setDictationKey($0) },
                                         meetingLanguageChanged: { [weak self] in self?.onMeetingLanguageChanged?() },
                                         dictationPolishToolChanged: { [weak self] in self?.onDictationPolishToolChanged?() })
-        let view = OnboardingView(model: onboarding, settings: settings, actions: actions, permissionActions: permissionActions,
-                                  apiKeys: apiKeys, shellPaths: shellPaths, meetingLanguages: meetingLanguages,
-                                  speechModels: speechModels, onDeviceAvailable: onDeviceAvailable,
-                                  openURL: openURL, repeatingCheck: repeatingCheck)
+        let view = OnboardingView(
+            model: onboarding, settings: settings, actions: actions, permissionActions: permissionActions,
+            apiKeys: apiKeys, shellPaths: shellPaths, meetingLanguages: meetingLanguages,
+            speechModels: speechModels, onDeviceAvailable: onDeviceAvailable,
+            makeKnowledgeBaseStep: { [unowned self] in
+                let step = OnboardingKnowledgeBaseStep(
+                    settings: settings, apiKeys: apiKeys, detector: knowledgeBaseDetector,
+                    knownWordsFile: knownWordsFile, makeStore: makeKnowledgeBaseStore, chooseFolder: chooseFolder
+                )
+                step.onChange = { [weak self] in self?.knowledgeBasesDidChange() }
+                return step
+            },
+            openURL: openURL, repeatingCheck: repeatingCheck
+        )
         view.onChange = { [weak self] in self?.onboardingChanged() }
         onboardingView = view
     }
@@ -402,6 +412,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     func refresh() {
         refreshPermissionRequirements()
         let enabledTools = settings.enabledTools
+        sidebar.updateEnabledTools(enabledTools)
         for (tool, toggle) in toolSwitches { toggle.state = enabledTools.contains(tool) ? .on : .off }
         for (toggle, isOn) in [(launchAtLogin, settings.launchAtLogin), (dictationNearbyText, settings.dictationNearbyText),
                                (keepScreenOn, settings.keepDisplayAwake), (calendarReminders, settings.calendarRecordingRemindersEnabled),
@@ -694,12 +705,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         settingsContent.splitView.dividerStyle = .thin
         settingsContent.addSplitViewItem(sidebarItem)
         settingsContent.addSplitViewItem(detailItem)
+        sidebar.updateEnabledTools(settings.enabledTools)
         sidebar.onSelect = { [weak self] row in
             guard let self else { return }
             switch row {
             case .page(let page): if selectedPage != page { selectPage(page) }
             case .result(let destination): revealSearchResult(destination)
-            case .header: break
+            case .header, .drawerToggle: break
             }
         }
         window?.initialFirstResponder = launchAtLogin

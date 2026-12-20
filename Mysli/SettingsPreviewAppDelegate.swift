@@ -18,10 +18,13 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
             permissionActions: .inert, meetingLanguages: FixedMeetingLanguages.sample, openURL: { _ in },
             present: present, activation: activation)
         statusMenu = StatusMenu(sections: [
-            EnabledMenuSection(ScreenshotsMenuSection(settings: settings,
-                                                      onDurationChanged: { [weak settingsWindow] in settingsWindow?.refresh() }),
-                               isEnabled: { settings.screenshotShortcutsEnabled }),
-            EnabledMenuSection(keepAwake, isEnabled: { settings.keepAwakeEnabled })
+            UtilitiesMenuSection(
+                screenshots: ScreenshotsMenuSection(settings: settings,
+                                                    onDurationChanged: { [weak settingsWindow] in settingsWindow?.refresh() }),
+                screenshotsEnabled: { settings.screenshotShortcutsEnabled },
+                keepAwake: keepAwake,
+                keepAwakeEnabled: { settings.keepAwakeEnabled }
+            )
         ])
         super.init()
         let tools = ToolController(settings: settings, applyEffect: { [keepAwake] tool, enabled in

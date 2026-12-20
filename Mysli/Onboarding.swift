@@ -1,7 +1,7 @@
 import Foundation
 
 final class Onboarding {
-    enum Step: String, CaseIterable { case tools, meetings, ai, screenshots, permissions }
+    enum Step: String, CaseIterable { case tools, meetings, knowledgeBase, ai, screenshots, permissions }
     enum LaunchDestination { case onboarding, permissions, none }
 
     private(set) var step: Step
@@ -24,7 +24,8 @@ final class Onboarding {
         self.settings = settings
         self.defaults = defaults
         self.screenshotConflicts = screenshotConflicts
-        let tools = defaults.stringArray(forKey: "onboardingTools").map { Set($0.compactMap(MysliTool.init(rawValue:))) } ?? []
+        let tools = defaults.stringArray(forKey: "onboardingTools").map { Set($0.compactMap(MysliTool.init(rawValue:))) }
+            ?? MysliTool.defaultSelection
         selectedTools = tools
         let finished = defaults.bool(forKey: "onboardingFinished")
         isFinished = finished
@@ -118,7 +119,7 @@ final class Onboarding {
         Step.allCases.filter { candidate in
             switch candidate {
             case .tools, .permissions: true
-            case .meetings: tools.contains(.meetings)
+            case .meetings, .knowledgeBase: tools.contains(.meetings)
             case .ai: !tools.isDisjoint(with: [.meetings, .dictation])
             case .screenshots: tools.contains(.screenshots) && screenshotStep
             }

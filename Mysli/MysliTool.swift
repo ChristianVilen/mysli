@@ -1,11 +1,25 @@
 import Cocoa
 
 /// A tool that the menu and the window group their items by. The square colours are the pieces
-/// of the app icon.
+/// of the app icon. Case order is the app-wide priority order: core voice tools first, then utilities.
 enum MysliTool: String, CaseIterable {
-    case screenshots, clipboard, windows, keepAwake, meetings, dictation, launcher
+    case meetings, dictation, launcher, screenshots, clipboard, windows, keepAwake
 
-    static let defaultSelection: Set<Self> = [.screenshots, .clipboard, .windows, .keepAwake, .meetings]
+    enum Tier {
+        case core
+        case utility
+    }
+
+    var tier: Tier {
+        switch self {
+        case .meetings, .dictation: .core
+        case .launcher, .screenshots, .clipboard, .windows, .keepAwake: .utility
+        }
+    }
+
+    static let coreTools: [Self] = allCases.filter { $0.tier == .core }
+    static let utilityTools: [Self] = allCases.filter { $0.tier == .utility }
+    static let defaultSelection: Set<Self> = [.meetings, .dictation]
 
     var title: String {
         switch self {

@@ -170,16 +170,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     )
     private lazy var wordReviewWindow = WordReviewWindowController(controller: wordReview)
     private lazy var statusMenu = StatusMenu(sections: [
-        EnabledMenuSection(ScreenshotsMenuSection(settings: settings,
-                                                  onDurationChanged: { [weak self] in self?.settingsWindow.refresh() }),
-                           isEnabled: { [settings] in settings.screenshotShortcutsEnabled }),
-        EnabledMenuSection(keepAwake, isEnabled: { [settings] in settings.keepAwakeEnabled }),
         EnabledMenuSection(meetingNotes, isEnabled: { [settings] in settings.meetingsEnabled }),
         EnabledMenuSection(DictationMenuSection(controller: dictation, settings: settings, microphones: microphones,
                                                 keyState: { [apiKeys] in apiKeys.keyState(for: $0) },
                                                 onDeviceAvailable: { [onDevicePolisher] in onDevicePolisher.isAvailable },
                                                 onMicrophoneChanged: { [weak self] in self?.settingsWindow.refresh() }),
-                           isEnabled: { [settings] in settings.dictationEnabled })
+                           isEnabled: { [settings] in settings.dictationEnabled }),
+        UtilitiesMenuSection(
+            screenshots: ScreenshotsMenuSection(settings: settings,
+                                                onDurationChanged: { [weak self] in self?.settingsWindow.refresh() }),
+            screenshotsEnabled: { [settings] in settings.screenshotShortcutsEnabled },
+            keepAwake: keepAwake,
+            keepAwakeEnabled: { [settings] in settings.keepAwakeEnabled }
+        )
     ])
     private lazy var onboarding = Onboarding(settings: settings, defaults: .standard, screenshotConflicts: { [hotkeyManager] in
         hotkeyManager.systemConflicts(among: Set(SystemShortcutConflictSpec.screenshots.shortcuts))

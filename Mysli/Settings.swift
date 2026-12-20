@@ -60,23 +60,30 @@ final class Settings {
         set { defaults.set(newValue, forKey: "calendarRemindersNeedVideoLink") }
     }
 
+    /// Earlier versions finished setup without writing every tool's default key. Keeping legacy
+    /// default-on utilities enabled when `onboardingFinished` is already set preserves upgrades
+    /// without writing any preference on launch.
+    private var usesLegacyToolDefaults: Bool {
+        defaults.bool(forKey: "onboardingFinished")
+    }
+
     var screenshotShortcutsEnabled: Bool {
-        get { defaults.object(forKey: "screenshotShortcutsEnabled") as? Bool ?? true }
+        get { defaults.object(forKey: "screenshotShortcutsEnabled") as? Bool ?? usesLegacyToolDefaults }
         set { defaults.set(newValue, forKey: "screenshotShortcutsEnabled") }
     }
 
     var windowTilingEnabled: Bool {
-        get { defaults.object(forKey: "windowTilingEnabled") as? Bool ?? true }
+        get { defaults.object(forKey: "windowTilingEnabled") as? Bool ?? usesLegacyToolDefaults }
         set { defaults.set(newValue, forKey: "windowTilingEnabled") }
     }
 
     var clipboardHistoryEnabled: Bool {
-        get { defaults.object(forKey: "clipboardHistoryEnabled") as? Bool ?? true }
+        get { defaults.object(forKey: "clipboardHistoryEnabled") as? Bool ?? usesLegacyToolDefaults }
         set { defaults.set(newValue, forKey: "clipboardHistoryEnabled") }
     }
 
     var keepAwakeEnabled: Bool {
-        get { defaults.object(forKey: "keepAwakeEnabled") as? Bool ?? true }
+        get { defaults.object(forKey: "keepAwakeEnabled") as? Bool ?? usesLegacyToolDefaults }
         set { defaults.set(newValue, forKey: "keepAwakeEnabled") }
     }
 
@@ -86,7 +93,7 @@ final class Settings {
     }
 
     var dictationEnabled: Bool {
-        get { defaults.bool(forKey: "dictationEnabled") }
+        get { defaults.object(forKey: "dictationEnabled") as? Bool ?? !usesLegacyToolDefaults }
         set { defaults.set(newValue, forKey: "dictationEnabled") }
     }
 

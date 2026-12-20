@@ -29,16 +29,18 @@ final class OnboardingTests: XCTestCase {
         for tool in MysliTool.allCases { sut.setTool(tool, enabled: tools.contains(tool)) }
     }
 
-    func testFirstLaunchSelectsNoToolAndWritesNothing() {
+    func testFirstLaunchSelectsCoreToolsAndWritesNothing() {
         XCTAssertEqual(sut.step, .tools)
         XCTAssertFalse(sut.isFinished)
-        XCTAssertEqual(sut.selectedTools, [])
+        XCTAssertEqual(sut.selectedTools, MysliTool.defaultSelection)
+        XCTAssertTrue(sut.canContinue)
         XCTAssertTrue(defaults.persistentDomain(forName: suite)?.isEmpty ?? true)
     }
 
     func testContinueFromChooseToolsNeedsAtLeastOneTool() {
         var applied: [ToolSelection] = []
         sut.onApplyChoices = { applied.append($0) }
+        choose([])
         XCTAssertFalse(sut.canContinue)
         sut.advance()
         XCTAssertEqual(sut.step, .tools)
@@ -51,14 +53,13 @@ final class OnboardingTests: XCTestCase {
     }
 
     func testChoicesAndStepPersistBeforeToolsAreApplied() {
-        sut.setTool(.clipboard, enabled: true)
-        sut.setTool(.windows, enabled: true)
+        choose([.clipboard, .windows])
         XCTAssertNil(defaults.string(forKey: "onboardingStep"))
         XCTAssertEqual(defaults.stringArray(forKey: "onboardingTools"), ["clipboard", "windows"])
         let resumed = reload()
         XCTAssertEqual(resumed.step, .tools)
         XCTAssertEqual(resumed.selectedTools, [.clipboard, .windows])
-        XCTAssertFalse(settings.dictationEnabled)
+        XCTAssertTrue(settings.dictationEnabled, "the model does not apply tool preferences")
         XCTAssertTrue(settings.meetingsEnabled, "the model does not apply tool preferences")
     }
 
@@ -67,9 +68,9 @@ final class OnboardingTests: XCTestCase {
         let cases: [(Set<MysliTool>, [Onboarding.Step])] = [
             ([.clipboard], [.tools, .permissions]),
             ([.dictation], [.tools, .ai, .permissions]),
-            ([.meetings], [.tools, .meetings, .ai, .permissions]),
+            ([.meetings], [.tools, .meetings, .knowledgeBase, .ai, .permissions]),
             ([.screenshots], [.tools, .screenshots, .permissions]),
-            (Set(MysliTool.allCases), [.tools, .meetings, .ai, .screenshots, .permissions])
+            (Set(MysliTool.allCases), [.tools, .meetings, .knowledgeBase, .ai, .screenshots, .permissions])
         ]
         for (tools, steps) in cases {
             choose(tools)
@@ -85,13 +86,13 @@ final class OnboardingTests: XCTestCase {
             sut.advance()
             forward.append(sut.step)
         }
-        XCTAssertEqual(forward, [.meetings, .ai, .screenshots, .permissions])
+        XCTAssertEqual(forward, [.meetings, .knowledgeBase, .ai, .screenshots, .permissions])
         var backward: [Onboarding.Step] = []
         while sut.step != .tools {
             sut.back()
             backward.append(sut.step)
         }
-        XCTAssertEqual(backward, [.screenshots, .ai, .meetings, .tools])
+        XCTAssertEqual(backward, [.screenshots, .ai, .knowledgeBase, .meetings, .tools])
         sut.back()
         XCTAssertEqual(sut.step, .tools)
     }
@@ -140,10 +141,13 @@ final class OnboardingTests: XCTestCase {
         }
         sut.advance()
         XCTAssertEqual(applied, [ToolSelection(tools: [.clipboard, .meetings], calendarReminders: false)])
-        XCTAssertEqual(settings.enabledTools, [.screenshots, .clipboard, .windows, .keepAwake, .meetings], "the model does not apply tool preferences")
+        XCTAssertEqual(settings.enabledTools, [.meetings, .dictation], "the model does not apply tool preferences")
         XCTAssertEqual(sut.requiredPermissions.permissions, [.accessibility, .screenRecording, .microphone])
         XCTAssertFalse(reload().wasResumed)
         sut.advance()
+        XCTAssertEqual(sut.step, .knowledgeBase)
+        sut.advance()
+        XCTAssertEqual(sut.step, .ai)
         sut.advance()
         XCTAssertEqual(sut.step, .permissions)
         XCTAssertTrue(reload().wasResumed)
@@ -171,10 +175,10 @@ final class OnboardingTests: XCTestCase {
     }
 
     func testBackFromLaterStepReturnsToChooseToolsAndKeepsDraftChoices() {
-        sut.setTool(.keepAwake, enabled: true)
+        choose([.keepAwake])
         sut.advance()
         XCTAssertEqual(sut.step, .permissions)
-        XCTAssertTrue(settings.clipboardHistoryEnabled)
+        XCTAssertFalse(settings.clipboardHistoryEnabled)
         sut.back()
         XCTAssertEqual(reload().step, .tools)
         XCTAssertEqual(sut.selectedTools, [.keepAwake])
@@ -193,7 +197,7 @@ final class OnboardingTests: XCTestCase {
     }
 
     private func finishSetup() {
-        sut.setTool(.keepAwake, enabled: true)
+        choose([.keepAwake])
         sut.advance()
         sut.advance()
     }
@@ -221,8 +225,7 @@ final class OnboardingTests: XCTestCase {
 
     func testRestartSeedsTheDraftFromCurrentSettingsAndIsGoneAfterRelaunch() {
         finishSetup()
-        settings.setEnabled(.clipboard, enabled: false)
-        settings.setEnabled(.windows, enabled: false)
+        for tool in MysliTool.allCases { settings.setEnabled(tool, enabled: tool == .meetings || tool == .launcher) }
         var applied: [ToolSelection] = []
         sut.onApplyChoices = { applied.append($0) }
         sut.restart()
@@ -236,13 +239,13 @@ final class OnboardingTests: XCTestCase {
 
     func testSkipAfterRestartKeepsCurrentToolsAndAppliesNothing() {
         finishSetup()
-        settings.setEnabled(.clipboard, enabled: false)
+        for tool in MysliTool.allCases { settings.setEnabled(tool, enabled: tool == .meetings) }
         sut.restart()
         var applied: [ToolSelection] = []
         sut.onApplyChoices = { applied.append($0) }
         sut.skip()
         XCTAssertTrue(reload().isFinished)
-        XCTAssertEqual(settings.enabledTools, MysliTool.defaultSelection.subtracting([.clipboard]))
+        XCTAssertEqual(settings.enabledTools, [.meetings])
         XCTAssertTrue(applied.isEmpty)
         sut.restart()
         sut.advance()
@@ -261,7 +264,7 @@ final class OnboardingTests: XCTestCase {
         let missing = PermissionSnapshot(accessibility: false, screenRecording: false, microphone: .denied,
                                          calendar: .denied, notifications: .denied)
         XCTAssertEqual(sut.launchDestination(for: missing), .onboarding)
-        sut.setTool(.keepAwake, enabled: true)
+        choose([.keepAwake])
         sut.advance()
         sut.advance()
         XCTAssertTrue(reload().isFinished)
@@ -276,7 +279,7 @@ final class OnboardingTests: XCTestCase {
 
     func testThePermissionGuideMayResumeAtLaunchOnlyFromThePermissionsStepOrAfterSetup() {
         XCTAssertFalse(sut.guideMayResumeAtLaunch)
-        sut.setTool(.keepAwake, enabled: true)
+        choose([.keepAwake])
         XCTAssertFalse(sut.guideMayResumeAtLaunch)
         sut.advance()
         XCTAssertEqual(sut.step, .permissions)

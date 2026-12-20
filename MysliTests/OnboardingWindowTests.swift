@@ -37,6 +37,12 @@ final class OnboardingWindowTests: XCTestCase {
                                         activation: .fake(), isWindowVisible: { _ in true })
     }
 
+    private func clearAllTools(in view: OnboardingView) throws {
+        for tool in MysliTool.allCases where model.selectedTools.contains(tool) {
+            try XCTUnwrap(view.toolButtons[tool]).performClick(nil)
+        }
+    }
+
     func testSetupAndNormalPagesShareOneWindowAndPollOnlyOnTheAccessStep() throws {
         controller = makeController(model)
         var polling: [Bool] = []
@@ -45,9 +51,14 @@ final class OnboardingWindowTests: XCTestCase {
         controller.show(.meetings)
         let view = try XCTUnwrap(controller.onboardingView)
         XCTAssertTrue(view.window === window)
-        XCTAssertFalse(view.nextButton.isEnabled)
+        XCTAssertTrue(view.nextButton.isEnabled, "Meetings and Dictation start selected")
+        XCTAssertFalse(view.isOptionalUtilitiesExpanded, "utilities start tucked in the optional group")
         XCTAssertFalse(view.skipButton.isHidden)
         XCTAssertTrue(view.backButton.isHidden)
+        try clearAllTools(in: view)
+        XCTAssertFalse(view.nextButton.isEnabled)
+        view.optionalUtilitiesToggle.performClick(nil)
+        XCTAssertTrue(view.isOptionalUtilitiesExpanded)
         try XCTUnwrap(view.toolButtons[.clipboard]).performClick(nil)
         XCTAssertEqual(polling, [])
         view.nextButton.performClick(nil)
@@ -68,8 +79,23 @@ final class OnboardingWindowTests: XCTestCase {
         XCTAssertEqual(polling, [true, false])
     }
 
+    func testKnowledgeBaseStepAppearsAfterMeetingsAndAllowsContinuingEmpty() throws {
+        controller = makeController(model)
+        controller.show()
+        let view = try XCTUnwrap(controller.onboardingView)
+        view.nextButton.performClick(nil)
+        XCTAssertEqual(model.step, .meetings)
+        view.nextButton.performClick(nil)
+        XCTAssertEqual(model.step, .knowledgeBase)
+        let kbStep = try XCTUnwrap(view.knowledgeBaseStep)
+        XCTAssertTrue(view.nextButton.isEnabled)
+        XCTAssertTrue(kbStep.controls.contains { $0 === kbStep.knowledgeBasesView.addLocalFolderButton })
+        view.nextButton.performClick(nil)
+        XCTAssertEqual(model.step, .ai)
+    }
+
     private func chooseKeepAwakeAndContinue() {
-        model.setTool(.keepAwake, enabled: true)
+        for tool in MysliTool.allCases { model.setTool(tool, enabled: tool == .keepAwake) }
         model.advance()
     }
 
@@ -112,7 +138,9 @@ final class OnboardingWindowTests: XCTestCase {
         controller = makeController(model)
         controller.show()
         let view = try XCTUnwrap(controller.onboardingView)
-        for tool in tools { try XCTUnwrap(view.toolButtons[tool]).performClick(nil) }
+        for tool in MysliTool.allCases where model.selectedTools.contains(tool) != tools.contains(tool) {
+            try XCTUnwrap(view.toolButtons[tool]).performClick(nil)
+        }
         while model.step != .ai { view.nextButton.performClick(nil) }
         return (view, try XCTUnwrap(view.aiStep))
     }
@@ -123,6 +151,9 @@ final class OnboardingWindowTests: XCTestCase {
         let view = try XCTUnwrap(controller.onboardingView)
         XCTAssertFalse(view.meshBackdrop.isHidden)
         let meetingsCard = try XCTUnwrap(view.toolCards[.meetings])
+        XCTAssertNotNil(meetingsCard.glassTintColor, "Meetings starts selected")
+
+        try XCTUnwrap(view.toolButtons[.meetings]).performClick(nil)
         XCTAssertNil(meetingsCard.glassTintColor)
 
         try XCTUnwrap(view.toolButtons[.meetings]).performClick(nil)
@@ -137,6 +168,7 @@ final class OnboardingWindowTests: XCTestCase {
         controller = makeController(model)
         controller.show()
         let view = try XCTUnwrap(controller.onboardingView)
+        try clearAllTools(in: view)
         try XCTUnwrap(view.toolButtons[.keepAwake]).performClick(nil)
         view.nextButton.performClick(nil)
         XCTAssertEqual(model.step, .permissions)
@@ -260,7 +292,6 @@ final class OnboardingWindowTests: XCTestCase {
         controller = makeController(model)
         controller.show()
         let view = try XCTUnwrap(controller.onboardingView)
-        try XCTUnwrap(view.toolButtons[.dictation]).performClick(nil)
         XCTAssertEqual(view.dictationKeyDetail.stringValue,
                        "Hold this key to dictate. Fn needs Input Monitoring. Control + Option + D does not.")
 
@@ -368,8 +399,11 @@ final class OnboardingWindowTests: XCTestCase {
             try capture(view, in: window, name: "onboarding-\(view.model.step.rawValue)\(suffix)")
         }
         let view = try XCTUnwrap(controller.onboardingView)
-        try captureStep("-empty")
-        for tool in MysliTool.allCases { try XCTUnwrap(view.toolButtons[tool]).performClick(nil) }
+        try captureStep("-default")
+        view.setOptionalUtilitiesExpanded(true)
+        for tool in MysliTool.allCases where !model.selectedTools.contains(tool) {
+            try XCTUnwrap(view.toolButtons[tool]).performClick(nil)
+        }
         try captureStep()
         view.nextButton.performClick(nil)
         while model.step != .permissions {

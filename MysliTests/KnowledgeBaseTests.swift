@@ -439,10 +439,16 @@ final class KnowledgeBaseTests: XCTestCase {
         let (settings, defaults, suite) = makeIsolatedSettings()
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        XCTAssertNotNil(SettingsSidebarRow.navigation.firstIndex {
+        let nav = SettingsSidebarRow.navigation(enabledTools: settings.enabledTools, drawerExpanded: false)
+        let meetingsIndex = try XCTUnwrap(nav.firstIndex {
+            if case .page(.meetings) = $0 { return true }
+            return false
+        })
+        let kbIndex = try XCTUnwrap(nav.firstIndex {
             if case .page(.knowledgeBases) = $0 { return true }
             return false
         })
+        XCTAssertEqual(kbIndex, meetingsIndex + 1, "Knowledge Bases sits directly next to Meetings")
 
         let vault = tempDir.appendingPathComponent("docs-vault")
         _ = try writeFile("Conventions.md", content: "# Conventions\n", in: vault)

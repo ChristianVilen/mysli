@@ -146,6 +146,64 @@ final class StatusMenuTests: XCTestCase {
         XCTAssertLessThan(meetingNotes, settings)
     }
 
+    func testUtilitiesMenuSectionHidesWhenEmptySubmenusWhenEnabledAndPromotesActiveKeepAwake() throws {
+        let suite = "StatusMenuTests.Utilities.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
+        var now = Date(timeIntervalSinceReferenceDate: 1000)
+        let keepAwake = KeepAwakeController(
+            wakeManager: WakeManager(preventer: FakeSleepPreventer(), now: { now }),
+            now: { now },
+            keepDisplayAwake: true,
+            notifier: FakeNotifier()
+        )
+        let screenshots = ScreenshotsMenuSection(settings: settings, onDurationChanged: {})
+        var screenshotsOn = false
+        var keepAwakeOn = false
+        let utilities = UtilitiesMenuSection(
+            screenshots: screenshots,
+            screenshotsEnabled: { screenshotsOn },
+            keepAwake: keepAwake,
+            keepAwakeEnabled: { keepAwakeOn }
+        )
+        let menu = StatusMenu(sections: [utilities])
+
+        menu.menuWillOpen(menu.menu)
+        XCTAssertNil(menu.menu.items.first { $0.title == "Utilities" }, "hidden when all menu utilities are off")
+
+        keepAwakeOn = true
+        menu.menuWillOpen(menu.menu)
+        let utilitiesItem = try XCTUnwrap(menu.menu.items.first { $0.title == "Utilities" })
+        let submenu = try XCTUnwrap(utilitiesItem.submenu)
+        XCTAssertTrue(submenu.items.contains { $0.view is KeepAwakePanelView })
+        XCTAssertFalse(submenu.items.contains { $0.title == "Show thumbnail for" })
+        XCTAssertTrue(menu.menu.items.filter { !$0.isHidden }.allSatisfy { !$0.title.hasPrefix("Awake ·") })
+
+        // Starting Keep Awake promotes status + Turn Off to the top level above Utilities.
+        keepAwake.activate(.timed(30 * 60))
+        menu.menuWillOpen(menu.menu)
+        let activeHeader = try XCTUnwrap(menu.menu.items.first { !$0.isHidden && $0.title.hasPrefix("Awake ·") })
+        let turnOff = try XCTUnwrap(menu.menu.items.first { !$0.isHidden && $0.title == "Turn Off" })
+        let activeIndex = try XCTUnwrap(menu.menu.items.firstIndex(of: activeHeader))
+        let utilitiesIndex = try XCTUnwrap(menu.menu.items.firstIndex(of: utilitiesItem))
+        XCTAssertLessThan(activeIndex, utilitiesIndex)
+        XCTAssertEqual(activeHeader.title, "Awake · 30 min left")
+
+        now = now.addingTimeInterval(600)
+        utilities.menuTick()
+        XCTAssertEqual(activeHeader.title, "Awake · 20 min left")
+
+        click(turnOff)
+        XCTAssertFalse(keepAwake.isActive)
+        XCTAssertTrue(activeHeader.isHidden)
+        XCTAssertTrue(turnOff.isHidden)
+
+        screenshotsOn = true
+        menu.menuWillOpen(menu.menu)
+        XCTAssertTrue(submenu.items.contains { $0.title == "Show thumbnail for" })
+    }
+
     func testIconDiffersWhenKeepAwakeIsActive() {
         let plain = sut.icon(keepAwakeActive: false, recording: nil, warning: [])
         let badged = sut.icon(keepAwakeActive: true, recording: nil, warning: [])
