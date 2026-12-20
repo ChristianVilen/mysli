@@ -549,6 +549,49 @@ final class WindowTilingControllerTests: XCTestCase {
         controller.tile(.center)
         XCTAssertTrue(outline.flashCalls.isEmpty)
     }
+
+    func testTilingOwnOrdinaryWindowMaximizesRestoresHalvesAndCenters() {
+        let window = LocalTilingTestWindow(
+            contentRect: CGRect(x: 120, y: 140, width: 640, height: 480),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: true
+        )
+        let originalFrame = window.frame
+
+        let control = AccessibilityWindowControl(
+            frontmostPID: { 777 },
+            ownPID: 777,
+            localFocusedWindow: { window }
+        )
+        let controller = WindowTilingController(
+            windowControl: control,
+            stageManager: MockStageManagerDetecting(),
+            windowList: MockWindowListProvider(),
+            engine: TilingLayoutEngine(),
+            screens: FakeScreens(all: [screen], mainIndex: 0),
+            snapOutline: MockTilingSnapOutlining(),
+            frameObserver: FakeWindowFrameObserver()
+        )
+
+        controller.tile(.maximize)
+        XCTAssertEqual(window.frame, screen.visibleFrame)
+
+        controller.tile(.maximize)
+        XCTAssertEqual(window.frame, originalFrame)
+
+        let leftHalf = TilingLayoutEngine.halfFrame(.left, of: screen.visibleFrame)
+        let rightHalf = TilingLayoutEngine.halfFrame(.right, of: screen.visibleFrame)
+
+        controller.tile(.half(.left))
+        XCTAssertEqual(window.frame, leftHalf)
+
+        controller.tile(.half(.right))
+        XCTAssertEqual(window.frame, rightHalf)
+
+        controller.tile(.center)
+        XCTAssertEqual(window.frame, CGRect(x: 480, y: 25, width: 960, height: 1055))
+    }
 }
 
 @MainActor

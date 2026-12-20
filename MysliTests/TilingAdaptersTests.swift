@@ -312,4 +312,273 @@ final class TilingAdaptersTests: XCTestCase {
         XCTAssertNil(AccessibilityWindowControl.applyAXFrame(target: target, from: current, ops: makeOps(sizeSettable: false)))
         XCTAssertNil(AccessibilityWindowControl.applyAXFrame(target: target, from: current, ops: makeOps(readFrame: { nil })))
     }
+
+    // MARK: - Local own-window tiling support
+
+    @MainActor
+    func testLocalWindowHandleStaysStableAfterDeallocationAndDistinguishesWindows() {
+        var handleA: WindowHandle?
+        var handleB: WindowHandle?
+        weak var weakWindow: NSWindow?
+
+        autoreleasepool {
+            let window = NSWindow(
+                contentRect: CGRect(x: 100, y: 100, width: 400, height: 300),
+                styleMask: [.titled, .resizable],
+                backing: .buffered,
+                defer: true
+            )
+            let other = NSWindow(
+                contentRect: CGRect(x: 100, y: 100, width: 400, height: 300),
+                styleMask: [.titled, .resizable],
+                backing: .buffered,
+                defer: true
+            )
+            weakWindow = window
+            handleA = WindowHandle(localWindow: window)
+            handleB = WindowHandle(localWindow: window)
+            let otherHandle = WindowHandle(localWindow: other)
+            XCTAssertNil(handleA?.axElement)
+            XCTAssertTrue(handleA?.localWindow === window)
+            XCTAssertEqual(handleA, handleB)
+            XCTAssertEqual(handleA?.hashValue, handleB?.hashValue)
+            XCTAssertNotEqual(handleA, otherHandle)
+        }
+
+        XCTAssertNil(weakWindow)
+        XCTAssertNil(handleA?.localWindow)
+        XCTAssertEqual(handleA, handleB)
+        XCTAssertEqual(handleA?.hashValue, handleB?.hashValue)
+
+        let fresh = NSWindow(
+            contentRect: CGRect(x: 100, y: 100, width: 400, height: 300),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: true
+        )
+        let freshHandle = WindowHandle(localWindow: fresh)
+        XCTAssertNotEqual(handleA, freshHandle)
+
+        let dict: [WindowHandle: String] = [handleA!: "saved"]
+        XCTAssertEqual(dict[handleB!], "saved")
+        XCTAssertNil(dict[freshHandle])
+    }
+
+    @MainActor
+    func testIsTilableOwnWindowAcceptsOrdinaryTitledWindowAndRejectsPanelsSheetsAndSpecialStates() {
+        let ordinary = LocalTilingTestWindow(
+            contentRect: CGRect(x: 100, y: 100, width: 600, height: 500),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: true
+        )
+        XCTAssertTrue(AccessibilityWindowControl.isTilableOwnWindow(ordinary))
+
+        let fixedOrdinary = LocalTilingTestWindow(
+            contentRect: CGRect(x: 100, y: 100, width: 400, height: 300),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: true
+        )
+        XCTAssertTrue(AccessibilityWindowControl.isTilableOwnWindow(fixedOrdinary))
+
+        let panel = NSPanel(
+            contentRect: CGRect(x: 100, y: 100, width: 400, height: 300),
+            styleMask: [.titled, .nonactivatingPanel],
+            backing: .buffered,
+            defer: true
+        )
+        panel.level = .normal
+        XCTAssertFalse(AccessibilityWindowControl.isTilableOwnWindow(panel))
+
+        let floating = LocalTilingTestWindow(
+            contentRect: CGRect(x: 100, y: 100, width: 400, height: 300),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: true
+        )
+        floating.level = .floating
+        XCTAssertFalse(AccessibilityWindowControl.isTilableOwnWindow(floating))
+
+        let borderless = LocalTilingTestWindow(
+            contentRect: CGRect(x: 100, y: 100, width: 400, height: 300),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: true
+        )
+        XCTAssertFalse(AccessibilityWindowControl.isTilableOwnWindow(borderless))
+
+        ordinary.stubIsMiniaturized = true
+        XCTAssertFalse(AccessibilityWindowControl.isTilableOwnWindow(ordinary))
+        ordinary.stubIsMiniaturized = false
+
+        ordinary.stubIsSheet = true
+        XCTAssertFalse(AccessibilityWindowControl.isTilableOwnWindow(ordinary))
+        ordinary.stubIsSheet = false
+
+        ordinary.stubAttachedSheet = fixedOrdinary
+        XCTAssertFalse(AccessibilityWindowControl.isTilableOwnWindow(ordinary))
+        ordinary.stubAttachedSheet = nil
+    }
+
+    @MainActor
+    func testLocalWindowControlReadsFrameAndRespectsFixedSizeMiniaturizedAndFullScreen() {
+        let initial = CGRect(x: 100, y: 120, width: 420, height: 320)
+        let fixedWindow = LocalTilingTestWindow(
+            contentRect: initial,
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: true
+        )
+        let actualInitial = fixedWindow.frame
+
+        var focused: NSWindow? = fixedWindow
+        let control = AccessibilityWindowControl(
+            frontmostPID: { 999 },
+            ownPID: 999,
+            localFocusedWindow: { focused }
+        )
+
+        let resolved = control.focusedWindow()
+        XCTAssertEqual(resolved?.frame, actualInitial)
+        XCTAssertTrue(resolved?.handle.localWindow === fixedWindow)
+        XCTAssertEqual(control.frame(of: resolved!.handle), actualInitial)
+
+        let movedTarget = CGRect(x: 300, y: 240, width: actualInitial.width, height: actualInitial.height)
+        let movedAchieved = control.setFrame(movedTarget, of: resolved!.handle, from: actualInitial)
+        XCTAssertEqual(movedAchieved, movedTarget)
+        XCTAssertEqual(fixedWindow.frame, movedTarget)
+
+        let resizeTarget = CGRect(x: 0, y: 25, width: 960, height: 1055)
+        XCTAssertNil(control.setFrame(resizeTarget, of: resolved!.handle, from: movedTarget))
+        XCTAssertEqual(fixedWindow.frame, movedTarget)
+
+        let resizable = LocalTilingTestWindow(
+            contentRect: CGRect(x: 100, y: 100, width: 500, height: 400),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: true
+        )
+        let resizableBefore = resizable.frame
+        let resizableHandle = WindowHandle(localWindow: resizable)
+        resizable.extraStyleMask = [.fullScreen]
+        XCTAssertNil(control.setFrame(resizeTarget, of: resizableHandle, from: resizableBefore))
+        XCTAssertEqual(resizable.frame, resizableBefore)
+        resizable.extraStyleMask = []
+
+        resizable.stubAttachedSheet = fixedWindow
+        XCTAssertNil(control.setFrame(resizeTarget, of: resizableHandle, from: resizableBefore))
+        XCTAssertEqual(resizable.frame, resizableBefore)
+        resizable.stubAttachedSheet = nil
+
+        fixedWindow.stubIsMiniaturized = true
+        XCTAssertNil(control.frame(of: resolved!.handle))
+        XCTAssertNil(control.focusedWindow())
+        fixedWindow.stubIsMiniaturized = false
+
+        let panel = NSPanel(
+            contentRect: CGRect(x: 0, y: 0, width: 200, height: 200),
+            styleMask: [.titled, .nonactivatingPanel],
+            backing: .buffered,
+            defer: true
+        )
+        focused = panel
+        XCTAssertNil(control.focusedWindow())
+    }
+
+    @MainActor
+    func testLocalFrameObserverCoalescesMoveResizeHandlesDestroyAndCleansUp() {
+        let center = NotificationCenter()
+        let window = NSWindow(
+            contentRect: CGRect(x: 100, y: 100, width: 500, height: 400),
+            styleMask: [.titled, .resizable],
+            backing: .buffered,
+            defer: true
+        )
+        let handle = WindowHandle(localWindow: window)
+
+        var pendingActions: [@MainActor () -> Void] = []
+        var cancelledCount = 0
+        let observer = AccessibilityWindowFrameObserver(notificationCenter: center) { _, action in
+            pendingActions.append(action)
+            return { cancelledCount += 1 }
+        }
+
+        var frameChangedCount = 0
+        var destroyedCount = 0
+        observer.observe(
+            handle,
+            onFrameChanged: { frameChangedCount += 1 },
+            onDestroyed: { destroyedCount += 1 }
+        )
+
+        center.post(name: NSWindow.didResizeNotification, object: window)
+        center.post(name: NSWindow.didMoveNotification, object: window)
+        XCTAssertEqual(pendingActions.count, 1)
+        XCTAssertEqual(frameChangedCount, 0)
+
+        pendingActions.removeFirst()()
+        XCTAssertEqual(frameChangedCount, 1)
+
+        center.post(name: NSWindow.didResizeNotification, object: window)
+        XCTAssertEqual(pendingActions.count, 1)
+        center.post(name: NSWindow.didMiniaturizeNotification, object: window)
+        XCTAssertEqual(cancelledCount, 1)
+        XCTAssertEqual(destroyedCount, 1)
+        pendingActions.removeAll()
+
+        center.post(name: NSWindow.willCloseNotification, object: window)
+        XCTAssertEqual(destroyedCount, 2)
+
+        center.post(name: NSWindow.didMoveNotification, object: window)
+        XCTAssertEqual(pendingActions.count, 1)
+        observer.stopObserving(handle)
+        XCTAssertEqual(cancelledCount, 2)
+        pendingActions.removeAll()
+
+        center.post(name: NSWindow.didResizeNotification, object: window)
+        center.post(name: NSWindow.willCloseNotification, object: window)
+        XCTAssertTrue(pendingActions.isEmpty)
+        XCTAssertEqual(frameChangedCount, 1)
+        XCTAssertEqual(destroyedCount, 2)
+
+        let immediateObserver = AccessibilityWindowFrameObserver(notificationCenter: center) { _, action in
+            action()
+            return {}
+        }
+        var immediateCount = 0
+        immediateObserver.observe(
+            handle,
+            onFrameChanged: { immediateCount += 1 },
+            onDestroyed: {}
+        )
+        center.post(name: NSWindow.didResizeNotification, object: window)
+        center.post(name: NSWindow.didMoveNotification, object: window)
+        XCTAssertEqual(immediateCount, 2)
+
+        immediateObserver.stopAll()
+        center.post(name: NSWindow.didResizeNotification, object: window)
+        XCTAssertEqual(immediateCount, 2)
+    }
+}
+
+@MainActor
+final class LocalTilingTestWindow: NSWindow {
+    var extraStyleMask: NSWindow.StyleMask = []
+    var stubIsMiniaturized = false
+    var stubIsSheet = false
+    var stubAttachedSheet: NSWindow?
+
+    override var styleMask: NSWindow.StyleMask {
+        get { super.styleMask.union(extraStyleMask) }
+        set { super.styleMask = newValue }
+    }
+
+    override var isMiniaturized: Bool { stubIsMiniaturized }
+    override var isSheet: Bool { stubIsSheet }
+    override var attachedSheet: NSWindow? { stubAttachedSheet }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 }

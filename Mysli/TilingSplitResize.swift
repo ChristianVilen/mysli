@@ -376,7 +376,7 @@ final class SplitResizeCoordinator {
                 return
             }
 
-            // Stamp before and after the synchronous AX write so neither a
+            // Stamp before and after the synchronous frame write so neither a
             // re-entrant callback nor a delayed async echo triggers ping-pong.
             suppressedUntil[partnerHandle] = now().addingTimeInterval(Self.echoSuppressionDuration)
             guard var achievedPartner = windowControl.setFrame(target, of: partnerHandle, from: livePartner) else {
@@ -500,9 +500,13 @@ final class SplitResizeCoordinator {
         }
     }
 
-    private static func windowIsOnActiveSpace(_ handle: WindowHandle, expectedNSFrame: CGRect) -> Bool {
+    static func windowIsOnActiveSpace(_ handle: WindowHandle, expectedNSFrame: CGRect) -> Bool {
+        guard let element = handle.axElement else {
+            guard let window = handle.localWindow else { return false }
+            return window.isOnActiveSpace && window.isVisible && !window.isMiniaturized
+        }
         var pid: pid_t = 0
-        guard AXUIElementGetPid(handle.element, &pid) == .success, pid > 0,
+        guard AXUIElementGetPid(element, &pid) == .success, pid > 0,
               let primaryHeight = NSScreen.screens.first?.frame.height,
               let windowList = CGWindowListCopyWindowInfo(
                   [.optionOnScreenOnly, .excludeDesktopElements],

@@ -1,27 +1,112 @@
 import Cocoa
 import ApplicationServices
 
-/// Stable identity for an `AXUIElement`, for use as a dictionary key (e.g.
-/// per-window tiling and split-resize state). AXUIElement is a CFTypeRef
-/// without value semantics, so identity/equality go through `CFHash`/`CFEqual`
-/// rather than Swift's default `Hashable` synthesis.
+/// Stable identity for a window (either an external `AXUIElement` or one of
+/// Mysli's own `NSWindow`s), for use as a dictionary key (e.g. per-window
+/// tiling and split-resize state). AXUIElement is a CFTypeRef without value
+/// semantics, so AX identity/equality go through `CFHash`/`CFEqual`. Local
+/// windows lazily attach a monotonic token alongside a weak box so nothing
+/// retains the window, equality/hashing stay stable after deallocation, and
+/// memory-address reuse by a new window never collides with an old handle.
 struct WindowHandle: Hashable {
-    let element: AXUIElement
+    private final class LocalWindowToken {
+        let id: UInt64
+        init(id: UInt64) { self.id = id }
+    }
+
+    @MainActor private static var tokenAssociationKey: UInt8 = 0
+    @MainActor private static var nextLocalWindowID: UInt64 = 1
+
+    @MainActor
+    private static func localWindowID(for window: NSWindow) -> UInt64 {
+        if let existing = objc_getAssociatedObject(window, &tokenAssociationKey) as? LocalWindowToken {
+            return existing.id
+        }
+        let id = nextLocalWindowID
+        nextLocalWindowID &+= 1
+        objc_setAssociatedObject(window, &tokenAssociationKey, LocalWindowToken(id: id), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return id
+    }
+
+    private final class WeakWindowBox {
+        let id: UInt64
+        @MainActor weak var window: NSWindow?
+
+        @MainActor
+        init(_ window: NSWindow) {
+            self.id = WindowHandle.localWindowID(for: window)
+            self.window = window
+        }
+    }
+
+    private enum Storage {
+        case ax(AXUIElement)
+        case local(WeakWindowBox)
+    }
+
+    private let storage: Storage
+
+    init(element: AXUIElement) {
+        self.storage = .ax(element)
+    }
+
+    @MainActor
+    init(localWindow: NSWindow) {
+        self.storage = .local(WeakWindowBox(localWindow))
+    }
+
+    var axElement: AXUIElement? {
+        switch storage {
+        case .ax(let element): element
+        case .local: nil
+        }
+    }
+
+    @MainActor
+    var localWindow: NSWindow? {
+        switch storage {
+        case .ax: nil
+        case .local(let box): box.window
+        }
+    }
 
     static func == (lhs: WindowHandle, rhs: WindowHandle) -> Bool {
-        CFEqual(lhs.element, rhs.element)
+        switch (lhs.storage, rhs.storage) {
+        case (.ax(let a), .ax(let b)):
+            return CFEqual(a, b)
+        case (.local(let a), .local(let b)):
+            return a.id == b.id
+        case (.ax, .local), (.local, .ax):
+            return false
+        }
     }
 
     func hash(into hasher: inout Hasher) {
-        hasher.combine(CFHash(element))
+        switch storage {
+        case .ax(let element):
+            hasher.combine(0)
+            hasher.combine(CFHash(element))
+        case .local(let box):
+            hasher.combine(1)
+            hasher.combine(box.id)
+        }
     }
 }
 
 struct FocusedWindow {
-    let element: AXUIElement
+    let handle: WindowHandle
     let frame: CGRect // NS screen coordinates (bottom-left origin)
 
-    var handle: WindowHandle { WindowHandle(element: element) }
+    init(element: AXUIElement, frame: CGRect) {
+        self.handle = WindowHandle(element: element)
+        self.frame = frame
+    }
+
+    @MainActor
+    init(localWindow: NSWindow, frame: CGRect) {
+        self.handle = WindowHandle(localWindow: localWindow)
+        self.frame = frame
+    }
 }
 
 @MainActor
@@ -65,38 +150,59 @@ struct AXWindowFrameOps {
     let readFrame: () -> CGRect?
 }
 
-/// Accessibility-API glue for reading and moving windows.
-/// All coordinates crossing this boundary are NS space (bottom-left origin);
-/// conversion to/from AX's top-left-origin global space happens internally.
+/// Reads and moves external windows via the Accessibility API and Mysli's own
+/// ordinary windows directly via AppKit. All coordinates crossing this boundary
+/// are NS space (bottom-left origin); AX top-left conversion happens internally.
 @MainActor
 struct AccessibilityWindowControl: WindowControlling {
     /// Caps how long a single AX round trip can block the main thread. A
     /// hung target app can otherwise stall an AX call for several seconds
     /// per attribute read/write.
     var messagingTimeout: Float = 0.5
+    var frontmostPID: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+    var ownPID: pid_t = ProcessInfo.processInfo.processIdentifier
+    var localFocusedWindow: @MainActor () -> NSWindow? = { NSApp?.keyWindow.flatMap { $0.isVisible ? $0 : nil } }
+
+    /// Only Mysli's ordinary titled windows at normal level (Workspace, Settings,
+    /// Word Review) may be tiled — never panels, floating/overlay windows,
+    /// borderless windows, miniaturized windows, sheets, or windows presenting a sheet.
+    static func isTilableOwnWindow(_ window: NSWindow) -> Bool {
+        !(window is NSPanel)
+            && window.level == .normal
+            && window.styleMask.contains(.titled)
+            && !window.isMiniaturized
+            && !window.isSheet
+            && window.attachedSheet == nil
+    }
 
     func focusedWindow() -> FocusedWindow? {
-        guard let primaryScreenHeight = Self.primaryScreenHeight() else {
-            Log.tiling.error("No screens available; cannot resolve focused window")
-            return nil
-        }
-
         // Resolve the frontmost app through NSWorkspace, not the system-wide
         // AX focused-application attribute. That attribute read has to
         // round-trip through the focused app's accessibility server, and
         // Electron/WebView2 apps (Microsoft Teams) leave theirs unresponsive
         // until first contact, so the read fails with kAXErrorCannotComplete
         // and tiling silently does nothing. NSWorkspace answers locally.
-        guard let frontmost = NSWorkspace.shared.frontmostApplication else {
+        guard let frontmost = frontmostPID() else {
             Log.tiling.error("No frontmost application; cannot resolve focused window")
             return nil
         }
-        guard frontmost.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
-            // Never tile Mysli's own panels.
+        if frontmost == ownPID {
+            // Calling synchronous AX onto our own PID from the MainActor would
+            // deadlock waiting for ourselves, so read our own ordinary windows
+            // directly through AppKit instead.
+            guard let window = localFocusedWindow(),
+                  Self.isTilableOwnWindow(window) else {
+                return nil
+            }
+            return FocusedWindow(localWindow: window, frame: window.frame)
+        }
+
+        guard let primaryScreenHeight = Self.primaryScreenHeight() else {
+            Log.tiling.error("No screens available; cannot resolve focused window")
             return nil
         }
 
-        let app = AXUIElementCreateApplication(frontmost.processIdentifier)
+        let app = AXUIElementCreateApplication(frontmost)
         AXUIElementSetMessagingTimeout(app, messagingTimeout)
 
         guard let window = Self.axElement(kAXFocusedWindowAttribute as CFString, from: app, label: "focused window"),
@@ -107,8 +213,12 @@ struct AccessibilityWindowControl: WindowControlling {
     }
 
     func frame(of handle: WindowHandle) -> CGRect? {
+        guard let element = handle.axElement else {
+            guard let window = handle.localWindow, !window.isMiniaturized else { return nil }
+            return window.frame
+        }
         guard let primaryScreenHeight = Self.primaryScreenHeight() else { return nil }
-        return readNSFrame(of: handle.element, primaryScreenHeight: primaryScreenHeight)
+        return readNSFrame(of: element, primaryScreenHeight: primaryScreenHeight)
     }
 
     private func readNSFrame(of element: AXUIElement, primaryScreenHeight: CGFloat) -> CGRect? {
@@ -124,12 +234,15 @@ struct AccessibilityWindowControl: WindowControlling {
 
     @discardableResult
     func setFrame(_ frame: CGRect, of handle: WindowHandle, from currentFrame: CGRect) -> CGRect? {
+        guard let element = handle.axElement else {
+            return setLocalFrame(frame, of: handle, from: currentFrame)
+        }
+
         guard let primaryScreenHeight = Self.primaryScreenHeight() else {
             Log.tiling.error("No screens available; cannot set window frame")
             return nil
         }
 
-        let element = handle.element
         AXUIElementSetMessagingTimeout(element, messagingTimeout)
 
         // NS (bottom-left origin) -> AX (top-left origin); the flip is its
@@ -182,6 +295,29 @@ struct AccessibilityWindowControl: WindowControlling {
             return nil
         }
         return ScreenCoordinates.flipVertical(achievedAX, primaryScreenHeight: primaryScreenHeight)
+    }
+
+    private func setLocalFrame(_ frame: CGRect, of handle: WindowHandle, from currentFrame: CGRect) -> CGRect? {
+        guard let window = handle.localWindow,
+              !window.isMiniaturized,
+              window.attachedSheet == nil else { return nil }
+        if window.styleMask.contains(.fullScreen) {
+            Log.tiling.info("Skipping full-screen window")
+            return nil
+        }
+
+        let resizeNeeded = abs(frame.width - currentFrame.width) > 0.5
+            || abs(frame.height - currentFrame.height) > 0.5
+        if resizeNeeded {
+            guard window.styleMask.contains(.resizable) else {
+                Log.tiling.error("Window size not settable; leaving window untouched")
+                return nil
+            }
+            window.setFrame(frame, display: true)
+        } else {
+            window.setFrameOrigin(frame.origin)
+        }
+        return window.frame
     }
 
     /// Applies `target` (in AX coordinates) to a window currently at `current`:
@@ -337,29 +473,38 @@ struct AccessibilityWindowControl: WindowControlling {
 }
 
 /// Observes resize, move, minimize, and destroy events on tiled windows using
-/// `AXObserver` (no event taps or polling). Coalesces rapid drag notifications
-/// so left-edge `Moved` + `Resized` bursts collapse into one frame read, and
-/// cleans up automatically when observed apps hide/terminate or displays change.
+/// `AXObserver` for external windows and `NotificationCenter` for Mysli's own
+/// ordinary `NSWindow`s (no event taps or polling). Coalesces rapid drag
+/// notifications so left-edge `Moved` + `Resized` bursts collapse into one
+/// frame read, and cleans up automatically when observed apps hide/terminate
+/// or displays change.
 @MainActor
 final class AccessibilityWindowFrameObserver: WindowFrameObserving {
+    typealias CoalesceScheduler = @MainActor (_ interval: TimeInterval, _ action: @escaping @MainActor () -> Void) -> (() -> Void)
+
     private final class Registration {
+        enum Backing {
+            case ax(element: AXUIElement, observer: AXObserver)
+            case local(tokens: [NSObjectProtocol])
+        }
+
         let handle: WindowHandle
         let pid: pid_t
-        let observer: AXObserver
+        let backing: Backing
         let onFrameChanged: @MainActor () -> Void
         let onDestroyed: @MainActor () -> Void
-        var pendingTimer: Timer?
+        var cancelPendingCoalesce: (() -> Void)?
 
         init(
             handle: WindowHandle,
             pid: pid_t,
-            observer: AXObserver,
+            backing: Backing,
             onFrameChanged: @escaping @MainActor () -> Void,
             onDestroyed: @escaping @MainActor () -> Void
         ) {
             self.handle = handle
             self.pid = pid
-            self.observer = observer
+            self.backing = backing
             self.onFrameChanged = onFrameChanged
             self.onDestroyed = onDestroyed
         }
@@ -374,12 +519,35 @@ final class AccessibilityWindowFrameObserver: WindowFrameObserving {
 
     private static let coalesceInterval: TimeInterval = 0.016
 
+    private let notificationCenter: NotificationCenter
+    private let scheduleCoalesce: CoalesceScheduler
     private var registrations: [WindowHandle: Registration] = [:]
     private var workspaceObservers: [NSObjectProtocol] = []
     private var screenObserver: NSObjectProtocol?
 
+    init(
+        notificationCenter: NotificationCenter = .default,
+        scheduleCoalesce: @escaping CoalesceScheduler = AccessibilityWindowFrameObserver.defaultScheduleCoalesce
+    ) {
+        self.notificationCenter = notificationCenter
+        self.scheduleCoalesce = scheduleCoalesce
+    }
+
     isolated deinit {
         stopAll()
+    }
+
+    private static func defaultScheduleCoalesce(
+        interval: TimeInterval,
+        action: @escaping @MainActor () -> Void
+    ) -> () -> Void {
+        let timer = Timer(timeInterval: interval, repeats: false) { _ in
+            MainActor.assumeIsolated {
+                action()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        return { timer.invalidate() }
     }
 
     func observe(
@@ -389,8 +557,21 @@ final class AccessibilityWindowFrameObserver: WindowFrameObserving {
     ) {
         stopObserving(handle)
 
+        if let element = handle.axElement {
+            observeAX(handle, element: element, onFrameChanged: onFrameChanged, onDestroyed: onDestroyed)
+        } else if let window = handle.localWindow {
+            observeLocal(handle, window: window, onFrameChanged: onFrameChanged, onDestroyed: onDestroyed)
+        }
+    }
+
+    private func observeAX(
+        _ handle: WindowHandle,
+        element: AXUIElement,
+        onFrameChanged: @escaping @MainActor () -> Void,
+        onDestroyed: @escaping @MainActor () -> Void
+    ) {
         var pid: pid_t = 0
-        guard AXUIElementGetPid(handle.element, &pid) == .success, pid != 0 else { return }
+        guard AXUIElementGetPid(element, &pid) == .success, pid != 0 else { return }
 
         var observerRef: AXObserver?
         let createError = AXObserverCreate(pid, axObserverCallback, &observerRef)
@@ -399,14 +580,14 @@ final class AccessibilityWindowFrameObserver: WindowFrameObserving {
         let registration = Registration(
             handle: handle,
             pid: pid,
-            observer: axObserver,
+            backing: .ax(element: element, observer: axObserver),
             onFrameChanged: onFrameChanged,
             onDestroyed: onDestroyed
         )
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         var registeredAny = false
         for notification in Self.observedNotifications {
-            let err = AXObserverAddNotification(axObserver, handle.element, notification, refcon)
+            let err = AXObserverAddNotification(axObserver, element, notification, refcon)
             if err == .success || err == .notificationAlreadyRegistered {
                 registeredAny = true
             }
@@ -414,6 +595,53 @@ final class AccessibilityWindowFrameObserver: WindowFrameObserving {
         guard registeredAny else { return }
 
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(axObserver), .commonModes)
+        registrations[handle] = registration
+        installLifecycleObserversIfNeeded()
+    }
+
+    private func observeLocal(
+        _ handle: WindowHandle,
+        window: NSWindow,
+        onFrameChanged: @escaping @MainActor () -> Void,
+        onDestroyed: @escaping @MainActor () -> Void
+    ) {
+        var tokens: [NSObjectProtocol] = []
+        let frameEvents: [NSNotification.Name] = [
+            NSWindow.didResizeNotification,
+            NSWindow.didMoveNotification
+        ]
+        for name in frameEvents {
+            let token = notificationCenter.addObserver(forName: name, object: window, queue: nil) { [weak self] _ in
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { self?.scheduleFrameChanged(for: handle) }
+                } else {
+                    Task { @MainActor [weak self] in self?.scheduleFrameChanged(for: handle) }
+                }
+            }
+            tokens.append(token)
+        }
+        let destroyEvents: [NSNotification.Name] = [
+            NSWindow.didMiniaturizeNotification,
+            NSWindow.willCloseNotification
+        ]
+        for name in destroyEvents {
+            let token = notificationCenter.addObserver(forName: name, object: window, queue: nil) { [weak self] _ in
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { self?.handleDestroyed(for: handle) }
+                } else {
+                    Task { @MainActor [weak self] in self?.handleDestroyed(for: handle) }
+                }
+            }
+            tokens.append(token)
+        }
+
+        let registration = Registration(
+            handle: handle,
+            pid: ProcessInfo.processInfo.processIdentifier,
+            backing: .local(tokens: tokens),
+            onFrameChanged: onFrameChanged,
+            onDestroyed: onDestroyed
+        )
         registrations[handle] = registration
         installLifecycleObserversIfNeeded()
     }
@@ -436,16 +664,23 @@ final class AccessibilityWindowFrameObserver: WindowFrameObserving {
     }
 
     private func tearDown(_ registration: Registration) {
-        registration.pendingTimer?.invalidate()
-        registration.pendingTimer = nil
-        // Detach from the run loop first so no further callbacks can race teardown.
-        CFRunLoopRemoveSource(
-            CFRunLoopGetMain(),
-            AXObserverGetRunLoopSource(registration.observer),
-            .commonModes
-        )
-        for notification in Self.observedNotifications {
-            AXObserverRemoveNotification(registration.observer, registration.handle.element, notification)
+        registration.cancelPendingCoalesce?()
+        registration.cancelPendingCoalesce = nil
+        switch registration.backing {
+        case .ax(let element, let observer):
+            // Detach from the run loop first so no further callbacks can race teardown.
+            CFRunLoopRemoveSource(
+                CFRunLoopGetMain(),
+                AXObserverGetRunLoopSource(observer),
+                .commonModes
+            )
+            for notification in Self.observedNotifications {
+                AXObserverRemoveNotification(observer, element, notification)
+            }
+        case .local(let tokens):
+            for token in tokens {
+                notificationCenter.removeObserver(token)
+            }
         }
     }
 
@@ -505,26 +740,34 @@ final class AccessibilityWindowFrameObserver: WindowFrameObserving {
 
     fileprivate func handleNotification(element: AXUIElement, notification: CFString) {
         let handle = WindowHandle(element: element)
-        guard let registration = registrations[handle] else { return }
-
         if CFEqual(notification, kAXUIElementDestroyedNotification as CFString)
             || CFEqual(notification, kAXWindowMiniaturizedNotification as CFString) {
-            registration.pendingTimer?.invalidate()
-            registration.pendingTimer = nil
-            registration.onDestroyed()
+            handleDestroyed(for: handle)
             return
         }
+        scheduleFrameChanged(for: handle)
+    }
 
-        if registration.pendingTimer != nil { return }
-        let timer = Timer(timeInterval: Self.coalesceInterval, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, let reg = self.registrations[handle] else { return }
-                reg.pendingTimer = nil
-                reg.onFrameChanged()
-            }
+    private func handleDestroyed(for handle: WindowHandle) {
+        guard let registration = registrations[handle] else { return }
+        registration.cancelPendingCoalesce?()
+        registration.cancelPendingCoalesce = nil
+        registration.onDestroyed()
+    }
+
+    private func scheduleFrameChanged(for handle: WindowHandle) {
+        guard let registration = registrations[handle] else { return }
+        if registration.cancelPendingCoalesce != nil { return }
+        var firedSynchronously = false
+        let cancel = scheduleCoalesce(Self.coalesceInterval) { [weak self] in
+            firedSynchronously = true
+            guard let self, let reg = self.registrations[handle] else { return }
+            reg.cancelPendingCoalesce = nil
+            reg.onFrameChanged()
         }
-        RunLoop.main.add(timer, forMode: .common)
-        registration.pendingTimer = timer
+        if !firedSynchronously, let reg = registrations[handle], reg === registration {
+            reg.cancelPendingCoalesce = cancel
+        }
     }
 }
 

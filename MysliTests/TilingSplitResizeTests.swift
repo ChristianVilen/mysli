@@ -436,4 +436,112 @@ final class TilingSplitResizeTests: XCTestCase {
             windowList: [transparent]
         ))
     }
+
+    @MainActor
+    func testWindowIsOnActiveSpaceForLocalHandleChecksSpaceVisibilityMiniaturizedAndDeallocation() {
+        var handle: WindowHandle!
+        autoreleasepool {
+            let window = ActiveSpaceStubWindow(
+                contentRect: CGRect(x: 100, y: 100, width: 500, height: 400),
+                styleMask: [.titled, .resizable],
+                backing: .buffered,
+                defer: true
+            )
+            handle = WindowHandle(localWindow: window)
+
+            window.stubOnActiveSpace = true
+            window.stubVisible = true
+            window.stubMiniaturized = false
+            XCTAssertTrue(SplitResizeCoordinator.windowIsOnActiveSpace(handle, expectedNSFrame: window.frame))
+
+            window.stubOnActiveSpace = false
+            XCTAssertFalse(SplitResizeCoordinator.windowIsOnActiveSpace(handle, expectedNSFrame: window.frame))
+            window.stubOnActiveSpace = true
+
+            window.stubVisible = false
+            XCTAssertFalse(SplitResizeCoordinator.windowIsOnActiveSpace(handle, expectedNSFrame: window.frame))
+            window.stubVisible = true
+
+            window.stubMiniaturized = true
+            XCTAssertFalse(SplitResizeCoordinator.windowIsOnActiveSpace(handle, expectedNSFrame: window.frame))
+        }
+
+        XCTAssertFalse(SplitResizeCoordinator.windowIsOnActiveSpace(handle, expectedNSFrame: .zero))
+    }
+
+    @MainActor
+    func testLocalCoupledSplitResizeTracksSharedEdgeAndRefusesResizeWithAttachedSheet() {
+        let center = NotificationCenter()
+        let leftWindow = LocalTilingTestWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 600, height: 800),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: true
+        )
+        let rightWindow = LocalTilingTestWindow(
+            contentRect: CGRect(x: 600, y: 0, width: 600, height: 800),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: true
+        )
+        let leftInitial = CGRect(x: 0, y: 0, width: 600, height: 800)
+        let rightInitial = CGRect(x: 600, y: 0, width: 600, height: 800)
+        leftWindow.setFrame(leftInitial, display: false)
+        rightWindow.setFrame(rightInitial, display: false)
+
+        let leftHandle = WindowHandle(localWindow: leftWindow)
+        let rightHandle = WindowHandle(localWindow: rightWindow)
+        let screenRect = CGRect(x: 0, y: 0, width: 1200, height: 800)
+
+        let control = AccessibilityWindowControl(
+            frontmostPID: { 777 },
+            ownPID: 777,
+            localFocusedWindow: { leftWindow }
+        )
+        let observer = AccessibilityWindowFrameObserver(notificationCenter: center) { _, action in
+            action()
+            return {}
+        }
+        let coordinator = SplitResizeCoordinator(
+            windowControl: control,
+            observer: observer,
+            isOnActiveSpace: { _, _ in true },
+            workspaceNotificationCenter: NotificationCenter()
+        )
+        defer { coordinator.stopAll() }
+
+        coordinator.recordHalfTile(leftHandle, direction: .left, achievedFrame: leftInitial, screenFrame: screenRect)
+        coordinator.recordHalfTile(rightHandle, direction: .right, achievedFrame: rightInitial, screenFrame: screenRect)
+
+        // Drag left window's shared edge 120pt right -> right window shrinks and shifts right.
+        let resizedLeft = CGRect(x: 0, y: 0, width: 720, height: 800)
+        leftWindow.setFrame(resizedLeft, display: false)
+        center.post(name: NSWindow.didResizeNotification, object: leftWindow)
+        XCTAssertEqual(rightWindow.frame, CGRect(x: 720, y: 0, width: 480, height: 800))
+
+        // If right window now presents a sheet, dragging left must leave right untouched and unlink.
+        let sheet = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 300, height: 200),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: true
+        )
+        rightWindow.stubAttachedSheet = sheet
+        let beforeSheetDrag = rightWindow.frame
+        leftWindow.setFrame(CGRect(x: 0, y: 0, width: 800, height: 800), display: false)
+        center.post(name: NSWindow.didResizeNotification, object: leftWindow)
+        XCTAssertEqual(rightWindow.frame, beforeSheetDrag)
+        rightWindow.stubAttachedSheet = nil
+    }
+}
+
+@MainActor
+private final class ActiveSpaceStubWindow: NSWindow {
+    var stubOnActiveSpace = true
+    var stubVisible = true
+    var stubMiniaturized = false
+
+    override var isOnActiveSpace: Bool { stubOnActiveSpace }
+    override var isVisible: Bool { stubVisible }
+    override var isMiniaturized: Bool { stubMiniaturized }
 }
