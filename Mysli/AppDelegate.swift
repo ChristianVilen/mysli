@@ -225,13 +225,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                                 onDeviceAvailable: { [onDevicePolisher] in onDevicePolisher.isAvailable },
                                                 onMicrophoneChanged: { [weak self] in self?.settingsWindow.refresh() }),
                            isEnabled: { [settings] in settings.dictationEnabled }),
-        UtilitiesMenuSection(
-            screenshots: ScreenshotsMenuSection(settings: settings,
-                                                onDurationChanged: { [weak self] in self?.settingsWindow.refresh() }),
-            screenshotsEnabled: { [settings] in settings.screenshotShortcutsEnabled },
-            keepAwake: keepAwake,
-            keepAwakeEnabled: { [settings] in settings.keepAwakeEnabled }
-        )
+        EnabledMenuSection(ScreenshotsMenuSection(settings: settings,
+                                                  onDurationChanged: { [weak self] in self?.settingsWindow.refresh() }),
+                           isEnabled: { [settings] in settings.screenshotShortcutsEnabled }),
+        EnabledMenuSection(keepAwake, isEnabled: { [settings] in settings.keepAwakeEnabled })
     ])
     private lazy var onboarding = Onboarding(settings: settings, defaults: .standard, screenshotConflicts: { [hotkeyManager] in
         hotkeyManager.systemConflicts(among: Set(SystemShortcutConflictSpec.screenshots.shortcuts))

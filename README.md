@@ -495,7 +495,7 @@ On any tool's Settings page (**Screenshots**, **Clipboard**, **Windows**, **Dict
 
 ## Keep Awake
 
-In the **Utilities → Keep Awake** submenu of the menu bar, choose 30m, 1h, 2h, 4h, or ∞ (until you turn it off). While a session is active, Mysli shows the remaining time and **Turn Off** at the top level of the menu bar menu so you can stop it in one click, and marks the menu bar icon with a blue dot at the lower right.
+In the menu bar under **Keep Awake**, choose 30m, 1h, 2h, 4h, or ∞ (until you turn it off). While a session is active, Mysli shows the remaining time and **Turn Off** right in the menu bar menu so you can stop it in one click, and marks the menu bar icon with a blue dot at the lower right.
 
 **Keep screen on** starts on. Turn it off to let the display sleep and lock on its normal schedule. The change applies to an active session without restarting its timer.
 
@@ -503,7 +503,7 @@ Closing the lid of a laptop still sleeps the Mac, unless the laptop has power an
 
 ## Settings
 
-**Settings…** in the menu, or Command-comma, opens the Mysli window. Its sidebar has General, then **Core** (Meetings, Knowledge Bases, Dictation, and AI), then **Utilities** for any enabled utility tools, a collapsible **More tools** drawer for any tools that are currently off, and **App** with Permissions and Help. General holds **Launch at login**, **Show Setup Again**, and the updates. Each tool page holds the switch of the tool, its settings, its shortcuts, and a guide. The AI page lets you choose your preferred AI solution and adapts to show only the models, API key, or command-line tool status that it needs, with an option to use a different tool for dictation. Any saved API key for an unselected provider stays in a collapsed **Other saved API keys** disclosure so you can remove it anytime. The page also shows the speech models. Changes save immediately. A tool that is off has no menu section; enabled menu utilities (Screenshots and Keep Awake) live under the **Utilities** submenu, with an active Keep Awake session surfaced at the top level.
+**Settings…** in the menu, or Command-comma, opens the Mysli window. Its sidebar has General, then **Core** (Meetings, Knowledge Bases, Dictation, and AI), then **Utilities** for any enabled utility tools, a collapsible **More tools** drawer for any tools that are currently off, and **App** with Permissions and Help. General holds **Launch at login**, **Show Setup Again**, and the updates. Each tool page holds the switch of the tool, its settings, its shortcuts, and a guide. The AI page lets you choose your preferred AI solution and adapts to show only the models, API key, or command-line tool status that it needs, with an option to use a different tool for dictation. Any saved API key for an unselected provider stays in a collapsed **Other saved API keys** disclosure so you can remove it anytime. The page also shows the speech models. Changes save immediately. A tool that is off has no menu section; enabled menu tools (Meetings, Dictation, Screenshots, and Keep Awake) appear directly in the menu bar menu.
 
 **Search Settings**, or Command-F, finds a setting, a shortcut, a permission, or a guide. Search accepts partial words, common names such as "startup", and one typing mistake in a longer word.
 
