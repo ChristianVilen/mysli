@@ -319,13 +319,42 @@ enum KnowledgeBaseCloudHTTP {
         }
     }
 
+    static func requireToken(for profile: KnowledgeBaseProfile,
+                             from tokens: any KnowledgeBaseTokenStoring,
+                             serviceName: String) throws -> String {
+        let found: String?
+        do {
+            found = try tokens.token(for: profile.id)
+        } catch {
+            throw KnowledgeBaseStoreError.missingCredentials("Could not read the \(serviceName) token from Keychain.")
+        }
+        guard let found, !found.isEmpty else {
+            throw KnowledgeBaseStoreError.missingCredentials("No \(serviceName) token is saved for \(profile.displayName).")
+        }
+        return found
+    }
+
+    static func decodeJSONObject(_ data: Data, serviceName: String, context: String) throws -> [String: Any] {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw KnowledgeBaseStoreError.invalidResponse("\(serviceName) returned an unreadable \(context) reply.")
+        }
+        return object
+    }
+
+    static func fallbackTitle(from relativePath: String) -> String {
+        let base = URL(fileURLWithPath: relativePath).deletingPathExtension().lastPathComponent
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return base.isEmpty ? "Meeting Notes" : base
+    }
+
     static func validatedHTTPSURL(_ raw: String?) -> URL? {
         guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed),
-              url.scheme?.lowercased() == "https",
-              let host = url.host, !host.isEmpty else { return nil }
-        return url
+        guard let components = URLComponents(string: trimmed),
+              components.scheme?.lowercased() == "https",
+              let host = components.host, !host.isEmpty,
+              components.user == nil, components.password == nil else { return nil }
+        return components.url
     }
 
     /// Rejects empty strings and URL path/query control characters in cloud object identifiers.
@@ -341,29 +370,16 @@ enum KnowledgeBaseCloudHTTP {
         guard maxBytes > 0, !text.utf8.contains(0) else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        if trimmed.utf8.count <= maxBytes { return trimmed }
-        if maxBytes <= 16 {
-            var end = trimmed.startIndex
-            var bytes = 0
-            for index in trimmed.indices {
-                let len = String(trimmed[index]).utf8.count
-                if bytes + len > maxBytes { break }
-                bytes += len
-                end = trimmed.index(after: index)
-            }
-            return String(trimmed[..<end])
-        }
         return KnowledgeBaseContextProvider.truncateUTF8(trimmed, maxBytes: maxBytes)
     }
 
+    private static let iso8601WithFractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let iso8601Plain = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
+
     static func parseISO8601Date(_ raw: String?) -> Date? {
         guard let raw, !raw.isEmpty else { return nil }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let parsed = fractional.date(from: raw) { return parsed }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: raw)
+        if let parsed = try? Date(raw, strategy: iso8601WithFractional) { return parsed }
+        return try? Date(raw, strategy: iso8601Plain)
     }
 }
 

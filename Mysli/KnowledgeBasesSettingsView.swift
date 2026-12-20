@@ -214,8 +214,10 @@ final class KnowledgeBasesSettingsView: NSView {
         importButton.identifier = NSUserInterfaceItemIdentifier(profile.id.uuidString)
         importButton.isEnabled = profile.isEnabled && !profile.glossaryFiles.isEmpty
         importButton.toolTip = profile.glossaryFiles.isEmpty
-            ? "Add glossary or people files in Configure… first."
-            : "Review terms from glossary files and add them to Known Words."
+            ? (profile.kind.isCloud
+                ? "Add glossary page IDs in Configure… first."
+                : "Add glossary or people files in Configure… first.")
+            : "Review terms from configured glossary \(profile.kind.isCloud ? "pages" : "files") and add them to Known Words."
         importButton.setAccessibilityLabel("Import glossary terms from \(profile.displayName)")
 
         let defaultButton = NSButton(title: "Make Default", target: self, action: #selector(makeDefaultClicked(_:)))
@@ -422,20 +424,20 @@ final class KnowledgeBasesSettingsView: NSView {
     }
 
     private func openCloudEditorSheet(profile: KnowledgeBaseProfile, isNew: Bool) {
-        guard let parent = window, editorSheet == nil, cloudEditorSheet == nil else { return }
-        let controller = KnowledgeBaseCloudEditorSheetController(
-            profile: profile,
-            isNew: isNew,
-            tokens: tokens,
-            transport: transport,
-            onSave: { [weak self] saved in
-                self?.saveProfile(saved)
-            },
-            onDismiss: { [weak self, weak parent] sheetWindow in
-                parent?.endSheet(sheetWindow)
-                self?.cloudEditorSheet = nil
-            }
-        )
+        guard let parent = window, editorSheet == nil, cloudEditorSheet == nil,
+              let controller = KnowledgeBaseCloudEditorSheetController(
+                profile: profile,
+                isNew: isNew,
+                tokens: tokens,
+                transport: transport,
+                onSave: { [weak self] saved in
+                    self?.saveProfile(saved)
+                },
+                onDismiss: { [weak self, weak parent] sheetWindow in
+                    parent?.endSheet(sheetWindow)
+                    self?.cloudEditorSheet = nil
+                }
+              ) else { return }
         cloudEditorSheet = controller
         if let sheetWindow = controller.window {
             parent.beginSheet(sheetWindow)

@@ -10,6 +10,14 @@ final class KnowledgeBaseCloudEditorSheetController: NSWindowController {
         case notion
         case confluence
 
+        init?(kind: KnowledgeBaseKind) {
+            switch kind {
+            case .notion: self = .notion
+            case .confluence: self = .confluence
+            case .localFolder: return nil
+            }
+        }
+
         var title: String {
             switch self {
             case .notion: return "Notion"
@@ -55,25 +63,20 @@ final class KnowledgeBaseCloudEditorSheetController: NSWindowController {
     private(set) var loadTokenTask: Task<Void, Never>?
     private var actionTask: Task<Void, Never>?
 
-    init(profile: KnowledgeBaseProfile,
-         isNew: Bool,
-         tokens: any KnowledgeBaseTokenStoring,
-         transport: any HTTPTransport,
-         onSave: @escaping @MainActor (KnowledgeBaseProfile) -> Void,
-         onDismiss: @escaping @MainActor (NSWindow) -> Void) {
+    init?(profile: KnowledgeBaseProfile,
+          isNew: Bool,
+          tokens: any KnowledgeBaseTokenStoring,
+          transport: any HTTPTransport,
+          onSave: @escaping @MainActor (KnowledgeBaseProfile) -> Void,
+          onDismiss: @escaping @MainActor (NSWindow) -> Void) {
+        guard let provider = CloudProvider(kind: profile.kind) else { return nil }
+        self.provider = provider
         self.originalProfile = profile
         self.isNew = isNew
         self.tokens = tokens
         self.transport = transport
         self.onSave = onSave
         self.onDismiss = onDismiss
-
-        switch profile.kind {
-        case .notion, .localFolder:
-            self.provider = .notion
-        case .confluence:
-            self.provider = .confluence
-        }
 
         let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 560),
                              styleMask: [.titled, .resizable],
@@ -155,7 +158,7 @@ final class KnowledgeBaseCloudEditorSheetController: NSWindowController {
                 return
             }
             let enteredToken = trimmedKey(self.tokenField.stringValue)
-            guard enteredToken != nil || self.tokenState == .saved else {
+            guard enteredToken != nil || self.tokenState != .missing else {
                 self.setStatus("Enter a token to test the connection.", isError: true)
                 return
             }
@@ -165,6 +168,9 @@ final class KnowledgeBaseCloudEditorSheetController: NSWindowController {
             do {
                 let label = try await verificationStore.verifyConnection()
                 guard !Task.isCancelled else { return }
+                if enteredToken == nil && self.tokenState == .unreadable {
+                    self.tokenState = .saved
+                }
                 self.setBusy(false, message: "✓ \(label).", isError: false)
             } catch is CancellationError {
                 self.setBusy(false, message: "", isError: false)
@@ -191,7 +197,7 @@ final class KnowledgeBaseCloudEditorSheetController: NSWindowController {
             }
 
             let enteredToken = trimmedKey(self.tokenField.stringValue)
-            guard enteredToken != nil || self.tokenState == .saved else {
+            guard enteredToken != nil || self.tokenState != .missing else {
                 self.setStatus("Enter a token before saving.", isError: true)
                 return
             }
@@ -202,6 +208,9 @@ final class KnowledgeBaseCloudEditorSheetController: NSWindowController {
                 let verificationStore = self.makeCloudStore(for: draft, tokenOverride: enteredToken)
                 do {
                     _ = try await verificationStore.verifyConnection()
+                    if enteredToken == nil && self.tokenState == .unreadable {
+                        self.tokenState = .saved
+                    }
                 } catch is CancellationError {
                     self.setBusy(false, message: "", isError: false)
                     return
@@ -266,40 +275,28 @@ final class KnowledgeBaseCloudEditorSheetController: NSWindowController {
     private func validateFields(for draft: KnowledgeBaseProfile) -> String? {
         switch draft.kind {
         case .notion(_, let rootID):
-            let trimmedRoot = rootID.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmedRoot.isEmpty && KnowledgeBaseCloudHTTP.validatedIdentifier(trimmedRoot) == nil {
-                return "Notion root database or page ID contains invalid characters."
-            }
-            return nil
+            return NotionKnowledgeBase.validateConfiguration(rootID: rootID, meetingsDestination: draft.meetingsDestination)
         case .confluence(let baseURL, let spaceKey, let email):
-            guard ConfluenceKnowledgeBase.validatedBaseURL(baseURL) != nil else {
-                return "Confluence site URL must be a valid HTTPS URL (for example, https://your-site.atlassian.net)."
-            }
-            guard KnowledgeBaseCloudHTTP.validatedIdentifier(spaceKey) != nil else {
-                return "Enter a valid Confluence space key (for example, DOCS)."
-            }
-            let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedEmail.isEmpty && trimmedEmail.contains("@") else {
-                return "Enter the email address associated with your Confluence API token."
-            }
-            return nil
+            return ConfluenceKnowledgeBase.validateConfiguration(
+                baseURL: baseURL,
+                spaceKey: spaceKey,
+                email: email,
+                meetingsDestination: draft.meetingsDestination
+            )
         case .localFolder:
-            return "Invalid cloud knowledge base configuration."
+            return nil
         }
     }
 
     private func populate(from profile: KnowledgeBaseProfile) {
         nameField.stringValue = profile.name
-        switch profile.kind {
-        case .notion(let workspaceName, let rootID):
+        if case .notion(let workspaceName, let rootID) = profile.kind {
             workspaceNameField.stringValue = workspaceName
             rootIDField.stringValue = rootID
-        case .confluence(let baseURL, let spaceKey, let email):
+        } else if case .confluence(let baseURL, let spaceKey, let email) = profile.kind {
             baseURLField.stringValue = baseURL
             spaceKeyField.stringValue = spaceKey
             emailField.stringValue = email
-        case .localFolder:
-            break
         }
         // Never pre-fill a saved token.
         tokenField.stringValue = ""

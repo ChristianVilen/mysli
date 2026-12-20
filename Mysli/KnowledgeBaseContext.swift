@@ -197,17 +197,19 @@ struct KnowledgeBaseContextProvider: Sendable {
     }
 
     static func truncateUTF8(_ text: String, maxBytes: Int) -> String {
-        guard text.utf8.count > maxBytes, maxBytes > 16 else { return text }
+        guard maxBytes > 0, text.utf8.count > maxBytes else { return maxBytes > 0 ? text : "" }
+        let appendEllipsis = maxBytes > 16
+        let limit = appendEllipsis ? maxBytes - 4 : maxBytes
         var end = text.startIndex
         var bytes = 0
-        let limit = maxBytes - 4
         for index in text.indices {
             let charBytes = String(text[index]).utf8.count
             if bytes + charBytes > limit { break }
             bytes += charBytes
             end = text.index(after: index)
         }
-        return String(text[..<end]).trimmingCharacters(in: .whitespacesAndNewlines) + "\n…"
+        let prefix = String(text[..<end])
+        return appendEllipsis ? prefix.trimmingCharacters(in: .whitespacesAndNewlines) + "\n…" : prefix
     }
 }
 

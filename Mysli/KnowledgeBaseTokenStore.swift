@@ -95,24 +95,17 @@ final class InMemoryKnowledgeBaseTokenStore: KnowledgeBaseTokenStoring {
 /// a subsequent `token(for:)` retries while `cachedToken(for:)` reads memory only. Saves and removes
 /// write through and update memory without a second read.
 final class CachedKnowledgeBaseTokenStore: KnowledgeBaseTokenStoring {
-    typealias OnRead = @Sendable (UUID, Bool) -> Void
-
     private struct Memory {
         var read: Set<UUID> = []
         var tokens: [UUID: String] = [:]
-        var onRead: OnRead?
     }
 
     private let wrapped: any KnowledgeBaseTokenStoring
     private let memory: OSAllocatedUnfairLock<Memory>
 
-    init(_ wrapped: any KnowledgeBaseTokenStoring, onRead: OnRead? = nil) {
+    init(_ wrapped: any KnowledgeBaseTokenStoring) {
         self.wrapped = wrapped
-        self.memory = OSAllocatedUnfairLock(initialState: Memory(onRead: onRead))
-    }
-
-    func setOnRead(_ onRead: @escaping OnRead) {
-        memory.withLock { $0.onRead = onRead }
+        self.memory = OSAllocatedUnfairLock(initialState: Memory())
     }
 
     /// Returns the token already held in memory without reading the wrapped store.
@@ -124,13 +117,12 @@ final class CachedKnowledgeBaseTokenStore: KnowledgeBaseTokenStoring {
         let (isRead, cached) = memory.withLock { ($0.read.contains(profileID), $0.tokens[profileID]) }
         if isRead { return cached }
         let found = try wrapped.token(for: profileID)
-        let (inserted, current, callback) = memory.withLock { memory -> (Bool, String?, OnRead?) in
-            let inserted = memory.read.insert(profileID).inserted
-            if inserted { memory.tokens[profileID] = found }
-            return (inserted, memory.tokens[profileID], memory.onRead)
+        return memory.withLock { memory in
+            if memory.read.insert(profileID).inserted {
+                memory.tokens[profileID] = found
+            }
+            return memory.tokens[profileID]
         }
-        if inserted { callback?(profileID, current != nil) }
-        return current
     }
 
     func save(_ token: String, for profileID: UUID) throws {

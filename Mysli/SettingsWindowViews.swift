@@ -41,7 +41,7 @@ enum SettingsPage: CaseIterable {
         case .dictation: "Hold a key, speak, then release to paste."
         case .launcher: "Launch apps, search local files and front-app menus, insert emoji & symbols, run offline calculations, and trigger \(Bundle.main.appName) actions from the keyboard."
         case .ai: "Choose the AI tools and providers for meeting summaries and dictation."
-        case .knowledgeBases: "Connect local Markdown vaults to give meeting summaries relevant context, widen Ask, and import glossary terms."
+        case .knowledgeBases: "Connect local Markdown vaults, Notion workspaces, or Confluence spaces to give meeting summaries relevant context, widen Ask, and import glossary terms."
         case .permissions, .help: ""
         }
     }

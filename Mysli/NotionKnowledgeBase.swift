@@ -25,20 +25,35 @@ struct NotionKnowledgeBase: CloudKnowledgeBaseStore {
         self.timeout = timeout
     }
 
-    private var config: (workspaceName: String, rootID: String)? {
-        guard case .notion(let workspaceName, let rootID) = profile.kind else { return nil }
-        return (workspaceName.trimmingCharacters(in: .whitespacesAndNewlines),
-                rootID.trimmingCharacters(in: .whitespacesAndNewlines))
+    static func validateConfiguration(rootID: String, meetingsDestination: String?) -> String? {
+        let trimmedRoot = rootID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedRoot.isEmpty && KnowledgeBaseCloudHTTP.validatedIdentifier(trimmedRoot) == nil {
+            return "Notion root database or page ID contains invalid characters."
+        }
+        let trimmedDest = meetingsDestination?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmedDest.isEmpty && KnowledgeBaseCloudHTTP.validatedIdentifier(trimmedDest) == nil {
+            return "Meetings destination ID contains invalid characters."
+        }
+        return nil
+    }
+
+    private func requireConfig() throws -> (workspaceName: String, rootID: String) {
+        guard case .notion(let workspaceName, let rootID) = profile.kind else {
+            throw KnowledgeBaseStoreError.invalidConfiguration("This knowledge base is not configured for Notion.")
+        }
+        let trimmedRoot = rootID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let error = Self.validateConfiguration(rootID: trimmedRoot, meetingsDestination: nil) {
+            throw KnowledgeBaseStoreError.invalidConfiguration(error)
+        }
+        return (workspaceName.trimmingCharacters(in: .whitespacesAndNewlines), trimmedRoot)
     }
 
     @concurrent
     @discardableResult
     func verifyConnection() async throws -> String {
-        guard let cfg = config else {
-            throw KnowledgeBaseStoreError.invalidConfiguration("This knowledge base is not configured for Notion.")
-        }
-        let token = try requireToken()
-        let meRequest = try makeRequest(path: "/users/me", method: "GET", token: token, body: nil)
+        let cfg = try requireConfig()
+        let token = try KnowledgeBaseCloudHTTP.requireToken(for: profile, from: tokens, serviceName: "Notion")
+        let meRequest = try makeRequest(path: "/users/me", method: "GET", token: token)
         let (meData, meStatus) = try await KnowledgeBaseCloudHTTP.send(meRequest, using: transport, serviceName: "Notion")
         try KnowledgeBaseCloudHTTP.checkStatus(meStatus, serviceName: "Notion")
 
@@ -46,14 +61,11 @@ struct NotionKnowledgeBase: CloudKnowledgeBaseStore {
             ?? (cfg.workspaceName.isEmpty ? "Notion" : cfg.workspaceName)
 
         if !cfg.rootID.isEmpty {
-            guard let safeRoot = KnowledgeBaseCloudHTTP.validatedIdentifier(cfg.rootID) else {
-                throw KnowledgeBaseStoreError.invalidConfiguration("Notion root ID contains invalid characters.")
-            }
-            let dbReq = try makeRequest(path: "/databases/\(safeRoot)", method: "GET", token: token, body: nil)
+            let dbReq = try makeRequest(path: "/databases/\(cfg.rootID)", method: "GET", token: token)
             let (_, dbStatus) = try await KnowledgeBaseCloudHTTP.send(dbReq, using: transport, serviceName: "Notion")
             if !(200..<300).contains(dbStatus) {
                 if dbStatus == 400 || dbStatus == 404 {
-                    let pageReq = try makeRequest(path: "/pages/\(safeRoot)", method: "GET", token: token, body: nil)
+                    let pageReq = try makeRequest(path: "/pages/\(cfg.rootID)", method: "GET", token: token)
                     let (_, pageStatus) = try await KnowledgeBaseCloudHTTP.send(pageReq, using: transport, serviceName: "Notion")
                     if pageStatus == 404 {
                         throw KnowledgeBaseStoreError.unavailable("Notion could not access that root ID. Share the database or page with your integration.")
@@ -69,25 +81,37 @@ struct NotionKnowledgeBase: CloudKnowledgeBaseStore {
 
     @concurrent
     func listPages() async throws -> [KnowledgeBasePageSummary] {
-        guard let cfg = config else {
-            throw KnowledgeBaseStoreError.invalidConfiguration("This knowledge base is not configured for Notion.")
-        }
-        let token = try requireToken()
+        let cfg = try requireConfig()
+        let token = try KnowledgeBaseCloudHTTP.requireToken(for: profile, from: tokens, serviceName: "Notion")
 
         if cfg.rootID.isEmpty {
-            return try await searchWorkspacePages(token: token, workspaceName: cfg.workspaceName)
-        }
-        guard let safeRoot = KnowledgeBaseCloudHTTP.validatedIdentifier(cfg.rootID) else {
-            throw KnowledgeBaseStoreError.invalidConfiguration("Notion root ID contains invalid characters.")
+            let items = try await collectPaginatedResults(context: "search") { cursor in
+                var body: [String: Any] = ["filter": ["property": "object", "value": "page"], "page_size": 100]
+                if let cursor { body["start_cursor"] = cursor }
+                return try makeRequest(path: "/search", method: "POST", token: token, body: body)
+            }
+            return items.compactMap { parsePageSummary(from: $0, workspaceName: cfg.workspaceName) }
         }
 
-        // Try database query first; fall back to listing child pages under a root page.
-        if let databasePages = try await queryDatabasePagesIfDatabase(rootID: safeRoot,
-                                                                      token: token,
-                                                                      workspaceName: cfg.workspaceName) {
-            return databasePages
+        // Try database query first; fall back to listing child pages when rootID is a page.
+        let databaseItems = try await collectPaginatedResults(
+            context: "database query",
+            nilOnFirstPageStatuses: [400, 404]
+        ) { cursor in
+            var body: [String: Any] = ["page_size": 100]
+            if let cursor { body["start_cursor"] = cursor }
+            return try makeRequest(path: "/databases/\(cfg.rootID)/query", method: "POST", token: token, body: body)
         }
-        return try await listChildPages(parentBlockID: safeRoot, token: token, workspaceName: cfg.workspaceName)
+        if let databaseItems {
+            return databaseItems.compactMap { parsePageSummary(from: $0, workspaceName: cfg.workspaceName) }
+        }
+
+        let blocks = try await collectPaginatedResults(context: "child blocks") { cursor in
+            var query = [URLQueryItem(name: "page_size", value: "100")]
+            if let cursor { query.append(URLQueryItem(name: "start_cursor", value: cursor)) }
+            return try makeRequest(path: "/blocks/\(cfg.rootID)/children", queryItems: query, method: "GET", token: token)
+        }
+        return blocks.compactMap { parseChildPageSummary(from: $0, workspaceName: cfg.workspaceName) }
     }
 
     @concurrent
@@ -96,7 +120,7 @@ struct NotionKnowledgeBase: CloudKnowledgeBaseStore {
         guard let safeID = KnowledgeBaseCloudHTTP.validatedIdentifier(id.rawValue) else {
             throw KnowledgeBaseStoreError.invalidPath(id.rawValue)
         }
-        let token = try requireToken()
+        let token = try KnowledgeBaseCloudHTTP.requireToken(for: profile, from: tokens, serviceName: "Notion")
 
         var blocks: [[String: Any]] = []
         var cursor: String?
@@ -104,17 +128,15 @@ struct NotionKnowledgeBase: CloudKnowledgeBaseStore {
 
         for _ in 0..<Self.maximumBlockFetchSteps {
             if Task.isCancelled { throw CancellationError() }
-            var query = "page_size=100"
-            if let cursor, let encoded = cursor.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-                query += "&start_cursor=\(encoded)"
-            }
-            let request = try makeRequest(path: "/blocks/\(safeID)/children?\(query)", method: "GET", token: token, body: nil)
+            var query = [URLQueryItem(name: "page_size", value: "100")]
+            if let cursor { query.append(URLQueryItem(name: "start_cursor", value: cursor)) }
+            let request = try makeRequest(path: "/blocks/\(safeID)/children", queryItems: query, method: "GET", token: token)
             let (data, status) = try await KnowledgeBaseCloudHTTP.send(request, using: transport, serviceName: "Notion")
             if status == 404 { return nil }
             try KnowledgeBaseCloudHTTP.checkStatus(status, serviceName: "Notion")
 
-            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let results = object["results"] as? [[String: Any]] else {
+            let object = try KnowledgeBaseCloudHTTP.decodeJSONObject(data, serviceName: "Notion", context: "blocks")
+            guard let results = object["results"] as? [[String: Any]] else {
                 throw KnowledgeBaseStoreError.invalidResponse("Notion returned an unreadable blocks reply.")
             }
             blocks.append(contentsOf: results)
@@ -133,36 +155,13 @@ struct NotionKnowledgeBase: CloudKnowledgeBaseStore {
     @concurrent
     func findDuplicates(meetingFolderName: String, date: Date?, title: String) async throws -> [KnowledgeBaseDuplicateMatch] {
         let pages = try await listPages()
-        var matches = LocalMarkdownKnowledgeBase.matchDuplicates(
+        return LocalMarkdownKnowledgeBase.matchDuplicates(
             in: pages,
             dedupKey: profile.effectiveDedupKey,
             meetingFolderName: meetingFolderName,
             date: date,
             title: title
         )
-        var matchedIDs = Set(matches.map(\.page.id))
-
-        let targetKey = meetingFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let datePrefix: String? = date.map {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = "yyyy-MM-dd"
-            return formatter.string(from: $0)
-        } ?? (targetKey.count >= 10 ? String(targetKey.prefix(10)) : nil)
-
-        let titleTokens = Set(KnowledgeBaseTextSearch.keywords(from: title))
-        if let datePrefix, !datePrefix.isEmpty, !titleTokens.isEmpty {
-            for page in pages where !matchedIDs.contains(page.id) {
-                let hasMatchingDate = page.frontmatter.values.contains { $0.hasPrefix(datePrefix) }
-                guard hasMatchingDate else { continue }
-                let pageTokens = Set(KnowledgeBaseTextSearch.keywords(from: page.title))
-                let overlap = titleTokens.intersection(pageTokens)
-                if overlap.count >= min(titleTokens.count, 2), matchedIDs.insert(page.id).inserted {
-                    matches.append(KnowledgeBaseDuplicateMatch(page: page, reason: .sameDateAndTitle))
-                }
-            }
-        }
-        return matches
     }
 
     @concurrent
@@ -170,12 +169,10 @@ struct NotionKnowledgeBase: CloudKnowledgeBaseStore {
         guard !draft.markdown.utf8.contains(0) else {
             throw KnowledgeBaseStoreError.containsNUL
         }
-        guard let cfg = config else {
-            throw KnowledgeBaseStoreError.invalidConfiguration("This knowledge base is not configured for Notion.")
-        }
-        let token = try requireToken()
+        let cfg = try requireConfig()
+        let token = try KnowledgeBaseCloudHTTP.requireToken(for: profile, from: tokens, serviceName: "Notion")
 
-        let fallbackTitle = Self.fallbackTitle(from: draft.relativePath)
+        let fallbackTitle = KnowledgeBaseCloudHTTP.fallbackTitle(from: draft.relativePath)
         let parsed = MarkdownFrontmatter.parse(draft.markdown, fallbackTitle: fallbackTitle)
         let pageTitle = parsed.title ?? fallbackTitle
         let blocks = NotionMarkdownConverter.markdownToBlocks(parsed.body)
@@ -188,45 +185,50 @@ struct NotionKnowledgeBase: CloudKnowledgeBaseStore {
                 throw KnowledgeBaseStoreError.invalidConfiguration("Set a valid Notion root or destination ID before creating pages.")
             }
 
-            let firstBatch = Array(blocks.prefix(Self.maximumBlocksPerRequest))
+            let dedupVal = parsed.frontmatter[profile.effectiveDedupKey]?.trimmingCharacters(in: .whitespacesAndNewlines)
             var dbProperties: [String: Any] = [
                 "title": ["title": [["type": "text", "text": ["content": pageTitle]]]]
             ]
-            if let dedupVal = parsed.frontmatter[profile.effectiveDedupKey], !dedupVal.isEmpty {
+            if let dedupVal, !dedupVal.isEmpty {
                 dbProperties[profile.effectiveDedupKey] = [
                     "rich_text": [["type": "text", "text": ["content": dedupVal]]]
                 ]
             }
 
+            var targetBlocks = blocks
             let dbPayload: [String: Any] = [
                 "parent": ["database_id": parentID],
                 "properties": dbProperties,
-                "children": firstBatch
+                "children": Array(targetBlocks.prefix(Self.maximumBlocksPerRequest))
             ]
             let dbReq = try makeRequest(path: "/pages", method: "POST", token: token, body: dbPayload)
             var (data, status) = try await KnowledgeBaseCloudHTTP.send(dbReq, using: transport, serviceName: "Notion")
 
             if status == 400 {
-                // Retry with page parent when the target ID is a page rather than a database.
+                // Retry with page parent when the target ID is a page rather than a database,
+                // keeping the dedup key in body blocks so duplicate detection still finds it.
+                if let dedupVal, !dedupVal.isEmpty, !parsed.body.contains(dedupVal) {
+                    targetBlocks.append(contentsOf: NotionMarkdownConverter.markdownToBlocks("`\(profile.effectiveDedupKey): \(dedupVal)`"))
+                }
                 let pagePayload: [String: Any] = [
                     "parent": ["page_id": parentID],
                     "properties": [
                         "title": ["title": [["type": "text", "text": ["content": pageTitle]]]]
                     ],
-                    "children": firstBatch
+                    "children": Array(targetBlocks.prefix(Self.maximumBlocksPerRequest))
                 ]
                 let pageReq = try makeRequest(path: "/pages", method: "POST", token: token, body: pagePayload)
                 (data, status) = try await KnowledgeBaseCloudHTTP.send(pageReq, using: transport, serviceName: "Notion")
             }
             try KnowledgeBaseCloudHTTP.checkStatus(status, serviceName: "Notion")
 
-            guard let created = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let createdID = created["id"] as? String, !createdID.isEmpty else {
+            let created = try KnowledgeBaseCloudHTTP.decodeJSONObject(data, serviceName: "Notion", context: "create page")
+            guard let createdID = created["id"] as? String, !createdID.isEmpty else {
                 throw KnowledgeBaseStoreError.invalidResponse("Notion did not return a page identifier.")
             }
 
-            if blocks.count > Self.maximumBlocksPerRequest {
-                try await appendBlocks(Array(blocks.dropFirst(Self.maximumBlocksPerRequest)), to: createdID, token: token)
+            if targetBlocks.count > Self.maximumBlocksPerRequest {
+                try await appendBlocks(Array(targetBlocks.dropFirst(Self.maximumBlocksPerRequest)), to: createdID, token: token)
             }
 
             let openURL = KnowledgeBaseCloudHTTP.validatedHTTPSURL(created["url"] as? String)
@@ -244,21 +246,18 @@ struct NotionKnowledgeBase: CloudKnowledgeBaseStore {
 
     // MARK: Private Helpers
 
-    private func requireToken() throws -> String {
-        let found: String?
-        do {
-            found = try tokens.token(for: profile.id)
-        } catch {
-            throw KnowledgeBaseStoreError.missingCredentials("Could not read the Notion token from Keychain.")
+    private func makeRequest(path: String,
+                             queryItems: [URLQueryItem] = [],
+                             method: String,
+                             token: String,
+                             body: [String: Any]? = nil) throws -> URLRequest {
+        guard var components = URLComponents(string: Self.apiBase + path) else {
+            throw KnowledgeBaseStoreError.invalidConfiguration("Could not build Notion API URL.")
         }
-        guard let found, !found.isEmpty else {
-            throw KnowledgeBaseStoreError.missingCredentials("No Notion integration token is saved for \(profile.displayName).")
+        if !queryItems.isEmpty {
+            components.queryItems = queryItems
         }
-        return found
-    }
-
-    private func makeRequest(path: String, method: String, token: String, body: [String: Any]?) throws -> URLRequest {
-        guard let url = URL(string: Self.apiBase + path) else {
+        guard let url = components.url else {
             throw KnowledgeBaseStoreError.invalidConfiguration("Could not build Notion API URL.")
         }
         var request = URLRequest(url: url, method: method, timeout: timeout)
@@ -272,119 +271,36 @@ struct NotionKnowledgeBase: CloudKnowledgeBaseStore {
         return request
     }
 
-    private func queryDatabasePagesIfDatabase(rootID: String,
-                                              token: String,
-                                              workspaceName: String) async throws -> [KnowledgeBasePageSummary]? {
-        var pages: [KnowledgeBasePageSummary] = []
+    private func collectPaginatedResults(context: String,
+                                         nilOnFirstPageStatuses: Set<Int> = [],
+                                         buildRequest: (String?) throws -> URLRequest) async throws -> [[String: Any]]? {
+        var collected: [[String: Any]] = []
         var cursor: String?
 
         for step in 0..<Self.maximumPaginationSteps {
             if Task.isCancelled { throw CancellationError() }
-            var body: [String: Any] = ["page_size": 100]
-            if let cursor { body["start_cursor"] = cursor }
-            let req = try makeRequest(path: "/databases/\(rootID)/query", method: "POST", token: token, body: body)
+            let req = try buildRequest(cursor)
             let (data, status) = try await KnowledgeBaseCloudHTTP.send(req, using: transport, serviceName: "Notion")
-            if step == 0 && (status == 400 || status == 404) {
+            if step == 0, nilOnFirstPageStatuses.contains(status) {
                 return nil
             }
             try KnowledgeBaseCloudHTTP.checkStatus(status, serviceName: "Notion")
-            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let results = object["results"] as? [[String: Any]] else {
-                throw KnowledgeBaseStoreError.invalidResponse("Notion returned an unreadable database query reply.")
+            let object = try KnowledgeBaseCloudHTTP.decodeJSONObject(data, serviceName: "Notion", context: context)
+            guard let results = object["results"] as? [[String: Any]] else {
+                throw KnowledgeBaseStoreError.invalidResponse("Notion returned an unreadable \(context) reply.")
             }
-            for item in results {
-                if pages.count >= Self.maximumIndexedPages { break }
-                if let summary = parsePageSummary(from: item, workspaceName: workspaceName) {
-                    pages.append(summary)
-                }
-            }
+            let remaining = Self.maximumIndexedPages - collected.count
+            collected.append(contentsOf: results.prefix(max(0, remaining)))
             let hasMore = (object["has_more"] as? Bool) == true
             cursor = object["next_cursor"] as? String
-            if !hasMore || cursor == nil || pages.count >= Self.maximumIndexedPages { break }
+            if !hasMore || cursor == nil || collected.count >= Self.maximumIndexedPages { break }
         }
-        return pages
+        return collected
     }
 
-    private func listChildPages(parentBlockID: String,
-                                token: String,
-                                workspaceName: String) async throws -> [KnowledgeBasePageSummary] {
-        var pages: [KnowledgeBasePageSummary] = []
-        var cursor: String?
-
-        for _ in 0..<Self.maximumPaginationSteps {
-            if Task.isCancelled { throw CancellationError() }
-            var query = "page_size=100"
-            if let cursor, let encoded = cursor.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-                query += "&start_cursor=\(encoded)"
-            }
-            let req = try makeRequest(path: "/blocks/\(parentBlockID)/children?\(query)", method: "GET", token: token, body: nil)
-            let (data, status) = try await KnowledgeBaseCloudHTTP.send(req, using: transport, serviceName: "Notion")
-            try KnowledgeBaseCloudHTTP.checkStatus(status, serviceName: "Notion")
-
-            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let results = object["results"] as? [[String: Any]] else {
-                throw KnowledgeBaseStoreError.invalidResponse("Notion returned an unreadable child blocks reply.")
-            }
-            for block in results {
-                if pages.count >= Self.maximumIndexedPages { break }
-                guard (block["type"] as? String) == "child_page",
-                      let blockID = block["id"] as? String, !blockID.isEmpty,
-                      let childPage = block["child_page"] as? [String: Any] else { continue }
-                let rawTitle = (childPage["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let title = rawTitle.isEmpty ? "Untitled" : rawTitle
-                let relative = workspaceName.isEmpty ? title : "\(workspaceName)/\(title)"
-                let modified = KnowledgeBaseCloudHTTP.parseISO8601Date(block["last_edited_time"] as? String)
-                pages.append(KnowledgeBasePageSummary(
-                    id: KnowledgeBasePageID(blockID),
-                    knowledgeBaseID: profile.id,
-                    knowledgeBaseName: profile.displayName,
-                    title: title,
-                    relativePath: relative,
-                    openURL: Self.fallbackNotionURL(for: blockID),
-                    headings: [],
-                    tags: [],
-                    frontmatter: [:],
-                    searchableExcerpt: "",
-                    modifiedAt: modified,
-                    byteCount: title.utf8.count
-                ))
-            }
-            let hasMore = (object["has_more"] as? Bool) == true
-            cursor = object["next_cursor"] as? String
-            if !hasMore || cursor == nil || pages.count >= Self.maximumIndexedPages { break }
-        }
-        return pages
-    }
-
-    private func searchWorkspacePages(token: String, workspaceName: String) async throws -> [KnowledgeBasePageSummary] {
-        var pages: [KnowledgeBasePageSummary] = []
-        var cursor: String?
-
-        for _ in 0..<Self.maximumPaginationSteps {
-            if Task.isCancelled { throw CancellationError() }
-            var body: [String: Any] = [
-                "filter": ["property": "object", "value": "page"],
-                "page_size": 100
-            ]
-            if let cursor { body["start_cursor"] = cursor }
-            let req = try makeRequest(path: "/search", method: "POST", token: token, body: body)
-            let (data, status) = try await KnowledgeBaseCloudHTTP.send(req, using: transport, serviceName: "Notion")
-            try KnowledgeBaseCloudHTTP.checkStatus(status, serviceName: "Notion")
-            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let results = object["results"] as? [[String: Any]] else {
-                throw KnowledgeBaseStoreError.invalidResponse("Notion returned an unreadable search reply.")
-            }
-            for item in results {
-                if pages.count >= Self.maximumIndexedPages { break }
-                if let summary = parsePageSummary(from: item, workspaceName: workspaceName) {
-                    pages.append(summary)
-                }
-            }
-            let hasMore = (object["has_more"] as? Bool) == true
-            cursor = object["next_cursor"] as? String
-            if !hasMore || cursor == nil || pages.count >= Self.maximumIndexedPages { break }
-        }
-        return pages
+    private func collectPaginatedResults(context: String,
+                                         buildRequest: (String?) throws -> URLRequest) async throws -> [[String: Any]] {
+        try await collectPaginatedResults(context: context, nilOnFirstPageStatuses: [], buildRequest: buildRequest) ?? []
     }
 
     private func appendBlocks(_ blocks: [[String: Any]], to blockID: String, token: String) async throws {
@@ -404,6 +320,29 @@ struct NotionKnowledgeBase: CloudKnowledgeBaseStore {
         }
     }
 
+    private func parseChildPageSummary(from block: [String: Any], workspaceName: String) -> KnowledgeBasePageSummary? {
+        guard (block["type"] as? String) == "child_page",
+              let blockID = block["id"] as? String, !blockID.isEmpty,
+              let childPage = block["child_page"] as? [String: Any] else { return nil }
+        let rawTitle = (childPage["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let title = rawTitle.isEmpty ? "Untitled" : rawTitle
+        let relative = workspaceName.isEmpty ? title : "\(workspaceName)/\(title)"
+        return KnowledgeBasePageSummary(
+            id: KnowledgeBasePageID(blockID),
+            knowledgeBaseID: profile.id,
+            knowledgeBaseName: profile.displayName,
+            title: title,
+            relativePath: relative,
+            openURL: Self.fallbackNotionURL(for: blockID),
+            headings: [],
+            tags: [],
+            frontmatter: [:],
+            searchableExcerpt: "",
+            modifiedAt: KnowledgeBaseCloudHTTP.parseISO8601Date(block["last_edited_time"] as? String),
+            byteCount: title.utf8.count
+        )
+    }
+
     private func parsePageSummary(from item: [String: Any], workspaceName: String) -> KnowledgeBasePageSummary? {
         guard (item["object"] as? String) == "page",
               let pageID = item["id"] as? String, !pageID.isEmpty else {
@@ -419,8 +358,7 @@ struct NotionKnowledgeBase: CloudKnowledgeBaseStore {
 
         if let properties = item["properties"] as? [String: [String: Any]] {
             for (name, prop) in properties {
-                let type = prop["type"] as? String ?? ""
-                switch type {
+                switch prop["type"] as? String ?? "" {
                 case "title":
                     let text = NotionMarkdownConverter.plainText(fromRichTextArray: prop["title"] as? [[String: Any]])
                     if !text.isEmpty {
@@ -503,12 +441,6 @@ struct NotionKnowledgeBase: CloudKnowledgeBaseStore {
         guard !compact.isEmpty else { return nil }
         return URL(string: "https://www.notion.so/\(compact)")
     }
-
-    private static func fallbackTitle(from relativePath: String) -> String {
-        let base = URL(fileURLWithPath: relativePath).deletingPathExtension().lastPathComponent
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return base.isEmpty ? "Meeting Notes" : base
-    }
 }
 
 /// Pure, deterministic converter between Notion block JSON objects and Markdown.
@@ -521,9 +453,7 @@ enum NotionMarkdownConverter {
 
         for block in blocks {
             let type = block["type"] as? String ?? ""
-            if type != "numbered_list_item" {
-                numberedIndex = 0
-            }
+            if type != "numbered_list_item" { numberedIndex = 0 }
             guard let payload = block[type] as? [String: Any] else {
                 if type == "divider" { lines.append("---") }
                 continue
@@ -587,9 +517,7 @@ enum NotionMarkdownConverter {
         var index = 0
 
         while index < lines.count {
-            let line = lines[index]
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-
+            let trimmed = lines[index].trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty {
                 index += 1
                 continue
@@ -607,12 +535,11 @@ enum NotionMarkdownConverter {
                     codeLines.append(lines[index])
                     index += 1
                 }
-                let code = codeLines.joined(separator: "\n")
                 blocks.append([
                     "object": "block",
                     "type": "code",
                     "code": [
-                        "rich_text": richTextChunks(for: code),
+                        "rich_text": richTextChunks(for: codeLines.joined(separator: "\n")),
                         "language": language.isEmpty ? "plain text" : language.lowercased()
                     ]
                 ])
@@ -621,23 +548,16 @@ enum NotionMarkdownConverter {
 
             if trimmed == "---" || trimmed == "***" || trimmed == "___" {
                 blocks.append(["object": "block", "type": "divider", "divider": [String: Any]()])
-                index += 1
-                continue
-            }
-
-            if trimmed.hasPrefix("### ") {
-                blocks.append(textBlock(type: "heading_3", text: String(trimmed.dropFirst(4))))
-            } else if trimmed.hasPrefix("## ") {
-                blocks.append(textBlock(type: "heading_2", text: String(trimmed.dropFirst(3))))
-            } else if trimmed.hasPrefix("# ") {
-                blocks.append(textBlock(type: "heading_1", text: String(trimmed.dropFirst(2))))
+            } else if let heading = MarkdownFrontmatter.parseHeading(trimmed) {
+                let level = min(heading.level, 3)
+                blocks.append(textBlock(type: "heading_\(level)", text: heading.text))
             } else if trimmed.hasPrefix("- [x] ") || trimmed.hasPrefix("- [X] ") {
                 blocks.append(todoBlock(text: String(trimmed.dropFirst(6)), checked: true))
             } else if trimmed.hasPrefix("- [ ] ") {
                 blocks.append(todoBlock(text: String(trimmed.dropFirst(6)), checked: false))
             } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
                 blocks.append(textBlock(type: "bulleted_list_item", text: String(trimmed.dropFirst(2))))
-            } else if let numbered = stripNumberedListPrefix(trimmed) {
+            } else if let numbered = MarkdownFrontmatter.stripNumberedListPrefix(trimmed) {
                 blocks.append(textBlock(type: "numbered_list_item", text: numbered))
             } else if trimmed.hasPrefix("> ") {
                 blocks.append(textBlock(type: "quote", text: String(trimmed.dropFirst(2))))
@@ -682,22 +602,11 @@ enum NotionMarkdownConverter {
     }
 
     private static func textBlock(type: String, text: String) -> [String: Any] {
-        [
-            "object": "block",
-            "type": type,
-            type: ["rich_text": richTextChunks(for: text)]
-        ]
+        ["object": "block", "type": type, type: ["rich_text": richTextChunks(for: text)]]
     }
 
     private static func todoBlock(text: String, checked: Bool) -> [String: Any] {
-        [
-            "object": "block",
-            "type": "to_do",
-            "to_do": [
-                "rich_text": richTextChunks(for: text),
-                "checked": checked
-            ]
-        ]
+        ["object": "block", "type": "to_do", "to_do": ["rich_text": richTextChunks(for: text), "checked": checked]]
     }
 
     private static func richTextChunks(for text: String) -> [[String: Any]] {
@@ -706,23 +615,9 @@ enum NotionMarkdownConverter {
         var start = text.startIndex
         while start < text.endIndex {
             let end = text.index(start, offsetBy: maximumRichTextLength, limitedBy: text.endIndex) ?? text.endIndex
-            chunks.append([
-                "type": "text",
-                "text": ["content": String(text[start..<end])]
-            ])
+            chunks.append(["type": "text", "text": ["content": String(text[start..<end])]])
             start = end
         }
         return chunks
-    }
-
-    private static func stripNumberedListPrefix(_ line: String) -> String? {
-        var idx = line.startIndex
-        while idx < line.endIndex, line[idx].isNumber {
-            idx = line.index(after: idx)
-        }
-        guard idx > line.startIndex, idx < line.endIndex, line[idx] == "." else { return nil }
-        let afterDot = line.index(after: idx)
-        guard afterDot < line.endIndex, line[afterDot] == " " else { return nil }
-        return String(line[line.index(after: afterDot)...])
     }
 }

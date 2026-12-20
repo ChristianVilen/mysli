@@ -111,7 +111,7 @@ enum MarkdownFrontmatter {
         }
     }
 
-    private static func parseHeading(_ line: String) -> (level: Int, text: String)? {
+    static func parseHeading(_ line: String) -> (level: Int, text: String)? {
         var level = 0
         for ch in line {
             if ch == "#" { level += 1 } else { break }
@@ -121,6 +121,17 @@ enum MarkdownFrontmatter {
         guard rest.first == " " || rest.first == "\t" else { return nil }
         let text = rest.trimmingCharacters(in: .whitespaces)
         return text.isEmpty ? nil : (level, text)
+    }
+
+    static func stripNumberedListPrefix(_ line: String) -> String? {
+        var idx = line.startIndex
+        while idx < line.endIndex, line[idx].isNumber {
+            idx = line.index(after: idx)
+        }
+        guard idx > line.startIndex, idx < line.endIndex, line[idx] == "." else { return nil }
+        let afterDot = line.index(after: idx)
+        guard afterDot < line.endIndex, line[afterDot] == " " else { return nil }
+        return String(line[line.index(after: afterDot)...])
     }
 
     static func stripQuotes(_ text: String) -> String {
@@ -440,7 +451,9 @@ struct LocalMarkdownKnowledgeBase: KnowledgeBaseStore {
         if let datePrefix, !datePrefix.isEmpty, !titleTokens.isEmpty {
             for page in pages where !matchedIDs.contains(page.id) {
                 let pathAndTitle = "\(page.relativePath) \(page.title)"
-                guard pathAndTitle.contains(datePrefix) else { continue }
+                let hasMatchingDate = pathAndTitle.contains(datePrefix)
+                    || page.frontmatter.values.contains { $0.hasPrefix(datePrefix) }
+                guard hasMatchingDate else { continue }
                 let pageTokens = Set(KnowledgeBaseTextSearch.keywords(from: page.title))
                 let overlap = titleTokens.intersection(pageTokens)
                 let needed = min(titleTokens.count, 2)

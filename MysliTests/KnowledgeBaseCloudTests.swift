@@ -319,14 +319,38 @@ final class KnowledgeBaseCloudTests: XCTestCase {
         let bounded = try await store.readPage(id: KnowledgeBasePageID("page-abc"), maxBytes: 40)
         XCTAssertLessThanOrEqual(bounded?.utf8.count ?? 0, 40)
 
-        // Create page with fallback from database_id to page_id.
+        // Special characters in start_cursor (&, =, +) are query-encoded properly.
+        let cursorTransport = RoutingHTTPTransport { request in
+            let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let cursor = items.first { $0.name == "start_cursor" }?.value
+            if cursor == nil {
+                return (200, #"{"results":[{"type":"paragraph","paragraph":{"rich_text":[{"plain_text":"First"}]}}],"has_more":true,"next_cursor":"abc&def=1+2"}"#)
+            }
+            if cursor == "abc&def=1+2" {
+                return (200, #"{"results":[{"type":"paragraph","paragraph":{"rich_text":[{"plain_text":"Second"}]}}],"has_more":false}"#)
+            }
+            return (400, "{}")
+        }
+        let paged = try await NotionKnowledgeBase(profile: profile, tokens: tokens, transport: cursorTransport)
+            .readPage(id: KnowledgeBasePageID("page-paged"), maxBytes: 4_096)
+        XCTAssertEqual(paged, "First\n\nSecond")
+        XCTAssertTrue(cursorTransport.requests[1].url?.absoluteString.contains("start_cursor=abc%26def%3D1+2") == true
+            || cursorTransport.requests[1].url?.absoluteString.contains("start_cursor=abc%26def%3D1%2B2") == true)
+
+        // Create page with fallback from database_id to page_id preserves dedupKey and maps H4 to heading_3.
         let created = try await store.writePage(KnowledgeBasePageDraft(
             relativePath: "Weekly Sync.md",
-            markdown: "---\ntitle: Weekly Sync\nmysli_meeting: 2026-12-19_10-00\n---\n\n# Weekly Sync\n\n- Action item\n- [ ] Follow up\n",
+            markdown: "---\ntitle: Weekly Sync\nmysli_meeting: 2026-12-19_10-00\n---\n\n#### Deep Note\n\n- Action item\n- [ ] Follow up\n",
             mode: .create
         ))
         XCTAssertEqual(created.id, KnowledgeBasePageID("new-page-9"))
         XCTAssertEqual(created.openURL?.absoluteString, "https://www.notion.so/newpage9")
+        let fallbackPost = try XCTUnwrap(transport.requests.last { $0.httpMethod == "POST" })
+        let fallbackJSON = try jsonObject(fallbackPost.httpBody)
+        let fallbackChildren = try XCTUnwrap(fallbackJSON["children"] as? [[String: Any]])
+        XCTAssertEqual(fallbackChildren.first?["type"] as? String, "heading_3")
+        let fallbackBodyText = String(decoding: try XCTUnwrap(fallbackPost.httpBody), as: UTF8.self)
+        XCTAssertTrue(fallbackBodyText.contains("mysli_meeting: 2026-12-19_10-00"))
 
         // Append blocks to existing page.
         let updated = try await store.writePage(KnowledgeBasePageDraft(
@@ -355,6 +379,43 @@ final class KnowledgeBaseCloudTests: XCTestCase {
         XCTAssertNil(ConfluenceKnowledgeBase.validatedBaseURL("file:///etc/passwd"))
         XCTAssertNil(ConfluenceKnowledgeBase.validatedBaseURL("https://user:pass@example-team.atlassian.net"))
         XCTAssertNil(ConfluenceKnowledgeBase.validatedBaseURL("https://example-team.atlassian.net?foo=bar"))
+        XCTAssertNil(KnowledgeBaseCloudHTTP.validatedHTTPSURL("https://user:pass@www.notion.so/page"))
+
+        // Same-origin URL resolver blocks protocol-relative, cross-host, cross-port, HTTP, and credentialed URLs.
+        let base = try XCTUnwrap(ConfluenceKnowledgeBase.validatedBaseURL("https://example-team.atlassian.net"))
+        XCTAssertEqual(
+            ConfluenceKnowledgeBase.resolveSameOriginURL("/api/v2/spaces/1/pages?cursor=abc", baseURL: base)?.absoluteString,
+            "https://example-team.atlassian.net/wiki/api/v2/spaces/1/pages?cursor=abc"
+        )
+        XCTAssertNil(ConfluenceKnowledgeBase.resolveSameOriginURL("//evil.example/wiki/api", baseURL: base))
+        XCTAssertNil(ConfluenceKnowledgeBase.resolveSameOriginURL("http://example-team.atlassian.net/wiki/api", baseURL: base))
+        XCTAssertNil(ConfluenceKnowledgeBase.resolveSameOriginURL("https://example-team.atlassian.net:8443/wiki/api", baseURL: base))
+        XCTAssertNil(ConfluenceKnowledgeBase.resolveSameOriginURL("https://other.example.com/wiki/api", baseURL: base))
+        XCTAssertNil(ConfluenceKnowledgeBase.resolveSameOriginURL("https://user:pass@example-team.atlassian.net/wiki/api", baseURL: base))
+
+        // Rejects ':' in Confluence email (would break Basic auth) and invalid destination IDs.
+        XCTAssertNotNil(ConfluenceKnowledgeBase.validateConfiguration(
+            baseURL: "https://example-team.atlassian.net",
+            spaceKey: "ENG",
+            email: "bad:email@example.com",
+            meetingsDestination: nil
+        ))
+        XCTAssertNotNil(ConfluenceKnowledgeBase.validateConfiguration(
+            baseURL: "https://example-team.atlassian.net",
+            spaceKey: "ENG",
+            email: "alex@example.com",
+            meetingsDestination: "../bad"
+        ))
+
+        // Storage HTML <-> Markdown preserves angle brackets and entities inside code blocks & inline code.
+        let trickyHTML = #"<p>Use <code>Array&lt;String&gt;</code> and check:</p><ac:structured-macro ac:name="code"><ac:parameter ac:name="language">swift</ac:parameter><ac:plain-text-body><![CDATA[if a < b && c > d { print("<tag>&amp;") }]]></ac:plain-text-body></ac:structured-macro>"#
+        let trickyMD = ConfluenceStorageConverter.storageHTMLToMarkdown(trickyHTML)
+        XCTAssertTrue(trickyMD.contains("`Array<String>`"))
+        XCTAssertTrue(trickyMD.contains(#"if a < b && c > d { print("<tag>&amp;") }"#))
+
+        let inlineCodeHTML = ConfluenceStorageConverter.markdownToStorageHTML("Use `foo*bar*baz` and *italic*.")
+        XCTAssertTrue(inlineCodeHTML.contains("<code>foo*bar*baz</code>"))
+        XCTAssertTrue(inlineCodeHTML.contains("<em>italic</em>"))
 
         let profile = KnowledgeBaseProfile(
             name: "Engineering Wiki",
@@ -573,15 +634,25 @@ final class KnowledgeBaseCloudTests: XCTestCase {
             return (404, "{}")
         }
 
+        // Rejects non-cloud profiles at initialization.
+        XCTAssertNil(KnowledgeBaseCloudEditorSheetController(
+            profile: KnowledgeBaseProfile(name: "Local", kind: .localFolder(path: "/tmp/docs")),
+            isNew: false,
+            tokens: tokens,
+            transport: transport,
+            onSave: { _ in },
+            onDismiss: { _ in }
+        ))
+
         var dismissed = false
-        let editSheet = KnowledgeBaseCloudEditorSheetController(
+        let editSheet = try XCTUnwrap(KnowledgeBaseCloudEditorSheetController(
             profile: existingProfile,
             isNew: false,
             tokens: tokens,
             transport: transport,
             onSave: { _ in },
             onDismiss: { _ in dismissed = true }
-        )
+        ))
         await editSheet.loadTokenTask?.value
 
         // Never pre-fills saved token; shows saved state and Replace/Remove controls.
@@ -621,14 +692,14 @@ final class KnowledgeBaseCloudTests: XCTestCase {
         let newTransport = FakeHTTPTransport()
         newTransport.reply(status: 200, json: #"{"results":[{"id":"42","key":"ENG","name":"Engineering"}]}"#)
         var savedNew: KnowledgeBaseProfile?
-        let newSheet = KnowledgeBaseCloudEditorSheetController(
+        let newSheet = try XCTUnwrap(KnowledgeBaseCloudEditorSheetController(
             profile: KnowledgeBaseProfile(name: "", kind: .confluence(baseURL: "", spaceKey: "", email: "")),
             isNew: true,
             tokens: tokens,
             transport: newTransport,
             onSave: { savedNew = $0 },
             onDismiss: { _ in }
-        )
+        ))
         newSheet.baseURLField.stringValue = "http://insecure.example.com"
         newSheet.emailField.stringValue = "alex@example.com"
         newSheet.spaceKeyField.stringValue = "ENG"
@@ -664,6 +735,46 @@ final class KnowledgeBaseCloudTests: XCTestCase {
 
         XCTAssertTrue(settings.knowledgeBases.isEmpty)
         XCTAssertNil(tokens.token(for: createdProfile.id))
+    }
+
+    @MainActor
+    func testCloudEditorRetriesUnreadableKeychainTokenOnTestConnectionAndAllowsNonCredentialRename() async throws {
+        let profileID = UUID()
+        let existing = KnowledgeBaseProfile(
+            id: profileID,
+            name: "Docs",
+            kind: .notion(workspaceName: "Team", rootID: "")
+        )
+        let counting = CountingKBTokenStore([profileID: "ntn_saved"])
+        counting.failReads(of: [profileID])
+        let cached = CachedKnowledgeBaseTokenStore(counting)
+        let transport = FakeHTTPTransport()
+        transport.reply(status: 200, json: #"{"object":"user","bot":{"workspace_name":"Demo"}}"#)
+
+        var saved: KnowledgeBaseProfile?
+        let sheet = try XCTUnwrap(KnowledgeBaseCloudEditorSheetController(
+            profile: existing,
+            isNew: false,
+            tokens: cached,
+            transport: transport,
+            onSave: { saved = $0 },
+            onDismiss: { _ in }
+        ))
+        await sheet.loadTokenTask?.value
+        XCTAssertEqual(sheet.tokenState, .unreadable)
+
+        // Non-credential rename succeeds without blocking on Keychain or network.
+        sheet.nameField.stringValue = "Renamed Docs"
+        await sheet.runSave().value
+        XCTAssertEqual(saved?.name, "Renamed Docs")
+        XCTAssertEqual(transport.requests.count, 0)
+
+        // Once Keychain access is granted, Test Connection retries and recovers `.saved` state.
+        counting.failReads(of: [])
+        await sheet.runTestConnection().value
+        XCTAssertEqual(sheet.tokenState, .saved)
+        XCTAssertEqual(transport.requests.count, 1)
+        XCTAssertTrue(sheet.statusLabel.stringValue.contains("Connected to Demo"))
     }
 }
 
