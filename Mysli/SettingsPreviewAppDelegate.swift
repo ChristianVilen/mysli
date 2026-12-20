@@ -75,6 +75,7 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
             activation: activation,
             present: present ?? WorkspaceWindowController.presentWindow
         )
+        workspaceWindow.attachSettings(settingsWindow)
 
         statusMenu = StatusMenu(sections: [
             EnabledMenuSection(ScreenshotsMenuSection(settings: settings,

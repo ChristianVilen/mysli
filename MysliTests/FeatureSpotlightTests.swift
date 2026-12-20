@@ -524,6 +524,74 @@ final class FeatureSpotlightTests: XCTestCase {
         XCTAssertFalse(settingsController.showWhatsNew.isEnabled)
     }
 
+    func testHostedSettingsSpotlightsShareWorkspaceWindowWithoutOpeningSecondWindow() {
+        var presented: [NSWindow] = []
+        let workspace = WorkspaceWindowController(
+            services: makeViewerServices(),
+            now: { self.currentTime },
+            activation: .fake(),
+            present: { presented.append($0) },
+            presentSheet: { _, _ in },
+            isWindowVisible: { _ in true }
+        )
+        let settingsController = SettingsWindowController(
+            settings: settings,
+            apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
+            permissionActions: .inert,
+            meetingLanguages: FixedMeetingLanguages(),
+            openURL: { _ in },
+            chooseFolder: { _, _, completion in completion(nil) },
+            chooseContext: { _, _, completion in completion(nil) },
+            present: { presented.append($0) },
+            activation: .fake(),
+            isWindowVisible: { _ in true }
+        )
+        workspace.attachSettings(settingsController)
+        defer {
+            workspace.close()
+            settingsController.close()
+        }
+
+        let store = makeStore()
+        let coordinator = FeatureSpotlightCoordinator(
+            store: store,
+            settings: settings,
+            workspaceWindow: workspace,
+            settingsWindow: settingsController,
+            services: .init(
+                onboardingFinished: { true },
+                hasActiveSheet: { _ in workspace.hasActiveSheet },
+                accessibilityGranted: { true },
+                onDeviceSummaryAvailable: { false },
+                isRecordingOrDictating: { false },
+                isScreenSharing: { false },
+                requestAccessibility: {},
+                onAvailabilityChanged: { _ in }
+            )
+        )
+        coordinator.start()
+
+        settingsController.show(.general, spotlight: .suppress)
+        XCTAssertEqual(workspace.selectedTab, .settings)
+        XCTAssertTrue(presented.allSatisfy { $0 === workspace.window })
+
+        XCTAssertTrue(coordinator.presentManual(in: .settings, fallbackToCatalog: true))
+        XCTAssertTrue(workspace.spotlightOverlay === settingsController.spotlightOverlay)
+        XCTAssertEqual(workspace.spotlightOverlay?.spotlight.id, .teamsSpeakerNames)
+        workspace.spotlightOverlay?.primaryButton.performClick(nil)
+        XCTAssertEqual(workspace.selectedTab, .settings)
+        XCTAssertEqual(settingsController.selectedPage, .meetings)
+        XCTAssertTrue(presented.allSatisfy { $0 === workspace.window })
+
+        store.markCompleted(.knowledgeBases)
+        XCTAssertTrue(coordinator.presentManual(in: .settings))
+        XCTAssertEqual(workspace.spotlightOverlay?.spotlight.id, .askAcrossMeetings)
+        workspace.spotlightOverlay?.primaryButton.performClick(nil)
+        XCTAssertEqual(workspace.selectedTab, .ask)
+        XCTAssertNil(workspace.spotlightOverlay)
+        XCTAssertTrue(presented.allSatisfy { $0 === workspace.window })
+    }
+
     /// Opt-in snapshot writer for visual verification:
     /// `just snapshots spotlights /tmp/mysli-spotlights-verify`
     func testWritesSpotlightSnapshots() throws {

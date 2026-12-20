@@ -493,7 +493,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // After the Mysli window shows, so that System Settings comes in front of it.
             if onboarding.guideMayResumeAtLaunch {
-                permissionGuide.resumeAtLaunch(returningTo: destination == .none ? nil : settingsWindow.window)
+                permissionGuide.resumeAtLaunch(returningTo: destination == .none ? nil : settingsWindow.activeWindow)
             }
         }
     }
@@ -642,9 +642,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             permissions.refresh()
             permissionsChanged()
         }
+        workspaceWindow.attachSettings(settingsWindow)
         settingsWindow.onOnboardingFinished = { [weak self] in
             self?.featureSpotlights.refreshMenuAvailability()
-            self?.workspaceWindow.show(.home)
         }
         settingsWindow.onToolChanged = { [weak self] in self?.tools.setEnabled($0, enabled: $1) }
         settingsWindow.onCalendarRemindersChanged = { [weak self] enabled in
@@ -1005,6 +1005,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             addKnownWord: { [knownWords] in try knownWords.add($0) },
             asker: meetingAsker,
             knowledgeBaseFiler: knowledgeBaseFiler))
+        controller.attachSettings(settingsWindow)
+        controller.onSettingsShown = { [weak self] in
+            Task { await self?.calendarReminders?.refresh() }
+        }
         controller.onOpenSettings = { [weak self] page in
             self?.settingsWindow.show(page)
             Task { await self?.calendarReminders?.refresh() }

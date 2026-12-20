@@ -164,8 +164,20 @@ final class FeatureSpotlightCoordinator {
         }
     }
 
+    private var sharesHostWindow: Bool {
+        settingsWindow.activeWindow === workspaceWindow.window
+    }
+
     private func shouldRestoreFocus(for action: FeatureSpotlightAction, in target: Target) -> Bool {
-        switch action {
+        if sharesHostWindow {
+            switch action {
+            case .enableTeamsSpeakerNames:
+                return !services.accessibilityGranted()
+            case .openSettingsPage, .openWorkspaceAsk:
+                return false
+            }
+        }
+        return switch action {
         case .enableTeamsSpeakerNames: !services.accessibilityGranted() || target == .workspace
         case .openSettingsPage: target == .workspace
         case .openWorkspaceAsk: target == .settings

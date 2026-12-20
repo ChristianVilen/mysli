@@ -1,18 +1,20 @@
 import AppKit
 
-/// Hosts Home, Meetings, and Ask in one toolbar window; Settings opens in its own window.
+/// Hosts Home, Meetings, Ask, and Settings (plus Onboarding) in one unified window.
 @MainActor
-final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSToolbarItemValidation, WindowFinding, NSMenuItemValidation {
+final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, WindowFinding, NSMenuItemValidation, SettingsWindowHosting {
     enum Tab: Int, CaseIterable {
         case home
         case meetings
         case ask
+        case settings
 
         var title: String {
             switch self {
             case .home: "Home"
             case .meetings: "Meetings"
             case .ask: "Ask"
+            case .settings: "Settings"
             }
         }
 
@@ -21,13 +23,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             case .home: "house"
             case .meetings: "waveform"
             case .ask: "sparkles"
+            case .settings: "gearshape"
             }
         }
     }
 
-    private static let tabsID = NSToolbarItem.Identifier("workspaceTabs")
-    private static let settingsID = NSToolbarItem.Identifier("settings")
     private static let initialSidebarWidth: CGFloat = 232
+    private static let initialSettingsSidebarWidth: CGFloat = 220
 
     var homeView: HomeView { ensureHomeView() }
     private(set) var selectedTab: Tab = .home
@@ -36,6 +38,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     var detail: MeetingViewerDetailController? { meetingsSplit?.detail }
     private(set) var askController: MeetingAskController?
     var askView: MeetingAskView? { askController?.view }
+    private(set) var settingsController: SettingsWindowController?
     private(set) var prepSheet: MeetingPrepSheetController?
     private(set) var filingSheet: KnowledgeBaseFilingSheetController?
 
@@ -46,10 +49,21 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     var onHomeOpened: (() -> Void)?
     var onHomeVisibilityChanged: ((Bool) -> Void)?
     var onHomeBecameKey: (() -> Void)?
+    var onSettingsShown: (() -> Void)?
     var onOpenSettings: ((SettingsPage) -> Void)?
     var spotlightOverlay: FeatureSpotlightOverlayView? { spotlightPresenter.overlay }
-    var hasActiveSheet: Bool { window?.attachedSheet != nil || prepSheet != nil || filingSheet != nil }
+    var hasActiveSheet: Bool {
+        window?.attachedSheet != nil
+            || prepSheet != nil
+            || filingSheet != nil
+            || settingsController?.hasActiveSheet == true
+    }
     var isWindowShowingHome: Bool { selectedTab == .home && window.map(isWindowVisible) == true }
+
+    var hostWindow: NSWindow? { window }
+    var isShowingHostedSettings: Bool { selectedTab == .settings && window.map(isWindowVisible) == true }
+    var hasHostedSpotlight: Bool { spotlightOverlay != nil }
+    var hostedSpotlightOverlay: FeatureSpotlightOverlayView? { spotlightOverlay }
 
     private let services: MeetingViewerServices
     private let now: () -> Date
@@ -59,25 +73,34 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private let isWindowVisible: (NSWindow) -> Bool
     private let root = NSViewController()
     private let rootContainer = SpotlightHostContainerView()
+    private let windowBackground = SettingsBackground()
+    private let contentHost = NSView()
+    private var contentTopToTopBar: NSLayoutConstraint!
+    private var contentTopToRoot: NSLayoutConstraint!
     private lazy var spotlightPresenter = FeatureSpotlightPresenter(container: rootContainer)
     private var homeViewStorage: HomeView?
-    private var homeBackground: SettingsBackground?
-    private var askBackground: SettingsBackground?
+    private var homeScroll: NSScrollView?
+    private var askScroll: NSScrollView?
     private var displayOptions = SettingsDisplayOptions.current
     private var displayObserver: NSObjectProtocol?
     private var visibilityObservers: [NSObjectProtocol] = []
     private var homeVisible = false
+    private var settingsVisible = false
     private var wasShown = false
     private var isPresenting = false
     private var didPositionMeetingsSidebar = false
+    private var didPositionSettingsSidebar = false
 
-    private(set) lazy var tabControl: NSSegmentedControl = makeTabControl()
-    private lazy var tabsItem: NSToolbarItem = {
-        let item = NSToolbarItem(itemIdentifier: Self.tabsID)
-        item.view = tabControl
-        item.label = "Sections"
-        return item
-    }()
+    private(set) lazy var topBar: WorkspaceTopBar = WorkspaceTopBar(
+        tabs: Tab.allCases.map { ($0.title, $0.symbolName) },
+        onSelectTab: self,
+        selectAction: #selector(tabSegmentChanged(_:)),
+        onToggleSidebar: self,
+        toggleSidebarAction: #selector(toggleSidebar(_:))
+    )
+    var tabControl: NSSegmentedControl { topBar.tabControl }
+    var toggleSidebarButton: NSButton { topBar.toggleSidebarButton }
+
     private lazy var showInFinderItem = makeMenuItem("Show in Finder", #selector(showInFinderClicked))
     private lazy var openInDefaultAppItem = makeMenuItem("Open in Default App", #selector(openInDefaultAppClicked))
     private(set) lazy var sendToKBMenuItem = makeMenuItem("Send to Knowledge Base…", #selector(sendToKBClicked))
@@ -86,12 +109,6 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private lazy var updateNotesItem = makeMenuItem("Update Notes", #selector(updateNotesClicked))
     private lazy var meetingSettingsItem = makeMenuItem("Meeting Settings…", #selector(meetingSettingsClicked))
     private(set) lazy var moreMenu = makeMoreMenu()
-    private(set) lazy var settingsItem = makeButton(Self.settingsID, label: "Settings", symbol: "gearshape",
-                                                    toolTip: "Open Settings (⌘,)", action: #selector(settingsClicked))
-
-    var toggleSidebarItem: NSToolbarItem? {
-        window?.toolbar?.items.first { $0.itemIdentifier == .toggleSidebar }
-    }
 
     init(services: MeetingViewerServices,
          now: @escaping () -> Date = Date.init,
@@ -115,6 +132,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.title = Bundle.main.appName
         window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.toolbar = nil
         super.init(window: window)
 
         rootContainer.frame = window.contentLayoutRect
@@ -122,15 +141,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         window.contentViewController = root
         window.setContentSize(NSSize(width: 1060, height: 700))
         window.contentMinSize = NSSize(width: 640, height: 460)
-
-        let toolbar = NSToolbar(identifier: "MysliWorkspace")
-        toolbar.delegate = self
-        toolbar.displayMode = .iconOnly
-        toolbar.centeredItemIdentifiers = [Self.tabsID]
-        window.toolbar = toolbar
-        window.toolbarStyle = .unified
         window.delegate = self
 
+        setupRootLayout()
         updateWindow()
 
         displayObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -152,9 +165,46 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    private func setupRootLayout() {
+        windowBackground.apply(displayOptions)
+        SettingsLayout.fill(windowBackground, in: rootContainer)
+
+        topBar.translatesAutoresizingMaskIntoConstraints = false
+        contentHost.translatesAutoresizingMaskIntoConstraints = false
+        rootContainer.addSubview(contentHost)
+        rootContainer.addSubview(topBar)
+
+        contentTopToTopBar = contentHost.topAnchor.constraint(equalTo: topBar.bottomAnchor)
+        contentTopToRoot = contentHost.topAnchor.constraint(equalTo: rootContainer.topAnchor)
+
+        NSLayoutConstraint.activate([
+            topBar.topAnchor.constraint(equalTo: rootContainer.topAnchor),
+            topBar.leadingAnchor.constraint(equalTo: rootContainer.leadingAnchor),
+            topBar.trailingAnchor.constraint(equalTo: rootContainer.trailingAnchor),
+
+            contentTopToTopBar,
+            contentHost.leadingAnchor.constraint(equalTo: rootContainer.leadingAnchor),
+            contentHost.trailingAnchor.constraint(equalTo: rootContainer.trailingAnchor),
+            contentHost.bottomAnchor.constraint(equalTo: rootContainer.bottomAnchor)
+        ])
+
+        let size = rootContainer.bounds.size
+        let contentHeight = max(0, size.height - WorkspaceTopBar.height)
+        contentHost.frame = NSRect(x: 0, y: 0, width: size.width, height: contentHeight)
+        topBar.frame = NSRect(x: 0, y: contentHeight, width: size.width, height: WorkspaceTopBar.height)
+        topBar.applyDisplayOptions(displayOptions)
+    }
+
     static func presentWindow(_ window: NSWindow) {
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
+    }
+
+    func attachSettings(_ controller: SettingsWindowController) {
+        guard settingsController !== controller else { return }
+        settingsController = controller
+        controller.attachHost(self)
+        controller.applyDisplayOptions(displayOptions)
     }
 
     func show(_ tab: Tab = .home, spotlight: FeatureSpotlightTrigger = .automatic) {
@@ -166,6 +216,12 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         bringToFront()
         if tab == .ask {
             askController?.focus()
+        } else if tab == .settings, let settingsController {
+            if settingsController.isOnboardingActive {
+                window?.makeFirstResponder(settingsController.onboardingView?.controls.first)
+            } else {
+                window?.makeFirstResponder(settingsController.sidebar.tableView)
+            }
         }
         if tab == .home, spotlight == .automatic, !hasActiveSheet, spotlightOverlay == nil {
             onHomeOpened?()
@@ -173,12 +229,54 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         refreshVisibility()
     }
 
+    func presentHostedSettings(isOnboarding: Bool, spotlight: FeatureSpotlightTrigger) {
+        if spotlightOverlay != nil {
+            dismissSpotlight(animated: false, restoreFocus: false)
+        }
+        applyTabSelection(.settings, triggerReload: true, finalize: false, prepareSettings: false)
+        updateWindow()
+        bringToFront()
+        if !isOnboarding, let tableView = settingsController?.sidebar.tableView, tableView.window === window {
+            window?.makeFirstResponder(tableView)
+        }
+        refreshVisibility()
+    }
+
+    func hostedOnboardingDidFinish() {
+        applyTabSelection(.home, triggerReload: true, finalize: false)
+        updateWindow()
+        if window?.isVisible == true {
+            window?.makeFirstResponder(homeView.controls.first)
+        }
+        refreshVisibility()
+    }
+
+    func presentHostedSpotlight(_ spotlight: FeatureSpotlight,
+                                canRemindLater: Bool,
+                                onPrimaryAction: @escaping () -> Void,
+                                onRemindOrDismiss: @escaping () -> Void,
+                                onDismissPermanently: @escaping () -> Void) {
+        presentSpotlight(
+            spotlight,
+            canRemindLater: canRemindLater,
+            onPrimaryAction: onPrimaryAction,
+            onRemindOrDismiss: onRemindOrDismiss,
+            onDismissPermanently: onDismissPermanently
+        )
+    }
+
+    func dismissHostedSpotlight(animated: Bool, restoreFocus: Bool) {
+        dismissSpotlight(animated: animated, restoreFocus: restoreFocus)
+    }
+
     func presentSpotlight(_ spotlight: FeatureSpotlight,
                           canRemindLater: Bool,
                           onPrimaryAction: @escaping () -> Void,
                           onRemindOrDismiss: @escaping () -> Void,
                           onDismissPermanently: @escaping () -> Void) {
-        guard selectedTab == .home, !hasActiveSheet else { return }
+        let canShowOnTab = selectedTab == .home
+            || (selectedTab == .settings && settingsController?.isOnboardingActive != true)
+        guard canShowOnTab, !hasActiveSheet else { return }
         spotlightPresenter.present(
             spotlight,
             canRemindLater: canRemindLater,
@@ -186,19 +284,22 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             onPrimaryAction: onPrimaryAction,
             onRemindOrDismiss: onRemindOrDismiss,
             onDismissPermanently: onDismissPermanently,
-            updateKeyViewLoop: { [weak self] in self?.updateHomeKeyViewLoop() }
+            updateKeyViewLoop: { [weak self] in self?.updateActiveKeyViewLoop() }
         )
     }
 
     func dismissSpotlight(animated: Bool = true, restoreFocus: Bool = true) {
+        let fallback: NSView? = switch selectedTab {
+        case .home: homeView.controls.first
+        case .settings: settingsController?.sidebar.tableView
+        case .meetings, .ask: nil
+        }
         spotlightPresenter.dismiss(
             animated: animated,
             restoreFocus: restoreFocus,
             in: window,
-            fallbackResponder: selectedTab == .home ? homeView.controls.first : nil,
-            updateKeyViewLoop: { [weak self] in
-                if self?.selectedTab == .home { self?.updateHomeKeyViewLoop() }
-            }
+            fallbackResponder: fallback,
+            updateKeyViewLoop: { [weak self] in self?.updateActiveKeyViewLoop() }
         )
     }
 
@@ -208,7 +309,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         applyTabSelection(tab, triggerReload: visible, finalize: true)
     }
 
-    private func applyTabSelection(_ tab: Tab, triggerReload: Bool, finalize: Bool) {
+    private func applyTabSelection(_ tab: Tab,
+                                   triggerReload: Bool,
+                                   finalize: Bool,
+                                   prepareSettings: Bool = true) {
         if tab != selectedTab {
             if spotlightOverlay != nil {
                 dismissSpotlight(animated: false, restoreFocus: false)
@@ -216,11 +320,16 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             dismissActiveSheets()
             if selectedTab == .meetings {
                 meetingsSplit?.detail.hideFindBars()
+            } else if selectedTab == .settings {
+                settingsController?.hostedVisibilityDidChange(visible: false)
             }
         }
         selectedTab = tab
         if tabControl.selectedSegment != tab.rawValue {
             tabControl.selectedSegment = tab.rawValue
+        }
+        if tab == .settings, prepareSettings, triggerReload {
+            settingsController?.prepareForHostedSelection()
         }
         installTabView(tab)
         switch tab {
@@ -241,6 +350,20 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             if triggerReload {
                 ask.refreshKnowledgeBases()
                 ask.focus()
+            }
+        case .settings:
+            if let settingsController {
+                if settingsController.isOnboardingActive {
+                    window?.initialFirstResponder = settingsController.onboardingView?.controls.first
+                } else {
+                    window?.initialFirstResponder = settingsController.sidebar.tableView
+                    if !(prepareSettings && triggerReload) {
+                        settingsController.updateKeyViewLoop()
+                    }
+                    if triggerReload {
+                        onSettingsShown?()
+                    }
+                }
             }
         }
         if finalize {
@@ -280,9 +403,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     func presentPrepSheet(_ controller: MeetingPrepSheetController) {
         guard let parent = window,
               spotlightOverlay == nil,
-              parent.attachedSheet == nil,
-              prepSheet == nil,
-              filingSheet == nil,
+              !hasActiveSheet,
               let sheetWindow = controller.window else { return }
         prepSheet = controller
         controller.applyDisplayOptions(displayOptions)
@@ -314,16 +435,18 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             }
             self.filingSheet = nil
         }
+        settingsController?.dismissActiveSheets()
     }
 
     func applyDisplayOptions(_ options: SettingsDisplayOptions) {
         displayOptions = options
-        homeBackground?.apply(options)
+        windowBackground.apply(options)
+        topBar.applyDisplayOptions(options)
         homeViewStorage?.applyDisplayOptions(options)
         prepSheet?.applyDisplayOptions(options)
         meetingsSplit?.applyDisplayOptions(options)
-        askBackground?.apply(options)
         askController?.view.applyDisplayOptions(options)
+        settingsController?.applyDisplayOptions(options)
         spotlightPresenter.applyDisplayOptions(options)
     }
 
@@ -338,17 +461,22 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             meetingsSplit?.reload()
         case .ask:
             askController?.refreshKnowledgeBases()
+        case .settings:
+            settingsController?.hostedDidBecomeKey()
         }
     }
 
     func windowDidMiniaturize(_ notification: Notification) { refreshVisibility() }
     func windowDidDeminiaturize(_ notification: Notification) { refreshVisibility() }
+    func windowWillEnterFullScreen(_ notification: Notification) { topBar.setFullScreen(true) }
+    func windowDidExitFullScreen(_ notification: Notification) { topBar.setFullScreen(false) }
 
     func windowWillClose(_ notification: Notification) {
         dismissSpotlight(animated: false, restoreFocus: false)
         dismissActiveSheets()
         meetingsSplit?.leave()
         askController?.reset()
+        settingsController?.hostedVisibilityDidChange(visible: false)
         refreshVisibility(windowOpen: false)
         updateWindow()
         if let window { activation.close(window) }
@@ -370,13 +498,19 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private func refreshVisibility(windowOpen: Bool = true) {
         let onScreen = windowOpen && window.map(isWindowVisible) == true
         let nextHomeVisible = selectedTab == .home && onScreen
-        guard nextHomeVisible != homeVisible else { return }
-        homeVisible = nextHomeVisible
-        onHomeVisibilityChanged?(nextHomeVisible)
+        if nextHomeVisible != homeVisible {
+            homeVisible = nextHomeVisible
+            onHomeVisibilityChanged?(nextHomeVisible)
+        }
+        let nextSettingsVisible = selectedTab == .settings && onScreen
+        if nextSettingsVisible != settingsVisible {
+            settingsVisible = nextSettingsVisible
+            settingsController?.hostedVisibilityDidChange(visible: nextSettingsVisible)
+        }
     }
 
     private func installTabView(_ tab: Tab) {
-        let target: NSView
+        let target: NSView?
         switch tab {
         case .home:
             target = ensureHomeContainer()
@@ -384,15 +518,26 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             target = ensureMeetingsSplit().view
         case .ask:
             target = ensureAskContainer()
+        case .settings:
+            if let settingsController {
+                if settingsController.embeddedViewController.parent !== root {
+                    root.addChild(settingsController.embeddedViewController)
+                }
+                target = settingsController.embeddedViewController.view
+            } else {
+                target = nil
+            }
         }
-        for subview in rootContainer.subviews where subview !== target && subview !== spotlightOverlay {
+        for subview in contentHost.subviews where subview !== target {
             subview.isHidden = true
             subview.removeFromSuperview()
         }
+        guard let target else { return }
         target.isHidden = false
-        if target.superview !== rootContainer {
-            target.frame = rootContainer.bounds
-            SettingsLayout.fill(target, in: rootContainer)
+        let hostBounds = currentContentHostBounds()
+        if target.superview !== contentHost {
+            target.frame = hostBounds
+            SettingsLayout.fill(target, in: contentHost)
             if tab == .meetings, !didPositionMeetingsSidebar, let split = meetingsSplit {
                 let available = split.splitView.bounds.width
                 if available > 0 {
@@ -401,10 +546,32 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
                     split.splitView.setPosition(targetWidth, ofDividerAt: 0)
                 }
             }
-            if let overlay = spotlightOverlay, overlay.superview === rootContainer {
-                rootContainer.addSubview(overlay, positioned: .above, relativeTo: target)
+        }
+        if tab == .settings,
+           !didPositionSettingsSidebar,
+           let settingsController,
+           !settingsController.isOnboardingActive {
+            let splitView = settingsController.settingsSplitView
+            if splitView.bounds.width <= 0 {
+                splitView.frame = NSRect(origin: .zero, size: hostBounds.size)
+            }
+            let available = splitView.bounds.width
+            if available > 0 {
+                didPositionSettingsSidebar = true
+                let targetWidth = min(Self.initialSettingsSidebarWidth, max(210, available - 360))
+                splitView.setPosition(targetWidth, ofDividerAt: 0)
             }
         }
+    }
+
+    private func currentContentHostBounds() -> NSRect {
+        if contentHost.bounds.width > 0 && contentHost.bounds.height > 0 {
+            return contentHost.bounds
+        }
+        let size = rootContainer.bounds.size
+        let isOnboarding = selectedTab == .settings && settingsController?.isOnboardingActive == true
+        let topInset: CGFloat = isOnboarding ? 0 : WorkspaceTopBar.height
+        return NSRect(x: 0, y: 0, width: size.width, height: max(0, size.height - topInset))
     }
 
     @discardableResult
@@ -420,14 +587,12 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         return view
     }
 
-    private func ensureHomeContainer() -> SettingsBackground {
-        if let homeBackground { return homeBackground }
-        let background = SettingsBackground()
-        let homeScroll = SettingsLayout.scroll(ensureHomeView(), maxWidth: SettingsLayout.pageMaxWidth)
-        SettingsLayout.fill(homeScroll, in: background)
-        background.apply(displayOptions)
-        homeBackground = background
-        return background
+    private func ensureHomeContainer() -> NSScrollView {
+        if let homeScroll { return homeScroll }
+        let scroll = SettingsLayout.scroll(ensureHomeView(), maxWidth: SettingsLayout.pageMaxWidth)
+        scroll.automaticallyAdjustsContentInsets = false
+        homeScroll = scroll
+        return scroll
     }
 
     @discardableResult
@@ -463,10 +628,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         return controller
     }
 
-    private func ensureAskContainer() -> SettingsBackground {
-        if let askBackground { return askBackground }
+    private func ensureAskContainer() -> NSScrollView {
+        if let askScroll { return askScroll }
         let controller = ensureAskController()
-        let background = SettingsBackground()
         let page = SettingsLayout.page(
             title: "Ask",
             subtitle: "Search across your finished meeting summaries and connected Markdown knowledge bases."
@@ -477,11 +641,21 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         }
         SettingsLayout.add(controller.view, to: page)
         let scroll = SettingsLayout.scroll(page, maxWidth: SettingsLayout.pageMaxWidth)
-        SettingsLayout.fill(scroll, in: background)
-        background.apply(displayOptions)
+        scroll.automaticallyAdjustsContentInsets = false
         controller.view.applyDisplayOptions(displayOptions)
-        askBackground = background
-        return background
+        askScroll = scroll
+        return scroll
+    }
+
+    private func updateActiveKeyViewLoop() {
+        switch selectedTab {
+        case .home:
+            updateHomeKeyViewLoop()
+        case .settings:
+            settingsController?.updateKeyViewLoop()
+        case .meetings, .ask:
+            break
+        }
     }
 
     private func updateHomeKeyViewLoop() {
@@ -504,32 +678,36 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         }
     }
 
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .flexibleSpace, Self.tabsID, .flexibleSpace, Self.settingsID]
-    }
-
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar)
-    }
-
-    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
-                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        switch itemIdentifier {
-        case Self.tabsID: return tabsItem
-        case Self.settingsID: return settingsItem
-        default: return nil
+    private func updateTopBarChrome(isOnboarding: Bool) {
+        topBar.isHidden = isOnboarding
+        if isOnboarding {
+            contentTopToTopBar.isActive = false
+            contentTopToRoot.isActive = true
+        } else {
+            contentTopToRoot.isActive = false
+            contentTopToTopBar.isActive = true
         }
     }
 
     private func updateWindow() {
         guard let window else { return }
-        let isMeetings = selectedTab == .meetings
-        toggleSidebarItem?.isHidden = !isMeetings
-        toggleSidebarItem?.isEnabled = isMeetings
-        settingsItem.isHidden = false
+        let isOnboarding = selectedTab == .settings && settingsController?.isOnboardingActive == true
+        updateTopBarChrome(isOnboarding: isOnboarding)
 
-        guard isMeetings else {
-            window.title = selectedTab == .home ? Bundle.main.appName : Tab.ask.title
+        let showsSidebarToggle = selectedTab == .meetings || (selectedTab == .settings && !isOnboarding)
+        topBar.setSidebarToggleVisible(showsSidebarToggle)
+
+        guard selectedTab == .meetings else {
+            switch selectedTab {
+            case .home:
+                window.title = Bundle.main.appName
+            case .ask:
+                window.title = Tab.ask.title
+            case .settings:
+                window.title = isOnboarding ? Bundle.main.appName : Tab.settings.title
+            case .meetings:
+                break
+            }
             window.subtitle = ""
             return
         }
@@ -587,38 +765,6 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         ))
     }
 
-    private func makeTabControl() -> NSSegmentedControl {
-        let control = NSSegmentedControl()
-        control.segmentCount = Tab.allCases.count
-        control.trackingMode = .selectOne
-        control.segmentStyle = .automatic
-        control.target = self
-        control.action = #selector(tabSegmentChanged(_:))
-        control.setAccessibilityLabel("Workspace sections")
-        for tab in Tab.allCases {
-            control.setLabel(tab.title, forSegment: tab.rawValue)
-            if let image = NSImage(systemSymbolName: tab.symbolName, accessibilityDescription: tab.title) {
-                control.setImage(image, forSegment: tab.rawValue)
-                control.setImageScaling(.scaleProportionallyDown, forSegment: tab.rawValue)
-            }
-        }
-        control.selectedSegment = Tab.home.rawValue
-        return control
-    }
-
-    private func makeButton(_ identifier: NSToolbarItem.Identifier, label: String, symbol: String, toolTip: String,
-                            action: Selector) -> NSToolbarItem {
-        let item = NSToolbarItem(itemIdentifier: identifier)
-        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-        item.label = label
-        item.toolTip = toolTip
-        item.isBordered = true
-        item.autovalidates = false
-        item.target = self
-        item.action = action
-        return item
-    }
-
     private func makeMoreMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -655,8 +801,15 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     }
 
     @objc func toggleSidebar(_ sender: Any?) {
-        guard selectedTab == .meetings else { return }
-        meetingsSplit?.toggleSidebar(sender)
+        switch selectedTab {
+        case .meetings:
+            meetingsSplit?.toggleSidebar(sender)
+        case .settings:
+            guard settingsController?.isOnboardingActive != true else { return }
+            settingsController?.toggleSidebar(sender)
+        case .home, .ask:
+            break
+        }
     }
 
     @objc private func retryClicked() {
@@ -673,6 +826,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
 
     override func cancelOperation(_ sender: Any?) {
         if spotlightPresenter.handleCancel() { return }
+        if selectedTab == .settings, settingsController?.handleHostedCancel(sender) == true { return }
         super.cancelOperation(sender)
     }
 
@@ -681,9 +835,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         guard selectedTab == .meetings,
               spotlightOverlay == nil,
               let window,
-              window.attachedSheet == nil,
-              prepSheet == nil,
-              filingSheet == nil,
+              !hasActiveSheet,
               let split = meetingsSplit,
               let meeting = split.detail.meeting,
               !split.detail.isRecording,
@@ -754,28 +906,37 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     }
 
     @objc private func meetingSettingsClicked() {
-        onOpenSettings?(.meetings)
-    }
-
-    @objc private func settingsClicked() {
-        onOpenSettings?(.general)
+        if let onOpenSettings {
+            onOpenSettings(.meetings)
+        } else {
+            settingsController?.show(.meetings)
+        }
     }
 
     @objc func showFind(_ sender: Any?) {
-        guard spotlightOverlay == nil, selectedTab == .meetings else { return }
-        detail?.showFind()
-    }
-
-    func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
-        if item.itemIdentifier == .toggleSidebar {
-            return selectedTab == .meetings
+        guard spotlightOverlay == nil else { return }
+        switch selectedTab {
+        case .meetings:
+            detail?.showFind()
+        case .settings:
+            guard settingsController?.isOnboardingActive != true else { return }
+            settingsController?.showFind(sender)
+        case .home, .ask:
+            break
         }
-        return item.isEnabled
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(WindowFinding.showFind(_:)) {
-            return spotlightOverlay == nil && selectedTab == .meetings && detail?.canShowFind == true
+            guard spotlightOverlay == nil else { return false }
+            switch selectedTab {
+            case .meetings:
+                return detail?.canShowFind == true
+            case .settings:
+                return settingsController != nil && settingsController?.isOnboardingActive != true
+            case .home, .ask:
+                return false
+            }
         }
         return true
     }
@@ -808,13 +969,9 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     }
 }
 
-private final class WorkspaceWindow: NSWindow, NSToolbarItemValidation {
+private final class WorkspaceWindow: NSWindow {
     @objc func toggleSidebar(_ sender: Any?) {
         (windowController as? WorkspaceWindowController)?.toggleSidebar(sender)
-    }
-
-    func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
-        (windowController as? WorkspaceWindowController)?.validateToolbarItem(item) ?? item.isEnabled
     }
 }
 

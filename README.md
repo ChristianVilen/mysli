@@ -48,9 +48,9 @@ Mysli saves the step and your choices. If macOS asks you to quit and reopen Mysl
 
 Mysli has no Dock icon while only the menu is in use. The Dock icon appears while a Mysli window is open. Choose **Open Mysli** from the menu bar — or click Mysli in the Dock if pinned — to open the Mysli workspace window on **Home** (or Setup while onboarding is unfinished).
 
-## Mysli workspace window (Home, Meetings, Ask) and Settings
+## Mysli workspace window (Home, Meetings, Ask, Settings)
 
-Mysli's main workspace window hosts **Home**, **Meetings**, and **Ask** in one unified macOS 26 toolbar window, with **Settings** (`⌘,` or the gear button in the toolbar) opening in a separate standard macOS Settings window.
+Mysli's main workspace window hosts **Home**, **Meetings**, **Ask**, and **Settings** (`⌘,`) in one unified window, along with first-launch setup while onboarding is unfinished.
 
 ### Home and Meeting Prep
 
@@ -141,9 +141,9 @@ Inside an open meeting, press **Command-F** (or choose **Edit → Find…**) to 
 
 You can also turn on **Action Items view** (experimental, off by default) on **Settings → Meetings** to add a **Meetings / Action Items** switcher to the sidebar. It parses checklist items locally from recent `summary.md` files, groups them by meeting and date, and lets you filter by owner, timeframe, status, or text. Clicking an item jumps straight to its source meeting and highlights it in the summary. Checking off an item stores a lightweight local override in `action-items.json` inside that meeting folder so **Update Summary** can rewrite `summary.md` without losing your checkmarks.
 
-The toolbar shows contextual actions when **Meetings** is selected (and always keeps the **Settings** gear button on the right):
+Inside **Meetings**, the meeting header bar shows contextual actions for the selected meeting, while the top bar switches between **Home**, **Meetings**, **Ask**, and **Settings**:
 
-- **Ask** is its own top-level tab in the workspace toolbar to ask questions across past meeting summaries and connected Markdown knowledge bases. Press Return or click **Ask** to send the question; nothing is sent while you type. The answer links to the source meetings that it used, and clicking a source switches the same window to **Meetings** with that meeting selected. Closing the window cancels a running request, and the question and answer stay in memory.
+- **Ask** is its own top-level tab in the workspace top bar to ask questions across past meeting summaries and connected Markdown knowledge bases. Press Return or click **Ask** to send the question; nothing is sent while you type. The answer links to the source meetings that it used, and clicking a source switches the same window to **Meetings** with that meeting selected. Closing the window cancels a running request, and the question and answer stay in memory.
 - **Retry** shows when a step of the meeting failed. The window shows the reason in place of the summary, and **Retry** tries that meeting again. It also shows for a waiting meeting that Mysli does not process, for example a meeting folder that you renamed.
 - **Copy Summary** puts the text of `summary.md` on the clipboard.
 - **Send to Knowledge Base** shows for finished meetings when at least one knowledge base is enabled.

@@ -30,11 +30,15 @@ final class AppLaunchModeTests: XCTestCase {
         var presented: [NSWindow] = []
         let host = SettingsPreviewAppDelegate(defaults: defaults, present: { presented.append($0) },
             activation: .fake())
-        defer { host.settingsWindow.close() }
+        defer {
+            host.workspaceWindow.close()
+            host.settingsWindow.close()
+        }
         let menuItem = try XCTUnwrap(host.statusMenu.menu.item(withTitle: "Settings…"))
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(menuItem.action), to: menuItem.target, from: menuItem))
         XCTAssertEqual(presented.count, 1)
-        XCTAssertTrue(presented.first === host.settingsWindow.window)
+        XCTAssertTrue(presented.first === host.workspaceWindow.window)
+        XCTAssertEqual(host.workspaceWindow.selectedTab, .settings)
         let popup = host.settingsWindow.aiPage.summaryTool
         popup.selectItem(withTitle: SummaryTool.claude.title)
         _ = popup.sendAction(popup.action, to: popup.target)

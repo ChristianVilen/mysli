@@ -1,6 +1,22 @@
 import Cocoa
 
 @MainActor
+protocol SettingsWindowHosting: AnyObject {
+    var hostWindow: NSWindow? { get }
+    var isShowingHostedSettings: Bool { get }
+    var hasHostedSpotlight: Bool { get }
+    func presentHostedSettings(isOnboarding: Bool, spotlight: FeatureSpotlightTrigger)
+    func hostedOnboardingDidFinish()
+    func presentHostedSpotlight(_ spotlight: FeatureSpotlight,
+                                canRemindLater: Bool,
+                                onPrimaryAction: @escaping () -> Void,
+                                onRemindOrDismiss: @escaping () -> Void,
+                                onDismissPermanently: @escaping () -> Void)
+    func dismissHostedSpotlight(animated: Bool, restoreFocus: Bool)
+    var hostedSpotlightOverlay: FeatureSpotlightOverlayView? { get }
+}
+
+@MainActor
 final class SettingsWindowController: NSWindowController, NSWindowDelegate, WindowFinding {
     typealias Picker = @MainActor (NSWindow, URL?, @escaping (URL?) -> Void) -> Void
     let launchAtLogin = NSSwitch()
@@ -74,17 +90,31 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     var launcherSection: SystemShortcutConflictSection { launcherPage.conflictSection }
     /// Read when the Dictation page is shown. A refresh uses this copy and does not read CoreAudio again.
     private var microphoneDevices = DictationInputDevices(all: [], systemDefault: nil)
+    private(set) weak var host: (any SettingsWindowHosting)?
+    var embeddedViewController: NSViewController { content }
+    var activeWindow: NSWindow? { host?.hostWindow ?? window }
+    var isOnboardingActive: Bool { onboarding?.isFinished == false }
+    var settingsSplitView: NSSplitView { settingsContent.splitView }
+    var settingsSidebarItem: NSSplitViewItem? { settingsContent.splitViewItems.first }
     private let content = NSViewController()
     private let rootContainer = SpotlightHostContainerView()
     private lazy var spotlightPresenter = FeatureSpotlightPresenter(container: rootContainer)
     private let settingsContent = NSSplitViewController()
     private let pageContainer = SettingsBackground()
+    private var sidebarSplitItem: NSSplitViewItem?
+    private var detailSplitItem: NSSplitViewItem?
+    private var appliedDisplayOptions: SettingsDisplayOptions?
     private(set) var onboardingView: OnboardingView?
     private(set) var backgroundSheet: MeetingBackgroundSheetController?
-    var spotlightOverlay: FeatureSpotlightOverlayView? { spotlightPresenter.overlay }
-    var hasActiveSheet: Bool { window?.attachedSheet != nil || backgroundSheet != nil }
+    var spotlightOverlay: FeatureSpotlightOverlayView? {
+        host != nil ? host?.hostedSpotlightOverlay : spotlightPresenter.overlay
+    }
+    var hasActiveSheet: Bool { activeWindow?.attachedSheet != nil || backgroundSheet != nil }
     var isWindowShowingSettings: Bool {
-        onboarding?.isFinished != false && window.map(isWindowVisible) == true
+        if let host {
+            return !isOnboardingActive && host.isShowingHostedSettings
+        }
+        return !isOnboardingActive && window.map(isWindowVisible) == true
     }
     private let backgroundGenerator: any MeetingBackgroundGenerating
     private let knowledgeBaseDetector: any KnowledgeBaseSetupDetecting
@@ -253,6 +283,67 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         window.makeKeyAndOrderFront(nil)
     }
 
+    func attachHost(_ host: any SettingsWindowHosting) {
+        self.host = host
+        sidebarSplitItem?.canCollapse = true
+        detailSplitItem?.minimumThickness = 360
+        window?.contentViewController = nil
+    }
+
+    func prepareForHostedSelection() {
+        loginError.stringValue = ""
+        loginError.isHidden = true
+        refresh()
+        Task { [apiKeys] in await apiKeys.retryUnreadable() }
+        installCurrentContent()
+        if isOnboardingActive {
+            onboardingView?.render()
+        } else {
+            selectPage(selectedPage, focusSidebar: false)
+        }
+        let currentOptions = SettingsDisplayOptions.current
+        if appliedDisplayOptions != currentOptions {
+            applyDisplayOptions(currentOptions)
+        }
+        refreshVisibility()
+    }
+
+    @objc func toggleSidebar(_ sender: Any?) {
+        guard !isOnboardingActive else { return }
+        settingsContent.toggleSidebar(sender)
+    }
+
+    func dismissActiveSheets() {
+        if let backgroundSheet {
+            backgroundSheet.dismiss()
+            if self.backgroundSheet === backgroundSheet {
+                if let sheetWindow = backgroundSheet.window {
+                    activeWindow?.endSheet(sheetWindow)
+                }
+                self.backgroundSheet = nil
+            }
+        }
+    }
+
+    func hostedDidBecomeKey() {
+        updatesSection.refreshUpdates()
+        refreshVisibility()
+    }
+
+    func hostedVisibilityDidChange(visible: Bool) {
+        if !visible {
+            pages.cancelShortcutRecording()
+        }
+        refreshVisibility(windowOpen: visible)
+    }
+
+    func handleHostedCancel(_ sender: Any?) -> Bool {
+        guard sidebar.isSearching else { return false }
+        sidebar.clearSearch()
+        showFind(sender)
+        return true
+    }
+
     func show(_ page: SettingsPage = .general, spotlight: FeatureSpotlightTrigger = .automatic) {
         loginError.stringValue = ""
         loginError.isHidden = true
@@ -262,16 +353,26 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         if spotlightOverlay != nil {
             dismissSpotlight(animated: false, restoreFocus: false)
         }
-        if let onboarding, !onboarding.isFinished {
+        if isOnboardingActive {
             onboardingView?.render()
         } else {
             sidebar.clearSearch()
             selectPage(page)
         }
+        if let host {
+            host.presentHostedSettings(isOnboarding: isOnboardingActive, spotlight: spotlight)
+            if isOnboardingActive {
+                activeWindow?.makeFirstResponder(onboardingView?.controls.first)
+            } else if spotlight == .automatic, !hasActiveSheet, spotlightOverlay == nil {
+                onWindowOpened?(page)
+            }
+            refreshVisibility()
+            return
+        }
         guard let window else { return }
         activation.open(window)
         present(window)
-        if onboarding?.isFinished == false {
+        if isOnboardingActive {
             window.makeFirstResponder(onboardingView?.controls.first)
         } else if spotlight == .automatic, !hasActiveSheet, spotlightOverlay == nil {
             onWindowOpened?(page)
@@ -288,7 +389,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                           onPrimaryAction: @escaping () -> Void,
                           onRemindOrDismiss: @escaping () -> Void,
                           onDismissPermanently: @escaping () -> Void) {
-        guard onboarding?.isFinished != false, !hasActiveSheet else { return }
+        guard !isOnboardingActive, !hasActiveSheet else { return }
+        if let host {
+            host.presentHostedSpotlight(
+                spotlight,
+                canRemindLater: canRemindLater,
+                onPrimaryAction: onPrimaryAction,
+                onRemindOrDismiss: onRemindOrDismiss,
+                onDismissPermanently: onDismissPermanently
+            )
+            return
+        }
         spotlightPresenter.present(
             spotlight,
             canRemindLater: canRemindLater,
@@ -301,6 +412,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
 
     func dismissSpotlight(animated: Bool = true, restoreFocus: Bool = true) {
+        if let host {
+            host.dismissHostedSpotlight(animated: animated, restoreFocus: restoreFocus)
+            return
+        }
         spotlightPresenter.dismiss(
             animated: animated,
             restoreFocus: restoreFocus,
@@ -347,6 +462,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         if onboarding?.step == .screenshots { settings.didShowScreenshotShortcutSetup = true }
         if onboarding?.isFinished == true {
             installCurrentContent()
+            if let host {
+                host.hostedOnboardingDidFinish()
+                onOnboardingFinished?()
+                return
+            }
             refresh()
             selectPage(.general)
             applyDisplayOptions(.current)
@@ -395,8 +515,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
 
     /// Also tells setup whether it is on screen, for the live rows of its screenshot step.
     private func refreshVisibility(windowOpen: Bool = true) {
-        let onScreen = windowOpen && window.map(isWindowVisible) == true
-        let isOnboarding = onboarding?.isFinished == false
+        let onScreen: Bool
+        if let host {
+            onScreen = windowOpen && host.isShowingHostedSettings
+        } else {
+            onScreen = windowOpen && window.map(isWindowVisible) == true
+        }
+        let isOnboarding = isOnboardingActive
         let needsPolling = isOnboarding ? onboarding?.step == .permissions
             : selectedPage == .permissions || selectedPage == .dictation
         setPermissionsVisible(needsPolling && onScreen)
@@ -462,7 +587,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         showScreenshotConflicts(conflicts)
         show(.screenshots)
         // The guidance shows only once, so keep the flag unset while the app is hidden or the window is minimized.
-        guard let window, isWindowVisible(window), !screenshotSection.isHidden else { return false }
+        guard let window = activeWindow,
+              (host?.isShowingHostedSettings ?? isWindowVisible(window)),
+              !screenshotSection.isHidden else { return false }
         settingsContent.view.layoutSubtreeIfNeeded()
         screenshotSection.scrollToVisible(screenshotSection.bounds)
         settings.didShowScreenshotShortcutSetup = true
@@ -770,6 +897,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         sidebarItem.holdingPriority = .defaultHigh
         let detailItem = NSSplitViewItem(viewController: detail)
         detailItem.minimumThickness = 400
+        sidebarSplitItem = sidebarItem
+        detailSplitItem = detailItem
         settingsContent.splitView.isVertical = true
         settingsContent.splitView.dividerStyle = .thin
         settingsContent.addSplitViewItem(sidebarItem)
@@ -783,7 +912,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             case .header, .drawerToggle: break
             }
         }
-        window?.initialFirstResponder = sidebar.tableView
+        activeWindow?.initialFirstResponder = sidebar.tableView
         if onboarding?.isFinished != false { selectPage(.general) }
     }
 
@@ -833,16 +962,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
 
     @objc func showFind(_ sender: Any?) {
-        guard spotlightOverlay == nil, let window = sidebar.searchField.window else { return }
+        guard spotlightOverlay == nil, !isOnboardingActive, let window = sidebar.searchField.window else { return }
         window.makeFirstResponder(sidebar.searchField)
         sidebar.searchField.selectText(nil)
     }
 
     override func cancelOperation(_ sender: Any?) {
-        if spotlightPresenter.handleCancel() { return }
-        guard sidebar.isSearching else { return super.cancelOperation(sender) }
-        sidebar.clearSearch()
-        showFind(sender)
+        if host == nil, spotlightPresenter.handleCancel() { return }
+        if handleHostedCancel(sender) { return }
+        super.cancelOperation(sender)
     }
 
     var activeBackgroundButtons: [NSButton] {
@@ -851,9 +979,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             : [updateBackground, editBackground, chooseBackground, clearBackground]
     }
 
-    private func updateKeyViewLoop() {
+    func updateKeyViewLoop() {
         if let overlay = spotlightOverlay {
             let views = overlay.controls
+            activeWindow?.initialFirstResponder = overlay.primaryButton
             for (control, next) in zip(views, views.dropFirst() + views.prefix(1)) { control.nextKeyView = next }
             return
         }
@@ -876,6 +1005,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         let navigation: [NSView] = [sidebar.searchField] + (sidebar.tableView.numberOfRows > 0 ? [sidebar.tableView] : [])
         let keyViews = navigation + controls + pages.shortcutControls(for: selectedPage) + (pages.guides(for: selectedPage)?.buttons ?? [])
         for (control, next) in zip(keyViews, keyViews.dropFirst() + [sidebar.searchField]) { control.nextKeyView = next }
+        if !isOnboardingActive {
+            activeWindow?.initialFirstResponder = sidebar.tableView
+        }
     }
 
     private func shortcutChanged() {
@@ -896,6 +1028,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
 
     func applyDisplayOptions(_ options: SettingsDisplayOptions) {
+        appliedDisplayOptions = options
         SettingsDisplayOptions.apply(options, to: settingsContent.view)
         spotlightPresenter.applyDisplayOptions(options)
         if let onboardingView {
@@ -1037,7 +1170,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
 
     @objc private func folderClicked() {
-        guard let window else { return }
+        guard let window = activeWindow else { return }
         chooseFolder(window, settings.meetingsFolder) { [weak self] url in
             guard let self, let url else { return }
             settings.meetingsFolder = url
@@ -1047,7 +1180,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
 
     @objc private func contextClicked() {
-        guard let window else { return }
+        guard let window = activeWindow else { return }
         chooseContext(window, settings.meetingContextFile) { [weak self] url in
             guard let self, let url else { return }
             settings.meetingContextFile = url
@@ -1073,7 +1206,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
 
     private func openBackgroundSheet(target: URL?, focus: MeetingBackgroundSheetController.InitialFocus) {
-        guard let parent = window, parent.attachedSheet == nil, backgroundSheet == nil, spotlightOverlay == nil else { return }
+        guard let parent = activeWindow, parent.attachedSheet == nil, backgroundSheet == nil, spotlightOverlay == nil else { return }
         let controller = MeetingBackgroundSheetController(
             target: target,
             focus: focus,

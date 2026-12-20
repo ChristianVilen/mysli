@@ -193,6 +193,10 @@ final class MeetingBackgroundSheetController: NSWindowController, NSTextViewDele
         selectedAPIModel = choices[index]
     }
 
+    func dismiss() {
+        cancelClicked()
+    }
+
     @objc private func cancelClicked() {
         countTask?.cancel()
         countTask = nil

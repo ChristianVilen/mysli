@@ -25,7 +25,7 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
         tableView = navigationTable
         super.init(nibName: nil, bundle: nil)
         rows = SettingsSidebarRow.navigation(enabledTools: enabledTools, drawerExpanded: isDrawerExpanded)
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 210, height: 700))
+        let root = NSView(frame: .zero)
         view = root
         tableView.style = .sourceList
         tableView.rowSizeStyle = .medium

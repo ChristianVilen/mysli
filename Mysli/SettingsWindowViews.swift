@@ -121,7 +121,7 @@ enum SettingsPage: CaseIterable {
     }
 }
 
-struct SettingsDisplayOptions {
+struct SettingsDisplayOptions: Equatable {
     var reduceTransparency: Bool
     var increaseContrast: Bool
 
