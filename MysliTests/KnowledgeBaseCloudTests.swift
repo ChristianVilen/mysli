@@ -776,6 +776,73 @@ final class KnowledgeBaseCloudTests: XCTestCase {
         XCTAssertEqual(transport.requests.count, 1)
         XCTAssertTrue(sheet.statusLabel.stringValue.contains("Connected to Demo"))
     }
+
+    @MainActor
+    func testFilingSheetAdaptsLabelsAndBrowserActionsForCloudKnowledgeBase() async throws {
+        let tempMeetingDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mysli-kb-cloud-filing-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("2026-12-20_10-00", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempMeetingDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempMeetingDir.deletingLastPathComponent()) }
+        try "# Summary\n\nShipped cloud adapters.\n".write(
+            to: tempMeetingDir.appendingPathComponent("summary.md"), atomically: true, encoding: .utf8
+        )
+
+        let cloudProfile = KnowledgeBaseProfile(
+            name: "Team Notion",
+            kind: .notion(workspaceName: "Team", rootID: "db-outbound"),
+            isDefault: true
+        )
+        let tokens = InMemoryKnowledgeBaseTokenStore([cloudProfile.id: "ntn_outbound"])
+        let transport = RoutingHTTPTransport { request in
+            let path = request.url?.path ?? ""
+            if path == "/v1/databases/db-outbound/query" {
+                return (200, #"{"results":[],"has_more":false}"#)
+            }
+            if request.httpMethod == "POST" && path == "/v1/pages" {
+                return (200, #"{"id":"filed-99","url":"https://www.notion.so/filed99"}"#)
+            }
+            return (404, "{}")
+        }
+
+        var openedURL: URL?
+        var savedCallbackResult: KnowledgeBaseWriteResult?
+        let sheet = KnowledgeBaseFilingSheetController(
+            meeting: MeetingFolder(url: tempMeetingDir),
+            meetingTitle: "Cloud Adapters Sync",
+            profiles: [cloudProfile],
+            defaultProfile: cloudProfile,
+            filer: InertKnowledgeBaseFiler(),
+            callbacks: .init(
+                summaryEngines: { [] },
+                summaryToolTitle: { "Automatic" },
+                knownWords: { KnownWordsList.empty },
+                addKnownWord: { _ in },
+                makeStore: KnowledgeBaseStoreFactory.maker(tokens: tokens, transport: transport),
+                checkWords: { _ in },
+                openURL: { openedURL = $0 },
+                showInFinder: { _ in XCTFail("showInFinder must not be called for cloud URLs") },
+                copy: { _ in },
+                onSaved: { _, result in savedCallbackResult = result },
+                onDismiss: { _ in }
+            )
+        )
+        await sheet.preflightTask?.value
+
+        XCTAssertEqual(sheet.pathTitleLabel.stringValue, "Target page title:")
+        sheet.relativePathField.stringValue = "2026-12-20 Cloud Adapters Sync"
+        sheet.markdownTextView.string = "---\nmysli_meeting: 2026-12-20_10-00\n---\n\n# Cloud Adapters Sync\n\nDone.\n"
+        await sheet.saveDraft()?.value
+
+        XCTAssertEqual(savedCallbackResult?.id, KnowledgeBasePageID("filed-99"))
+        XCTAssertEqual(sheet.openSavedButton.title, "Open in Browser")
+        XCTAssertTrue(sheet.openSavedButton.isEnabled)
+        XCTAssertTrue(sheet.revealSavedButton.isHidden)
+        XCTAssertFalse(sheet.revealSavedButton.isEnabled)
+
+        sheet.openSavedButton.performClick(nil)
+        XCTAssertEqual(openedURL?.absoluteString, "https://www.notion.so/filed99")
+    }
 }
 
 private struct InertLoginItem: LoginItemManaging {

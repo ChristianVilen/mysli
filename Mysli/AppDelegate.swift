@@ -18,6 +18,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = Settings()
     private let httpTransport = URLSessionTransport()
     private let knowledgeBaseTokens = CachedKnowledgeBaseTokenStore(KeychainKnowledgeBaseTokenStore())
+    private lazy var makeKnowledgeBaseStore = KnowledgeBaseStoreFactory.maker(tokens: knowledgeBaseTokens, transport: httpTransport)
     private lazy var apiKeys = APIKeys(store: KeychainAPIKeyStore(), check: APIKeyEntry.providerCheck(transport: httpTransport))
     private lazy var tools = ToolController(settings: settings,
         applyEffect: { [weak self] in self?.applyToolEffect($0, enabled: $1) },
@@ -135,7 +136,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                         context: MeetingContextFile(url: { [settings] in settings.meetingContextFile })),
                                     knownWords: { [knownWords] in knownWords.read() },
                                     knowledgeBases: { [settings] in settings.summaryContextKnowledgeBases },
-                                    knowledgeBaseContextProvider: KnowledgeBaseContextProvider(makeStore: KnowledgeBaseStoreFactory.maker(tokens: knowledgeBaseTokens, transport: httpTransport)),
+                                    knowledgeBaseContextProvider: KnowledgeBaseContextProvider(makeStore: makeKnowledgeBaseStore),
                                     isOrdinary: OrdinaryWords.dictionaryCheck(language: { [settings] in settings.meetingLanguage }),
                                     language: { [settings] in settings.meetingLanguage }),
         wordsToCheck: { [knownWords] in WordReview.openQuestionCount(of: $0, knownWords: knownWords.read()) },
@@ -156,7 +157,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         onSharingChanged: { [weak self] in self?.meetingRecorder.setScreenSharing($0) }
     )
     private lazy var backgroundGenerator = MeetingBackgroundGenerator(keys: apiKeys.store, transport: httpTransport, shellPaths: .shared)
-    private lazy var meetingAsker = MeetingAsker(keys: apiKeys.store, transport: httpTransport, shellPaths: .shared, makeStore: KnowledgeBaseStoreFactory.maker(tokens: knowledgeBaseTokens, transport: httpTransport))
+    private lazy var meetingAsker = MeetingAsker(keys: apiKeys.store, transport: httpTransport, shellPaths: .shared, makeStore: makeKnowledgeBaseStore)
     private lazy var knowledgeBaseFiler = KnowledgeBaseFiler(keys: apiKeys.store, transport: httpTransport, shellPaths: .shared)
     /// Made at the first user action that shows a meeting, so a refresh never makes the window.
     private var meetingViewer: MeetingViewerWindowController?
@@ -894,7 +895,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             defaultKnowledgeBase: { [settings] in settings.defaultKnowledgeBase },
             addKnownWord: { [knownWords] in try knownWords.add($0) },
             asker: meetingAsker,
-            knowledgeBaseFiler: knowledgeBaseFiler))
+            knowledgeBaseFiler: knowledgeBaseFiler,
+            knowledgeBaseStore: makeKnowledgeBaseStore))
     }
 
     private func openTypedNotes(_ meeting: MeetingFolder) {
