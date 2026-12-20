@@ -1,6 +1,53 @@
 {
 	"releases": [
 		{
+			"version": "1.4.0",
+			"tag": "V1.4.0",
+			"date": "2026-12-20",
+			"title": "Smarter meeting notes, knowledge bases, and search",
+			"summary": "Mysli 1.4 makes meeting notes more useful and more private. You can also search your meetings, find files by describing them, and link your own notes.",
+			"sections": [
+				{
+					"heading": "New",
+					"items": [
+						{
+							"lead": "Private summaries on your Mac",
+							"text": "You can now choose Apple's on-device AI to write meeting summaries. Your meeting text stays on your Mac and no account or key is needed."
+						},
+						{
+							"lead": "Knowledge bases",
+							"text": "Connect a folder of your own notes to Mysli. Meeting summaries can use it for better context, and you can send a meeting to it with \"Send to Knowledge Base…\"."
+						},
+						{
+							"lead": "Ask across meetings",
+							"text": "Ask one question and get an answer from up to 30 of your finished meeting summaries. You do this in the meeting viewer."
+						},
+						{
+							"lead": "Plain-language file search",
+							"text": "Type what you are looking for in Launcher, in your own words, and find your files faster."
+						},
+						{
+							"lead": "Open items carried forward",
+							"text": "In meetings that repeat, tasks that are still open now move into the next summary. Nothing gets forgotten between meetings."
+						},
+						{
+							"lead": "Private dictation clean-up",
+							"text": "Dictation can now use Apple's on-device AI to tidy your text. Your words stay on your Mac."
+						}
+					]
+				},
+				{
+					"heading": "Improved",
+					"items": [
+						{
+							"lead": "Simpler AI settings",
+							"text": "The AI page in Settings now shows only the options that fit the AI tool you picked. It is easier to set up and to understand."
+						}
+					]
+				}
+			]
+		},
+		{
 			"version": "1.3.0",
 			"tag": "V1.3.0",
 			"date": "2026-12-18",
