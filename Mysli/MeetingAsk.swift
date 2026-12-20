@@ -471,6 +471,9 @@ struct MeetingAsker: MeetingAsking {
         let trimmedQuestion = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedQuestion.isEmpty else { return .cancelled }
         if Task.isCancelled { return .cancelled }
+        if let unsupported = engines.unsupportedOnDeviceFailure(for: .ask) {
+            return .failed(unsupported)
+        }
 
         let documents: [MeetingAskDocumentEntry]
         let usedFallback: Bool
@@ -521,7 +524,8 @@ struct MeetingAsker: MeetingAsking {
                                     home: home,
                                     isExecutable: isExecutable,
                                     timeout: timeout)
-        switch await summarizer.answerQuestion(prompt: prompt, engines: engines, parse: { raw in
+        switch await summarizer.answerQuestion(prompt: prompt, engines: engines,
+                                               feature: .ask, parse: { raw in
             MeetingAskReply.parse(raw, documents: documents, usedFallback: usedFallback, scope: scope)
         }) {
         case .answered(let answer):

@@ -205,7 +205,7 @@ final class KnowledgeBaseEditorSheetController: NSWindowController {
     }
 
     private func setDetecting(_ detecting: Bool, message: String, isError: Bool = false) {
-        detectWithAIButton.isEnabled = !detecting
+        detectWithAIButton.isEnabled = !detecting && settings.summaryTool != .appleOnDevice
         cancelDetectButton.isHidden = !detecting
         saveButton.isEnabled = !detecting
         if detecting && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -268,6 +268,7 @@ final class KnowledgeBaseEditorSheetController: NSWindowController {
         detectWithAIButton.keyEquivalent = ""
         detectWithAIButton.target = self
         detectWithAIButton.action = #selector(detectClicked)
+        detectWithAIButton.isEnabled = settings.summaryTool != .appleOnDevice
 
         cancelDetectButton.bezelStyle = .rounded
         cancelDetectButton.controlSize = .small
@@ -286,10 +287,10 @@ final class KnowledgeBaseEditorSheetController: NSWindowController {
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         statusLabel.isHidden = true
 
-        let aiDisclosure = SettingsLayout.label(
-            "Detect Setup with AI sends only the folder tree, frontmatter keys, and up to 32 KiB of candidate guide, skill, or glossary previews to \(settings.summaryTool.title). Nothing is saved until you click Save.",
-            size: 11, secondary: true
-        )
+        let disclosureText = settings.summaryTool == .appleOnDevice
+            ? SummaryFailure.unsupportedOnDevice(.knowledgeBaseSetup).description
+            : "Detect Setup with AI sends only the folder tree, frontmatter keys, and up to 32 KiB of candidate guide, skill, or glossary previews to \(settings.summaryTool.title). Nothing is saved until you click Save."
+        let aiDisclosure = SettingsLayout.label(disclosureText, size: 11, secondary: true)
         aiDisclosure.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let aiRow = NSStackView(views: [detectWithAIButton, detectProgress, cancelDetectButton])

@@ -304,6 +304,10 @@ struct MeetingBackgroundGenerator: MeetingBackgroundGenerating {
                   existingDraft: String?,
                   userInstructions: String,
                   engines: [SummaryEngine]) async -> MeetingBackgroundOutcome {
+        if Task.isCancelled { return .failed([]) }
+        if let unsupported = engines.unsupportedOnDeviceFailure(for: .backgroundGeneration) {
+            return .failed(unsupported)
+        }
         let input = MeetingBackgroundCollector.collect(
             meetingsFolder: meetingsFolder,
             knownWordsURL: knownWordsURL,

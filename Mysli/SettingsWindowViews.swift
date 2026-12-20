@@ -490,8 +490,14 @@ enum MissingToolNote {
         }
     }
 
-    static func summary(for tool: SummaryTool, hasKey: (LLMProvider) -> Bool, shellPaths: ShellToolPaths) -> String? {
+    static func summary(for tool: SummaryTool, hasKey: (LLMProvider) -> Bool, shellPaths: ShellToolPaths,
+                        onDeviceAvailable: Bool = false) -> String? {
         let consequence = "so meetings get a transcript but no summary."
+        if tool == .appleOnDevice {
+            guard !onDeviceAvailable else { return nil }
+            return "⚠️ \(tool.title) is not available on this Mac, \(consequence) "
+                + "Turn on Apple Intelligence in System Settings, or choose another summary tool in \(SettingsPage.ai.settingsPath)."
+        }
         if let provider = tool.provider {
             guard !hasKey(provider) else { return nil }
             return "⚠️ No API key is saved for \(tool.title), \(consequence) Add one in \(SettingsPage.ai.settingsPath)."

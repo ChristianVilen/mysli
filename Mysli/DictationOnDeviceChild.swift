@@ -1,19 +1,5 @@
 import Foundation
 
-enum OnDevicePolishError: Error, Equatable, Sendable {
-    case unavailable
-    case contextWindowExceeded
-    case unsupportedLanguage
-    case refused
-    case failed
-}
-
-protocol OnDevicePolishing: Sendable {
-    var isAvailable: Bool { get }
-    var contextSize: Int { get }
-    func polish(instructions: String, prompt: String) async throws -> String
-}
-
 /// Fits a polish payload into the on-device context window: drops cursor prefix first, then cuts spellings.
 enum DictationOnDeviceInput {
     struct Fitted: Equatable, Sendable {
@@ -83,12 +69,12 @@ enum DictationOnDeviceInput {
 
 @MainActor
 final class DictationOnDeviceChild: DictationClaudeChild {
-    private let model: any OnDevicePolishing
+    private let model: any OnDeviceLanguageModeling
     private var prepared: DictationOnDeviceInput.Fitted?
     private var task: Task<Void, Never>?
     private var retired = false
 
-    init(model: any OnDevicePolishing) {
+    init(model: any OnDeviceLanguageModeling) {
         self.model = model
     }
 
@@ -132,16 +118,16 @@ final class DictationOnDeviceChild: DictationClaudeChild {
 
     @concurrent
     private static func run(prepared: DictationOnDeviceInput.Fitted,
-                            model: any OnDevicePolishing) async -> Result<String, Error> {
+                            model: any OnDeviceLanguageModeling) async -> Result<String, Error> {
         let instructions = DictationClaudeWire.instructions
         var current = prepared
 
         while true {
             guard !Task.isCancelled else { return .failure(DictationPolishFailure.cancelled) }
             do {
-                let reply = try await model.polish(instructions: instructions, prompt: current.prompt)
+                let reply = try await model.respond(instructions: instructions, prompt: current.prompt)
                 return .success(try DictationClaudeWire.checkedReply(reply))
-            } catch OnDevicePolishError.contextWindowExceeded {
+            } catch OnDeviceModelError.contextWindowExceeded {
                 var nextFields = current.fields
                 if nextFields.cursor_prefix_context_data != nil {
                     nextFields.cursor_prefix_context_data = nil

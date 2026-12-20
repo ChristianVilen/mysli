@@ -29,11 +29,12 @@ final class OnboardingWindowTests: XCTestCase {
         defaults.removePersistentDomain(forName: suite)
     }
 
-    private func makeController(_ model: Onboarding) -> SettingsWindowController {
+    private func makeController(_ model: Onboarding, onDeviceAvailable: @escaping @MainActor () -> Bool = { false }) -> SettingsWindowController {
         let tools = ToolController(settings: settings, applyEffect: { _, _ in }, setCalendarReminders: { _ in })
         model.onApplyChoices = { tools.apply($0) }
         return SettingsWindowController(settings: settings, apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
-                                        onboarding: model, repeatingCheck: { _ in {} }, present: { _ in },
+                                        onboarding: model, onDeviceAvailable: onDeviceAvailable,
+                                        repeatingCheck: { _ in {} }, present: { _ in },
                                         activation: .fake(), isWindowVisible: { _ in true })
     }
 
@@ -134,8 +135,8 @@ final class OnboardingWindowTests: XCTestCase {
         XCTAssertFalse(controller.showScreenshotSetupIfNeeded(issues: [.init(shortcut: .captureArea, failure: .systemConflict)]))
     }
 
-    private func openAIStep(tools: Set<MysliTool>) throws -> (OnboardingView, OnboardingAIStep) {
-        controller = makeController(model)
+    private func openAIStep(tools: Set<MysliTool>, onDeviceAvailable: @escaping @MainActor () -> Bool = { false }) throws -> (OnboardingView, OnboardingAIStep) {
+        controller = makeController(model, onDeviceAvailable: onDeviceAvailable)
         controller.show()
         let view = try XCTUnwrap(controller.onboardingView)
         for tool in MysliTool.allCases where model.selectedTools.contains(tool) != tools.contains(tool) {
@@ -191,9 +192,10 @@ final class OnboardingWindowTests: XCTestCase {
         let (_, aiStep) = try openAIStep(tools: [.meetings])
         XCTAssertEqual(settings.summaryTool, .automatic)
         XCTAssertNil(defaults.object(forKey: "summaryTool"))
-        for tool in OnboardingAIStep.summaryOptions {
+        for tool in OnboardingAIStep.summaryOptions where tool.isOffered(onDeviceAvailable: false) {
             XCTAssertEqual(aiStep.summaryOptionButtons[tool]?.state, .off)
         }
+        XCTAssertNil(aiStep.summaryOptionButtons[.appleOnDevice])
         XCTAssertFalse(aiStep.summaryChooseHint.isHidden)
         XCTAssertTrue(aiStep.summaryAPIKeys.isHidden)
         XCTAssertTrue(aiStep.summaryModelGroup.isHidden)
@@ -235,6 +237,18 @@ final class OnboardingWindowTests: XCTestCase {
         XCTAssertTrue(aiStep.summaryAPIKeys.isHidden)
         XCTAssertTrue(aiStep.summaryModelGroup.isHidden)
         XCTAssertFalse(aiStep.summaryCLIGroup.isHidden)
+        XCTAssertNil(aiStep.summaryOptionButtons[.appleOnDevice], "Hidden when Apple Intelligence is unavailable")
+    }
+
+    func testAIStepOffersAppleOnDeviceWhenAvailableAndUnifiesDictation() throws {
+        let (_, aiStep) = try openAIStep(tools: [.meetings, .dictation], onDeviceAvailable: { true })
+        try XCTUnwrap(aiStep.summaryOptionButtons[.appleOnDevice]).performClick(nil)
+        XCTAssertEqual(settings.summaryTool, .appleOnDevice)
+        XCTAssertEqual(settings.dictationPolishTool, .appleOnDevice)
+        XCTAssertTrue(aiStep.summaryAPIKeys.isHidden)
+        XCTAssertTrue(aiStep.summaryModelGroup.isHidden)
+        XCTAssertTrue(aiStep.summaryCLIGroup.isHidden)
+        XCTAssertTrue(aiStep.dictationSection.isHidden)
     }
 
     func testAIStepWithMeetingsAndDictationShowsSeparateDictationOnlyForAntigravity() throws {

@@ -7,7 +7,7 @@ import Cocoa
 final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldDelegate, NSTextViewDelegate {
     struct Callbacks {
         var summaryEngines: @MainActor () async -> [SummaryEngine]
-        var summaryToolTitle: () -> String
+        var summaryTool: () -> SummaryTool
         var knownWords: () -> KnownWordsList
         var addKnownWord: (KnownWordAddition) throws -> Void
         var makeStore: (KnowledgeBaseProfile) -> any KnowledgeBaseStore
@@ -248,7 +248,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     func startDraft() -> Task<Void, Never> {
         if let draftTask { return draftTask }
         markEditedAfterSave()
-        setStatus("Drafting page with \(callbacks.summaryToolTitle())…", isError: false)
+        setStatus("Drafting page with \(callbacks.summaryTool().title)…", isError: false)
 
         let profile = selectedProfile
         let store = callbacks.makeStore(profile)
@@ -397,7 +397,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     private func updateControls() {
         let busy = isGenerating || isSaving
         knowledgeBasePopUp.isEnabled = !busy && profiles.count > 1
-        generateButton.isEnabled = !busy
+        generateButton.isEnabled = !busy && callbacks.summaryTool() != .appleOnDevice
         stopGenerateButton.isHidden = !isGenerating
         duplicateModeControl.isEnabled = !busy
         relativePathField.isEnabled = !busy
@@ -664,10 +664,11 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
 
         let topControls = horizontalRow([kbLabel, knowledgeBasePopUp, flexSpacer(), progressIndicator, stopGenerateButton, generateButton])
 
-        let disclosure = SettingsLayout.label(
-            "Generate Draft sends this KB’s configured instructions, structure, glossary excerpts, and this meeting’s notes, summary, and transcript excerpt to \(callbacks.summaryToolTitle()). Nothing is written until you click Save to Knowledge Base.",
-            size: 11, secondary: true
-        )
+        let tool = callbacks.summaryTool()
+        let disclosureText = tool == .appleOnDevice
+            ? SummaryFailure.unsupportedOnDevice(.knowledgeBaseDraft).description
+            : "Generate Draft sends this KB’s configured instructions, structure, glossary excerpts, and this meeting’s notes, summary, and transcript excerpt to \(tool.title). Nothing is written until you click Save to Knowledge Base."
+        let disclosure = SettingsLayout.label(disclosureText, size: 11, secondary: true)
         disclosure.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         configureBanner(wordReviewBanner, label: wordReviewLabel, controls: [checkWordsButton], stacked: false)

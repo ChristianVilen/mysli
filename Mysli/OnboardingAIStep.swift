@@ -32,6 +32,9 @@ final class OnboardingAIStep: NSStackView {
     private let apiKeys: APIKeys
     private let shellPaths: ShellToolPaths
     private let onDeviceAvailable: @MainActor () -> Bool
+    private var offeredSummaryOptions: [SummaryTool] = []
+    private var lastSummaryOnDeviceAvailable: Bool?
+    private let summaryOptionsContainer = SettingsLayout.stack(spacing: 0)
     private var offeredDictationOptions: [DictationPolishTool] = []
     private var lastOnDeviceAvailable: Bool?
     private let dictationOptionsContainer = SettingsLayout.stack(spacing: 0)
@@ -40,6 +43,7 @@ final class OnboardingAIStep: NSStackView {
     private let summaryClaudeAPIDetail = SettingsLayout.label("", size: 12, secondary: true)
     private let summaryGeminiAPIDetail = SettingsLayout.label("", size: 12, secondary: true)
     private let summaryClaudeCodeDetail = SettingsLayout.label("", size: 12, secondary: true)
+    private let summaryAppleOnDeviceDetail = SettingsLayout.label("", size: 12, secondary: true)
     private let summaryCLIBadges: [SummaryCLI: NSTextField]
     private let dictationClaudeBadge = SettingsLayout.label("", size: 12, secondary: true)
     private let summaryDictationModelRow: NSView
@@ -51,7 +55,7 @@ final class OnboardingAIStep: NSStackView {
     private var hasDictation: Bool { selectedTools.contains(.dictation) }
 
     private var selectedSummaryTool: SummaryTool? {
-        Self.summaryOptions.contains(settings.summaryTool) ? settings.summaryTool : nil
+        offeredSummaryOptions.contains(settings.summaryTool) ? settings.summaryTool : nil
     }
 
     private var dictationTool: DictationPolishTool { settings.dictationPolishToolInEffect(keys: apiKeys) }
@@ -72,7 +76,7 @@ final class OnboardingAIStep: NSStackView {
     var controls: [NSView] {
         var result: [NSView] = []
         if hasMeetings {
-            result += Self.summaryOptions.compactMap { summaryOptionButtons[$0] }
+            result += offeredSummaryOptions.compactMap { summaryOptionButtons[$0] }
             if selectedSummaryTool?.provider != nil {
                 result += summaryAPIKeys.controls
                 result.append(summaryModel)
@@ -173,6 +177,8 @@ final class OnboardingAIStep: NSStackView {
 
     /// Shows the saved values and current CLI / API key states. Writes nothing.
     func refresh() {
+        rebuildSummaryOptionsIfNeeded()
+        rebuildDictationOptionsIfNeeded()
         updateCopy()
         updateCLIBadges()
         refreshSummarySection()
@@ -185,7 +191,28 @@ final class OnboardingAIStep: NSStackView {
     }
 
     private func buildSummarySection() {
-        let rows: [NSView] = Self.summaryOptions.enumerated().map { index, tool in
+        for view in [
+            summaryOptionsContainer,
+            summaryChooseHint,
+            summaryAPIKeys,
+            summaryModelGroup,
+            summaryCLIGroup
+        ] {
+            SettingsLayout.add(view, to: summarySection)
+        }
+    }
+
+    private func rebuildSummaryOptionsIfNeeded() {
+        let available = onDeviceAvailable()
+        guard lastSummaryOnDeviceAvailable != available else { return }
+        lastSummaryOnDeviceAvailable = available
+        offeredSummaryOptions = Self.summaryOptions.filter { $0.isOffered(onDeviceAvailable: available) }
+        summaryOptionButtons.removeAll()
+        for view in summaryOptionsContainer.arrangedSubviews {
+            summaryOptionsContainer.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        let rows: [NSView] = offeredSummaryOptions.enumerated().map { index, tool in
             let button = NSButton(radioButtonWithTitle: "", target: self, action: #selector(summaryOptionClicked(_:)))
             button.tag = index
             button.setAccessibilityLabel(Self.optionTitle(for: tool))
@@ -195,24 +222,17 @@ final class OnboardingAIStep: NSStackView {
             case .geminiAPI: summaryGeminiAPIDetail
             case .claude: summaryClaudeCodeDetail
             case .antigravity: SettingsLayout.label("Use the agy CLI on this Mac.", size: 12, secondary: true)
+            case .appleOnDevice: summaryAppleOnDeviceDetail
             case .automatic: SettingsLayout.label("", size: 12, secondary: true)
             }
             let badge: NSTextField? = switch tool {
             case .claude: summaryCLIBadges[.claude]
             case .antigravity: summaryCLIBadges[.antigravity]
-            case .claudeAPI, .geminiAPI, .automatic: nil
+            case .claudeAPI, .geminiAPI, .appleOnDevice, .automatic: nil
             }
             return Self.radioRow(title: Self.optionTitle(for: tool), detail: detail, badge: badge, button: button)
         }
-        for view in [
-            SettingsLayout.group(rows),
-            summaryChooseHint,
-            summaryAPIKeys,
-            summaryModelGroup,
-            summaryCLIGroup
-        ] {
-            SettingsLayout.add(view, to: summarySection)
-        }
+        SettingsLayout.add(SettingsLayout.group(rows), to: summaryOptionsContainer)
     }
 
     private func buildDictationSection() {
@@ -281,6 +301,9 @@ final class OnboardingAIStep: NSStackView {
         summaryClaudeCodeDetail.stringValue = polishes
             ? "Use the claude CLI on this Mac. Also polishes dictation with Haiku."
             : "Use the claude CLI on this Mac."
+        summaryAppleOnDeviceDetail.stringValue = polishes
+            ? "Use Apple Intelligence on this Mac. Also polishes dictation. Nothing leaves this Mac."
+            : "Use Apple Intelligence on this Mac. Nothing leaves this Mac."
     }
 
     private func updateCLIBadges() {
@@ -294,7 +317,7 @@ final class OnboardingAIStep: NSStackView {
     private func refreshSummarySection() {
         summarySection.isHidden = !hasMeetings
         let chosen = selectedSummaryTool
-        for tool in Self.summaryOptions {
+        for tool in offeredSummaryOptions {
             summaryOptionButtons[tool]?.state = tool == chosen ? .on : .off
         }
         summaryChooseHint.isHidden = chosen != nil
@@ -327,7 +350,6 @@ final class OnboardingAIStep: NSStackView {
     }
 
     private func refreshDictationSection() {
-        rebuildDictationOptionsIfNeeded()
         let showSection = showsSeparateDictation
         dictationSection.isHidden = !showSection
         dictationSectionTitle.isHidden = !hasMeetings
@@ -366,8 +388,8 @@ final class OnboardingAIStep: NSStackView {
     }
 
     @objc private func summaryOptionClicked(_ sender: NSButton) {
-        guard Self.summaryOptions.indices.contains(sender.tag) else { return }
-        let tool = Self.summaryOptions[sender.tag]
+        guard offeredSummaryOptions.indices.contains(sender.tag) else { return }
+        let tool = offeredSummaryOptions[sender.tag]
         settings.summaryTool = tool
         if hasDictation, let matching = tool.matchingPolishTool {
             settings.dictationPolishTool = matching
@@ -411,6 +433,7 @@ final class OnboardingAIStep: NSStackView {
         case .geminiAPI: LLMProvider.google.title
         case .claude: SummaryCLI.claude.productName
         case .antigravity: SummaryCLI.antigravity.productName
+        case .appleOnDevice: tool.title
         case .automatic: tool.title
         }
     }

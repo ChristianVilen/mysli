@@ -131,7 +131,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                     roomLabeller: roomLabeller,
                                     summarizer: Summarizer(
                                         keys: apiKeys.store, transport: httpTransport, shellPaths: .shared,
-                                        context: MeetingContextFile(url: { [settings] in settings.meetingContextFile })),
+                                        context: MeetingContextFile(url: { [settings] in settings.meetingContextFile }),
+                                        onDeviceModel: onDevicePolisher),
                                     knownWords: { [knownWords] in knownWords.read() },
                                     knowledgeBases: { [settings] in settings.summaryContextKnowledgeBases },
                                     isOrdinary: OrdinaryWords.dictionaryCheck(language: { [settings] in settings.meetingLanguage }),
@@ -889,7 +890,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return tool.engines(model: settings.summaryModel(for:))
             },
-            summaryToolTitle: { [settings] in settings.summaryTool.title },
+            summaryTool: { [settings] in settings.summaryTool },
             askKnowledgeBases: { [settings] in settings.askKnowledgeBases },
             enabledKnowledgeBases: { [settings] in settings.enabledKnowledgeBases },
             defaultKnowledgeBase: { [settings] in settings.defaultKnowledgeBase },

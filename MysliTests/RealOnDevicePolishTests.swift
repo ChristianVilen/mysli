@@ -82,7 +82,7 @@ final class RealOnDevicePolishTests: XCTestCase {
 
             let start = ContinuousClock.now
             do {
-                let output = try await polisher.polish(instructions: DictationClaudeWire.instructions, prompt: content)
+                let output = try await polisher.respond(instructions: DictationClaudeWire.instructions, prompt: content)
                 let elapsed = start.duration(to: .now)
                 let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
                 let accepted = DictationText.accept(output, baseline: baseline, isEnglish: true)

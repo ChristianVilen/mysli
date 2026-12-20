@@ -227,7 +227,7 @@ extension DictationPolishFailure: Error {
             self = Self(error, provider: .anthropic)
             return
         }
-        if let error = error as? OnDevicePolishError {
+        if let error = error as? OnDeviceModelError {
             self = Self(error)
             return
         }
@@ -241,7 +241,7 @@ extension DictationPolishFailure: Error {
         }
     }
 
-    init(_ error: OnDevicePolishError) {
+    init(_ error: OnDeviceModelError) {
         switch error {
         case .unavailable: self = .notReady
         case .contextWindowExceeded: self = .tooLong

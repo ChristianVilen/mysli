@@ -262,11 +262,11 @@ final class DictationPolishLauncherTests: XCTestCase {
         func retire(_ reaped: @escaping @MainActor () -> Void) { reaped() }
     }
 
-    private final class StubOnDevicePolisher: OnDevicePolishing, @unchecked Sendable {
+    private final class StubOnDevicePolisher: OnDeviceLanguageModeling, @unchecked Sendable {
         var isAvailable: Bool
         var contextSize: Int { 4096 }
         init(isAvailable: Bool) { self.isAvailable = isAvailable }
-        func polish(instructions: String, prompt: String) async throws -> String { "Polished." }
+        func respond(instructions: String, prompt: String) async throws -> String { "Polished." }
     }
 
     private var transport: FakeHTTPTransport!

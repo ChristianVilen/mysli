@@ -34,7 +34,7 @@ The first launch shows these steps. Mysli shows only the steps for the tools tha
 1. **Choose your tools.** Opens directly with a welcome header. **Meetings** and **Dictation** start selected, and the five Mac utilities (**Launcher**, **Screenshots**, **Clipboard**, **Windows**, and **Keep Awake**) sit in a collapsible **More Mac utilities** group. Select at least one tool to continue. A tool that you clear turns off and releases its shortcuts. When **Dictation** is selected, choose its key here: **Fn / Globe** or **Control + Option + D**.
 2. **Set up Meetings**, when you select Meetings. Choose the meetings folder, the meeting language, and **Calendar reminders**, which starts off. When reminders are on, you can also choose **Remind me**, the time of the reminder. A new folder is for new meetings only. Mysli moves no files.
 3. **Connect a knowledge base**, when you select Meetings. Optional step to add a local Markdown folder (such as an Obsidian vault) so summaries use your docs and Ask searches both. You can also skip this and configure knowledge bases later on the **Knowledge Bases** page in Settings.
-4. **Choose your AI tools**, when you select Meetings or Dictation. Pick the AI tool you want to use (Claude API, Gemini API, Claude Code, or Antigravity for Meetings; Claude API, Gemini API, Claude Code, Apple on-device when available on this Mac, or Local only for Dictation). Mysli shows only the API key, model, or CLI setup that your choice needs. You can also continue and set this up later on the **AI** page in Settings.
+4. **Choose your AI tools**, when you select Meetings or Dictation. Pick the AI tool you want to use (Claude API, Gemini API, Claude Code, Antigravity, or Apple on-device when available on this Mac for Meetings; Claude API, Gemini API, Claude Code, Apple on-device when available on this Mac, or Local only for Dictation). Mysli shows only the API key, model, or CLI setup that your choice needs. You can also continue and set this up later on the **AI** page in Settings.
 5. **Screenshot shortcuts**, when you select Screenshots and macOS uses `Shift+Command+3` or `Shift+Command+4`. It shows how to turn off those macOS shortcuts, and each row changes to **Ready** when you turn its shortcut off. You can continue and do this later on the **Screenshots** page in Settings.
 6. **Allow access.** Grant the permissions for your tools. **Finish** works even when some permissions are missing.
 
@@ -50,15 +50,16 @@ Mysli has no Dock icon while only the menu is in use. The Dock icon appears whil
 
 ## Meeting notes
 
-Mysli records a call, transcribes it on your Mac, and asks an AI tool for a summary. The AI tool is a command-line tool, or the Claude API or the Gemini API with your own API key. Each meeting gets a folder, for example `~/mysli-meetings/2026-10-23_14-02/`, with `transcript.md` and `summary.md`.
+Mysli records a call, transcribes it on your Mac, and asks an AI tool for a summary. The AI tool is a command-line tool, the Claude API or the Gemini API with your own API key, or Apple on-device when Apple Intelligence is available and turned on. Each meeting gets a folder, for example `~/mysli-meetings/2026-10-23_14-02/`, with `transcript.md` and `summary.md`.
 
 ### Before the first meeting
 
-- Give Mysli a summary tool in one of these two ways:
+- Give Mysli a summary tool in one of these ways:
   - Install Antigravity (`agy`), Claude Code (`claude`), or both in `/opt/homebrew/bin`, `/usr/local/bin`, or `~/.local/bin`, or in any folder on the PATH of your login shell. Log in to each tool once in Terminal.
-  - [Save an API key](#use-an-api-key) for the Claude API or the Gemini API, and select that API under **Summary tool** on the AI page of Settings.
+  - [Save an API key](#use-an-api-key) for the Claude API or the Gemini API, and select that API under **AI solution** on the AI page of Settings.
+  - Choose **Apple on-device** on the AI page of Settings (shown only when Apple Intelligence is available and turned on) to summarize meetings on your Mac so nothing leaves your Mac.
 
-  If the selected tool is not installed or has no key, Settings and the setup window show a warning.
+  If the selected tool is not installed, has no key, or is no longer available, Settings and the setup window show a warning.
 - Allow Microphone and Screen Recording access. Screen Recording is how Mysli records the sound that your Mac plays.
 - When you turn on Meetings, Mysli downloads the Whisper model (about 1.5 GB) and the room-label model (about 11 MB) to `~/Library/Application Support/Mysli/` in the background. It also does this at launch and when you change the meeting language, while Meetings is on and a model is missing. If Whisper does not support the meeting language, Mysli gets the Apple speech model of that language instead. The AI page of Settings shows the state of the download. After that, transcription needs no network. Mysli keeps both models out of Time Machine backups.
 
@@ -147,6 +148,8 @@ The **Summary tool** setting on the AI page selects the AI tool. **Automatic**, 
 
 With **Claude API** or **Gemini API**, Mysli sends one request to that provider with your key. **Summary model** selects the model: Sonnet 5.5 is the default for Claude, and Gemini 4 Hydrogen is the default for Gemini. If the request fails, the meeting shows the reason and you can retry. Mysli does not try a different tool.
 
+With **Apple on-device** (shown only when Apple Intelligence is available and turned on), Mysli summarizes the meeting on your Mac using Apple's on-device Foundation Models. Long transcripts that exceed the on-device context window are split into chronological parts, summarized in separate fresh sessions, and combined into `summary.md` in your chosen style and language. **Automatic** never picks Apple on-device, and if Apple on-device fails or Apple Intelligence is turned off later, the preference stays stored, the meeting shows the failure with **Retry**, and Mysli never tries a different tool. Because the on-device context window is small, **Ask**, **Background generation**, **Detect Setup with AI**, and **Send to Knowledge Base** drafts are not available when **Apple on-device** is selected.
+
 The **Summary style** setting on the Meetings page chooses the default format for `summary.md`. **Automatic** (the default) adapts the section structure to the type of call and omits sections that do not apply. Built-in templates (**Standard**, **Brief / Slack**, **1:1**, and **Talk / Notes**) give a fixed structure. All styles keep the same evidence, action-owner, and word-review rules. **Summary language** chooses whether notes match the transcript or are always written in a fixed language (noting when parts were spoken in another language and translated).
 
 In the transcript, "Them" is everyone else on the call, taken from the sound that your Mac plays. Your microphone hears you and anyone in your room:
@@ -204,7 +207,9 @@ When you click **Generate Draft** in **Send to Knowledge Base…** from the [mee
 
 Mysli never writes any file to your knowledge base until you review the preview, path, diff, and flags and click **Save to Knowledge Base**, and Mysli never runs `git` or shell commands inside a vault.
 
-`agy` sends this input to Google and keeps the prompt in its conversation history. `claude` sends it to Anthropic and saves no session. **Claude API** sends it to Anthropic, and **Gemini API** sends it to Google. The API terms of the provider decide how long the provider keeps the input. With **Automatic**, the input can reach both providers through `agy` and `claude`. To use one provider for each summary, choose a tool other than Automatic under **Summary tool**. Mysli uses only the selected tool for that job, even if it fails.
+When **AI solution** is **Apple on-device**, meeting summaries run on your Mac with Apple Intelligence and nothing leaves your Mac (Mysli sends no HTTP request, reads no API key, and runs no CLI). **Ask**, **Background generation**, **Detect Setup with AI**, and **Send to Knowledge Base** drafts are not available with **Apple on-device** and never fall back to another tool.
+
+Otherwise, `agy` sends this input to Google and keeps the prompt in its conversation history. `claude` sends it to Anthropic and saves no session. **Claude API** sends it to Anthropic, and **Gemini API** sends it to Google. The API terms of the provider decide how long the provider keeps the input. With **Automatic**, the input can reach both providers through `agy` and `claude`. To use one provider for each summary, choose a tool other than Automatic under **AI solution**. Mysli uses only the selected tool for that job, even if it fails.
 
 With the Claude API, the models other than Haiku can pass a request that a safety check declines to a different Claude model. The request stays at Anthropic.
 

@@ -150,7 +150,10 @@ final class AISettingsView: NSStackView {
     /// searches for Polish tool, without writing any preference until they pick a tool.
     private var dictationOverrideRequested = false
 
-    var canUnifyDictation: Bool { settings.summaryTool.matchingPolishTool != nil }
+    var canUnifyDictation: Bool {
+        guard let matching = settings.summaryTool.matchingPolishTool else { return false }
+        return matching.isOffered(onDeviceAvailable: onDeviceAvailable()) || polishTool == matching
+    }
 
     var showsSeparateDictation: Bool {
         guard let matching = settings.summaryTool.matchingPolishTool else { return true }
@@ -272,7 +275,6 @@ final class AISettingsView: NSStackView {
     /// Shows the saved choices and looks at the command-line tools again. Writes nothing. It only reads the
     /// last answer of the login shell, because it runs at each update of the page and a shell takes time.
     func refresh() {
-        summaryTool.select(summaryTool.itemArray.first { $0.representedObject as? SummaryTool == settings.summaryTool })
         refreshKeyDependents()
     }
 
@@ -297,6 +299,7 @@ final class AISettingsView: NSStackView {
     }
 
     private func configureControls() {
+        summaryTool.autoenablesItems = false
         dictationPolishTool.autoenablesItems = false
         let popUps: [(NSPopUpButton, Selector, String)] = [
             (summaryTool, #selector(summaryToolChanged), "AI solution"),
@@ -313,13 +316,6 @@ final class AISettingsView: NSStackView {
         useDifferentDictationTool.target = self
         useDifferentDictationTool.action = #selector(useDifferentDictationToolChanged)
         useDifferentDictationTool.setAccessibilityLabel("Use a different tool for dictation")
-        for tool in SummaryTool.explicitChoices {
-            summaryTool.addItem(withTitle: tool.title)
-            summaryTool.lastItem?.representedObject = tool
-        }
-        summaryTool.menu?.addItem(.separator())
-        summaryTool.addItem(withTitle: SummaryTool.automatic.title)
-        summaryTool.lastItem?.representedObject = SummaryTool.automatic
     }
 
     private func buildLayout(agyRow: CLIRow, claudeRow: CLIRow) {
@@ -352,7 +348,7 @@ final class AISettingsView: NSStackView {
     private func buildSearchDestinations() {
         searchDestinations = [
             .init(item: .init(page: .ai, title: "AI solution",
-                              keywords: ["summary tool provider claude antigravity automatic agy gemini meetings ai solution"]),
+                              keywords: ["summary tool provider claude antigravity automatic agy gemini apple on-device intelligence meetings ai solution"]),
                   view: summarySolutionRow, control: summaryTool),
             .init(item: .init(page: .ai, title: "Summary model",
                               keywords: ["model sonnet haiku opus fable gemini hydrogen argon carbon flash lite"]),
@@ -441,6 +437,20 @@ final class AISettingsView: NSStackView {
 
     private func refreshSummarySection(summary: SummaryTool, polish: DictationPolishTool, unified: Bool,
                                        hasKey: (LLMProvider) -> Bool, keyRejected: (LLMProvider) -> Bool) {
+        let onDeviceReady = onDeviceAvailable()
+        summaryTool.removeAllItems()
+        for option in SummaryTool.explicitChoices {
+            let offered = option.isOffered(onDeviceAvailable: onDeviceReady)
+            guard offered || option == summary else { continue }
+            summaryTool.addItem(withTitle: option.title)
+            summaryTool.lastItem?.representedObject = option
+            summaryTool.lastItem?.isEnabled = offered
+        }
+        summaryTool.menu?.addItem(.separator())
+        summaryTool.addItem(withTitle: SummaryTool.automatic.title)
+        summaryTool.lastItem?.representedObject = SummaryTool.automatic
+        summaryTool.select(summaryTool.itemArray.first { $0.representedObject as? SummaryTool == summary })
+
         summarySolutionDetail.stringValue = Self.summarySolutionDescription(for: summary, unified: unified)
         summaryModelRow.isHidden = !showsSummaryModel
         summaryDictationModelRow.isHidden = !(showsSummaryModel && unified)
@@ -460,7 +470,7 @@ final class AISettingsView: NSStackView {
 
         summaryToolMissing.show(Self.summaryWarning(for: summary, unified: unified,
                                                     hasKey: hasKey, keyRejected: keyRejected,
-                                                    shellPaths: shellPaths))
+                                                    shellPaths: shellPaths, onDeviceAvailable: onDeviceReady))
 
         let summaryCLIs = summary.clis
         summaryCLISection.isHidden = summaryCLIs.isEmpty
@@ -562,6 +572,10 @@ final class AISettingsView: NSStackView {
             "For meeting summaries. Antigravity does not polish dictation."
         case .claude, .claudeAPI, .geminiAPI:
             unified ? "For meeting summaries and dictation polish." : "For meeting summaries."
+        case .appleOnDevice:
+            unified
+                ? "For meeting summaries and dictation polish on this Mac with Apple Intelligence. Nothing leaves this Mac."
+                : "For meeting summaries on this Mac with Apple Intelligence. Nothing leaves this Mac."
         }
     }
 
@@ -570,6 +584,7 @@ final class AISettingsView: NSStackView {
         case .claudeAPI: "Currently uses Claude API."
         case .geminiAPI: "Currently uses Gemini API."
         case .claude: "Currently uses Claude Code with Haiku."
+        case .appleOnDevice: "Currently uses Apple on-device."
         case .antigravity, .automatic: ""
         }
     }
@@ -587,7 +602,14 @@ final class AISettingsView: NSStackView {
     private static func summaryWarning(for tool: SummaryTool, unified: Bool,
                                        hasKey: (LLMProvider) -> Bool,
                                        keyRejected: (LLMProvider) -> Bool,
-                                       shellPaths: ShellToolPaths) -> String? {
+                                       shellPaths: ShellToolPaths,
+                                       onDeviceAvailable: Bool) -> String? {
+        if tool == .appleOnDevice {
+            guard !onDeviceAvailable else { return nil }
+            return unified
+                ? "⚠️ \(tool.title) is not available on this Mac, so meetings get a transcript without a summary and dictated text is pasted without polish. Turn on Apple Intelligence in System Settings, or choose another AI solution."
+                : "⚠️ \(tool.title) is not available on this Mac, so meetings get a transcript but no summary. Turn on Apple Intelligence in System Settings, or choose another AI solution."
+        }
         if let provider = tool.provider {
             if keyRejected(provider) {
                 return "⚠️ \(provider.title) did not accept the saved API key. Remove it and save a new one below."

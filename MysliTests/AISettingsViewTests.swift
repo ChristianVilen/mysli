@@ -69,6 +69,51 @@ final class AISettingsViewTests: XCTestCase {
         XCTAssertFalse(sut.dictationPolishTool.itemTitles.contains(DictationPolishTool.appleOnDevice.title))
     }
 
+    func testAppleOnDeviceSummaryToolOfferedOnlyWhenAvailableAndStoredUnavailableShowsWarningWithoutWriting() throws {
+        let (defaults, suite) = try makeDefaults("onDeviceSummary")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = Settings(defaults: defaults)
+        let keys = APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in })
+
+        var available = false
+        let sut = AISettingsView(settings: settings, apiKeys: keys, shellPaths: .inert,
+                                 onDeviceAvailable: { available }, openURL: { _ in })
+        XCTAssertFalse(sut.summaryTool.itemTitles.contains(SummaryTool.appleOnDevice.title))
+
+        available = true
+        sut.refresh()
+        XCTAssertTrue(sut.summaryTool.itemTitles.contains(SummaryTool.appleOnDevice.title))
+        sut.summaryTool.selectItem(withTitle: SummaryTool.appleOnDevice.title)
+        fire(sut.summaryTool)
+        XCTAssertEqual(settings.summaryTool, .appleOnDevice)
+        XCTAssertEqual(settings.dictationPolishTool, .appleOnDevice)
+        XCTAssertFalse(sut.showsSeparateDictation)
+        XCTAssertTrue(sut.summaryAPIKeys.isHidden)
+        XCTAssertTrue(sut.summaryCLISection.isHidden)
+        XCTAssertTrue(sut.summaryToolMissing.isHidden)
+
+        available = false
+        sut.refresh()
+        XCTAssertEqual(settings.summaryTool, .appleOnDevice, "Refresh never overwrites a stored choice.")
+        XCTAssertEqual(sut.summaryTool.titleOfSelectedItem, SummaryTool.appleOnDevice.title)
+        XCTAssertEqual(sut.summaryTool.selectedItem?.isEnabled, false)
+        XCTAssertFalse(sut.summaryToolMissing.isHidden)
+
+        // Switching dictation to a working tool while Apple on-device is unavailable hides unification
+        // so the user is not offered a switch back onto an unavailable polish tool.
+        sut.useDifferentDictationTool.state = .on
+        fire(sut.useDifferentDictationTool)
+        sut.dictationPolishTool.selectItem(withTitle: DictationPolishTool.localOnly.title)
+        fire(sut.dictationPolishTool)
+        XCTAssertFalse(sut.canUnifyDictation)
+        XCTAssertTrue(sut.showsSeparateDictation)
+
+        sut.summaryTool.selectItem(withTitle: SummaryTool.automatic.title)
+        fire(sut.summaryTool)
+        XCTAssertEqual(settings.summaryTool, .automatic)
+        XCTAssertFalse(sut.summaryTool.itemTitles.contains(SummaryTool.appleOnDevice.title))
+    }
+
     func testChoosingAnAISolutionAdaptsVisibleControlsAPIKeysAndCLIRows() throws {
         let (defaults, suite) = try makeDefaults("adaptive")
         defer { defaults.removePersistentDomain(forName: suite) }

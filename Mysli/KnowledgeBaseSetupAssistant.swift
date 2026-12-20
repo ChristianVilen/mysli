@@ -409,6 +409,9 @@ struct KnowledgeBaseSetupAssistant: KnowledgeBaseSetupDetecting {
                 in folder: URL,
                 engines: [SummaryEngine]) async -> KnowledgeBaseSetupOutcome {
         if Task.isCancelled { return .cancelled }
+        if let unsupported = engines.unsupportedOnDeviceFailure(for: .knowledgeBaseSetup) {
+            return .failed(unsupported)
+        }
         let prompt = KnowledgeBaseSetupPrompt.make(manifest: manifest)
         let summarizer = Summarizer(runner: runner,
                                     keys: keys,
@@ -418,7 +421,8 @@ struct KnowledgeBaseSetupAssistant: KnowledgeBaseSetupDetecting {
                                     isExecutable: isExecutable,
                                     timeout: timeout)
         let fallback = manifest.heuristicProposal
-        switch await summarizer.answerQuestion(prompt: prompt, engines: engines, parse: { raw in
+        switch await summarizer.answerQuestion(prompt: prompt, engines: engines,
+                                               feature: .knowledgeBaseSetup, parse: { raw in
             KnowledgeBaseSetupReply.parse(raw, in: folder, fallback: fallback)
         }) {
         case .answered(let proposal):

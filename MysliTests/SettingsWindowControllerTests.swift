@@ -392,7 +392,7 @@ final class SettingsWindowControllerTests: XCTestCase {
             XCTAssertEqual(settings.thumbnailDuration, Double(duration))
         }
         let summaryTool = sut.aiPage.summaryTool
-        for tool in SummaryTool.allCases {
+        for tool in SummaryTool.allCases where tool.isOffered(onDeviceAvailable: false) {
             summaryTool.selectItem(withTitle: tool.title)
             fire(summaryTool)
             XCTAssertEqual(settings.summaryTool, tool)

@@ -271,6 +271,10 @@ final class MeetingBackgroundSheetController: NSWindowController, NSTextViewDele
             selectedAPIModel = nil
             modelRow.isHidden = true
         }
+        generateButton.isEnabled = tool != .appleOnDevice
+        if tool == .appleOnDevice {
+            showError(SummaryFailure.unsupportedOnDevice(.backgroundGeneration).description)
+        }
     }
 
     private func preloadExistingFileIfNeeded() {
@@ -287,7 +291,7 @@ final class MeetingBackgroundSheetController: NSWindowController, NSTextViewDele
 
     private func updateBusyState() {
         let busy = generationTask != nil
-        generateButton.isEnabled = !busy
+        generateButton.isEnabled = !busy && settings.summaryTool != .appleOnDevice
         modelPopUp.isEnabled = !busy
         if busy {
             progressIndicator.isHidden = false

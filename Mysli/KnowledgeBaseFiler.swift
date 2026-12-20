@@ -789,6 +789,9 @@ struct KnowledgeBaseFiler: KnowledgeBaseFiling {
                store: any KnowledgeBaseStore,
                engines: [SummaryEngine]) async -> KnowledgeBaseFilingOutcome {
         if Task.isCancelled { return .cancelled }
+        if let unsupported = engines.unsupportedOnDeviceFailure(for: .knowledgeBaseDraft) {
+            return .failed(unsupported)
+        }
         let context = await KnowledgeBaseFilingCollector.collect(
             meeting: meeting,
             title: title,
@@ -805,7 +808,8 @@ struct KnowledgeBaseFiler: KnowledgeBaseFiling {
                                     home: home,
                                     isExecutable: isExecutable,
                                     timeout: timeout)
-        switch await summarizer.answerQuestion(prompt: prompt, engines: engines, parse: { raw in
+        switch await summarizer.answerQuestion(prompt: prompt, engines: engines,
+                                               feature: .knowledgeBaseDraft, parse: { raw in
             KnowledgeBaseFilingReply.parse(raw, context: context, requestMode: mode)
         }) {
         case .answered(let draft):

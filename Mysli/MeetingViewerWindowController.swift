@@ -30,7 +30,7 @@ struct MeetingViewerServices {
     var actionItemsEnabled: () -> Bool
     /// Reads the summary tool in effect when a cross-meeting question starts.
     var summaryEngines: @MainActor () async -> [SummaryEngine]
-    var summaryToolTitle: () -> String
+    var summaryTool: () -> SummaryTool
     /// Enabled knowledge bases allowed to participate in Ask.
     var askKnowledgeBases: () -> [KnowledgeBaseProfile]
     var enabledKnowledgeBases: () -> [KnowledgeBaseProfile]
@@ -61,7 +61,7 @@ struct MeetingViewerServices {
          },
          actionItemsEnabled: @escaping () -> Bool = { false },
          summaryEngines: @escaping @MainActor () async -> [SummaryEngine] = { [] },
-         summaryToolTitle: @escaping () -> String = { SummaryTool.automatic.title },
+         summaryTool: @escaping () -> SummaryTool = { .automatic },
          askKnowledgeBases: @escaping () -> [KnowledgeBaseProfile] = { [] },
          enabledKnowledgeBases: @escaping () -> [KnowledgeBaseProfile] = { [] },
          defaultKnowledgeBase: @escaping () -> KnowledgeBaseProfile? = { nil },
@@ -87,7 +87,7 @@ struct MeetingViewerServices {
         self.copy = copy
         self.actionItemsEnabled = actionItemsEnabled
         self.summaryEngines = summaryEngines
-        self.summaryToolTitle = summaryToolTitle
+        self.summaryTool = summaryTool
         self.askKnowledgeBases = askKnowledgeBases
         self.enabledKnowledgeBases = enabledKnowledgeBases
         self.defaultKnowledgeBase = defaultKnowledgeBase
@@ -377,7 +377,7 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
             filer: services.knowledgeBaseFiler,
             callbacks: .init(
                 summaryEngines: services.summaryEngines,
-                summaryToolTitle: services.summaryToolTitle,
+                summaryTool: services.summaryTool,
                 knownWords: services.knownWords,
                 addKnownWord: services.addKnownWord,
                 makeStore: services.knowledgeBaseStore,

@@ -459,7 +459,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     private func showAIChoices() {
         let hasKey: (LLMProvider) -> Bool = apiKeys.saved.contains
         let keyRejected: (LLMProvider) -> Bool = { [apiKeys] in apiKeys.keyState(for: $0) == .rejected }
-        summaryToolMissing.show(MissingToolNote.summary(for: settings.summaryTool, hasKey: hasKey, shellPaths: shellPaths))
+        summaryToolMissing.show(MissingToolNote.summary(for: settings.summaryTool, hasKey: hasKey,
+                                                        shellPaths: shellPaths,
+                                                        onDeviceAvailable: onDeviceAvailable()))
         dictationToolMissing.show(MissingToolNote.dictation(for: settings.dictationPolishToolInEffect(keys: apiKeys),
                                                             hasKey: hasKey, keyRejected: keyRejected, shellPaths: shellPaths,
                                                             onDeviceAvailable: onDeviceAvailable()))

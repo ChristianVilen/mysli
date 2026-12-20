@@ -115,13 +115,13 @@ final class DictationPolishLauncher {
     private let chosenTool: () -> DictationPolishTool?
     private let anthropicModel: () -> AnthropicModel
     private let geminiModel: () -> GeminiModel
-    private let onDevicePolisher: any OnDevicePolishing
+    private let onDevicePolisher: any OnDeviceLanguageModeling
     private let launchProcess: () async throws -> any DictationClaudeChild
     private var currentTool: DictationPolishTool?
 
     init(keys: APIKeys, transport: HTTPTransport, chosenTool: @escaping () -> DictationPolishTool?,
          anthropicModel: @escaping () -> AnthropicModel, geminiModel: @escaping () -> GeminiModel,
-         onDevicePolisher: any OnDevicePolishing,
+         onDevicePolisher: any OnDeviceLanguageModeling,
          launchProcess: @escaping () async throws -> any DictationClaudeChild) {
         self.keys = keys
         anthropic = AnthropicClient(transport: transport)

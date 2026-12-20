@@ -2,7 +2,7 @@ import os
 import XCTest
 @testable import Mysli
 
-private final class FakeOnDevicePolisher: OnDevicePolishing, @unchecked Sendable {
+private final class FakeOnDevicePolisher: OnDeviceLanguageModeling, @unchecked Sendable {
     private struct State {
         var isAvailable: Bool
         var contextSize: Int
@@ -38,7 +38,7 @@ private final class FakeOnDevicePolisher: OnDevicePolishing, @unchecked Sendable
         }
     }
 
-    func polish(instructions: String, prompt: String) async throws -> String {
+    func respond(instructions: String, prompt: String) async throws -> String {
         let (shouldHang, next, waiters) = state.withLock { state -> (Bool, Result<String, Error>, [CheckedContinuation<Void, Never>]) in
             state.calls.append((instructions, prompt))
             state.entered = true
@@ -185,8 +185,8 @@ final class DictationOnDeviceChildTests: XCTestCase {
 
     func testRuntimeContextWindowErrorDropsPrefixThenSpellingsBeforeFailingTooLong() async throws {
         let model = FakeOnDevicePolisher(results: [
-            .failure(OnDevicePolishError.contextWindowExceeded),
-            .failure(OnDevicePolishError.contextWindowExceeded),
+            .failure(OnDeviceModelError.contextWindowExceeded),
+            .failure(OnDeviceModelError.contextWindowExceeded),
             .success("Hello Konvio.")
         ])
         let child = DictationOnDeviceChild(model: model)
@@ -212,7 +212,7 @@ final class DictationOnDeviceChildTests: XCTestCase {
         XCTAssertEqual(third.correct_spellings_data, [])
 
         let alwaysTooLong = FakeOnDevicePolisher(results: [
-            .failure(OnDevicePolishError.contextWindowExceeded)
+            .failure(OnDeviceModelError.contextWindowExceeded)
         ])
         let minimalRequest = DictationPolishRequest(
             localText: PasteText("Hello.")!, correctSpellings: [], appName: "Slack", precedingText: nil
@@ -229,14 +229,14 @@ final class DictationOnDeviceChildTests: XCTestCase {
         let blank = try await send(DictationOnDeviceChild(model: FakeOnDevicePolisher(results: [.success(" \n")])), request)
         XCTAssertThrowsError(try blank.get()) { XCTAssertEqual($0 as? DictationClaudeFailure, .malformed) }
 
-        let refused = try await send(DictationOnDeviceChild(model: FakeOnDevicePolisher(results: [.failure(OnDevicePolishError.refused)])), request)
+        let refused = try await send(DictationOnDeviceChild(model: FakeOnDevicePolisher(results: [.failure(OnDeviceModelError.refused)])), request)
         XCTAssertThrowsError(try refused.get()) { XCTAssertEqual(DictationPolishFailure($0), .onDeviceRefused) }
 
-        XCTAssertEqual(DictationPolishFailure(OnDevicePolishError.unavailable as any Error), .notReady)
-        XCTAssertEqual(DictationPolishFailure(OnDevicePolishError.contextWindowExceeded as any Error), .tooLong)
-        XCTAssertEqual(DictationPolishFailure(OnDevicePolishError.refused as any Error), .onDeviceRefused)
-        XCTAssertEqual(DictationPolishFailure(OnDevicePolishError.unsupportedLanguage as any Error), .onDeviceUnsupportedLanguage)
-        XCTAssertEqual(DictationPolishFailure(OnDevicePolishError.failed as any Error), .onDeviceFailed)
+        XCTAssertEqual(DictationPolishFailure(OnDeviceModelError.unavailable as any Error), .notReady)
+        XCTAssertEqual(DictationPolishFailure(OnDeviceModelError.contextWindowExceeded as any Error), .tooLong)
+        XCTAssertEqual(DictationPolishFailure(OnDeviceModelError.refused as any Error), .onDeviceRefused)
+        XCTAssertEqual(DictationPolishFailure(OnDeviceModelError.unsupportedLanguage as any Error), .onDeviceUnsupportedLanguage)
+        XCTAssertEqual(DictationPolishFailure(OnDeviceModelError.failed as any Error), .onDeviceFailed)
     }
 
     func testRetireCancelsInFlightRequestAndDeliversNothing() async throws {

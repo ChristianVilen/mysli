@@ -468,7 +468,7 @@ final class KnowledgeBaseFilingTests: XCTestCase {
             filer: FakeFiler(store: store),
             callbacks: .init(
                 summaryEngines: { [.cli(.claude)] },
-                summaryToolTitle: { "Claude Code" },
+                summaryTool: { .claude },
                 knownWords: { knownWordsFile.read() },
                 addKnownWord: { try knownWordsFile.add($0) },
                 makeStore: { LocalMarkdownKnowledgeBase(profile: $0) },
@@ -638,7 +638,7 @@ final class KnowledgeBaseFilingTests: XCTestCase {
             filer: filer,
             callbacks: .init(
                 summaryEngines: { [.cli(.claude)] },
-                summaryToolTitle: { "Claude Code" },
+                summaryTool: { .claude },
                 knownWords: { .empty },
                 addKnownWord: { _ in },
                 makeStore: { $0.id == kbA.id ? storeA : storeB },
