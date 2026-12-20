@@ -75,8 +75,8 @@ final class OnboardingWindowTests: XCTestCase {
         XCTAssertTrue(model.isFinished)
         XCTAssertTrue(controller.window === window)
         XCTAssertNil(view.window)
-        XCTAssertTrue(controller.launchAtLogin.window === window)
-        XCTAssertEqual(controller.selectedPage, .general)
+        XCTAssertTrue(controller.homePage.window === window)
+        XCTAssertEqual(controller.selectedPage, .home)
         XCTAssertEqual(polling, [true, false])
     }
 
@@ -116,8 +116,8 @@ final class OnboardingWindowTests: XCTestCase {
             view.skipButton.performClick(nil)
             XCTAssertTrue(model.isFinished)
             XCTAssertNil(view.window)
-            XCTAssertTrue(controller.launchAtLogin.window === window)
-            XCTAssertEqual(controller.selectedPage, .general)
+            XCTAssertTrue(controller.homePage.window === window)
+            XCTAssertEqual(controller.selectedPage, .home)
             controller.show(.general)
         }
     }

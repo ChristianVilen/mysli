@@ -52,7 +52,7 @@ final class SettingsPermissionsTests: XCTestCase {
         XCTAssertEqual(visibility, [true, false, true, false])
         XCTAssertTrue(controller.window === window)
         controller.show()
-        XCTAssertEqual(controller.selectedPage, .general)
+        XCTAssertEqual(controller.selectedPage, .home)
     }
 
     func testMinimizeHideAndRestoreUpdatePermissionVisibilityWithoutDuplicatingStarts() {

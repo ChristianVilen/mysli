@@ -273,6 +273,12 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         current?.job.meeting == meeting || queue.contains { $0.meeting == meeting }
     }
 
+    var activeJobMeetings: Set<MeetingFolder> {
+        var result = Set(queue.map(\.meeting))
+        if let active = current?.job.meeting { result.insert(active) }
+        return result
+    }
+
     func typedNotes(for meeting: MeetingFolder) throws -> MeetingTypedNotesSession {
         if let session = notesSessions[meeting] { return session }
         let session = try MeetingTypedNotesSession(meeting: meeting)

@@ -46,7 +46,24 @@ Mysli saves the step and your choices. If macOS asks you to quit and reopen Mysl
 
 **Skip setup** turns on the two core tools (**Meetings** and **Dictation**) and leaves the five utilities off. Existing installs keep their saved tool choices. After **Show Setup Again**, Skip setup keeps your current tools. You can change the tools later in **Settings…**. After setup, Mysli opens the **Permissions** page at launch when an enabled tool lacks access.
 
-Mysli has no Dock icon while only the menu is in use. The Dock icon appears while a Mysli window is open.
+Mysli has no Dock icon while only the menu is in use. The Dock icon appears while a Mysli window is open, and clicking the Dock icon when no window is open brings up **Home**.
+
+## Home and Meeting Prep
+
+**Home** sits at the top of the Mysli window sidebar (opening when setup finishes or when you reopen Mysli from the Dock; **Settings…** / `⌘,` still opens **General** directly). It shows:
+
+- **Attention chips**, only when something needs action (missing permissions, missing AI tool setup, open **Check Words** questions, or an active **Keep Awake** session that you can click to turn off).
+- **Up Next / Live Recording**, showing your current recording controls or today's upcoming calendar meetings once Calendar access is granted. Meetings starting within 15 minutes offer **Prep** and **Record**; later meetings offer **Prep** and a per-meeting **Auto-record** toggle.
+- **Recent Meetings**, grouping up to five recent meetings with their status and a link to **All Meetings**.
+- **Last Dictation**, shown only when a dictation is held in memory, with a one-click **Copy** button.
+
+Clicking **Prep** on any upcoming meeting opens the **Meeting Prep** sheet. It stays on your Mac and shows:
+
+- An **Auto-record when this meeting starts** switch for that single occurrence.
+- **From Last Time** for recurring series: the previous meeting's summary excerpt, interactive checkboxes for open action items (saved locally to `action-items.json`), and carried-over items.
+- **Related in Knowledge Base**: matching local Markdown pages from your enabled knowledge bases that open directly in your default editor.
+- **Your Prep Notes**: saved locally in `~/Library/Application Support/Mysli/meeting-prep.json` only when you type, and automatically copied into `notes.md` when recording starts.
+- **AI Prep Brief**: an optional **Draft Brief** button that runs only when you click it.
 
 ## Meeting notes
 
@@ -148,7 +165,7 @@ The **Summary tool** setting on the AI page selects the AI tool. **Automatic**, 
 
 With **Claude API** or **Gemini API**, Mysli sends one request to that provider with your key. **Summary model** selects the model: Sonnet 5.5 is the default for Claude, and Gemini 4 Hydrogen is the default for Gemini. If the request fails, the meeting shows the reason and you can retry. Mysli does not try a different tool.
 
-With **Apple on-device** (shown only when Apple Intelligence is available and turned on), Mysli summarizes the meeting on your Mac using Apple's on-device Foundation Models. Long transcripts that exceed the on-device context window are split into chronological parts, summarized in separate fresh sessions, and combined into `summary.md` in your chosen style and language. **Automatic** never picks Apple on-device, and if Apple on-device fails or Apple Intelligence is turned off later, the preference stays stored, the meeting shows the failure with **Retry**, and Mysli never tries a different tool. Because the on-device context window is small, **Ask**, **Background generation**, **Detect Setup with AI**, and **Send to Knowledge Base** drafts are not available when **Apple on-device** is selected.
+With **Apple on-device** (shown only when Apple Intelligence is available and turned on), Mysli summarizes the meeting on your Mac using Apple's on-device Foundation Models. Long transcripts that exceed the on-device context window are split into chronological parts, summarized in separate fresh sessions, and combined into `summary.md` in your chosen style and language. **Automatic** never picks Apple on-device, and if Apple on-device fails or Apple Intelligence is turned off later, the preference stays stored, the meeting shows the failure with **Retry**, and Mysli never tries a different tool. Because the on-device context window is small, **Ask**, **AI Prep Brief**, **Background generation**, **Detect Setup with AI**, and **Send to Knowledge Base** drafts are not available when **Apple on-device** is selected.
 
 The **Summary style** setting on the Meetings page chooses the default format for `summary.md`. **Automatic** (the default) adapts the section structure to the type of call and omits sections that do not apply. Built-in templates (**Standard**, **Brief / Slack**, **1:1**, and **Talk / Notes**) give a fixed structure. All styles keep the same evidence, action-owner, and word-review rules. **Summary language** chooses whether notes match the transcript or are always written in a fixed language (noting when parts were spoken in another language and translated).
 
@@ -207,7 +224,16 @@ When you click **Generate Draft** in **Send to Knowledge Base…** from the [mee
 
 Mysli never writes any file to your knowledge base until you review the preview, path, diff, and flags and click **Save to Knowledge Base**, and Mysli never runs `git` or shell commands inside a vault.
 
-When **AI solution** is **Apple on-device**, meeting summaries run on your Mac with Apple Intelligence and nothing leaves your Mac (Mysli sends no HTTP request, reads no API key, and runs no CLI). **Ask**, **Background generation**, **Detect Setup with AI**, and **Send to Knowledge Base** drafts are not available with **Apple on-device** and never fall back to another tool.
+Local **Meeting Prep** (the previous meeting's summary and open action items, related local Markdown docs, and your prep note drafts in `~/Library/Application Support/Mysli/meeting-prep.json`) stays on your Mac. When you click **Draft Brief** in the **Meeting Prep** sheet, the selected summary tool gets:
+
+- the upcoming meeting's title and scheduled time
+- the previous meeting's summary and open action items (for recurring series)
+- excerpts of related Markdown pages only from knowledge bases opted into AI sharing (**Use for summary context** or **Include in Ask**)
+- your prep notes for that meeting
+
+**Draft Brief** never runs automatically and never reads or sends `transcript.md` or audio.
+
+When **AI solution** is **Apple on-device**, meeting summaries run on your Mac with Apple Intelligence and nothing leaves your Mac (Mysli sends no HTTP request, reads no API key, and runs no CLI). **Ask**, **AI Prep Brief**, **Background generation**, **Detect Setup with AI**, and **Send to Knowledge Base** drafts are not available with **Apple on-device** and never fall back to another tool.
 
 Otherwise, `agy` sends this input to Google and keeps the prompt in its conversation history. `claude` sends it to Anthropic and saves no session. **Claude API** sends it to Anthropic, and **Gemini API** sends it to Google. The API terms of the provider decide how long the provider keeps the input. With **Automatic**, the input can reach both providers through `agy` and `claude`. To use one provider for each summary, choose a tool other than Automatic under **AI solution**. Mysli uses only the selected tool for that job, even if it fails.
 
@@ -277,11 +303,12 @@ Open **Settings → Knowledge Bases** to connect one or more local Markdown vaul
 
 ### Get calendar reminders
 
-**Calendar reminders** on the Meetings page starts off. When it is on, an event offers **Start Recording**, then **Stop Recording** or **Continue Recording** at its end. Mysli never starts or stops a recording by itself.
+**Calendar reminders** on the Meetings page starts off. When it is on, an event offers **Start Recording**, then **Stop Recording** or **Continue Recording** at its end. Calendar reminders themselves never start or stop a recording by themselves.
 
 - **Remind me** sets the reminder to the event start, or to 1, 2, or 5 minutes before it.
 - **Remind for** can limit reminders to events with a Teams, Google Meet, or Zoom link.
 - A recording that starts from a reminder uses the event title in the menu and the notes.
+- **Auto-record (per meeting):** once Calendar access is granted, you can explicitly turn on **Auto-record** for a specific upcoming meeting from **Home** or its **Meeting Prep** sheet. Only meetings you opt in start recording automatically at their scheduled time, showing the floating recording controls immediately and seeding `notes.md` with any prep notes you wrote. Auto-record selections stay in memory for that session.
 
 The first use asks for Calendar and notification access. See the [integration contract and limits](docs/calendar-recording-reminders.md).
 

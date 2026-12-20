@@ -10,7 +10,7 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
     private var enabledTools: Set<MysliTool> = MysliTool.defaultSelection
     private(set) var isDrawerExpanded = false
     private var rows: [SettingsSidebarRow] = []
-    private var selectedPage: SettingsPage = .general
+    private var selectedPage: SettingsPage = .home
     /// Whether each catalog entry was available at the last search.
     private var searchedAvailability: [Bool] = []
     private var reloading = false
@@ -416,10 +416,8 @@ enum SettingsSidebarRow {
     case drawerToggle(count: Int, expanded: Bool)
     case result(SettingsSearchDestination)
 
-    /// General, then Core (Meetings, Knowledge Bases, Dictation, AI), then enabled Utilities,
-    /// then any turned-off tools inside a collapsible drawer, then App (Permissions, Help).
     static func navigation(enabledTools: Set<MysliTool>, drawerExpanded: Bool) -> [SettingsSidebarRow] {
-        var result: [SettingsSidebarRow] = [.page(.general), .header("Core")]
+        var result: [SettingsSidebarRow] = [.page(.home), .page(.general), .header("Core")]
         if enabledTools.contains(.meetings) { result.append(.page(.meetings)) }
         result.append(.page(.knowledgeBases))
         if enabledTools.contains(.dictation) { result.append(.page(.dictation)) }

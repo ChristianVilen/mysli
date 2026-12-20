@@ -165,6 +165,8 @@ final class SettingsWindowControllerTests: XCTestCase {
         let before = defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary
         let window = sut.window
         sut.show()
+        XCTAssertEqual(sut.sidebar.row(of: .home), 0)
+        XCTAssertEqual(sut.sidebar.row(of: .general), 1)
         XCTAssertFalse(sut.sidebar.isDrawerExpanded, "inactive utilities start collapsed in the drawer")
         XCTAssertNil(sut.sidebar.row(of: .screenshots))
         sut.sidebar.setDrawerExpanded(true)
@@ -562,17 +564,17 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertEqual(policies, [.regular, .accessory])
     }
 
-    func testNativeSidebarSelectionSwitchesPagesAndShowReturnsToGeneral() throws {
+    func testNativeSidebarSelectionSwitchesPagesAndShowReturnsToHome() throws {
         sut.show()
         sut.sidebar.tableView.selectRowIndexes(IndexSet(integer: try XCTUnwrap(sut.sidebar.row(of: .meetings))), byExtendingSelection: false)
         XCTAssertEqual(sut.selectedPage, .meetings)
         XCTAssertEqual(sut.pages.scrollView(for: .meetings).isHidden, false)
-        XCTAssertEqual(sut.pages.scrollView(for: .general).isHidden, true)
+        XCTAssertEqual(sut.pages.scrollView(for: .home).isHidden, true)
         sut.close()
         sut.show()
-        XCTAssertEqual(sut.selectedPage, .general)
+        XCTAssertEqual(sut.selectedPage, .home)
         XCTAssertEqual(sut.pages.scrollView(for: .meetings).isHidden, true)
-        XCTAssertEqual(sut.sidebar.tableView.selectedRow, sut.sidebar.row(of: .general))
+        XCTAssertEqual(sut.sidebar.tableView.selectedRow, sut.sidebar.row(of: .home))
     }
 
     func testSearchRevealsAndFocusesTheChosenSettingWithoutWritingPreferences() throws {
@@ -580,7 +582,7 @@ final class SettingsWindowControllerTests: XCTestCase {
         let before = defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary
         sut.sidebar.searchField.stringValue = "teams speak"
         fire(sut.sidebar.searchField)
-        XCTAssertEqual(sut.selectedPage, .general, "typing does not navigate")
+        XCTAssertEqual(sut.selectedPage, .home, "typing does not navigate")
         XCTAssertEqual(sut.sidebar.resultItems.first?.title, "Teams speaker names")
         fire(sut.sidebar.tableView)
         XCTAssertEqual(sut.selectedPage, .meetings)
@@ -609,7 +611,7 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertEqual(sut.sidebar.searchField.stringValue, "")
         XCTAssertEqual(sut.sidebar.tableView.numberOfRows,
                        SettingsSidebarRow.navigation(enabledTools: settings.enabledTools, drawerExpanded: sut.sidebar.isDrawerExpanded).count)
-        XCTAssertEqual(sut.selectedPage, .general)
+        XCTAssertEqual(sut.selectedPage, .home)
     }
 
     func testTheCommandFMenuItemFocusesSearch() throws {
@@ -731,6 +733,7 @@ final class SettingsWindowControllerTests: XCTestCase {
         for page in SettingsPage.allCases {
             sut.show(page)
             let expected: [NSView] = switch page {
+            case .home: sut.homePage.controls
             case .general: [sut.launchAtLogin, sut.restartSetup] + sut.updatesSection.controls
             case .screenshots: [sut.screenshotShortcuts, sut.thumbnailDuration] + shortcuts(.screenshots) + guides(.screenshots)
             case .clipboard: [sut.clipboardHistory] + shortcuts(.clipboard) + guides(.clipboard)
@@ -954,6 +957,7 @@ final class SettingsWindowControllerTests: XCTestCase {
     }
 
     func testReduceTransparencyUsesSolidBackgroundsAndIncreaseContrastStrengthensBorders() throws {
+        sut.show(.general)
         let root = try XCTUnwrap(sut.pages.scrollView(for: .general).superview as? SettingsBackground)
         let groups = descendants(root).compactMap { $0 as? SettingsGlass }
         XCTAssertFalse(groups.isEmpty)
@@ -971,6 +975,159 @@ final class SettingsWindowControllerTests: XCTestCase {
             XCTAssertEqual(group.layer?.borderWidth, 0.5)
             XCTAssertFalse(group.content.superview === group)
         }
+    }
+
+    func testPopulatedHomeRebuildsKeyViewLoopAndVoiceOverLabels() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 13, minute: 50))!
+        let imminent = CalendarOccurrence(
+            id: .init(calendar: "work", item: "sync", originalOccurrence: now.addingTimeInterval(10 * 60)),
+            title: "Weekly Sync",
+            start: now.addingTimeInterval(10 * 60),
+            end: now.addingTimeInterval(40 * 60),
+            videoLink: true,
+            seriesID: "s1"
+        )
+        let recent = HomeRecentMeeting(
+            folder: MeetingFolder(url: URL(fileURLWithPath: "/Users/example/Meetings/2026-12-20_10-00")),
+            title: "Morning Standup",
+            date: now.addingTimeInterval(-3 * 3600),
+            status: .wordsToCheck(2)
+        )
+        sut.show(.home)
+        sut.renderHome(HomeSnapshot(
+            now: now,
+            calendar: calendar,
+            calendarAccess: .full,
+            upcomingMeetings: [HomeUpcomingMeeting(occurrence: imminent, isAutoRecordEnabled: false)],
+            recentMeetings: [recent],
+            attentionItems: [HomeAttentionItem(kind: .wordsToCheck(count: 2))],
+            lastDictationText: "Ship the Home page"
+        ))
+
+        XCTAssertGreaterThanOrEqual(sut.homePage.controls.count, 5)
+        assertKeyViewCycle([sut.sidebar.searchField, sut.sidebar.tableView] + sut.homePage.controls)
+        for control in sut.homePage.controls {
+            XCTAssertFalse(control.accessibilityLabel()?.isEmpty ?? true, "\(control) has no VoiceOver label")
+        }
+        let recentButton = try XCTUnwrap(sut.homePage.controls.first { $0 is HomeRecentMeetingRowButton })
+        for label in descendants(recentButton).compactMap({ $0 as? NSTextField }) {
+            XCTAssertFalse(label.isAccessibilityElement(), "internal row label must not duplicate VoiceOver reading")
+        }
+    }
+
+    func testApplyDisplayOptionsPropagatesToHomeViewAcrossSubsequentRenders() throws {
+        sut.show(.home)
+        sut.applyDisplayOptions(SettingsDisplayOptions(reduceTransparency: true, increaseContrast: true))
+        let groupsBefore = descendants(sut.homePage).compactMap { $0 as? SettingsGlass }
+        XCTAssertFalse(groupsBefore.isEmpty)
+        for group in groupsBefore {
+            XCTAssertNotNil(group.layer?.backgroundColor)
+            XCTAssertEqual(group.layer?.borderWidth, 1.5)
+        }
+
+        sut.renderHome(HomeSnapshot(calendarAccess: .full, upcomingMeetings: [], recentMeetings: []))
+        let groupsAfter = descendants(sut.homePage).compactMap { $0 as? SettingsGlass }
+        XCTAssertFalse(groupsAfter.isEmpty)
+        for group in groupsAfter {
+            XCTAssertNotNil(group.layer?.backgroundColor)
+            XCTAssertEqual(group.layer?.borderWidth, 1.5)
+        }
+    }
+
+    func testPrepSheetDoublePresentGuardAndWindowCloseDismissal() throws {
+        sut.show(.home)
+        let occurrence = CalendarOccurrence(
+            id: .init(calendar: "work", item: "sync", originalOccurrence: Date()),
+            title: "Sync",
+            start: Date(),
+            end: Date().addingTimeInterval(1800),
+            videoLink: false,
+            seriesID: nil
+        )
+        var dismissed: [Int] = []
+        func makeSheet(tag: Int) -> MeetingPrepSheetController {
+            MeetingPrepSheetController(
+                occurrence: occurrence,
+                isAutoRecordEnabled: false,
+                initialNotes: "",
+                summaryTool: .claude,
+                summaryEngines: { [.cli(.claude)] },
+                loadContext: { .empty },
+                briefGenerator: InertMeetingPrepBriefGenerator(),
+                saveDebounce: .zero,
+                onSetAutoRecord: { _ in },
+                onSaveNotes: { _ in },
+                openURL: { _ in },
+                onOpenMeeting: { _ in },
+                onRecordNow: { _ in },
+                onDismiss: { [weak sut] window in
+                    dismissed.append(tag)
+                    sut?.endPrepSheet(window)
+                }
+            )
+        }
+
+        let first = makeSheet(tag: 1)
+        let second = makeSheet(tag: 2)
+        sut.presentPrepSheet(first)
+        XCTAssertTrue(sut.prepSheet === first)
+
+        sut.presentPrepSheet(second)
+        XCTAssertTrue(sut.prepSheet === first, "second sheet must be ignored while first is active")
+        second.dismiss()
+
+        sut.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: sut.window))
+        XCTAssertNil(sut.prepSheet)
+        XCTAssertEqual(dismissed, [2, 1])
+    }
+
+    func testHomeVisibilityAndBecameKeyCallbacksTrackLifecycle() throws {
+        var isVisible = false
+        let controller = SettingsWindowController(
+            settings: settings,
+            apiKeys: apiKeys,
+            microphones: microphones,
+            meetingLanguages: FixedMeetingLanguages.sample,
+            openURL: { _ in },
+            chooseFolder: { _, _, completion in completion(nil) },
+            chooseContext: { _, _, completion in completion(nil) },
+            present: { _ in isVisible = true },
+            activation: .fake(),
+            isWindowVisible: { _ in isVisible }
+        )
+        defer { controller.close() }
+
+        var visibilityChanges: [Bool] = []
+        var becameKeyCount = 0
+        controller.onHomeVisibilityChanged = { visibilityChanges.append($0) }
+        controller.onHomeBecameKey = { becameKeyCount += 1 }
+
+        controller.show(.home)
+        XCTAssertEqual(visibilityChanges, [true])
+
+        controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: controller.window))
+        XCTAssertEqual(becameKeyCount, 1)
+
+        controller.show(.general)
+        XCTAssertEqual(visibilityChanges, [true, false])
+        controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: controller.window))
+        XCTAssertEqual(becameKeyCount, 1, "onHomeBecameKey only fires when Home is selected")
+
+        controller.show(.home)
+        XCTAssertEqual(visibilityChanges, [true, false, true])
+
+        isVisible = false
+        controller.windowDidMiniaturize(Notification(name: NSWindow.didMiniaturizeNotification, object: controller.window))
+        XCTAssertEqual(visibilityChanges, [true, false, true, false])
+
+        isVisible = true
+        controller.windowDidDeminiaturize(Notification(name: NSWindow.didDeminiaturizeNotification, object: controller.window))
+        XCTAssertEqual(visibilityChanges, [true, false, true, false, true])
+
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: controller.window))
+        XCTAssertEqual(visibilityChanges, [true, false, true, false, true, false])
     }
 
     private func assertKeyViewCycle(_ views: [NSView], file: StaticString = #filePath, line: UInt = #line) {

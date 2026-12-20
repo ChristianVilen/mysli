@@ -78,6 +78,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     private let pageContainer = SettingsBackground()
     private(set) var onboardingView: OnboardingView?
     private(set) var backgroundSheet: MeetingBackgroundSheetController?
+    private(set) var prepSheet: MeetingPrepSheetController?
     private let backgroundGenerator: any MeetingBackgroundGenerating
     private let knowledgeBaseDetector: any KnowledgeBaseSetupDetecting
     private let knownWordsFile: KnownWordsFile
@@ -85,13 +86,32 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     private let chooseFolder: Picker
     private let chooseContext: Picker
     private let present: @MainActor (NSWindow) -> Void
+    private let presentSheet: @MainActor (NSWindow, NSWindow) -> Void
     private let activation: OrdinaryWindowActivation
     private let isWindowVisible: (NSWindow) -> Bool
     private var permissionsVisible = false
+    private var homeVisible = false
     private var visibilityObservers: [NSObjectProtocol] = []
-    private(set) var selectedPage: SettingsPage = .general
+    private(set) var selectedPage: SettingsPage = .home
     let pages = SettingsPageRegistry()
     let updatesSection: SettingsUpdatesView
+    private var homeSnapshot = HomeSnapshot()
+    var homeActions = HomeActions() {
+        didSet { home.made?.actions = homeActions }
+    }
+    var onHomeShown: (() -> Void)?
+    var onHomeVisibilityChanged: ((Bool) -> Void)?
+    var onHomeBecameKey: (() -> Void)?
+    private lazy var home = SettingsLazy { [unowned self] in
+        let page = HomeView()
+        page.actions = homeActions
+        page.render(homeSnapshot)
+        page.onControlsChanged = { [weak self] in
+            if self?.selectedPage == .home { self?.updateKeyViewLoop() }
+        }
+        return page
+    }
+    var homePage: HomeView { home.value }
     /// For a Permissions page that is made after the last render.
     private var permissionSnapshot: PermissionSnapshot?
     private lazy var permissions = SettingsLazy { [unowned self] in
@@ -167,6 +187,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
          chooseFolder: @escaping Picker = SettingsWindowController.folderPicker,
          chooseContext: @escaping Picker = SettingsWindowController.contextPicker,
          present: @escaping @MainActor (NSWindow) -> Void = SettingsWindowController.presentWindow,
+         presentSheet: @escaping @MainActor (NSWindow, NSWindow) -> Void = { $0.beginSheet($1) },
          activation: OrdinaryWindowActivation = .shared,
          isWindowVisible: @escaping (NSWindow) -> Bool = { $0.isVisible && !$0.isMiniaturized && !NSApp.isHidden }) {
         self.settings = settings
@@ -190,6 +211,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         self.chooseFolder = chooseFolder
         self.chooseContext = chooseContext
         self.present = present
+        self.presentSheet = presentSheet
         self.activation = activation
         self.isWindowVisible = isWindowVisible
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 700),
@@ -223,7 +245,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         }
         for name in [NSApplication.didHideNotification, NSApplication.didUnhideNotification] {
             visibilityObservers.append(NotificationCenter.default.addObserver(forName: name, object: NSApp, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshPermissionsVisibility() }
+                MainActor.assumeIsolated { self?.refreshVisibility() }
             })
         }
     }
@@ -241,7 +263,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         window.makeKeyAndOrderFront(nil)
     }
 
-    func show(_ page: SettingsPage = .general) {
+    func show(_ page: SettingsPage = .home) {
         loginError.stringValue = ""
         loginError.isHidden = true
         refresh()
@@ -257,7 +279,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         activation.open(window)
         present(window)
         if onboarding?.isFinished == false { window.makeFirstResponder(onboardingView?.controls.first) }
-        refreshPermissionsVisibility()
+        refreshVisibility()
     }
 
     private func makeOnboardingView(_ onboarding: Onboarding) {
@@ -298,10 +320,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         if onboarding?.isFinished == true {
             installCurrentContent()
             refresh()
-            selectPage(.general)
+            selectPage(.home)
             applyDisplayOptions(.current)
         }
-        refreshPermissionsVisibility()
+        refreshVisibility()
     }
 
     private func installCurrentContent() {
@@ -322,23 +344,32 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
 
     func windowWillClose(_ notification: Notification) {
+        prepSheet?.dismiss()
         pages.cancelShortcutRecording()
-        refreshPermissionsVisibility(windowOpen: false)
+        refreshVisibility(windowOpen: false)
         if let window { activation.close(window) }
     }
 
     // Sparkle's own update window can change the automatic install choice.
-    func windowDidBecomeKey(_ notification: Notification) { updatesSection.refreshUpdates() }
+    func windowDidBecomeKey(_ notification: Notification) {
+        updatesSection.refreshUpdates()
+        refreshVisibility()
+        if onboarding?.isFinished != false && selectedPage == .home {
+            onHomeBecameKey?()
+        }
+    }
 
-    func windowDidMiniaturize(_ notification: Notification) { refreshPermissionsVisibility() }
-    func windowDidDeminiaturize(_ notification: Notification) { refreshPermissionsVisibility() }
+    func windowDidMiniaturize(_ notification: Notification) { refreshVisibility() }
+    func windowDidDeminiaturize(_ notification: Notification) { refreshVisibility() }
 
     /// Also tells setup whether it is on screen, for the live rows of its screenshot step.
-    private func refreshPermissionsVisibility(windowOpen: Bool = true) {
+    private func refreshVisibility(windowOpen: Bool = true) {
         let onScreen = windowOpen && window.map(isWindowVisible) == true
-        let needsPolling = onboarding?.isFinished == false ? onboarding?.step == .permissions
+        let isOnboarding = onboarding?.isFinished == false
+        let needsPolling = isOnboarding ? onboarding?.step == .permissions
             : selectedPage == .permissions || selectedPage == .dictation
         setPermissionsVisible(needsPolling && onScreen)
+        setHomeVisible(!isOnboarding && selectedPage == .home && onScreen)
         onboardingView?.isOnScreen = onScreen
     }
 
@@ -346,6 +377,32 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         guard visible != permissionsVisible else { return }
         permissionsVisible = visible
         onPermissionsVisibilityChanged?(visible)
+    }
+
+    private func setHomeVisible(_ visible: Bool) {
+        guard visible != homeVisible else { return }
+        homeVisible = visible
+        onHomeVisibilityChanged?(visible)
+    }
+
+    func renderHome(_ snapshot: HomeSnapshot) {
+        homeSnapshot = snapshot
+        home.made?.render(snapshot)
+    }
+
+    func presentPrepSheet(_ controller: MeetingPrepSheetController) {
+        guard let parent = window, parent.attachedSheet == nil, prepSheet == nil,
+              let sheetWindow = controller.window else { return }
+        prepSheet = controller
+        presentSheet(parent, sheetWindow)
+        controller.focusInitialResponder()
+    }
+
+    func endPrepSheet(_ sheetWindow: NSWindow) {
+        window?.endSheet(sheetWindow)
+        if prepSheet?.window === sheetWindow {
+            prepSheet = nil
+        }
     }
 
     func renderPermissions(_ snapshot: PermissionSnapshot) {
@@ -583,6 +640,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                                    shortcutsNote: shortcutsNote,
                                    views: views)
         }
+        pages.register(.home) { [unowned self] in
+            let content = SettingsLayout.stack(spacing: 14)
+            SettingsLayout.add(homePage, to: content)
+            return content
+        }
         destinations += registerToolPage(.general) { [unowned self] in
             [SettingsLayout.group([SettingsLayout.column([launch.value, loginError]), setup.value]), updatesSection]
         }
@@ -614,7 +676,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                                    detail: "Best-effort detection hides the floating controls while presenting and restores them when sharing stops.",
                                    control: autoHidePillWhenSharing,
                                    keywords: ["screen share presenting pill floating panel auto hide"])
-        let reminders = row(.meetings, "Calendar reminders", detail: "Calendar events offer recording reminders. \(Bundle.main.appName) never starts or stops recording automatically.",
+        let reminders = row(.meetings, "Calendar reminders", detail: "Calendar events offer recording reminders. Reminders never start or stop recording by themselves; you can opt a specific meeting into Auto-record from Home.",
                             control: calendarReminders, keywords: ["schedule notifications alerts"])
         let remindMe = row(.meetings, "Remind me", control: calendarReminderTime, keywords: ["calendar reminder time minutes before start"])
         let remindFor = row(.meetings, "Remind for", detail: "A video meeting link is a Teams, Google Meet, or Zoom link in the event notes, location, or URL.",
@@ -716,8 +778,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             case .header, .drawerToggle: break
             }
         }
-        window?.initialFirstResponder = launchAtLogin
-        if onboarding?.isFinished != false { selectPage(.general) }
+        window?.initialFirstResponder = sidebar.tableView
+        if onboarding?.isFinished != false { selectPage(.home) }
     }
 
     private func selectPage(_ page: SettingsPage, focusSidebar: Bool = true) {
@@ -735,6 +797,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         scroll.isHidden = false
         if scroll.superview !== pageContainer { SettingsLayout.fill(scroll, in: pageContainer) }
         switch page {
+        case .home: onHomeShown?()
         case .meetings: meetingLanguage.refresh()
         case .dictation:
             dictationLanguage.prepareAndSelect()
@@ -749,7 +812,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         sidebar.select(page)
         updateKeyViewLoop()
         if focusSidebar { sidebar.tableView.window?.makeFirstResponder(sidebar.tableView) }
-        refreshPermissionsVisibility()
+        refreshVisibility()
     }
 
     private func revealSearchResult(_ destination: SettingsSearchDestination) {
@@ -785,6 +848,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
 
     private func updateKeyViewLoop() {
         let controls: [NSView] = switch selectedPage {
+        case .home: homePage.controls
         case .general: [launchAtLogin, restartSetup] + updatesSection.controls
         case .screenshots: [screenshotShortcuts, thumbnailDuration] + (screenshotConflictSection.made?.controls ?? [])
         case .clipboard: [clipboardHistory]
@@ -823,14 +887,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
 
     func applyDisplayOptions(_ options: SettingsDisplayOptions) {
-        func apply(in view: NSView) {
-            (view as? SettingsBackground)?.apply(options)
-            (view as? SettingsGlass)?.apply(options)
-            for child in view.subviews { apply(in: child) }
-        }
-        apply(in: settingsContent.view)
+        SettingsDisplayOptions.apply(options, to: settingsContent.view)
+        home.made?.applyDisplayOptions(options)
+        prepSheet?.applyDisplayOptions(options)
         if let onboardingView {
-            apply(in: onboardingView)
+            SettingsDisplayOptions.apply(options, to: onboardingView)
             onboardingView.updateDisplayOptions()
         }
     }

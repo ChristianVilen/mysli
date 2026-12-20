@@ -97,6 +97,11 @@ enum MysliTool: String, CaseIterable {
         return image
     }
 
+    /// The same square in the user's accent colour, for Home.
+    static func accentIcon(symbolName: String, size: CGFloat, description: String) -> NSImage {
+        square(symbolName: symbolName, colors: (.controlAccentColor, .white), size: size, description: description)
+    }
+
     private static func square(symbolName: String, colors: (square: NSColor, symbol: NSColor), size: CGFloat,
                                description: String) -> NSImage {
         let (square, symbol) = colors

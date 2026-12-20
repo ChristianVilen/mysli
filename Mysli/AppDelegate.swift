@@ -157,6 +157,54 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var backgroundGenerator = MeetingBackgroundGenerator(keys: apiKeys.store, transport: httpTransport, shellPaths: .shared)
     private lazy var meetingAsker = MeetingAsker(keys: apiKeys.store, transport: httpTransport, shellPaths: .shared)
     private lazy var knowledgeBaseFiler = KnowledgeBaseFiler(keys: apiKeys.store, transport: httpTransport, shellPaths: .shared)
+    private lazy var homeCoordinator = HomeCoordinator(
+        settings: settings,
+        apiKeys: apiKeys,
+        shellPaths: .shared,
+        settingsWindow: settingsWindow,
+        prepBriefGenerator: MeetingPrepBriefGenerator(keys: apiKeys.store, transport: httpTransport, shellPaths: .shared),
+        services: HomeCoordinator.Services(
+            permissionSnapshot: { [weak self] in
+                guard let self, self.permissionHandlingEnabled else { return nil }
+                return self.permissions.snapshot
+            },
+            onDeviceAvailable: { [onDevicePolisher] in onDevicePolisher.isAvailable },
+            keepAwakeRemaining: { [weak self] in self?.keepAwake.activeSessionLabel },
+            liveRecording: { [weak self] in
+                guard let self, self.meetingRecorder.phase.isCapturing else { return nil }
+                return HomeLiveRecording(
+                    title: self.meetingRecorder.displayTitle ?? "Meeting Recording",
+                    isPaused: self.meetingRecorder.phase == .paused
+                )
+            },
+            activeRecordingFolder: { [weak self] in self?.meetingRecorder.activeMeeting },
+            processingMeetings: { [weak self] in self?.meetingNotes.activeJobMeetings ?? [] },
+            calendarAccess: { [weak self] in
+                guard let self else { return .notDetermined }
+                return self.calendarReminders?.calendarAccess ?? self.calendarSource.authorization
+            },
+            upcomingOccurrences: { [weak self] in self?.calendarReminders?.upcomingOccurrences ?? [] },
+            isAutoRecordEnabled: { [weak self] in self?.calendarReminders?.isAutoRecordEnabled(for: $0) ?? false },
+            lastDictationText: { [weak self] in self?.dictation.lastDictation?.selectedText.value },
+            summaryEngines: { [weak self] in await self?.makeSummaryEngines() ?? [] },
+            refreshCalendarReminders: { [weak self] in Task { await self?.calendarReminders?.refresh() } },
+            openWordReview: { [weak self] in self?.wordReviewWindow.show(nil) },
+            turnOffKeepAwake: { [weak self] in self?.keepAwake.deactivate() },
+            startAdHocRecording: { [weak self] in Task { _ = await self?.meetingRecorder.startRecording() } },
+            showRecordingControls: { [weak self] in self?.meetingRecorder.showControls() },
+            stopRecording: { [weak self] in self?.meetingRecorder.stopRecording() },
+            recordOccurrence: { [weak self] occurrence, notes in
+                Task { _ = await self?.calendarReminders?.startRecording(for: occurrence, initialNotes: notes) }
+            },
+            setAutoRecord: { [weak self] enabled, id in
+                self?.calendarReminders?.setAutoRecord(enabled, for: id)
+            },
+            openMeeting: { [weak self] folder in self?.viewMeeting(folder) },
+            openAllMeetings: { [weak self] in self?.showMeetings() },
+            copyLastDictation: { [weak self] text in self?.copyLastDictation(text) },
+            onActionItemToggled: { [weak self] in self?.meetingViewer?.refresh() }
+        )
+    )
     /// Made at the first user action that shows a meeting, so a refresh never makes the window.
     private var meetingViewer: MeetingViewerWindowController?
     private(set) var calendarReminders: CalendarReminderController?
@@ -252,8 +300,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard servicesStarted else { return true }
         guard !OrdinaryWindowActivation.shared.hasOpenWindows else { return true }
-        settingsWindow.show()
-        Task { await self.calendarReminders?.refresh() }
+        settingsWindow.show(.home)
         return false
     }
 
@@ -314,6 +361,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             launcherPanel?.close()
             calendarReminderStartup?.cancel()
             calendarReminders?.shutDown()
+            homeCoordinator.shutDown()
             SystemNotifier.shared.onCalendarReminder = nil
             screenShareObserver.stop()
             meetingNotes.shutDown()
@@ -333,6 +381,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         servicesStarted = true
         setupMenuBar()
+        homeCoordinator.start()
         setupThumbnailStack()
         setupKeepAwake()
         setupClipboardHistory()
@@ -372,6 +421,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             guard let controller else { return }
             self?.settingsWindow.showCalendarStatus(controller.status)
             self?.permissions.refresh()
+            self?.homeCoordinator.renderSnapshot()
+        }
+        controller.onUpcomingChange = { [weak self] in
+            self?.homeCoordinator.renderSnapshot()
+        }
+        controller.prepNotesForEvent = { [weak self] id in
+            self?.homeCoordinator.prepNotesForEvent(id)
+        }
+        controller.clearPrepNotes = { [weak self] id in
+            self?.homeCoordinator.clearPrepNotes(for: id)
         }
         calendarReminders = controller
         calendarReminderStartup = Task { [weak self] in
@@ -470,6 +529,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         updateStatus()
         settingsWindow.renderPermissions(permissions.snapshot)
         permissionGuide.render(permissions.snapshot)
+        homeCoordinator.renderSnapshot()
         // A calendar grant from the Permissions page lets reminders that wait for access start.
         Task { await calendarReminders?.refresh() }
     }
@@ -494,6 +554,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             dictationPanel.show(dictation.presentation)
             updateStatus()
             speechModels.activityChanged()
+            homeCoordinator.renderSnapshot()
         }
         dictationKeys.onAvailabilityChange = { [weak self] in self?.updateStatus() }
         settingsWindow.onDictationKeyChanged = { [weak self] in
@@ -535,7 +596,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         updateStatus()
         statusMenu.onShowSettings = { [weak self] in
-            self?.settingsWindow.show()
+            self?.settingsWindow.show(.general)
             Task { await self?.calendarReminders?.refresh() }
         }
         statusMenu.onCheckForUpdates = { [weak self] in self?.checkForUpdates() }
@@ -568,6 +629,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             self.meetingNotes.meetingsFolderChanged()
             self.meetingViewer?.refresh()
+            self.homeCoordinator.refresh(reloadMeetings: true)
             if self.settings.launcherEnabled || self.launcherController != nil {
                 self.launcherFileIndex.updateExcludedFolder(self.settings.meetingsFolder)
                 self.launcherContentLoader.updateExcludedFolder(self.settings.meetingsFolder)
@@ -777,7 +839,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         case .pasteLastDictation:
             dictation.pasteLastAgain()
         case .openSettings:
-            settingsWindow.show()
+            settingsWindow.show(.general)
         case .openPermissions:
             settingsWindow.show(.permissions)
         case .openLogs:
@@ -820,7 +882,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupKeepAwake() {
-        keepAwake.onStateChange = { [weak self] in self?.updateStatus() }
+        keepAwake.onStateChange = { [weak self] in
+            self?.updateStatus()
+            self?.homeCoordinator.renderSnapshot()
+        }
         keepAwake.onDisplayAwakeChanged = { [weak self] enabled in
             self?.settings.keepDisplayAwake = enabled
             self?.settingsWindow.refresh()
@@ -845,11 +910,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 editor.canAttachToMeeting = canAttach
             }
             self?.screenShareObserver.reconcile()
+            self?.homeCoordinator.refresh(reloadMeetings: self?.settingsWindow.window?.isVisible == true)
         }
         meetingRecorder.onShowPermissions = { [weak self] in self?.settingsWindow.show(.permissions) }
         meetingNotes.onCheckWords = { [weak self] in self?.wordReviewWindow.show($0) }
         meetingNotes.onOpenTypedNotes = { [weak self] in self?.openTypedNotes($0) }
-        meetingNotes.onMeetingsChanged = { [weak self] in self?.meetingViewer?.refresh() }
+        meetingNotes.onMeetingsChanged = { [weak self] in
+            self?.meetingViewer?.refresh()
+            self?.homeCoordinator.refresh(reloadMeetings: self?.settingsWindow.window?.isVisible == true)
+        }
         meetingNotes.onShowMeetings = { [weak self] in self?.showMeetings() }
         notesHosting.onPanelReleasedNotes = { [weak self] in self?.meetingViewer?.refresh() }
         meetingControlsPanel.onWriteNotes = { [weak self] in self?.meetingNotes.openCurrentTypedNotes() }
@@ -891,13 +960,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             notesView: { [weak self] in try self?.notesHosting.notesView(for: $0) },
             leftNotes: { [weak self] in self?.notesHosting.viewerLeft($0) },
             actionItemsEnabled: { [settings] in settings.actionItemsViewEnabled },
-            summaryEngines: { [settings, apiKeys] in
-                let tool = settings.summaryTool
-                if tool.provider != nil {
-                    await apiKeys.retryUnreadable()
-                }
-                return tool.engines(model: settings.summaryModel(for:))
-            },
+            summaryEngines: { [weak self] in await self?.makeSummaryEngines() ?? [] },
             summaryTool: { [settings] in settings.summaryTool },
             askKnowledgeBases: { [settings] in settings.askKnowledgeBases },
             enabledKnowledgeBases: { [settings] in settings.enabledKnowledgeBases },
@@ -1000,5 +1063,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.setAccessibilityLabel(description.accessibilityLabel)
         statusItem.button?.toolTip = description.toolTip
         scheduleScreenshotSetup()
+    }
+
+    private func makeSummaryEngines() async -> [SummaryEngine] {
+        let tool = settings.summaryTool
+        if tool.provider != nil {
+            await apiKeys.retryUnreadable()
+        }
+        return tool.engines(model: settings.summaryModel(for:))
+    }
+
+    private func copyLastDictation(_ text: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        clipboardHistory.adoptOwnWrite(pasteboard.changeCount)
     }
 }
