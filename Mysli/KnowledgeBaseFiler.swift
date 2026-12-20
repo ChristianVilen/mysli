@@ -85,7 +85,7 @@ struct KnowledgeBaseFilingFlag: Equatable, Sendable {
         }
         if let heard = heardForm?.trimmingCharacters(in: .whitespacesAndNewlines),
            !heard.isEmpty,
-           heard.caseInsensitiveCompare(canonical) != .orderedSame,
+           heard != canonical,
            let replacement = try? KnownWordAddition.replacement(heard: heard, right: canonical, confirmed: true) {
             return replacement
         }
@@ -179,24 +179,25 @@ enum KnowledgeBaseFilingCollector {
                         store: any KnowledgeBaseStore) async -> KnowledgeBaseFilingContext {
         let profile = store.profile
 
-        // 1. Load configured instruction / skill files up to 32 KiB UTF-8 total.
-        let instructions = await loadBoundedDocuments(paths: profile.instructionsFiles,
+        // Load configured instruction files, glossary excerpts, and vault page metadata concurrently.
+        async let instructionsTask = loadBoundedDocuments(paths: profile.instructionsFiles,
+                                                          store: store,
+                                                          totalBudgetBytes: maximumInstructionsBytes)
+        async let glossaryTask = loadBoundedDocuments(paths: profile.glossaryFiles,
                                                       store: store,
-                                                      totalBudgetBytes: maximumInstructionsBytes)
+                                                      totalBudgetBytes: maximumGlossaryBytes)
+        async let pagesTask: [KnowledgeBasePageSummary] = {
+            do {
+                return try await store.listPages()
+            } catch {
+                Log.knowledgeBase.error("Could not list knowledge base pages for filing: \(ErrorTag(error), privacy: .public)")
+                return []
+            }
+        }()
 
-        // 2. Load configured glossary files up to 8 KiB UTF-8 total.
-        let glossary = await loadBoundedDocuments(paths: profile.glossaryFiles,
-                                                  store: store,
-                                                  totalBudgetBytes: maximumGlossaryBytes)
-
-        // 3. Build bounded vault tree & frontmatter tag vocabulary from listed pages.
-        let pages: [KnowledgeBasePageSummary]
-        do {
-            pages = try await store.listPages()
-        } catch {
-            Log.knowledgeBase.error("Could not list knowledge base pages for filing: \(ErrorTag(error), privacy: .public)")
-            pages = []
-        }
+        let instructions = await instructionsTask
+        let glossary = await glossaryTask
+        let pages = await pagesTask
 
         let vaultTree = Array(
             pages.map(\.relativePath)
@@ -347,9 +348,10 @@ enum KnowledgeBaseFilingPrompt {
         let isUpdate = context.existingPage != nil
         let modeString = isUpdate ? "update" : "create"
         let destinationHint = context.meetingsDestination ?? "(none configured; infer from vault structure or use root)"
-        let safeTitle = sanitize(context.meetingTitle)
-        let safeFolder = sanitize(context.meetingFolderName)
-        let safeDedupKey = sanitize(context.dedupKey)
+        let safeTitle = sanitizeHeaderLine(context.meetingTitle)
+        let safeFolder = sanitizeHeaderLine(context.meetingFolderName)
+        let safeDedupKey = sanitizeHeaderLine(context.dedupKey)
+        let safeDestinationHint = sanitizeHeaderLine(destinationHint)
 
         let instructionsBody: String = context.instructions.isEmpty
             ? "(no instruction or skill files configured; write clean, concise Markdown with YAML frontmatter)"
@@ -395,8 +397,8 @@ enum KnowledgeBaseFilingPrompt {
         let transcriptBody = context.transcriptExcerpt.map(sanitize) ?? "(none)"
 
         let updateRule = isUpdate
-            ? "- Mode is \"update\": merge the meeting's new facts into <existing-page> while preserving existing non-conflicting content, and keep \"relativePath\" set to \"\(sanitize(context.existingPage?.relativePath ?? ""))\" unless conventions require a rename."
-            : "- Mode is \"create\": choose a clean relative Markdown file path inside the vault following <kb-instructions> and the meetings destination (\(sanitize(destinationHint))). Never start the path with '/' or '~' and never use '..'."
+            ? "- Mode is \"update\": merge the meeting's new facts into <existing-page> while preserving existing non-conflicting content, and keep \"relativePath\" set to \"\(sanitizeHeaderLine(context.existingPage?.relativePath ?? ""))\" unless conventions require a rename."
+            : "- Mode is \"create\": choose a clean relative Markdown file path inside the vault following <kb-instructions> and the meetings destination (\(safeDestinationHint)). Never start the path with '/' or '~' and never use '..'."
 
         return """
             You are drafting a Markdown page to file a finished meeting into a user's local knowledge base.
@@ -436,7 +438,7 @@ enum KnowledgeBaseFilingPrompt {
             - Title: \(safeTitle)
             - Date: \(context.meetingDateISO ?? "unknown")
             - Dedup frontmatter key: \(safeDedupKey)
-            - Configured meetings destination: \(sanitize(destinationHint))
+            - Configured meetings destination: \(safeDestinationHint)
 
             <kb-instructions>
             \(instructionsBody)
@@ -466,6 +468,12 @@ enum KnowledgeBaseFilingPrompt {
     private static func sanitize(_ text: String) -> String {
         PromptFormatting.escapeTagDelimiters(text, tags: sectionTags)
     }
+
+    private static func sanitizeHeaderLine(_ text: String) -> String {
+        let singleLine = text.components(separatedBy: .newlines).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        return sanitize(singleLine)
+    }
 }
 
 /// Parses structured filing replies, validates relative paths inside the vault, and enforces the dedup key.
@@ -480,26 +488,36 @@ enum KnowledgeBaseFilingReply {
         )
 
         var jsonDict: [String: Any]?
+        var remainingBody = metaExtracted.body
         if let metaJSON = metaExtracted.blocks.last,
            let data = metaJSON.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8) {
             jsonDict = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         }
 
-        // Fallback: model emitted a single JSON object (possibly wrapped in ```json) containing a "markdown" field.
+        // Fallback: model emitted a ```json block or bare JSON object containing metadata (and optionally "markdown").
         if jsonDict == nil {
             let jsonExtracted = PromptFormatting.extractFencedBlocks(named: "json", from: cleanedRaw)
-            let candidate = jsonExtracted.blocks.last ?? PromptFormatting.unwrapOuterMarkdownFence(cleanedRaw)
-            if let data = candidate.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
+            if let fencedJSON = jsonExtracted.blocks.last,
+               let data = fencedJSON.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
                let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                parsed["markdown"] is String || parsed["relativePath"] is String {
                 jsonDict = parsed
+                remainingBody = jsonExtracted.body
+            } else {
+                let bareCandidate = PromptFormatting.unwrapOuterMarkdownFence(cleanedRaw)
+                if let data = bareCandidate.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
+                   let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   parsed["markdown"] is String || parsed["relativePath"] is String {
+                    jsonDict = parsed
+                    remainingBody = ""
+                }
             }
         }
 
         // Extract Markdown body from (1) explicit fenced block, (2) "markdown" JSON field, or (3) remaining body text.
         let markdownBlock = PromptFormatting.extractFencedBlocks(
             named: KnowledgeBaseFilingPrompt.markdownBlockInfoString,
-            from: metaExtracted.body
+            from: remainingBody
         )
         let rawMarkdown: String
         if let fencedMarkdown = markdownBlock.blocks.last?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -509,7 +527,7 @@ enum KnowledgeBaseFilingReply {
                   !embedded.isEmpty {
             rawMarkdown = embedded
         } else {
-            rawMarkdown = PromptFormatting.unwrapOuterMarkdownFence(metaExtracted.body)
+            rawMarkdown = PromptFormatting.unwrapOuterMarkdownFence(remainingBody)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
@@ -610,17 +628,22 @@ enum KnowledgeBaseFilingReply {
                 }
             }
             if let closingIndex {
-                // Check if key already exists on a single scalar line inside frontmatter.
+                // Match top-level YAML keys only (unindented) so nested keys are never mutated.
                 let prefix = "\(cleanKey):"
                 for index in 1..<closingIndex {
-                    let trimmed = lines[index].trimmingCharacters(in: .whitespaces)
-                    if trimmed.hasPrefix(prefix) {
-                        let existingVal = trimmed.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
+                    let rawLine = lines[index]
+                    if rawLine.hasPrefix(prefix) {
+                        let existingVal = rawLine.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
                         if existingVal.isEmpty {
-                            // YAML list format: append list item right after the key line.
+                            // YAML block list format: append list item right after the key line.
                             lines.insert("  - \(cleanValue)", at: index + 1)
+                        } else if existingVal.hasPrefix("[") && existingVal.hasSuffix("]") {
+                            let inner = String(existingVal.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
+                            lines[index] = inner.isEmpty
+                                ? "\(cleanKey): [\(cleanValue)]"
+                                : "\(cleanKey): [\(inner), \(cleanValue)]"
                         } else {
-                            let unquoted = stripQuotes(existingVal)
+                            let unquoted = MarkdownFrontmatter.stripQuotes(String(existingVal))
                             lines[index] = "\(cleanKey): \(unquoted), \(cleanValue)"
                         }
                         return lines.joined(separator: "\n")
@@ -660,14 +683,6 @@ enum KnowledgeBaseFilingReply {
         let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
         let parts = folded.matches(of: /[a-z0-9]+/).map { String($0.output) }
         return String(parts.joined(separator: "-").prefix(64))
-    }
-
-    private static func stripQuotes(_ text: String) -> String {
-        if text.count >= 2,
-           (text.hasPrefix("\"") && text.hasSuffix("\"")) || (text.hasPrefix("'") && text.hasSuffix("'")) {
-            return String(text.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
-        }
-        return text
     }
 }
 
@@ -710,15 +725,9 @@ enum KnowledgeBaseLineDiff {
             } else if newIndex < newLines.count, insertedOffsets.contains(newIndex) {
                 result.append(Line(kind: .added, text: newLines[newIndex]))
                 newIndex += 1
-            } else if oldIndex < oldLines.count, newIndex < newLines.count {
+            } else {
                 result.append(Line(kind: .context, text: oldLines[oldIndex]))
                 oldIndex += 1
-                newIndex += 1
-            } else if oldIndex < oldLines.count {
-                result.append(Line(kind: .removed, text: oldLines[oldIndex]))
-                oldIndex += 1
-            } else if newIndex < newLines.count {
-                result.append(Line(kind: .added, text: newLines[newIndex]))
                 newIndex += 1
             }
         }

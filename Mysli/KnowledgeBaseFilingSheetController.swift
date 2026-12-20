@@ -5,7 +5,6 @@ import Cocoa
 /// Uses zero window-local key equivalents; Edit shortcuts route through `StatusMenu.applicationMenu()`.
 @MainActor
 final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldDelegate, NSTextViewDelegate {
-    /// Non-blocking actions exposed by the sheet to its parent controller.
     struct Callbacks {
         var summaryEngines: @MainActor () async -> [SummaryEngine]
         var summaryToolTitle: () -> String
@@ -23,29 +22,25 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     // MARK: Visible Controls (internal for tests)
 
     let knowledgeBasePopUp = NSPopUpButton()
-    let generateButton = NSButton(title: "Generate Draft", target: nil, action: nil)
-    let stopGenerateButton = NSButton(title: "Stop", target: nil, action: nil)
+    lazy var generateButton = makeButton("Generate Draft", action: #selector(generateClicked))
+    lazy var stopGenerateButton = makeButton("Stop", small: true, action: #selector(stopGenerateClicked))
     let progressIndicator = NSProgressIndicator()
 
     let wordReviewBanner = NSBox()
     let wordReviewLabel = NSTextField(wrappingLabelWithString: "")
-    let checkWordsButton = NSButton(title: "Check Words First", target: nil, action: nil)
+    lazy var checkWordsButton = makeButton("Check Words First", small: true, action: #selector(checkWordsClicked))
 
     let duplicateBanner = NSBox()
     let duplicateLabel = NSTextField(wrappingLabelWithString: "")
-    let openExistingButton = NSButton(title: "Open Existing", target: nil, action: nil)
+    lazy var openExistingButton = makeButton("Open Existing", small: true, action: #selector(openExistingClicked))
     let duplicateModeControl = NSSegmentedControl(labels: ["Draft Update / Merge", "File as New"],
-                                                  trackingMode: .selectOne,
-                                                  target: nil,
-                                                  action: nil)
+                                                  trackingMode: .selectOne, target: nil, action: nil)
 
     let relativePathField = NSTextField()
     let pathValidationLabel = NSTextField(wrappingLabelWithString: "")
 
     let editorViewControl = NSSegmentedControl(labels: ["Edit Markdown", "Diff vs Existing"],
-                                               trackingMode: .selectOne,
-                                               target: nil,
-                                               action: nil)
+                                               trackingMode: .selectOne, target: nil, action: nil)
     let markdownScrollView = NSTextView.scrollableTextView()
     let markdownTextView: NSTextView
     let diffScrollView = NSTextView.scrollableTextView()
@@ -53,20 +48,21 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
 
     let flagsSection = NSBox()
     let flagsStack = SettingsLayout.stack(spacing: 6)
+    private var flagsScrollHeightConstraint: NSLayoutConstraint?
     private(set) var flagAddButtons: [NSButton] = []
 
     let shortSummarySection = NSBox()
     let shortSummaryLabel = NSTextField(wrappingLabelWithString: "")
-    let copyShortSummaryButton = NSButton(title: "Copy Short Summary", target: nil, action: nil)
+    lazy var copyShortSummaryButton = makeButton("Copy Short Summary", small: true, action: #selector(copyShortSummaryClicked))
 
     let savedBanner = NSBox()
     let savedLabel = NSTextField(wrappingLabelWithString: "")
-    let openSavedButton = NSButton(title: "Open File", target: nil, action: nil)
-    let revealSavedButton = NSButton(title: "Reveal in Finder", target: nil, action: nil)
+    lazy var openSavedButton = makeButton("Open File", small: true, action: #selector(openSavedClicked))
+    lazy var revealSavedButton = makeButton("Reveal in Finder", small: true, action: #selector(revealSavedClicked))
 
     let statusLabel = NSTextField(wrappingLabelWithString: "")
-    let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
-    let saveButton = NSButton(title: "Save to Knowledge Base", target: nil, action: nil)
+    lazy var cancelButton = makeButton("Cancel", action: #selector(cancelClicked))
+    lazy var saveButton = makeButton("Save to Knowledge Base", action: #selector(saveClicked))
 
     // MARK: State
 
@@ -90,9 +86,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
 
     var isGenerating: Bool { draftTask != nil }
     var isSaving: Bool { saveTask != nil }
-    var isUpdateMode: Bool {
-        existingPageMatch != nil && duplicateModeControl.selectedSegment == 0
-    }
+    var isUpdateMode: Bool { existingPageMatch != nil && duplicateModeControl.selectedSegment == 0 }
 
     init(meeting: MeetingFolder,
          meetingTitle: String,
@@ -126,15 +120,22 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     }
 
     isolated deinit {
-        preflightTask?.cancel()
-        draftTask?.cancel()
-        saveTask?.cancel()
+        cancelTasks()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func focusInitialResponder() {
         window?.makeFirstResponder(generateButton)
+    }
+
+    func cancelTasks() {
+        preflightTask?.cancel()
+        preflightTask = nil
+        draftTask?.cancel()
+        draftTask = nil
+        saveTask?.cancel()
+        saveTask = nil
     }
 
     override func cancelOperation(_ sender: Any?) {
@@ -145,15 +146,24 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
 
     func controlTextDidChange(_ obj: Notification) {
         guard (obj.object as? NSTextField) === relativePathField else { return }
+        markEditedAfterSave()
         updateControls()
     }
 
     func textDidChange(_ notification: Notification) {
         guard (notification.object as? NSTextView) === markdownTextView else { return }
+        markEditedAfterSave()
         if !diffScrollView.isHidden {
             refreshDiffView()
         }
         updateControls()
+    }
+
+    private func markEditedAfterSave() {
+        guard savedResult != nil else { return }
+        savedResult = nil
+        savedBanner.isHidden = true
+        cancelButton.title = "Cancel"
     }
 
     // MARK: Actions & Async Operations
@@ -213,10 +223,8 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
             existingPageMatch = top
             let reasonText: String
             switch top.reason {
-            case .exactKey:
-                reasonText = "Matches this meeting’s ID"
-            case .sameDateAndTitle:
-                reasonText = "Matches date and title"
+            case .exactKey: reasonText = "Matches this meeting’s ID"
+            case .sameDateAndTitle: reasonText = "Matches date and title"
             }
             duplicateLabel.stringValue = "Existing page found: \(top.page.relativePath) (\(reasonText)). Mysli will not overwrite it without your approval."
             duplicateBanner.isHidden = false
@@ -234,13 +242,12 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         updateControls()
     }
 
-    /// Generates an AI draft using the selected KB's conventions/skills. Returns the Task so tests can await it.
+    /// Generates an AI draft using the selected KB's conventions/skills. Awaits any in-flight pre-flight
+    /// first so duplicate detection is settled before choosing create vs update mode.
     @discardableResult
     func startDraft() -> Task<Void, Never> {
         if let draftTask { return draftTask }
-        savedResult = nil
-        savedBanner.isHidden = true
-        cancelButton.title = "Cancel"
+        markEditedAfterSave()
         setStatus("Drafting page with \(callbacks.summaryToolTitle())…", isError: false)
 
         let profile = selectedProfile
@@ -248,8 +255,6 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         let meeting = self.meeting
         let title = self.meetingTitle
         let filer = self.filer
-        let updateMatch = isUpdateMode ? existingPageMatch : nil
-        let cachedExisting = existingPageMarkdown
 
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -257,26 +262,19 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
                 self.draftTask = nil
                 self.updateControls()
             }
-            let engines = await self.callbacks.summaryEngines()
-            guard !Task.isCancelled else { return }
+            if let pendingPreflight = self.preflightTask {
+                await pendingPreflight.value
+                guard !Task.isCancelled, self.selectedProfile.id == profile.id else { return }
+            }
 
             let mode: KnowledgeBaseFilingRequestMode
-            if let updateMatch {
-                let existingBody: String
-                if let cachedExisting {
-                    existingBody = cachedExisting
-                } else {
-                    let loaded = (try? await store.readPage(
-                        id: updateMatch.page.id,
-                        maxBytes: KnowledgeBaseFilingCollector.maximumExistingPageBytes
-                    )) ?? ""
-                    self.existingPageMarkdown = loaded
-                    existingBody = loaded
-                }
-                mode = .update(existing: updateMatch.page, existingMarkdown: existingBody)
+            if self.isUpdateMode, let match = self.existingPageMatch {
+                mode = .update(existing: match.page, existingMarkdown: self.existingPageMarkdown ?? "")
             } else {
                 mode = .create
             }
+
+            let engines = await self.callbacks.summaryEngines()
             guard !Task.isCancelled else { return }
 
             let outcome = await filer.draft(
@@ -325,8 +323,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     @discardableResult
     func saveDraft() -> Task<Void, Never>? {
         guard draftTask == nil, saveTask == nil else { return nil }
-        let rawPath = relativePathField.stringValue
-        guard let validatedPath = KnowledgeBaseFilingReply.validatedMarkdownRelativePath(rawPath) else {
+        guard let validatedPath = KnowledgeBaseFilingReply.validatedMarkdownRelativePath(relativePathField.stringValue) else {
             updateControls()
             setStatus("Enter a valid relative path inside the knowledge base folder.", isError: true)
             return nil
@@ -341,8 +338,9 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
             return nil
         }
 
+        // Only emit `.update(existingID:)` when still targeting the matched existing page.
         let mode: KnowledgeBasePageDraft.Mode
-        if isUpdateMode, let existing = existingPageMatch {
+        if isUpdateMode, let existing = existingPageMatch, validatedPath == existing.page.relativePath {
             mode = .update(existingID: existing.page.id)
         } else {
             mode = .create
@@ -382,13 +380,18 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
 
     // MARK: Validation & Rendering
 
-    private func validatePathField() -> String? {
-        let raw = relativePathField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !raw.isEmpty else { return nil }
-        guard KnowledgeBaseFilingReply.validatedMarkdownRelativePath(raw) != nil else {
-            return "Path must be relative inside the vault (no leading '/', '~', '\\', or '..')."
-        }
-        return nil
+    private func resetDraftState() {
+        savedResult = nil
+        savedBanner.isHidden = true
+        currentDraft = nil
+        relativePathField.stringValue = ""
+        markdownTextView.string = ""
+        markdownTextView.undoManager?.removeAllActions()
+        generateButton.title = "Generate Draft"
+        cancelButton.title = "Cancel"
+        renderFlags([])
+        renderShortSummary(nil)
+        setStatus("", isError: false)
     }
 
     private func updateControls() {
@@ -408,11 +411,14 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
             progressIndicator.isHidden = true
         }
 
-        let pathError = validatePathField()
-        pathValidationLabel.stringValue = pathError ?? ""
-        pathValidationLabel.isHidden = pathError == nil
+        let rawPath = relativePathField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let validPath = KnowledgeBaseFilingReply.validatedMarkdownRelativePath(rawPath) != nil
+        let showPathError = !rawPath.isEmpty && !validPath
+        pathValidationLabel.stringValue = showPathError
+            ? "Path must be relative inside the vault (no leading '/', '~', '\\', or '..')."
+            : ""
+        pathValidationLabel.isHidden = !showPathError
 
-        let validPath = KnowledgeBaseFilingReply.validatedMarkdownRelativePath(relativePathField.stringValue) != nil
         let nonEmptyBody = !markdownTextView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         saveButton.isEnabled = !busy && validPath && nonEmptyBody
     }
@@ -437,8 +443,12 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     }
 
     private func refreshDiffView() {
-        let existing = existingPageMarkdown ?? ""
-        let lines = KnowledgeBaseLineDiff.diff(old: existing, new: markdownTextView.string)
+        let rendered = Self.attributedDiff(old: existingPageMarkdown ?? "", new: markdownTextView.string)
+        diffTextView.textStorage?.setAttributedString(rendered)
+    }
+
+    private static func attributedDiff(old: String, new: String) -> NSAttributedString {
+        let lines = KnowledgeBaseLineDiff.diff(old: old, new: new)
         let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         let attributed = NSMutableAttributedString()
         let addedBg = NSColor.systemGreen.withAlphaComponent(0.14)
@@ -463,7 +473,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
             }
             attributed.append(NSAttributedString(string: prefix + line.text + suffix, attributes: attrs))
         }
-        diffTextView.textStorage?.setAttributedString(attributed)
+        return attributed
     }
 
     private func renderFlags(_ flags: [KnowledgeBaseFilingFlag]) {
@@ -504,10 +514,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
             if let addition = flag.knownWordAddition(), let canonical = flag.suggestedKnownWord {
                 let alreadyKnown = existingKnown.says(addition)
                 let buttonTitle = alreadyKnown ? "In Known Words" : "Add “\(canonical)” to Known Words"
-                let button = NSButton(title: buttonTitle, target: self, action: #selector(addKnownWordFlagClicked(_:)))
-                button.bezelStyle = .rounded
-                button.controlSize = .small
-                button.keyEquivalent = ""
+                let button = makeButton(buttonTitle, small: true, action: #selector(addKnownWordFlagClicked(_:)))
                 button.isEnabled = !alreadyKnown
                 button.setContentHuggingPriority(.required, for: .horizontal)
                 flagsByButton[ObjectIdentifier(button)] = flag
@@ -516,6 +523,8 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
             }
             SettingsLayout.add(row, to: flagsStack)
         }
+        // Bound flags list height so many flags scroll cleanly instead of crushing the Markdown editor.
+        flagsScrollHeightConstraint?.constant = min(CGFloat(flags.count) * 28 + 8, 128)
     }
 
     private func renderShortSummary(_ text: String?) {
@@ -553,20 +562,12 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         let next = profiles[index]
         guard next.id != selectedProfile.id else { return }
         selectedProfile = next
-        savedResult = nil
-        savedBanner.isHidden = true
-        currentDraft = nil
-        relativePathField.stringValue = ""
-        renderFlags([])
-        renderShortSummary(nil)
-        setStatus("", isError: false)
+        resetDraftState()
         runPreflight()
         updateControls()
     }
 
-    @objc private func generateClicked() {
-        _ = startDraft()
-    }
+    @objc private func generateClicked() { _ = startDraft() }
 
     @objc private func stopGenerateClicked() {
         draftTask?.cancel()
@@ -576,16 +577,13 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     }
 
     @objc private func checkWordsClicked() {
-        preflightTask?.cancel()
-        draftTask?.cancel()
+        cancelTasks()
         if let window { callbacks.onDismiss(window) }
         callbacks.checkWords(meeting)
     }
 
     @objc private func openExistingClicked() {
-        if let url = existingPageMatch?.page.openURL {
-            callbacks.openURL(url)
-        }
+        if let url = existingPageMatch?.page.openURL { callbacks.openURL(url) }
     }
 
     @objc private func duplicateModeChanged() {
@@ -624,27 +622,19 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     }
 
     @objc private func openSavedClicked() {
-        if let url = savedResult?.openURL {
-            callbacks.openURL(url)
-        }
+        if let url = savedResult?.openURL { callbacks.openURL(url) }
     }
 
     @objc private func revealSavedClicked() {
-        if let url = savedResult?.openURL {
-            callbacks.showInFinder(url)
-        }
+        if let url = savedResult?.openURL { callbacks.showInFinder(url) }
     }
 
     @objc private func cancelClicked() {
-        preflightTask?.cancel()
-        draftTask?.cancel()
-        saveTask?.cancel()
+        cancelTasks()
         if let window { callbacks.onDismiss(window) }
     }
 
-    @objc private func saveClicked() {
-        _ = saveDraft()
-    }
+    @objc private func saveClicked() { _ = saveDraft() }
 
     // MARK: UI Construction
 
@@ -666,29 +656,13 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         knowledgeBasePopUp.action = #selector(knowledgeBaseChanged)
         knowledgeBasePopUp.setAccessibilityLabel("Target knowledge base")
 
-        generateButton.bezelStyle = .rounded
-        generateButton.keyEquivalent = ""
-        generateButton.target = self
-        generateButton.action = #selector(generateClicked)
-
-        stopGenerateButton.bezelStyle = .rounded
-        stopGenerateButton.controlSize = .small
-        stopGenerateButton.keyEquivalent = ""
         stopGenerateButton.isHidden = true
-        stopGenerateButton.target = self
-        stopGenerateButton.action = #selector(stopGenerateClicked)
-
         progressIndicator.style = .spinning
         progressIndicator.controlSize = .small
         progressIndicator.isDisplayedWhenStopped = false
         progressIndicator.isHidden = true
 
-        let controlsSpacer = NSView()
-        controlsSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let topControls = NSStackView(views: [kbLabel, knowledgeBasePopUp, controlsSpacer, progressIndicator, stopGenerateButton, generateButton])
-        topControls.orientation = .horizontal
-        topControls.alignment = .centerY
-        topControls.spacing = 8
+        let topControls = horizontalRow([kbLabel, knowledgeBasePopUp, flexSpacer(), progressIndicator, stopGenerateButton, generateButton])
 
         let disclosure = SettingsLayout.label(
             "Generate Draft sends this KB’s configured instructions, structure, glossary excerpts, and this meeting’s notes, summary, and transcript excerpt to \(callbacks.summaryToolTitle()). Nothing is written until you click Save to Knowledge Base.",
@@ -696,27 +670,15 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         )
         disclosure.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        configureBanner(wordReviewBanner, label: wordReviewLabel, controls: [checkWordsButton])
-        checkWordsButton.bezelStyle = .rounded
-        checkWordsButton.controlSize = .small
-        checkWordsButton.keyEquivalent = ""
-        checkWordsButton.target = self
-        checkWordsButton.action = #selector(checkWordsClicked)
+        configureBanner(wordReviewBanner, label: wordReviewLabel, controls: [checkWordsButton], stacked: false)
         wordReviewBanner.isHidden = true
-
-        openExistingButton.bezelStyle = .rounded
-        openExistingButton.controlSize = .small
-        openExistingButton.keyEquivalent = ""
-        openExistingButton.target = self
-        openExistingButton.action = #selector(openExistingClicked)
 
         duplicateModeControl.controlSize = .small
         duplicateModeControl.selectedSegment = 0
         duplicateModeControl.target = self
         duplicateModeControl.action = #selector(duplicateModeChanged)
         duplicateModeControl.setAccessibilityLabel("Duplicate handling mode")
-
-        configureBanner(duplicateBanner, label: duplicateLabel, controls: [duplicateModeControl, openExistingButton])
+        configureBanner(duplicateBanner, label: duplicateLabel, controls: [duplicateModeControl, openExistingButton], stacked: true)
         duplicateBanner.isHidden = true
 
         let pathTitle = SettingsLayout.label("Target file path:", size: 12)
@@ -732,10 +694,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         relativePathField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         relativePathField.setAccessibilityLabel("Target relative path")
 
-        let pathRow = NSStackView(views: [pathTitle, relativePathField])
-        pathRow.orientation = .horizontal
-        pathRow.alignment = .centerY
-        pathRow.spacing = 8
+        let pathRow = horizontalRow([pathTitle, relativePathField])
 
         pathValidationLabel.font = .systemFont(ofSize: 11)
         pathValidationLabel.textColor = .systemRed
@@ -750,24 +709,11 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         editorViewControl.action = #selector(editorViewChanged)
         editorViewControl.isHidden = true
         editorViewControl.setAccessibilityLabel("Editor or diff view")
+        let editorHeader = horizontalRow([editorLabel, flexSpacer(), editorViewControl])
 
-        let editorHeaderSpacer = NSView()
-        editorHeaderSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let editorHeader = NSStackView(views: [editorLabel, editorHeaderSpacer, editorViewControl])
-        editorHeader.orientation = .horizontal
-        editorHeader.alignment = .centerY
-        editorHeader.spacing = 8
-
-        configureTextView(markdownTextView, editable: true, label: "Draft Markdown")
+        configureEditorScroll(markdownScrollView, textView: markdownTextView, editable: true, label: "Draft Markdown")
         markdownTextView.delegate = self
-        markdownScrollView.borderType = .bezelBorder
-        markdownScrollView.hasVerticalScroller = true
-        markdownScrollView.autohidesScrollers = true
-
-        configureTextView(diffTextView, editable: false, label: "Diff against existing page")
-        diffScrollView.borderType = .bezelBorder
-        diffScrollView.hasVerticalScroller = true
-        diffScrollView.autohidesScrollers = true
+        configureEditorScroll(diffScrollView, textView: diffTextView, editable: false, label: "Diff against existing page")
         diffScrollView.isHidden = true
 
         let editorContainer = NSView()
@@ -775,77 +721,47 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         for child in [markdownScrollView, diffScrollView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             editorContainer.addSubview(child)
-            NSLayoutConstraint.activate([
-                child.topAnchor.constraint(equalTo: editorContainer.topAnchor),
-                child.leadingAnchor.constraint(equalTo: editorContainer.leadingAnchor),
-                child.trailingAnchor.constraint(equalTo: editorContainer.trailingAnchor),
-                child.bottomAnchor.constraint(equalTo: editorContainer.bottomAnchor),
-            ])
+            pinEdges(child, to: editorContainer)
         }
         editorContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 190).isActive = true
 
-        configureSectionBox(flagsSection, title: "Review flags", body: flagsStack)
+        let flagsScroll = SettingsLayout.scroll(flagsStack)
+        flagsScroll.translatesAutoresizingMaskIntoConstraints = false
+        let flagsHeight = flagsScroll.heightAnchor.constraint(equalToConstant: 56)
+        flagsHeight.priority = .defaultHigh
+        flagsHeight.isActive = true
+        flagsScrollHeightConstraint = flagsHeight
+        configureSectionBox(flagsSection, title: "Review flags", body: flagsScroll)
         flagsSection.isHidden = true
 
         shortSummaryLabel.font = .systemFont(ofSize: 12)
         shortSummaryLabel.textColor = .labelColor
         shortSummaryLabel.isSelectable = true
+        shortSummaryLabel.maximumNumberOfLines = 4
+        shortSummaryLabel.lineBreakMode = .byTruncatingTail
         shortSummaryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        copyShortSummaryButton.bezelStyle = .rounded
-        copyShortSummaryButton.controlSize = .small
-        copyShortSummaryButton.keyEquivalent = ""
-        copyShortSummaryButton.target = self
-        copyShortSummaryButton.action = #selector(copyShortSummaryClicked)
-
-        let shortRow = NSStackView(views: [shortSummaryLabel, copyShortSummaryButton])
-        shortRow.orientation = .horizontal
-        shortRow.alignment = .centerY
-        shortRow.spacing = 8
-        configureSectionBox(shortSummarySection, title: "Short summary", body: shortRow)
+        configureSectionBox(shortSummarySection, title: "Short summary", body: horizontalRow([shortSummaryLabel, copyShortSummaryButton]))
         shortSummarySection.isHidden = true
 
-        openSavedButton.bezelStyle = .rounded
-        openSavedButton.controlSize = .small
-        openSavedButton.keyEquivalent = ""
-        openSavedButton.target = self
-        openSavedButton.action = #selector(openSavedClicked)
-
-        revealSavedButton.bezelStyle = .rounded
-        revealSavedButton.controlSize = .small
-        revealSavedButton.keyEquivalent = ""
-        revealSavedButton.target = self
-        revealSavedButton.action = #selector(revealSavedClicked)
-
-        configureBanner(savedBanner, label: savedLabel, controls: [openSavedButton, revealSavedButton])
+        configureBanner(savedBanner, label: savedLabel, controls: [openSavedButton, revealSavedButton], stacked: false)
         savedBanner.isHidden = true
 
-        let mainStack = NSStackView(views: [
-            heading,
-            meetingSubtitle,
-            topControls,
-            disclosure,
-            wordReviewBanner,
-            duplicateBanner,
-            pathRow,
-            pathValidationLabel,
-            editorHeader,
-            editorContainer,
-            flagsSection,
-            shortSummarySection,
-            savedBanner,
-        ])
+        let sections: [NSView] = [
+            heading, meetingSubtitle, topControls, disclosure,
+            wordReviewBanner, duplicateBanner,
+            pathRow, pathValidationLabel,
+            editorHeader, editorContainer,
+            flagsSection, shortSummarySection, savedBanner,
+        ]
+        let mainStack = NSStackView(views: sections)
         mainStack.orientation = .vertical
         mainStack.alignment = .leading
         mainStack.spacing = 8
         mainStack.setCustomSpacing(2, after: heading)
         mainStack.setCustomSpacing(10, after: meetingSubtitle)
-
-        for fullWidth in [heading, meetingSubtitle, topControls, disclosure, wordReviewBanner, duplicateBanner,
-                          pathRow, pathValidationLabel, editorHeader, editorContainer,
-                          flagsSection, shortSummarySection, savedBanner] {
-            fullWidth.translatesAutoresizingMaskIntoConstraints = false
-            fullWidth.widthAnchor.constraint(equalTo: mainStack.widthAnchor).isActive = true
+        for view in sections {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            view.widthAnchor.constraint(equalTo: mainStack.widthAnchor).isActive = true
         }
         editorContainer.setContentHuggingPriority(.defaultLow, for: .vertical)
         editorContainer.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
@@ -856,22 +772,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         statusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         statusLabel.isHidden = true
 
-        cancelButton.bezelStyle = .rounded
-        cancelButton.keyEquivalent = ""
-        cancelButton.target = self
-        cancelButton.action = #selector(cancelClicked)
-
-        saveButton.bezelStyle = .rounded
-        saveButton.keyEquivalent = ""
-        saveButton.target = self
-        saveButton.action = #selector(saveClicked)
-
-        let footerSpacer = NSView()
-        footerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let footer = NSStackView(views: [statusLabel, footerSpacer, cancelButton, saveButton])
-        footer.orientation = .horizontal
-        footer.alignment = .centerY
-        footer.spacing = 8
+        let footer = horizontalRow([statusLabel, flexSpacer(), cancelButton, saveButton])
         footer.edgeInsets = NSEdgeInsets(top: 10, left: 20, bottom: 14, right: 20)
 
         let divider = NSBox()
@@ -895,43 +796,75 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         ])
     }
 
-    private func configureBanner(_ box: NSBox, label: NSTextField, controls: [NSView]) {
+    // MARK: Small Layout Helpers
+
+    private func makeButton(_ title: String, small: Bool = false, action: Selector) -> NSButton {
+        let button = NSButton(title: title, target: self, action: action)
+        button.bezelStyle = .rounded
+        if small { button.controlSize = .small }
+        button.keyEquivalent = ""
+        return button
+    }
+
+    private func flexSpacer() -> NSView {
+        let view = NSView()
+        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return view
+    }
+
+    private func horizontalRow(_ views: [NSView]) -> NSStackView {
+        let row = NSStackView(views: views)
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+        return row
+    }
+
+    private func configureCard(_ box: NSBox) {
         box.boxType = .custom
         box.cornerRadius = 8
         box.borderWidth = 0.5
         box.borderColor = .separatorColor
         box.fillColor = .controlBackgroundColor
         box.contentViewMargins = NSSize(width: 10, height: 8)
+    }
 
+    private func pinEdges(_ child: NSView, to container: NSView) {
+        NSLayoutConstraint.activate([
+            child.topAnchor.constraint(equalTo: container.topAnchor),
+            child.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            child.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            child.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+    }
+
+    private func configureBanner(_ box: NSBox, label: NSTextField, controls: [NSView], stacked: Bool) {
+        configureCard(box)
         label.font = .systemFont(ofSize: 12)
         label.textColor = .labelColor
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        let row = NSStackView(views: [label] + controls)
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 8
-        row.translatesAutoresizingMaskIntoConstraints = false
-        box.contentView?.addSubview(row)
+        let inner: NSStackView
+        if stacked {
+            let actions = horizontalRow(controls + [flexSpacer()])
+            inner = NSStackView(views: [label, actions])
+            inner.orientation = .vertical
+            inner.alignment = .leading
+            inner.spacing = 6
+            label.widthAnchor.constraint(equalTo: inner.widthAnchor).isActive = true
+        } else {
+            inner = horizontalRow([label] + controls)
+        }
+        inner.translatesAutoresizingMaskIntoConstraints = false
         if let container = box.contentView {
-            NSLayoutConstraint.activate([
-                row.topAnchor.constraint(equalTo: container.topAnchor),
-                row.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                row.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                row.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            ])
+            container.addSubview(inner)
+            pinEdges(inner, to: container)
         }
     }
 
     private func configureSectionBox(_ box: NSBox, title: String, body: NSView) {
-        box.boxType = .custom
-        box.cornerRadius = 8
-        box.borderWidth = 0.5
-        box.borderColor = .separatorColor
-        box.fillColor = .controlBackgroundColor
-        box.contentViewMargins = NSSize(width: 10, height: 8)
-
+        configureCard(box)
         let titleLabel = NSTextField(labelWithString: title)
         titleLabel.font = .systemFont(ofSize: 11, weight: .semibold)
         titleLabel.textColor = .secondaryLabelColor
@@ -942,19 +875,17 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         stack.spacing = 6
         stack.translatesAutoresizingMaskIntoConstraints = false
         body.translatesAutoresizingMaskIntoConstraints = false
-        box.contentView?.addSubview(stack)
         if let container = box.contentView {
-            NSLayoutConstraint.activate([
-                stack.topAnchor.constraint(equalTo: container.topAnchor),
-                stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                stack.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-                body.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            ])
+            container.addSubview(stack)
+            pinEdges(stack, to: container)
+            body.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
     }
 
-    private func configureTextView(_ textView: NSTextView, editable: Bool, label: String) {
+    private func configureEditorScroll(_ scroll: NSScrollView, textView: NSTextView, editable: Bool, label: String) {
+        scroll.borderType = .bezelBorder
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         textView.isEditable = editable
         textView.isSelectable = true
         textView.isRichText = false

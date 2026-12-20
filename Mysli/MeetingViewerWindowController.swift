@@ -116,7 +116,6 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
     private let activation: OrdinaryWindowActivation
     private let present: @MainActor (NSWindow) -> Void
     private var wasShown = false
-    private var lastFiledCheckKey: String?
 
     private lazy var askItem = makeButton(Self.askID, label: "Ask", symbol: "sparkles",
                                           toolTip: "Ask a question across past meeting summaries",
@@ -189,18 +188,16 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
     /// Never shows the window.
     func refresh() {
         guard window?.isVisible == true else { return }
-        lastFiledCheckKey = nil
         content.reload()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
         // Another app can change the files while the window is in the background.
-        lastFiledCheckKey = nil
         content.reload()
     }
 
     func windowWillClose(_ notification: Notification) {
-        lastFiledCheckKey = nil
+        filingSheet?.cancelTasks()
         filingSheet = nil
         content.leave()
         updateWindow()
@@ -270,12 +267,8 @@ final class MeetingViewerWindowController: NSWindowController, NSWindowDelegate,
         sendToKBItem.isEnabled = canSendToKB
         sendToKBMenuItem.isHidden = enabledKBs.isEmpty
         sendToKBMenuItem.isEnabled = canSendToKB
-        if isDone && !enabledKBs.isEmpty {
-            let checkKey = "\(meeting.url.path)|\(title)|\(enabledKBs.map(\.id.uuidString).joined(separator: ","))"
-            if lastFiledCheckKey != checkKey {
-                lastFiledCheckKey = checkKey
-                content.refreshFiledStatus(for: meeting, title: title)
-            }
+        if isDone {
+            content.ensureFiledStatus(for: meeting, title: title)
         }
         window.subtitle = Self.subtitle(of: meeting,
                                         duration: files?.transcriptDuration,
