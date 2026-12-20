@@ -1,6 +1,57 @@
 {
 	"releases": [
 		{
+			"version": "1.5.0",
+			"tag": "V1.5.0",
+			"date": "2026-12-20",
+			"title": "A new home for Mysli, plus smarter meeting prep",
+			"summary": "Mysli 1.5.0 brings Home, Meetings, and Ask together in one new window. It also helps you get ready for meetings and makes everyday tools easier to reach.",
+			"sections": [
+				{
+					"heading": "New",
+					"items": [
+						{
+							"lead": "One window for everything",
+							"text": "Home, Meetings, and Ask now live together in one clean window. Settings and Onboarding are there too, so you do not need to look for them."
+						},
+						{
+							"lead": "Home view",
+							"text": "A new Home page shows you what matters when you open Mysli. It is a simple place to start your day."
+						},
+						{
+							"lead": "Meeting Prep",
+							"text": "Get ready for a meeting before it starts. Mysli can also start recording a calendar meeting for you, and it opens again when you click its Dock icon."
+						},
+						{
+							"lead": "What's New and feature tips",
+							"text": "Short pop-up guides show you new features when they arrive. You can read what changed in each version."
+						}
+					]
+				},
+				{
+					"heading": "Improved",
+					"items": [
+						{
+							"lead": "Redesigned Meetings page",
+							"text": "The Meetings page has a fresh Liquid Glass look. It fits small and large windows well and works in full screen."
+						},
+						{
+							"lead": "Tile Mysli's own windows",
+							"text": "You can now snap and resize Mysli's windows with window tiling, like any other app."
+						},
+						{
+							"lead": "Quicker menu access",
+							"text": "Screenshots and Keep Awake stay at the top of the menu bar menu when they are turned on."
+						},
+						{
+							"lead": "Better app search in Launcher",
+							"text": "Launcher now finds more of your apps, including ones that were missing before."
+						}
+					]
+				}
+			]
+		},
+		{
 			"version": "1.4.0",
 			"tag": "V1.4.0",
 			"date": "2026-12-20",
