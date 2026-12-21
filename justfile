@@ -159,4 +159,17 @@ install-local:
     if is_running "$released_id"; then
         echo "Mysli is also running. Both apps use the same shortcuts and the Fn key, so quit Mysli to test $name."
     fi
-    open "$app"
+    # Launch with a clean GUI environment so parent-session process reapers
+    # (such as Chasm's CHASM_RUN_ID tracking) cannot terminate Mysli RC later.
+    launch_env=(
+        HOME="$HOME"
+        USER="$USER"
+        LOGNAME="${LOGNAME:-$USER}"
+        SHELL="${SHELL:-/bin/zsh}"
+        TMPDIR="${TMPDIR:-/tmp}"
+        PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+    )
+    if [ -n "${SSH_AUTH_SOCK:-}" ]; then
+        launch_env+=(SSH_AUTH_SOCK="$SSH_AUTH_SOCK")
+    fi
+    env -i "${launch_env[@]}" /usr/bin/open "$app"
