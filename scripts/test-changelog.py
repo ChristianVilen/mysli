@@ -20,7 +20,9 @@ class ChangelogTests(unittest.TestCase):
     def test_repo_changelog_is_valid(self) -> None:
         data = changelog.load_changelog()
         self.assertGreaterEqual(len(data["releases"]), 6)
-        self.assertEqual(data["releases"][0]["version"], "1.3.0")
+        self.assertEqual(data["releases"][-1]["version"], "1.2.0")
+        versions = [tuple(int(part) for part in r["version"].split(".")) for r in data["releases"]]
+        self.assertEqual(versions, sorted(versions, reverse=True))
 
     def test_compute_next_version(self) -> None:
         tags = ["V1.3.0", "V1.2.4", "V1.2.3"]
