@@ -266,23 +266,38 @@ final class LauncherSourcesTests: XCTestCase {
         XCTAssertEqual(index.items.map(\.title), ["Ghostty"])
     }
 
-    func testFallbackDirectoryScannerFindsAppsAndNestedXcodeTools() throws {
+    func testFallbackDirectoryScannerFindsAppsNestedSubfoldersAndXcodeTools() throws {
         let root = try makeTemporaryDirectory()
         let appsDir = root.appendingPathComponent("Applications", isDirectory: true)
         let safariDir = appsDir.appendingPathComponent("Safari.app", isDirectory: true)
+        let ciscoAppDir = appsDir
+            .appendingPathComponent("Cisco/Cisco AnyConnect Secure Mobility Client.app", isDirectory: true)
+        let localizedAppDir = appsDir
+            .appendingPathComponent("Chrome Apps.localized/WebApp.app", isDirectory: true)
+        let nestedTooDeepDir = appsDir
+            .appendingPathComponent("One/Two/Three/TooDeep.app", isDirectory: true)
+        let ignoredBundleDir = appsDir
+            .appendingPathComponent("Utilities/Driver Installer.bundle/Inner.app", isDirectory: true)
         let xcodeSimulatorDir = appsDir
             .appendingPathComponent("Xcode.app/Contents/Developer/Applications/Simulator.app", isDirectory: true)
         let ignoredHelperDir = appsDir
             .appendingPathComponent("Slack.app/Contents/Frameworks/Slack Helper.app", isDirectory: true)
         let fm = FileManager.default
-        try fm.createDirectory(at: safariDir, withIntermediateDirectories: true)
-        try fm.createDirectory(at: xcodeSimulatorDir, withIntermediateDirectories: true)
-        try fm.createDirectory(at: ignoredHelperDir, withIntermediateDirectories: true)
+        for dir in [safariDir, ciscoAppDir, localizedAppDir, nestedTooDeepDir, ignoredBundleDir, xcodeSimulatorDir, ignoredHelperDir] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
 
         let scanned = LauncherAppDirectoryScanner.scan(directories: [appsDir], fileManager: fm)
         let items = LauncherAppIndex.buildItems(from: scanned, excludedBundleIDs: [], canonicalURL: { $0 })
 
-        XCTAssertEqual(items.map(\.title), ["Safari", "Simulator", "Slack", "Xcode"])
+        XCTAssertEqual(items.map(\.title), [
+            "Cisco AnyConnect Secure Mobility Client",
+            "Safari",
+            "Simulator",
+            "Slack",
+            "WebApp",
+            "Xcode"
+        ])
     }
 
     // MARK: - System Settings

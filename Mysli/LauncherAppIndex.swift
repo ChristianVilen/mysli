@@ -57,16 +57,48 @@ enum LauncherAppDirectoryScanner {
         ]
     }
 
-    static func scan(directories: [URL], fileManager: FileManager = FileManager()) -> [LauncherAppRecord] {
-        var records: [LauncherAppRecord] = []
-        for directory in directories {
-            guard let entries = try? fileManager.contentsOfDirectory(
-                at: directory,
-                includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey],
-                options: [.skipsHiddenFiles]
-            ) else { continue }
+    static let defaultMaxSubdirectoryDepth = 2
 
-            for url in entries where url.pathExtension.caseInsensitiveCompare("app") == .orderedSame {
+    static func scan(
+        directories: [URL],
+        maxSubdirectoryDepth: Int = defaultMaxSubdirectoryDepth,
+        fileManager: FileManager = FileManager()
+    ) -> [LauncherAppRecord] {
+        var records: [LauncherAppRecord] = []
+        var visitedDirectories: Set<String> = []
+        for directory in directories {
+            let depth = directory.standardizedFileURL.path.hasPrefix("/System/Library/CoreServices")
+                ? 0
+                : max(0, maxSubdirectoryDepth)
+            scanDirectory(
+                directory,
+                remainingDepth: depth,
+                visitedDirectories: &visitedDirectories,
+                fileManager: fileManager,
+                into: &records
+            )
+        }
+        return records
+    }
+
+    private static func scanDirectory(
+        _ directory: URL,
+        remainingDepth: Int,
+        visitedDirectories: inout Set<String>,
+        fileManager: FileManager,
+        into records: inout [LauncherAppRecord]
+    ) {
+        let canonicalKey = directory.standardizedFileURL.resolvingSymlinksInPath().path
+        guard visitedDirectories.insert(canonicalKey).inserted else { return }
+
+        guard let entries = try? fileManager.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+
+        for url in entries {
+            if url.pathExtension.caseInsensitiveCompare("app") == .orderedSame {
                 records.append(record(for: url, fileManager: fileManager))
 
                 if LauncherAppIndex.isXcodeBundleName(url.lastPathComponent) {
@@ -86,9 +118,29 @@ enum LauncherAppDirectoryScanner {
                         }
                     }
                 }
+            } else if remainingDepth > 0, isTraversableAppSubdirectory(url) {
+                scanDirectory(
+                    url,
+                    remainingDepth: remainingDepth - 1,
+                    visitedDirectories: &visitedDirectories,
+                    fileManager: fileManager,
+                    into: &records
+                )
             }
         }
-        return records
+    }
+
+    /// Plain folders (like `/Applications/Cisco` or `Chrome Apps.localized`), never symlinks or
+    /// packages (`.bundle`, `.framework`, etc.).
+    private static func isTraversableAppSubdirectory(_ url: URL) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey]),
+              values.isDirectory == true,
+              values.isPackage != true,
+              values.isSymbolicLink != true else {
+            return false
+        }
+        let ext = url.pathExtension
+        return ext.isEmpty || ext.caseInsensitiveCompare("localized") == .orderedSame
     }
 
     private static func record(for url: URL, fileManager: FileManager) -> LauncherAppRecord {
