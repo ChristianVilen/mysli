@@ -315,7 +315,33 @@ final class MeetingAskTests: XCTestCase {
         XCTAssertEqual(failingTransport.requests.count, 1)
     }
 
-    func testViewerWiringStartsOnlyOnSubmitOpensCitedMeetingAndCancelsOnClose() async throws {
+    private func makeServices(
+        meetingsFolder folderProvider: (() -> URL)? = nil,
+        askKnowledgeBases: @escaping () -> [KnowledgeBaseProfile] = { [] },
+        summaryEngines: @escaping @MainActor () async -> [SummaryEngine] = { SummaryTool.claudeAPI.defaultEngines },
+        asker: any MeetingAsking = InertMeetingAsker()
+    ) -> MeetingViewerServices {
+        MeetingViewerServices(
+            meetingsFolder: folderProvider ?? { self.meetingsFolder },
+            recordingMeeting: { nil },
+            hasJob: { _ in false },
+            wordsToCheck: { _ in 0 },
+            knownWords: { .empty },
+            checkWords: { _ in },
+            canUpdateSummary: { _ in false },
+            updateSummary: { _, _ in },
+            updateNotes: { _ in },
+            canRetry: { _ in false },
+            retry: { _ in },
+            notesView: { _ in nil },
+            leftNotes: { _ in },
+            summaryEngines: summaryEngines,
+            askKnowledgeBases: askKnowledgeBases,
+            asker: asker
+        )
+    }
+
+    func testAskControllerStartsOnlyOnSubmitOpensCitedMeetingAndCancelsOnReset() async throws {
         let older = try MeetingFolder.create(in: meetingsFolder, startingAt: localDate(2026, 12, 1, 10, 0))
         try older.saveDisplayTitle("Pricing kickoff")
         try older.write("## Decisions\nUse seat-based pricing.", to: .summary)
@@ -352,90 +378,399 @@ final class MeetingAskTests: XCTestCase {
             isExecutable: { _ in false }
         )
 
-        let services = MeetingViewerServices(
-            meetingsFolder: { self.meetingsFolder },
-            recordingMeeting: { nil },
-            hasJob: { _ in false },
-            wordsToCheck: { _ in 0 },
-            knownWords: { .empty },
-            checkWords: { _ in },
-            canUpdateSummary: { _ in false },
-            updateSummary: { _, _ in },
-            updateNotes: { _ in },
-            canRetry: { _ in false },
-            retry: { _ in },
-            notesView: { _ in nil },
-            leftNotes: { _ in },
-            summaryEngines: { SummaryTool.claudeAPI.defaultEngines },
-            asker: asker
+        var openedMeetings: [MeetingFolder] = []
+        let askController = MeetingAskController(
+            services: makeServices(asker: asker),
+            onOpenMeeting: { openedMeetings.append($0) }
         )
+        defer { askController.reset() }
+        let askView = askController.view
 
-        let split = MeetingViewerSplitController(services: services)
-        defer { split.leave() }
-        await split.reload().value
-        XCTAssertEqual(split.detail.meeting, newer)
-
-        // Opening Ask and typing sends nothing until user explicitly submits.
-        split.showAsk()
-        split.askView.setQuestion("What did we decide about pricing?")
+        askView.setQuestion("What did we decide about pricing?")
         XCTAssertTrue(transport.first.requests.isEmpty, "Typing must never send a request")
 
-        // Submitting calls the tool and renders clickable source links that open the cited meeting.
-        await split.submitAsk()?.value
+        await askController.submit()?.value
         XCTAssertEqual(transport.first.requests.count, 1)
-        XCTAssertEqual(split.askView.sourceButtons.count, 1)
+        XCTAssertEqual(askView.sourceButtons.count, 1)
 
-        let sourceButton = split.askView.sourceButtons[0]
-        sourceButton.sendAction(sourceButton.action, to: sourceButton.target)
-        await split.detail.loadTask?.value
-        XCTAssertEqual(split.detail.meeting, older)
+        askView.sourceButtons[0].performClick(nil)
+        XCTAssertEqual(askView.sourceInspector.readingSource?.meeting, older)
+        askView.sourceInspector.openFullSourceButton.performClick(nil)
+        XCTAssertEqual(openedMeetings, [older])
 
-        // Closing the window (`leave()`) cancels an in-flight request, clears rendered answer text, and writes nothing to disk.
-        split.askView.setQuestion("Still pricing?")
-        let inFlight = split.submitAsk()
+        askView.setQuestion("Still pricing?")
+        let inFlight = askController.submit()
         await transport.second.waitForRequest()
-        XCTAssertTrue(split.askView.isAsking)
+        XCTAssertTrue(askView.isAsking)
 
-        split.leave()
+        askController.reset()
         await transport.second.waitForCancellation()
         await inFlight?.value
         XCTAssertTrue(transport.second.isCancelled)
-        XCTAssertFalse(split.askView.isAsking)
-        XCTAssertEqual(split.askView.answerTextView.string, "")
-        XCTAssertFalse(split.detail.isAskVisible)
+        XCTAssertFalse(askView.isAsking)
+        XCTAssertTrue(askView.turns.isEmpty)
+        XCTAssertNil(askView.sourceInspector.readingSource)
 
         let olderFilesAfter = Set(try FileManager.default.contentsOfDirectory(atPath: older.url.path))
         XCTAssertEqual(olderFilesAfter, olderFilesBefore)
     }
 
-    func testWorkspaceWindowShowAskOpensWindowOnAskTab() {
-        var presented = 0
-        let services = MeetingViewerServices(
-            meetingsFolder: { self.meetingsFolder },
-            recordingMeeting: { nil },
-            hasJob: { _ in false },
-            wordsToCheck: { _ in 0 },
-            knownWords: { .empty },
-            checkWords: { _ in },
-            canUpdateSummary: { _ in false },
-            updateSummary: { _, _ in },
-            updateNotes: { _ in },
-            canRetry: { _ in false },
-            retry: { _ in },
-            notesView: { _ in nil },
-            leftNotes: { _ in }
-        )
-        let workspace = WorkspaceWindowController(
-            services: services,
-            activation: OrdinaryWindowActivation(setPolicy: { _ in }, activateApp: {}, nextTurn: { $0() }),
-            present: { _ in presented += 1 },
-            presentSheet: { _, _ in }
-        )
-        defer { workspace.close() }
+    func testSourceLoaderReadsSummaryAndKBStripsFrontmatterHandlesErrorsAndFormatsExcerpts() async throws {
+        let meeting = try MeetingFolder.create(in: meetingsFolder, startingAt: localDate(2026, 12, 15, 10, 0))
+        try meeting.saveDisplayTitle("Rollout Sync")
+        try meeting.write("# Rollout Sync\n\n## Summary\nStage **works** with [links](https://example.com) again.\n", to: .summary)
+        try meeting.write("**[00:00:01] Me:** SECRET_TRANSCRIPT", to: .transcript)
 
-        workspace.show(.ask)
-        XCTAssertEqual(presented, 1)
-        XCTAssertEqual(workspace.selectedTab, .ask)
-        XCTAssertNotNil(workspace.askController)
+        let meetingSource = MeetingAskSource(number: 1, meeting: meeting, title: "Rollout Sync", start: localDate(2026, 12, 15, 10, 0))
+        let loadedMeeting = await MeetingAskSourceLoader.load(meetingSource)
+        if case .markdown(let text) = loadedMeeting {
+            XCTAssertTrue(text.contains("Stage **works**"))
+            XCTAssertFalse(text.contains("SECRET_TRANSCRIPT"))
+        } else {
+            XCTFail("Expected meeting summary markdown, got \(loadedMeeting)")
+        }
+
+        let excerpt = await MeetingAskSourceLoader.excerpt(for: meetingSource, maxChars: 24)
+        XCTAssertFalse(excerpt.contains("Summary"))
+        XCTAssertFalse(excerpt.contains("**"))
+        XCTAssertFalse(excerpt.contains("https://"))
+        XCTAssertTrue(excerpt.hasSuffix("…"))
+        XCTAssertLessThanOrEqual(excerpt.count, 25)
+
+        let missingMeeting = try MeetingFolder.create(in: meetingsFolder, startingAt: localDate(2026, 12, 14, 10, 0))
+        let missingSource = MeetingAskSource(number: 2, meeting: missingMeeting, title: "Missing", start: nil)
+        if case .unavailable(let reason) = await MeetingAskSourceLoader.load(missingSource) {
+            XCTAssertFalse(reason.isEmpty)
+        } else {
+            XCTFail("Expected .unavailable for missing summary")
+        }
+        let missingExcerpt = await MeetingAskSourceLoader.excerpt(for: missingSource)
+        XCTAssertEqual(missingExcerpt, "")
+
+        let largeMeeting = try MeetingFolder.create(in: meetingsFolder, startingAt: localDate(2026, 12, 13, 10, 0))
+        try largeMeeting.write(String(repeating: "A", count: 140_000), to: .summary)
+        if case .unavailable(let reason) = await MeetingAskSourceLoader.load(
+            MeetingAskSource(number: 3, meeting: largeMeeting, title: "Large", start: nil)
+        ) {
+            XCTAssertTrue(reason.localizedCaseInsensitiveContains("too large"))
+        } else {
+            XCTFail("Expected .unavailable for too-large summary")
+        }
+
+        let unreadableMeeting = try MeetingFolder.create(in: meetingsFolder, startingAt: localDate(2026, 12, 12, 10, 0))
+        try FileManager.default.createDirectory(at: unreadableMeeting.url(for: .summary), withIntermediateDirectories: true)
+        if case .unavailable(let reason) = await MeetingAskSourceLoader.load(
+            MeetingAskSource(number: 4, meeting: unreadableMeeting, title: "Dir", start: nil)
+        ) {
+            XCTAssertFalse(reason.isEmpty)
+        } else {
+            XCTFail("Expected .unavailable for unreadable directory summary")
+        }
+
+        let kbFile = meetingsFolder.appendingPathComponent("starlink.md")
+        try "---\ntitle: Starlink\ntags: [rollout]\n---\n\n## Readiness\nDynatrace links ready.\n"
+            .write(to: kbFile, atomically: true, encoding: .utf8)
+        let kbSource = MeetingAskSource(
+            number: 5,
+            target: .knowledgeBasePage(knowledgeBaseName: "aero-aa-docs", relativePath: "starlink.md", url: kbFile),
+            title: "Starlink",
+            start: nil
+        )
+        if case .markdown(let text) = await MeetingAskSourceLoader.load(kbSource) {
+            XCTAssertFalse(text.contains("tags: [rollout]"))
+            XCTAssertTrue(text.contains("Dynatrace links ready."))
+        } else {
+            XCTFail("Expected KB markdown")
+        }
+
+        let nilURLKB = MeetingAskSource(
+            number: 6,
+            target: .knowledgeBasePage(knowledgeBaseName: "Vault", relativePath: "x.md", url: nil),
+            title: "No Path",
+            start: nil
+        )
+        if case .unavailable = await MeetingAskSourceLoader.load(nilURLKB) {} else {
+            XCTFail("Expected .unavailable when KB url is nil")
+        }
+
+        let missingKB = MeetingAskSource(
+            number: 7,
+            target: .knowledgeBasePage(knowledgeBaseName: "Vault", relativePath: "gone.md", url: meetingsFolder.appendingPathComponent("gone.md")),
+            title: "Gone",
+            start: nil
+        )
+        if case .unavailable = await MeetingAskSourceLoader.load(missingKB) {} else {
+            XCTFail("Expected .unavailable for missing KB file")
+        }
+
+        let largeKBURL = meetingsFolder.appendingPathComponent("huge.md")
+        try String(repeating: "B", count: 140_000).write(to: largeKBURL, atomically: true, encoding: .utf8)
+        let largeKB = MeetingAskSource(
+            number: 8,
+            target: .knowledgeBasePage(knowledgeBaseName: "Vault", relativePath: "huge.md", url: largeKBURL),
+            title: "Huge",
+            start: nil
+        )
+        if case .unavailable(let reason) = await MeetingAskSourceLoader.load(largeKB) {
+            XCTAssertTrue(reason.localizedCaseInsensitiveContains("too large"))
+        } else {
+            XCTFail("Expected .unavailable for too-large KB file")
+        }
+
+        let unreadableKBURL = meetingsFolder.appendingPathComponent("dir-as-md", isDirectory: true)
+        try FileManager.default.createDirectory(at: unreadableKBURL, withIntermediateDirectories: true)
+        let unreadableKB = MeetingAskSource(
+            number: 9,
+            target: .knowledgeBasePage(knowledgeBaseName: "Vault", relativePath: "dir", url: unreadableKBURL),
+            title: "Unreadable",
+            start: nil
+        )
+        if case .unavailable = await MeetingAskSourceLoader.load(unreadableKB) {} else {
+            XCTFail("Expected .unavailable for unreadable KB directory")
+        }
+
+        XCTAssertEqual(MeetingAskSourceLoader.stripFrontmatter("---\nkey: val\n...\n\nBody text"), "Body text")
+        let unclosed = "---\nkey: val\nno closing fence"
+        XCTAssertEqual(MeetingAskSourceLoader.stripFrontmatter(unclosed), unclosed)
+        let midDocRule = "# Title\n\n---\n\nSecond section"
+        XCTAssertEqual(MeetingAskSourceLoader.stripFrontmatter(midDocRule), midDocRule)
+    }
+
+    func testAskStarterCardsSubmitPromptAndHaveNoKeyEquivalents() {
+        var submitted: [String] = []
+        let view = MeetingAskView()
+        view.onSubmit = { submitted.append($0) }
+        view.setKnowledgeBasesAvailable(true, names: ["aero-aa-docs"])
+
+        XCTAssertFalse(view.starterButtons.isEmpty)
+        for starter in view.starterButtons {
+            XCTAssertEqual(starter.keyEquivalent, "")
+        }
+        let expectedPrompt = view.starterButtons[0].starter.prompt
+        view.starterButtons[0].performClick(nil)
+        XCTAssertEqual(submitted, [expectedPrompt])
+    }
+
+    func testAskSourceInspectorReaderDuplicateHeadingUnavailableRapidSwitchAndClose() async throws {
+        let matchingH1 = try MeetingFolder.create(in: meetingsFolder, startingAt: localDate(2026, 12, 15, 10, 0))
+        try matchingH1.write("# Rollout Sync\n\n## Notes\nMatching heading body.\n", to: .summary)
+
+        let differingH1 = try MeetingFolder.create(in: meetingsFolder, startingAt: localDate(2026, 12, 16, 10, 0))
+        try differingH1.write("# Alternate Title\n\n## Notes\nDiffering heading body.\n", to: .summary)
+
+        let missing = try MeetingFolder.create(in: meetingsFolder, startingAt: localDate(2026, 12, 17, 10, 0))
+
+        let s1 = MeetingAskSource(number: 1, meeting: matchingH1, title: "rollout sync", start: localDate(2026, 12, 15, 10, 0))
+        let s2 = MeetingAskSource(number: 2, meeting: differingH1, title: "Release Sync", start: localDate(2026, 12, 16, 10, 0))
+        let s3 = MeetingAskSource(number: 3, meeting: missing, title: "Deleted", start: nil)
+
+        let inspector = AskSourceInspectorView()
+        defer { inspector.showIdle(knowledgeBaseNames: []) }
+
+        inspector.showSources([s1, s2, s3], knowledgeBaseNames: [])
+        XCTAssertEqual(inspector.sourceCards.count, 3)
+
+        // Matching H1 (case-insensitive) is stripped so the title is not duplicated below the header.
+        await inspector.openReader(for: s1).value
+        XCTAssertTrue(inspector.sourceCards[0].isSelectedSource)
+        XCTAssertFalse(inspector.readerTextView.string.localizedCaseInsensitiveContains("Rollout Sync"))
+        XCTAssertTrue(inspector.readerTextView.string.contains("Matching heading body."))
+
+        // Rapid switch cancels prior load and keeps the later source's differing H1.
+        _ = inspector.openReader(for: s1)
+        let secondLoad = inspector.openReader(for: s2)
+        await secondLoad.value
+        XCTAssertEqual(inspector.readingSource, s2)
+        XCTAssertFalse(inspector.sourceCards[0].isSelectedSource)
+        XCTAssertTrue(inspector.sourceCards[1].isSelectedSource)
+        XCTAssertTrue(inspector.readerTextView.string.contains("Alternate Title"))
+        XCTAssertTrue(inspector.readerTextView.string.contains("Differing heading body."))
+
+        // Unavailable source shows fallback message.
+        await inspector.openReader(for: s3).value
+        XCTAssertTrue(inspector.readerTextView.string.localizedCaseInsensitiveContains("no longer"))
+
+        // Closing the reader clears isSelectedSource on all source cards.
+        inspector.closeReader()
+        XCTAssertNil(inspector.readingSource)
+        XCTAssertTrue(inspector.sourceCards.allSatisfy { !$0.isSelectedSource })
+
+        // Empty sources falls back to idle.
+        inspector.showSources([], knowledgeBaseNames: ["Docs"])
+        XCTAssertTrue(inspector.sourceCards.isEmpty)
+        XCTAssertNil(inspector.readingSource)
+    }
+
+    func testAskMultiTurnSessionCardClickInlineCitationsCopyAndLoadingPreservesReader() async throws {
+        let m1 = try MeetingFolder.create(in: meetingsFolder, startingAt: localDate(2026, 12, 15, 10, 0))
+        try m1.saveDisplayTitle("Rollout Sync")
+        try m1.write("## Summary\nStage works again.\n", to: .summary)
+
+        let m2 = try MeetingFolder.create(in: meetingsFolder, startingAt: localDate(2026, 12, 16, 10, 0))
+        try m2.saveDisplayTitle("Security Review")
+        try m2.write("## Summary\nAll checks passed.\n", to: .summary)
+
+        let kbFile = meetingsFolder.appendingPathComponent("starlink.md")
+        try "---\ntitle: Starlink\n---\n\n## Readiness\nDynatrace links ready.\n"
+            .write(to: kbFile, atomically: true, encoding: .utf8)
+
+        let source1 = MeetingAskSource(number: 1, meeting: m1, title: "Rollout Sync", start: localDate(2026, 12, 15, 10, 0))
+        let kbSource = MeetingAskSource(
+            number: 2,
+            target: .knowledgeBasePage(knowledgeBaseName: "aero-aa-docs", relativePath: "starlink.md", url: kbFile),
+            title: "Starlink",
+            start: nil
+        )
+        let source2 = MeetingAskSource(number: 1, meeting: m2, title: "Security Review", start: localDate(2026, 12, 16, 10, 0))
+
+        var openedMeetings: [MeetingFolder] = []
+        var openedURLs: [URL] = []
+        var copiedAnswers: [String] = []
+        var cleared = 0
+
+        let view = MeetingAskView()
+        defer { view.reset() }
+        view.frame = NSRect(x: 0, y: 0, width: 960, height: 680)
+        view.layoutSubtreeIfNeeded()
+        view.onOpenMeeting = { openedMeetings.append($0) }
+        view.onOpenExternalURL = { openedURLs.append($0) }
+        view.onCopyAnswer = { copiedAnswers.append($0) }
+        view.onClearSession = {
+            cleared += 1
+            view.reset()
+        }
+        view.setKnowledgeBasesAvailable(true, names: ["aero-aa-docs"])
+
+        let answer1 = MeetingAskAnswer(markdown: "Stage works [1] per docs [2].", sources: [source1, kbSource], usedFallback: false, checkedSummaryCount: 2, scope: .both)
+        let answer2 = MeetingAskAnswer(markdown: "Security passed [1].", sources: [source2], usedFallback: false, checkedSummaryCount: 2, scope: .both)
+        view.showAnswer(answer1, for: "First question")
+        view.showAnswer(answer2, for: "Second question")
+        XCTAssertEqual(view.turns.count, 2)
+        XCTAssertFalse(view.clearSessionButton.isHidden)
+
+        // Per-turn Copy buttons copy their respective turn's markdown.
+        XCTAssertEqual(view.turnCopyButtons.count, 2)
+        view.turnCopyButtons[0].performClick(nil)
+        view.turnCopyButtons[1].performClick(nil)
+        XCTAssertEqual(copiedAnswers, [answer1.markdown, answer2.markdown])
+
+        // Clicking source card in inspector opens inline reader; Open in Meetings opens the meeting.
+        XCTAssertEqual(view.sourceInspector.sourceCards.count, 1)
+        view.sourceInspector.sourceCards[0].performClick(nil)
+        XCTAssertEqual(view.sourceInspector.readingSource, source2)
+
+        // Follow-up loading and failed states preserve prior turns and keep the open inline reader intact.
+        view.showLoading(for: "Third question")
+        XCTAssertEqual(view.turns.count, 2)
+        XCTAssertEqual(view.sourceInspector.readingSource, source2)
+        view.showState(.failed("Temporary error"))
+        XCTAssertEqual(view.turns.count, 2)
+        XCTAssertEqual(view.sourceInspector.readingSource, source2)
+
+        // Clicking inline [1] on Turn 1 opens Turn 1's source (m1), not Turn 2's [1] (m2).
+        let linkURL = try XCTUnwrap(URL(string: "mysli-ask-source://1"))
+        _ = view.textView(view.turnAnswerTextViews[0], clickedOnLink: linkURL, at: 0)
+        XCTAssertEqual(view.sourceInspector.readingSource, source1)
+        view.sourceInspector.openFullSourceButton.performClick(nil)
+        XCTAssertEqual(openedMeetings, [m1])
+
+        // Clicking inline [2] on Turn 1 opens the KB source and routes Open in Editor.
+        let kbLinkURL = try XCTUnwrap(URL(string: "mysli-ask-source://2"))
+        _ = view.textView(view.turnAnswerTextViews[0], clickedOnLink: kbLinkURL, at: 0)
+        XCTAssertEqual(view.sourceInspector.readingSource, kbSource)
+        view.sourceInspector.openFullSourceButton.performClick(nil)
+        XCTAssertEqual(openedURLs, [kbFile])
+
+        view.sourceInspector.backToSourcesButton.performClick(nil)
+        XCTAssertNil(view.sourceInspector.readingSource)
+
+        view.clearSessionButton.performClick(nil)
+        XCTAssertEqual(cleared, 1)
+        XCTAssertTrue(view.turns.isEmpty)
+        XCTAssertNil(view.sourceInspector.readingSource)
+    }
+
+    func testCompactModeMultiTurnSourceButtonsRouteEachTurnToItsOwnSource() throws {
+        let m1 = try MeetingFolder.create(in: meetingsFolder, startingAt: localDate(2026, 12, 15, 10, 0))
+        let m2 = try MeetingFolder.create(in: meetingsFolder, startingAt: localDate(2026, 12, 16, 10, 0))
+        let source1 = MeetingAskSource(number: 1, meeting: m1, title: "Turn 1 Meeting", start: localDate(2026, 12, 15, 10, 0))
+        let source2 = MeetingAskSource(number: 1, meeting: m2, title: "Turn 2 Meeting", start: localDate(2026, 12, 16, 10, 0))
+
+        var openedMeetings: [MeetingFolder] = []
+        let view = MeetingAskView()
+        defer { view.reset() }
+        view.onOpenMeeting = { openedMeetings.append($0) }
+        view.frame = NSRect(x: 0, y: 0, width: 640, height: 680)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(view.isCompactFullPage)
+        XCTAssertTrue(view.sourceInspector.isHidden)
+
+        view.showAnswer(MeetingAskAnswer(markdown: "First [1].", sources: [source1], usedFallback: false, checkedSummaryCount: 1), for: "Q1")
+        view.showAnswer(MeetingAskAnswer(markdown: "Second [1].", sources: [source2], usedFallback: false, checkedSummaryCount: 1), for: "Q2")
+
+        XCTAssertEqual(view.turnCompactSourceButtons.count, 2)
+        XCTAssertEqual(view.turnCompactSourceButtons[0].count, 1)
+        XCTAssertEqual(view.turnCompactSourceButtons[1].count, 1)
+
+        view.turnCompactSourceButtons[0][0].performClick(nil)
+        view.turnCompactSourceButtons[1][0].performClick(nil)
+        XCTAssertEqual(openedMeetings, [m1, m2])
+    }
+
+    func testExplicitMeetingsScopeSurvivesKBRefreshAndFolderChangeClearsTurnsPreservingQuestion() async throws {
+        let m1 = try MeetingFolder.create(in: meetingsFolder, startingAt: localDate(2026, 12, 15, 10, 0))
+        try m1.write("## Summary\nPricing decided.\n", to: .summary)
+        let otherFolder = tempDir.appendingPathComponent("other-meetings", isDirectory: true)
+        var currentFolder = meetingsFolder!
+        let kb = KnowledgeBaseProfile(name: "Team Docs", kind: .localFolder(path: tempDir.path), isEnabled: true, useForAsk: true)
+
+        let transport = FakeHTTPTransport()
+        transport.reply(
+            status: 200,
+            json: #"{"content":[{"type":"text","text":"Pricing decided [1].\n\n```mysli-sources\n[1]\n```"}],"stop_reason":"end_turn"}"#
+        )
+        let asker = MeetingAsker(
+            runner: SpyAskCommandRunner(),
+            keys: InMemoryAPIKeyStore([.anthropic: "sk-ant-test"]),
+            transport: transport,
+            shellPaths: .inert,
+            isExecutable: { _ in false }
+        )
+
+        let controller = MeetingAskController(
+            services: makeServices(
+                meetingsFolder: { currentFolder },
+                askKnowledgeBases: { [kb] },
+                asker: asker
+            ),
+            onOpenMeeting: { _ in }
+        )
+        defer { controller.reset() }
+
+        // Initial KB availability defaults full-page scope to .both.
+        XCTAssertEqual(controller.view.selectedScope, .both)
+
+        // Explicit user selection of .meetings must survive subsequent KB refreshes.
+        controller.view.selectScope(.meetings)
+        XCTAssertEqual(controller.view.selectedScope, .meetings)
+        controller.refreshKnowledgeBases()
+        XCTAssertEqual(controller.view.selectedScope, .meetings)
+
+        // Completed turn + open reader + typed follow-up draft; folder change clears turns & reader while preserving typed draft.
+        await controller.submit("What pricing?")?.value
+        XCTAssertEqual(controller.view.turns.count, 1)
+        let cited = try XCTUnwrap(controller.view.turns[0].answer.sources.first)
+        await controller.view.sourceInspector.openReader(for: cited).value
+        XCTAssertNotNil(controller.view.sourceInspector.readingSource)
+
+        controller.view.setQuestion("Follow-up draft")
+        currentFolder = otherFolder
+        controller.meetingsFolderChanged(to: otherFolder)
+
+        XCTAssertTrue(controller.view.turns.isEmpty)
+        XCTAssertNil(controller.view.sourceInspector.readingSource)
+        XCTAssertTrue(controller.view.sourceInspector.sourceCards.isEmpty)
+        XCTAssertEqual(controller.view.state, .idle)
+        XCTAssertEqual(controller.view.questionText, "Follow-up draft")
     }
 }

@@ -54,6 +54,7 @@ final class MeetingViewerDetailController: NSViewController {
     var headerMoreMenu: NSMenu? { headerBar.actions?.moreMenu }
 
     let headerBar = MeetingDetailHeaderBar()
+    var listToggleButton: MeetingHeaderIconButton { headerBar.listToggleButton }
     var metadataLabel: NSTextField { headerBar.metadataLabel }
     var filedPill: MeetingHeaderFiledPill { headerBar.filedPill }
     var retryButton: MeetingHeaderPillButton { headerBar.retryButton }
@@ -84,18 +85,17 @@ final class MeetingViewerDetailController: NSViewController {
     private let notesMessage = NSTextField.makeWrappingLabel(size: 13, color: .secondaryLabelColor)
     private let wholeMessage = NSTextField.makeWrappingLabel(size: 15, color: .secondaryLabelColor)
     private let bodyGuide = NSLayoutGuide()
-    private var askSlotView: NSView?
-    var isAskVisible: Bool { askSlotView != nil }
     private var notesView: MeetingTypedNotesView?
     /// Shown above transcript/notes in wide mode and below the 3-tab bar in compact mode while Update Notes is pending.
     private let updateNotesBar = NSView()
     private lazy var updateNotesButton = NSButton(title: "Update Notes", target: self, action: #selector(updateNotesClicked))
     private var headerState = MeetingDetailHeaderState()
+    private var isMeetingsListVisible: (() -> Bool)?
     private var displayOptions: SettingsDisplayOptions?
     private var isInLayoutPass = false
 
     private var topLayoutConstraints: [NSLayoutConstraint] = []
-    private var appliedTopLayout: (showHeader: Bool, askView: ObjectIdentifier?)?
+    private var appliedShowHeader: Bool?
     private var appliedLayout: (compact: Bool, inspectorVisible: Bool, showUpdateNotesBar: Bool)?
     private var wideSplitConstraints: [NSLayoutConstraint] = []
     private var fullWidthSummaryConstraints: [NSLayoutConstraint] = []
@@ -247,10 +247,6 @@ final class MeetingViewerDetailController: NSViewController {
         }
 
         NSLayoutConstraint.activate(constraints)
-        if let pendingAsk = askSlotView {
-            pendingAsk.translatesAutoresizingMaskIntoConstraints = false
-            root.addSubview(pendingAsk)
-        }
         updateTopLayoutConstraints()
         if let displayOptions {
             applyDisplayOptions(displayOptions)
@@ -309,21 +305,6 @@ final class MeetingViewerDetailController: NSViewController {
             updateLayout()
             if tab == .notes { focusNotes() }
         }
-    }
-
-    func setAskView(_ newView: NSView?) {
-        guard askSlotView !== newView else { return }
-        if isViewLoaded {
-            askSlotView?.removeFromSuperview()
-        }
-        askSlotView = newView
-        guard isViewLoaded else { return }
-        if let newView {
-            newView.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(newView)
-        }
-        updateTopLayoutConstraints()
-        view.needsLayout = true
     }
 
     /// Shows `meeting` and reads its files. The task ends when the files are on screen.
@@ -684,7 +665,17 @@ final class MeetingViewerDetailController: NSViewController {
     }
 
     private var shouldShowHeaderBar: Bool {
-        headerBar.actions != nil || !headerState.metadataText.isEmpty || !headerState.filedInNames.isEmpty
+        headerBar.actions != nil || headerBar.onToggleList != nil || !headerState.metadataText.isEmpty || !headerState.filedInNames.isEmpty
+    }
+
+    func configureListToggle(isVisible: @escaping () -> Bool, onToggle: @escaping () -> Void) {
+        isMeetingsListVisible = isVisible
+        headerBar.onToggleList = onToggle
+        refreshHeaderBar()
+    }
+
+    func refreshHeaderBar() {
+        applyHeaderState()
     }
 
     private func buildUpdateNotesBar() {
@@ -754,39 +745,25 @@ final class MeetingViewerDetailController: NSViewController {
     private func updateTopLayoutConstraints() {
         guard isViewLoaded else { return }
         let showHeader = shouldShowHeaderBar
-        let askID = askSlotView.map(ObjectIdentifier.init)
-        if let applied = appliedTopLayout, applied.showHeader == showHeader, applied.askView == askID {
+        if appliedShowHeader == showHeader {
             return
         }
-        appliedTopLayout = (showHeader, askID)
+        appliedShowHeader = showHeader
         NSLayoutConstraint.deactivate(topLayoutConstraints)
         topLayoutConstraints = []
         let safe = view.safeAreaLayoutGuide
         headerBar.isHidden = !showHeader
 
-        var topAnchor = safe.topAnchor
-        var topSpacing: CGFloat = Self.margin
-
-        if let ask = askSlotView {
-            topLayoutConstraints += [
-                ask.topAnchor.constraint(equalTo: safe.topAnchor, constant: 10),
-                ask.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: Self.margin),
-                ask.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -Self.margin),
-            ]
-            topAnchor = ask.bottomAnchor
-            topSpacing = 10
-        }
-
         if showHeader {
             topLayoutConstraints += [
-                headerBar.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+                headerBar.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
                 headerBar.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: Self.margin),
                 headerBar.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -Self.margin),
                 bodyGuide.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: 8),
             ]
         } else {
             topLayoutConstraints += [
-                bodyGuide.topAnchor.constraint(equalTo: topAnchor, constant: topSpacing),
+                bodyGuide.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.margin),
             ]
         }
         NSLayoutConstraint.activate(topLayoutConstraints)
@@ -949,7 +926,8 @@ final class MeetingViewerDetailController: NSViewController {
         headerBar.update(headerState,
                          isCompactLayout: isCompactLayout,
                          isShowingMeeting: isShowingMeeting,
-                         isInspectorVisible: isInspectorVisible)
+                         isInspectorVisible: isInspectorVisible,
+                         isListVisible: isMeetingsListVisible?())
     }
 
     private func updateLayout() {

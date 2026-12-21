@@ -204,9 +204,23 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
                 self?.keepAwake.deactivate()
                 self?.renderPreviewHome()
             },
+            onToggleKeepAwake: { [weak self] in
+                guard let self else { return }
+                if self.keepAwake.activeSessionLabel != nil {
+                    self.keepAwake.deactivate()
+                } else {
+                    self.keepAwake.select(.timed(60 * 60))
+                }
+                self.renderPreviewHome()
+            },
             onStartAdHocRecording: { [weak self] in
                 self?.previewLiveRecording = HomeLiveRecording(title: "Ad-hoc Meeting", isPaused: false)
                 self?.renderPreviewHome()
+            },
+            onTogglePauseRecording: { [weak self] in
+                guard let self, let live = self.previewLiveRecording else { return }
+                self.previewLiveRecording = HomeLiveRecording(title: live.title, isPaused: !live.isPaused)
+                self.renderPreviewHome()
             },
             onShowRecordingControls: { },
             onStopRecording: { [weak self] in
@@ -231,10 +245,21 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
                 _ = self.previewMeetingsFolder.ensurePopulated()
                 self.workspaceWindow.showMeeting(folder)
             },
+            onSendMeetingToKB: { [weak self] folder in
+                guard let self else { return }
+                _ = self.previewMeetingsFolder.ensurePopulated()
+                self.workspaceWindow.showMeeting(folder)
+            },
             onOpenAllMeetings: { [weak self] in
                 self?.workspaceWindow.showMeetingsLibrary()
             },
-            onCopyLastDictation: { _ in }
+            onSubmitAsk: { [weak self] question in
+                _ = self?.workspaceWindow.askFromHome(question)
+            },
+            onCopyLastDictation: { _ in },
+            onTakeScreenshot: { },
+            onOpenClipboard: { },
+            onOpenLauncher: { }
         )
         renderPreviewHome()
     }
@@ -247,9 +272,26 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
                 hasPrepNotes: !(previewPrepNotes[occurrence.id]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             )
         }
+        let keepAwakeRemaining = keepAwake.activeSessionLabel
         var attention = [HomeAttentionItem(kind: .wordsToCheck(count: 2))]
-        if let remaining = keepAwake.activeSessionLabel {
+        if !settings.keepAwakeEnabled, let remaining = keepAwakeRemaining {
             attention.append(HomeAttentionItem(kind: .keepAwakeActive(remaining: remaining)))
+        }
+        let quickActions = HomeQuickActionsBuilder.build(
+            meetingsEnabled: settings.meetingsEnabled,
+            isRecording: previewLiveRecording != nil,
+            keepAwakeEnabled: settings.keepAwakeEnabled,
+            keepAwakeRemaining: keepAwakeRemaining,
+            screenshotsEnabled: settings.screenshotShortcutsEnabled,
+            clipboardEnabled: settings.clipboardHistoryEnabled,
+            launcherEnabled: settings.launcherEnabled
+        )
+        let recent = previewRecentMeetings.enumerated().map { index, item in
+            var copy = item
+            if index == 0 {
+                copy.filedInKnowledgeBases = ["Product Docs"]
+            }
+            return copy
         }
         let snapshot = HomeSnapshot(
             now: previewNow,
@@ -258,9 +300,13 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
             liveRecording: previewLiveRecording,
             calendarAccess: .full,
             upcomingMeetings: upcoming,
-            recentMeetings: previewRecentMeetings,
+            recentMeetings: recent,
             attentionItems: attention,
-            lastDictationText: "Let's ship the native Home page and Meeting Prep sheet after verification."
+            lastDictationText: "Let's ship the native Home page and Meeting Prep sheet after verification.",
+            canAsk: settings.meetingsEnabled && settings.summaryTool != .appleOnDevice,
+            hasAskKnowledgeBases: true,
+            canSendToKnowledgeBase: settings.summaryTool != .appleOnDevice,
+            quickActions: quickActions
         )
         workspaceWindow.renderHome(snapshot)
     }
@@ -343,10 +389,6 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 _ = self.previewMeetingsFolder.ensurePopulated()
                 self.workspaceWindow.showMeeting(folder)
-            },
-            onRecordNow: { [weak self] _ in
-                self?.previewLiveRecording = HomeLiveRecording(title: occurrence.displayTitle, isPaused: false)
-                self?.renderPreviewHome()
             },
             onDismiss: { [weak self] sheetWindow in
                 self?.workspaceWindow.endPrepSheet(sheetWindow)

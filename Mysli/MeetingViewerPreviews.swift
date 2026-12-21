@@ -40,10 +40,6 @@ import SwiftUI
     MeetingViewerSample.libraryPreview(empty: true)
 }
 
-#Preview("Meeting library · Ask answered", traits: .fixedLayout(width: 1100, height: 650)) {
-    MeetingViewerSample.askPreview()
-}
-
 /// Sample meetings for the viewer's previews and pictures.
 @MainActor
 enum MeetingViewerSample {
@@ -168,26 +164,6 @@ enum MeetingViewerSample {
             usedFallback: false,
             checkedSummaryCount: max(sources.count, 5)
         )
-    }
-
-    static func askPreview() -> NSViewController {
-        let folder = SampleFolder()
-        do {
-            let sample = try library(in: folder.url)
-            let content = libraryContent(root: folder.url, recording: sample.recording, keeping: folder)
-            content.view.frame = NSRect(x: 0, y: 0, width: 1100, height: 650)
-            content.show(sample.selected, pane: .transcript)
-            let rows = MeetingLibrary.load(from: folder.url, recording: sample.recording, calendar: .current)
-                .filter { $0.state == .done }
-            let cited = Array(rows.prefix(2).map(\.meeting))
-            content.showAsk()
-            content.askView.setQuestion("What did we decide about version 2.4 and slow sync?")
-            content.askView.showState(.answered(sampleAskAnswer(meetings: cited)))
-            return content
-        } catch {
-            let label = NSTextField(wrappingLabelWithString: error.localizedDescription)
-            return AppKitPreview.host(label, size: NSSize(width: 360, height: 80))
-        }
     }
 
     static func notesView(for meeting: MeetingFolder) throws -> MeetingTypedNotesView {

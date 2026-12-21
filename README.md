@@ -56,9 +56,11 @@ Mysli's main workspace window hosts **Home**, **Meetings**, **Ask**, and **Setti
 
 **Home** opens when setup finishes, when you choose **Open Mysli** from the menu bar, or when you reopen Mysli from the Dock (if pinned). Opening Home never loads the meeting library or shows meeting summaries. It shows:
 
-- **Attention chips**, only when something needs action (missing permissions, missing AI tool setup, open **Check Words** questions, or an active **Keep Awake** session that you can click to turn off).
-- **Up Next / Live Recording**, showing your current recording controls or today's upcoming calendar meetings once Calendar access is granted. Meetings starting within 15 minutes offer **Prep** and **Record**; later meetings offer **Prep** and a per-meeting **Auto-record** toggle.
-- **Recent Meetings**, grouping up to five recent meetings with their status and a link to **All Meetings**.
+- **Attention chips**, only when something needs action (missing permissions, missing AI tool setup, or open **Check Words** questions).
+- **Quick Ask**, when Ask is available for your chosen AI tool: press Return or click **Ask** to jump to the **Ask** tab and search across past summaries and enabled knowledge bases (nothing is sent while you type).
+- **Quick Actions**, a compact row showing only tools you have turned on (ad-hoc **Record**, **Keep Awake**, **Screenshot**, **Clipboard**, and **Launcher**).
+- **Live Recording & Up Next**, showing live recording controls (**Pause / Resume**, **Show Controls**, **Stop**) above today's upcoming calendar meetings once Calendar access is granted, so you can still **Prep** or toggle **Auto-record** for upcoming calls while recording. Meetings starting within 15 minutes offer **Prep** and **Record** when idle; later meetings offer **Prep** and a per-meeting **Auto-record** toggle.
+- **Recent Meetings**, grouping up to five recent meetings with their status, **Filed in \<KB\>** status or a one-click **Send to Knowledge Base** button when a knowledge base is enabled, and a link to **All Meetings**.
 - **Last Dictation**, shown only when a dictation is held in memory, with a one-click **Copy** button.
 
 Clicking **Prep** on any upcoming meeting opens the **Meeting Prep** sheet. It stays on your Mac and shows:
@@ -123,7 +125,7 @@ The **Meetings** tab of the Mysli workspace window shows your meetings inside My
 
 The **Meetings** tab loads and opens only when you ask for it, because other people can see it when you share your screen. It opens when you:
 
-- switch to **Meetings** in the workspace toolbar or click a meeting or **All Meetings** on **Home**
+- switch to **Meetings** in the workspace sidebar or click a meeting or **All Meetings** on **Home**
 - click a "Meeting Notes Ready" or "Notes Updated" notification, or the notification of a failed step
 - click **Open Summary** in the review window
 - choose a meeting under **Recent Meeting Notes**
@@ -141,9 +143,9 @@ Inside an open meeting, press **Command-F** (or choose **Edit → Find…**) to 
 
 You can also turn on **Action Items view** (experimental, off by default) on **Settings → Meetings** to add a **Meetings / Action Items** switcher to the sidebar. It parses checklist items locally from recent `summary.md` files, groups them by meeting and date, and lets you filter by owner, timeframe, status, or text. Clicking an item jumps straight to its source meeting and highlights it in the summary. Checking off an item stores a lightweight local override in `action-items.json` inside that meeting folder so **Update Summary** can rewrite `summary.md` without losing your checkmarks.
 
-Inside **Meetings**, the meeting header bar shows contextual actions for the selected meeting, while the top bar switches between **Home**, **Meetings**, **Ask**, and **Settings**:
+Inside **Meetings**, the meeting header bar shows contextual actions (including a toggle for the meetings list and transcript/notes pane), while the persistent left sidebar switches between **Home**, **Meetings**, **Ask**, and **Settings** (which swaps the sidebar into Settings categories with a **Back** button):
 
-- **Ask** is its own top-level tab in the workspace top bar to ask questions across past meeting summaries and connected Markdown knowledge bases. Press Return or click **Ask** to send the question; nothing is sent while you type. The answer links to the source meetings that it used, and clicking a source switches the same window to **Meetings** with that meeting selected. Closing the window cancels a running request, and the question and answer stay in memory.
+- **Ask** is its own top-level section in the workspace sidebar to ask questions across past meeting summaries and connected Markdown knowledge bases. Press Return or click **Ask** to send the question (or click a starter prompt); nothing is sent while you type. Cited sources appear in a side-by-side Sources inspector where clicking a citation opens the meeting summary or knowledge base page inline — with a one-click **Open in Meetings** or **Open in Editor** button to go deeper. Questions, answers, and session history stay in memory and clear when you close the window or click **Clear**.
 - **Retry** shows when a step of the meeting failed. The window shows the reason in place of the summary, and **Retry** tries that meeting again. It also shows for a waiting meeting that Mysli does not process, for example a meeting folder that you renamed.
 - **Copy Summary** puts the text of `summary.md` on the clipboard.
 - **Send to Knowledge Base** shows for finished meetings when at least one knowledge base is enabled.

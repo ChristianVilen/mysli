@@ -259,13 +259,17 @@ enum SettingsLayout {
     }
 
     static func fill(_ child: NSView, in parent: NSView, inset: CGFloat = 0) {
+        fill(child, in: parent, insets: NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset))
+    }
+
+    static func fill(_ child: NSView, in parent: NSView, insets: NSEdgeInsets) {
         child.translatesAutoresizingMaskIntoConstraints = false
         parent.addSubview(child)
         NSLayoutConstraint.activate([
-            child.leadingAnchor.constraint(equalTo: parent.leadingAnchor, constant: inset),
-            child.trailingAnchor.constraint(equalTo: parent.trailingAnchor, constant: -inset),
-            child.topAnchor.constraint(equalTo: parent.topAnchor, constant: inset),
-            child.bottomAnchor.constraint(equalTo: parent.bottomAnchor, constant: -inset)
+            child.leadingAnchor.constraint(equalTo: parent.leadingAnchor, constant: insets.left),
+            child.trailingAnchor.constraint(equalTo: parent.trailingAnchor, constant: -insets.right),
+            child.topAnchor.constraint(equalTo: parent.topAnchor, constant: insets.top),
+            child.bottomAnchor.constraint(equalTo: parent.bottomAnchor, constant: -insets.bottom)
         ])
     }
 
@@ -276,6 +280,8 @@ enum SettingsLayout {
         }
     }
 
+    /// Pins `child.widthAnchor` to `stack.widthAnchor`. Never combine with `stack.edgeInsets`
+    /// (it breaks horizontal insets and jams children against the edge); pad via `SettingsLayout.fill(..., insets:)` instead.
     static func add(_ child: NSView, to stack: NSStackView) {
         stack.addArrangedSubview(child)
         child.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
@@ -412,7 +418,7 @@ enum SettingsLayout {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
-        let document = SettingsDocument()
+        let document = FlippedView()
         document.translatesAutoresizingMaskIntoConstraints = false
         scroll.documentView = document
         page.translatesAutoresizingMaskIntoConstraints = false
@@ -434,8 +440,51 @@ enum SettingsLayout {
     }
 }
 
-private final class SettingsDocument: NSView {
+final class FlippedView: NSView {
     override var isFlipped: Bool { true }
+}
+
+@MainActor
+final class TintedCardView: NSView {
+    private let fillColor: NSColor
+    private let fillAlpha: CGFloat
+    private let borderColor: NSColor
+    private let borderAlpha: CGFloat
+    private let borderWidth: CGFloat
+
+    init(cornerRadius: CGFloat,
+         fillColor: NSColor,
+         fillAlpha: CGFloat,
+         borderColor: NSColor,
+         borderAlpha: CGFloat,
+         borderWidth: CGFloat = 0.75) {
+        self.fillColor = fillColor
+        self.fillAlpha = fillAlpha
+        self.borderColor = borderColor
+        self.borderAlpha = borderAlpha
+        self.borderWidth = borderWidth
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = cornerRadius
+        updateLayer()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = fillColor.withAlphaComponent(fillAlpha).cgColor
+            layer?.borderColor = borderColor.withAlphaComponent(borderAlpha).cgColor
+            layer?.borderWidth = borderWidth
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateLayer()
+    }
 }
 
 /// A note below a group. Its text lines up with the text inside the group, like a footer in System Settings.

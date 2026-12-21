@@ -5,6 +5,10 @@ import AppKit
 final class MeetingViewerSplitController: NSSplitViewController {
     static let noMeetingsMessage = "There are no meetings yet. To record one, choose\nStart Recording Meeting in the Mysli menu."
 
+    /// False when hosted inside `WorkspaceWindowController` so the window's `.toggleSidebar`
+    /// toolbar item toggles the outer app sidebar instead of the nested meetings list.
+    var interceptsWindowSidebarToggle = true
+
     let sidebar: MeetingViewerSidebarController
     let detail: MeetingViewerDetailController
     /// The background read that builds the in-memory search cache for the current meetings folder.
@@ -14,11 +18,8 @@ final class MeetingViewerSplitController: NSSplitViewController {
     /// The background check that derives which enabled KBs already contain the shown finished meeting.
     private(set) var filedStatusTask: Task<Void, Never>?
     var onFiledStatusChange: (() -> Void)?
-    var askTask: Task<Void, Never>? { askController?.task }
-    var askView: MeetingAskView { ensureAskController().view }
     private let services: MeetingViewerServices
     private let now: () -> Date
-    private var askController: MeetingAskController?
     private var listTask: Task<Void, Never>?
     private var searchCacheRoot: URL?
     private var actionItemsRoot: URL?
@@ -42,7 +43,7 @@ final class MeetingViewerSplitController: NSSplitViewController {
         list.minimumThickness = 180
         list.maximumThickness = 340
         let meeting = NSSplitViewItem(viewController: detail)
-        meeting.minimumThickness = 360
+        meeting.minimumThickness = 260
         addSplitViewItem(list)
         addSplitViewItem(meeting)
         sidebar.onSelect = { [weak self] in self?.showSelected($0) }
@@ -50,6 +51,33 @@ final class MeetingViewerSplitController: NSSplitViewController {
         sidebar.actionItemsView.onSelectMeeting = { [weak self] in self?.jumpToMeeting($0) }
         sidebar.actionItemsView.onToggleItem = { [weak self] item, done in self?.toggleActionItem(item, done: done) }
         sidebar.setActionItemsEnabled(services.actionItemsEnabled())
+        detail.configureListToggle(
+            isVisible: { [weak self] in
+                guard let self, let first = self.splitViewItems.first else { return true }
+                return !first.isCollapsed
+            },
+            onToggle: { [weak self] in
+                self?.toggleMeetingsList()
+            }
+        )
+    }
+
+    func toggleMeetingsList() {
+        super.toggleSidebar(nil)
+        detail.refreshHeaderBar()
+    }
+
+    override func toggleSidebar(_ sender: Any?) {
+        if interceptsWindowSidebarToggle {
+            toggleMeetingsList()
+        } else {
+            nextResponder?.tryToPerform(#selector(NSSplitViewController.toggleSidebar(_:)), with: sender)
+        }
+    }
+
+    override func splitViewDidResizeSubviews(_ notification: Notification) {
+        super.splitViewDidResizeSubviews(notification)
+        detail.refreshHeaderBar()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -58,7 +86,6 @@ final class MeetingViewerSplitController: NSSplitViewController {
         displayOptions = options
         sidebar.applyDisplayOptions(options)
         detail.applyDisplayOptions(options)
-        askController?.view.applyDisplayOptions(options)
     }
 
     /// Shows `meeting` and selects its row. The filter is cleared, so that the row shows.
@@ -85,7 +112,7 @@ final class MeetingViewerSplitController: NSSplitViewController {
     }
 
     /// The window closed. A list that is still being read is dropped, so nothing shows a meeting
-    /// in a closed window, and the in-memory search cache and any ask request are cancelled.
+    /// in a closed window, and the in-memory search cache is cancelled.
     func leave() {
         listTask?.cancel()
         listTask = nil
@@ -97,37 +124,11 @@ final class MeetingViewerSplitController: NSSplitViewController {
         actionItemsRoot = nil
         invalidateFiledStatus()
         filedProfilesSnapshot = []
-        askController?.reset()
-        detail.setAskView(nil)
         sidebar.updateSearchCache(nil)
         sidebar.actionItemsView.update(groups: [])
         detail.leave()
         sidebar.filter(by: "")
         selectShownMeeting()
-    }
-
-    func showAsk() {
-        let controller = ensureAskController()
-        controller.refreshKnowledgeBases()
-        detail.setAskView(controller.view)
-        controller.focus()
-    }
-
-    func hideAsk() {
-        askController?.cancel()
-        detail.setAskView(nil)
-    }
-
-    func toggleAsk() {
-        if detail.isAskVisible { hideAsk() } else { showAsk() }
-    }
-
-    /// Starts one cross-meeting question request. Call only on an explicit user action.
-    @discardableResult
-    func submitAsk(_ explicitQuestion: String? = nil) -> Task<Void, Never>? {
-        let controller = ensureAskController()
-        detail.setAskView(controller.view)
-        return controller.submit(explicitQuestion)
     }
 
     func filedKnowledgeBaseNames(for meeting: MeetingFolder) -> [String] {
@@ -206,21 +207,6 @@ final class MeetingViewerSplitController: NSSplitViewController {
         return task
     }
 
-    private func ensureAskController() -> MeetingAskController {
-        if let askController { return askController }
-        let controller = MeetingAskController(
-            services: services,
-            now: now,
-            onClose: { [weak self] in self?.hideAsk() },
-            onOpenMeeting: { [weak self] meeting in self?.openCitedMeeting(meeting) }
-        )
-        if let displayOptions {
-            controller.view.applyDisplayOptions(displayOptions)
-        }
-        askController = controller
-        return controller
-    }
-
     @discardableResult
     private func reloadList() -> Task<Void, Never> {
         listTask?.cancel()
@@ -240,8 +226,6 @@ final class MeetingViewerSplitController: NSSplitViewController {
             searchCacheRoot = nil
             sidebar.updateSearchCache(nil)
         }
-        askController?.meetingsFolderChanged(to: root)
-        askController?.refreshKnowledgeBases()
         let task = Task { [weak self] in
             let rows = await MeetingLibrary.read(from: root, recording: recording, calendar: .current)
             // The cancel and this check both run on the main actor, so only the latest list gets here.
@@ -321,17 +305,6 @@ final class MeetingViewerSplitController: NSSplitViewController {
     private func jumpToMeeting(_ meeting: MeetingFolder) {
         detail.show(meeting, pane: detail.pane)
         sidebar.selectMeeting(detail.meeting)
-    }
-
-    private func openCitedMeeting(_ meeting: MeetingFolder) {
-        if sidebar.mode != .meetings {
-            sidebar.selectMode(.meetings)
-        }
-        if !sidebar.visibleRows.contains(where: { $0.meeting == meeting }) {
-            sidebar.filter(by: "")
-        }
-        detail.show(meeting, pane: detail.pane)
-        sidebar.selectMeeting(meeting)
     }
 
     private func toggleActionItem(_ item: MeetingActionItem, done: Bool) {

@@ -330,6 +330,10 @@ private final class MeetingLibraryCell: NSTableCellView {
         lines.alignment = .leading
         lines.spacing = 1
         lines.setCustomSpacing(2, after: date)
+        lines.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        lines.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        mark.setContentHuggingPriority(.required, for: .horizontal)
+        mark.setContentCompressionResistancePriority(.required, for: .horizontal)
         for child in [lines, mark] {
             child.translatesAutoresizingMaskIntoConstraints = false
             addSubview(child)
@@ -341,6 +345,8 @@ private final class MeetingLibraryCell: NSTableCellView {
             title.trailingAnchor.constraint(lessThanOrEqualTo: lines.trailingAnchor),
             date.trailingAnchor.constraint(lessThanOrEqualTo: lines.trailingAnchor),
             snippet.trailingAnchor.constraint(equalTo: lines.trailingAnchor),
+            mark.widthAnchor.constraint(equalToConstant: 14),
+            mark.heightAnchor.constraint(equalToConstant: 14),
             mark.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             mark.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])

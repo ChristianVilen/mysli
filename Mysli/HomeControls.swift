@@ -7,9 +7,8 @@ class HoverRowButton: NSButton {
 
     override var isEnabled: Bool {
         didSet {
-            if !isEnabled && isHovered {
-                isHovered = false
-                updateAppearance()
+            if !isEnabled {
+                resetHover()
             }
         }
     }
@@ -49,13 +48,34 @@ class HoverRowButton: NSButton {
     }
 
     override func mouseExited(with event: NSEvent) {
-        guard isHovered else { return }
-        isHovered = false
-        updateAppearance()
+        resetHover()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        resetHover()
+        super.mouseDown(with: event)
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        resetHover()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            resetHover()
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        updateAppearance()
+    }
+
+    private func resetHover() {
+        guard isHovered else { return }
+        isHovered = false
         updateAppearance()
     }
 
@@ -186,12 +206,186 @@ final class HomeAttentionChipButton: NSButton {
 }
 
 @MainActor
+final class HomeQuickActionChipButton: NSButton {
+    init(action: HomeQuickAction) {
+        super.init(frame: .zero)
+        title = action.title
+        bezelStyle = .rounded
+        controlSize = .regular
+        image = NSImage(systemSymbolName: action.symbolName, accessibilityDescription: nil)
+        symbolConfiguration = NSImage.SymbolConfiguration(scale: .small)
+        imagePosition = .imageLeading
+        imageHugsTitle = true
+        keyEquivalent = ""
+        if action.isActive {
+            bezelColor = .systemTeal
+            tintProminence = .secondary
+            contentTintColor = .systemTeal
+            attributedTitle = NSAttributedString(
+                string: action.title,
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: NSFont.systemFontSize(for: .regular), weight: .medium),
+                    .foregroundColor: NSColor.systemTeal
+                ]
+            )
+        }
+        setAccessibilityLabel(action.accessibilityLabel)
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+}
+
+@MainActor
+final class HomeQuickAskBarView: NSView, NSTextFieldDelegate {
+    let questionField = NSTextField()
+    let askButton = NSButton(title: "Ask", target: nil, action: nil)
+    var onSubmit: ((String) -> Void)?
+
+    private let glass = SettingsGlass(radius: 12)
+
+    var focusableControls: [NSView] {
+        [questionField, askButton]
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+
+        let icon = NSImageView()
+        let iconConfig = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        icon.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)?
+            .withSymbolConfiguration(iconConfig)
+        icon.contentTintColor = .secondaryLabelColor
+        icon.setContentHuggingPriority(.required, for: .horizontal)
+        icon.setContentCompressionResistancePriority(.required, for: .horizontal)
+        icon.setAccessibilityElement(false)
+
+        questionField.isBordered = false
+        questionField.drawsBackground = false
+        questionField.focusRingType = .none
+        questionField.font = .systemFont(ofSize: 13)
+        questionField.textColor = .labelColor
+        questionField.usesSingleLineMode = true
+        questionField.lineBreakMode = .byTruncatingTail
+        questionField.placeholderString = "Ask across your meetings…"
+        questionField.setAccessibilityLabel("Ask across your meetings")
+        questionField.delegate = self
+        questionField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        questionField.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+
+        askButton.bezelStyle = .rounded
+        askButton.controlSize = .small
+        askButton.keyEquivalent = ""
+        askButton.target = self
+        askButton.action = #selector(askClicked)
+        askButton.isEnabled = false
+        askButton.setAccessibilityLabel("Ask")
+        askButton.setContentHuggingPriority(.required, for: .horizontal)
+        askButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let row = NSStackView(views: [icon, questionField, askButton])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.distribution = .fill
+        row.spacing = 8
+        row.translatesAutoresizingMaskIntoConstraints = false
+        glass.content.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: glass.content.leadingAnchor, constant: 12),
+            row.trailingAnchor.constraint(equalTo: glass.content.trailingAnchor, constant: -10),
+            row.topAnchor.constraint(equalTo: glass.content.topAnchor, constant: 8),
+            row.bottomAnchor.constraint(equalTo: glass.content.bottomAnchor, constant: -8),
+            glass.heightAnchor.constraint(greaterThanOrEqualToConstant: 40)
+        ])
+        SettingsLayout.fill(glass, in: self)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func updatePlaceholder(hasKnowledgeBases: Bool) {
+        let placeholder = hasKnowledgeBases
+            ? "Ask your meetings and docs…"
+            : "Ask across your meetings…"
+        if questionField.placeholderString != placeholder {
+            questionField.placeholderString = placeholder
+            questionField.setAccessibilityLabel(hasKnowledgeBases ? "Ask your meetings and docs" : "Ask across your meetings")
+        }
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        updateAskButtonState()
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard commandSelector == #selector(NSResponder.insertNewline(_:)) else { return false }
+        submitIfNonEmpty()
+        return true
+    }
+
+    @objc private func askClicked() {
+        submitIfNonEmpty()
+    }
+
+    private func submitIfNonEmpty() {
+        let trimmed = questionField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        questionField.stringValue = ""
+        updateAskButtonState()
+        onSubmit?(trimmed)
+    }
+
+    private func updateAskButtonState() {
+        let hasText = !questionField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        askButton.isEnabled = hasText
+    }
+}
+
+@MainActor
+final class HomeRowIconButton: HoverRowButton {
+    init(symbolName: String, accessibilityLabel: String, toolTip: String) {
+        super.init(cornerRadius: 6)
+        let icon = NSImageView()
+        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+        icon.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config)
+        icon.contentTintColor = .secondaryLabelColor
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(icon)
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 26),
+            heightAnchor.constraint(equalToConstant: 26),
+            icon.centerXAnchor.constraint(equalTo: centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+        Self.hideInternalAccessibility(in: icon)
+        self.toolTip = toolTip
+        setAccessibilityLabel(accessibilityLabel)
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+        updateAppearance()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+}
+
+@MainActor
 final class HomeRecentMeetingRowButton: HoverRowButton {
+    let sendToKBButton: HomeRowIconButton?
     private let pillContainer = NSView()
     private let pillTint: NSColor
 
-    init(meeting: HomeRecentMeeting, timeText: String) {
+    init(meeting: HomeRecentMeeting, timeText: String, showSendToKB: Bool = false) {
         pillTint = Self.pillColor(for: meeting.status)
+        if showSendToKB {
+            sendToKBButton = HomeRowIconButton(
+                symbolName: "tray.and.arrow.up",
+                accessibilityLabel: "Send \(meeting.title) to Knowledge Base",
+                toolTip: "Send to Knowledge Base…"
+            )
+        } else {
+            sendToKBButton = nil
+        }
         super.init(cornerRadius: 8)
 
         let titleField = NSTextField(labelWithString: meeting.title)
@@ -207,13 +401,19 @@ final class HomeRecentMeetingRowButton: HoverRowButton {
         leftStack.setHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
         SettingsLayout.add(titleField, to: leftStack)
 
-        if !timeText.isEmpty {
-            let timeField = NSTextField(labelWithString: timeText)
-            timeField.font = .systemFont(ofSize: 11)
-            timeField.textColor = .secondaryLabelColor
-            timeField.lineBreakMode = .byTruncatingTail
-            timeField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            SettingsLayout.add(timeField, to: leftStack)
+        var subtitleParts: [String] = []
+        if !timeText.isEmpty { subtitleParts.append(timeText) }
+        let filedText = meeting.filedInKnowledgeBases.isEmpty
+            ? nil
+            : "Filed in \(meeting.filedInKnowledgeBases.joined(separator: ", "))"
+        if let filedText { subtitleParts.append(filedText) }
+        if !subtitleParts.isEmpty {
+            let subtitleField = NSTextField(labelWithString: subtitleParts.joined(separator: " · "))
+            subtitleField.font = .systemFont(ofSize: 11)
+            subtitleField.textColor = .secondaryLabelColor
+            subtitleField.lineBreakMode = .byTruncatingTail
+            subtitleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            SettingsLayout.add(subtitleField, to: leftStack)
         }
 
         let pillLabel = NSTextField(labelWithString: meeting.status.label)
@@ -241,21 +441,41 @@ final class HomeRecentMeetingRowButton: HoverRowButton {
         chevron.contentTintColor = .tertiaryLabelColor
         chevron.setContentHuggingPriority(.required, for: .horizontal)
 
-        let row = NSStackView(views: [leftStack, pillContainer, chevron])
+        var rowViews: [NSView] = [leftStack]
+        if let sendToKBButton {
+            rowViews.append(sendToKBButton)
+        }
+        rowViews.append(contentsOf: [pillContainer, chevron])
+
+        let row = NSStackView(views: rowViews)
         row.orientation = .horizontal
         row.alignment = .centerY
         row.distribution = .fill
         row.spacing = 8
         row.edgeInsets = NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
         SettingsLayout.fill(row, in: self)
-        Self.hideInternalAccessibility(in: row)
+        Self.hideInternalAccessibility(in: leftStack)
+        Self.hideInternalAccessibility(in: pillContainer)
+        Self.hideInternalAccessibility(in: chevron)
 
-        let parts = [meeting.title, timeText, meeting.status.label].filter { !$0.isEmpty }
+        let parts = [meeting.title, timeText, filedText ?? "", meeting.status.label].filter { !$0.isEmpty }
         setAccessibilityLabel(parts.joined(separator: ", "))
         updateAppearance()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        if let sendToKBButton {
+            let buttonPoint = sendToKBButton.convert(local, from: self)
+            if sendToKBButton.bounds.contains(buttonPoint) {
+                return sendToKBButton
+            }
+        }
+        return self
+    }
 
     override func updateAppearance() {
         super.updateAppearance()
@@ -297,8 +517,7 @@ final class PrepRelatedDocRowButton: HoverRowButton {
             SettingsLayout.add(excerptLabel, to: stack)
         }
 
-        stack.edgeInsets = NSEdgeInsets(top: 5, left: 6, bottom: 5, right: 6)
-        SettingsLayout.fill(stack, in: self)
+        SettingsLayout.fill(stack, in: self, insets: NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8))
         Self.hideInternalAccessibility(in: stack)
 
         let pathText = "\(doc.vaultName) / \(doc.relativePath)"

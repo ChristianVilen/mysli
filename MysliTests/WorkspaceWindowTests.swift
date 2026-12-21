@@ -110,7 +110,6 @@ final class WorkspaceWindowTests: XCTestCase {
             onSaveNotes: { _ in },
             openURL: { _ in },
             onOpenMeeting: { _ in },
-            onRecordNow: { _ in },
             onDismiss: onDismiss
         )
     }
@@ -171,7 +170,7 @@ final class WorkspaceWindowTests: XCTestCase {
     }
 
     @MainActor
-    func testSwitchingTabsUpdatesTopBarStabilityTitlesAndAskStyle() throws {
+    func testSwitchingTabsUpdatesTopBarStabilityAndTitles() throws {
         let meeting = try makeMeeting(title: "Quarterly Sync", at: localDate(2026, 12, 18, 10, 30))
         let controller = WorkspaceWindowController(
             services: makeServices(wordsToCheck: { _ in 2 }),
@@ -185,18 +184,15 @@ final class WorkspaceWindowTests: XCTestCase {
         }
 
         let window = try XCTUnwrap(controller.window)
-        XCTAssertNil(window.toolbar)
-        XCTAssertTrue(window.titlebarAppearsTransparent)
-        XCTAssertTrue(controller.topBar.trackingAreas.isEmpty, "top bar itself must have zero tracking areas")
-        XCTAssertEqual(controller.tabControl.segmentCount, 4)
-        XCTAssertEqual(controller.toggleSidebarButton.keyEquivalent, "")
+        XCTAssertTrue(window.toolbar === controller.workspaceToolbar)
+        XCTAssertFalse(controller.workspaceToolbar.autosavesConfiguration, "toolbar must never write preferences")
+        XCTAssertEqual(controller.sidebarController.settingsButton.keyEquivalent, "")
 
         controller.show(.home)
         window.contentView?.layoutSubtreeIfNeeded()
-        let homeTabMidX = controller.tabControl.frame.midX
         XCTAssertEqual(window.title, Bundle.main.appName)
         XCTAssertEqual(window.subtitle, "")
-        XCTAssertTrue(controller.toggleSidebarButton.isHidden)
+        XCTAssertFalse(controller.isAppSidebarCollapsed)
 
         let beforeTabSwitch = window.frame
         controller.showMeeting(meeting)
@@ -205,19 +201,19 @@ final class WorkspaceWindowTests: XCTestCase {
         let detail = split.detail
         XCTAssertEqual(window.frame, beforeTabSwitch)
         XCTAssertEqual(controller.selectedTab, .meetings)
-        XCTAssertEqual(controller.tabControl.selectedSegment, WorkspaceWindowController.Tab.meetings.rawValue)
-        XCTAssertEqual(controller.tabControl.frame.midX, homeTabMidX, accuracy: 0.5)
-        XCTAssertFalse(controller.toggleSidebarButton.isHidden)
-        XCTAssertEqual(controller.toggleSidebarButton.frame.minX, WorkspaceTopBar.windowedLeadingInset, accuracy: 0.5)
+        XCTAssertEqual(controller.sidebarController.selectedItem, .meetings)
+        XCTAssertFalse(controller.isAppSidebarCollapsed)
         XCTAssertFalse(detail.headerBar.isHidden)
+        XCTAssertFalse(detail.listToggleButton.isHidden)
         XCTAssertFalse(detail.metadataLabel.stringValue.isEmpty)
         XCTAssertTrue(detail.retryButton.isHidden)
         XCTAssertTrue(detail.sendToKBButton.isHidden)
         XCTAssertFalse(detail.copySummaryButton.isHidden)
         XCTAssertFalse(detail.moreButton.isHidden)
         XCTAssertTrue(detail.headerMoreMenu === controller.moreMenu)
-        for button: NSButton in [detail.retryButton, detail.checkWordsButton, detail.sendToKBButton,
-                                 detail.copySummaryButton, detail.moreButton, detail.inspectorToggleButton] {
+        for button: NSButton in [detail.listToggleButton, detail.retryButton, detail.checkWordsButton,
+                                 detail.sendToKBButton, detail.copySummaryButton, detail.moreButton,
+                                 detail.inspectorToggleButton] {
             XCTAssertEqual(button.keyEquivalent, "", "header buttons must never own window-local key equivalents")
             XCTAssertFalse(button.accessibilityLabel()?.isEmpty ?? true)
             XCTAssertFalse(button.toolTip?.isEmpty ?? true)
@@ -225,48 +221,37 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertEqual(window.title, "Quarterly Sync")
         XCTAssertFalse(window.subtitle.isEmpty)
 
-        controller.windowWillEnterFullScreen(Notification(name: NSWindow.willEnterFullScreenNotification, object: window))
-        controller.topBar.layoutSubtreeIfNeeded()
-        XCTAssertEqual(controller.toggleSidebarButton.frame.minX, WorkspaceTopBar.fullScreenLeadingInset, accuracy: 0.5)
-        XCTAssertEqual(controller.tabControl.frame.midX, homeTabMidX, accuracy: 0.5)
-
-        controller.windowDidExitFullScreen(Notification(name: NSWindow.didExitFullScreenNotification, object: window))
-        controller.topBar.layoutSubtreeIfNeeded()
-        XCTAssertEqual(controller.toggleSidebarButton.frame.minX, WorkspaceTopBar.windowedLeadingInset, accuracy: 0.5)
-        XCTAssertEqual(controller.tabControl.frame.midX, homeTabMidX, accuracy: 0.5)
-
-        controller.tabControl.selectedSegment = WorkspaceWindowController.Tab.ask.rawValue
-        _ = controller.tabControl.sendAction(controller.tabControl.action, to: controller.tabControl.target)
-        controller.topBar.layoutSubtreeIfNeeded()
+        controller.sidebarController.selectItem(.ask)
         XCTAssertEqual(window.frame, beforeTabSwitch)
         XCTAssertEqual(controller.selectedTab, .ask)
-        XCTAssertEqual(controller.tabControl.frame.midX, homeTabMidX, accuracy: 0.5)
+        XCTAssertEqual(controller.sidebarController.selectedItem, .ask)
         XCTAssertEqual(window.title, "Ask")
         XCTAssertEqual(window.subtitle, "")
-        XCTAssertTrue(controller.toggleSidebarButton.isHidden)
-        let askView = try XCTUnwrap(controller.askView)
-        XCTAssertEqual(askView.style, .fullPage)
-        XCTAssertTrue(askView.closeButton.isHidden)
+        XCTAssertNotNil(controller.askView)
 
-        controller.tabControl.selectedSegment = WorkspaceWindowController.Tab.settings.rawValue
-        _ = controller.tabControl.sendAction(controller.tabControl.action, to: controller.tabControl.target)
-        controller.topBar.layoutSubtreeIfNeeded()
+        controller.sidebarController.settingsButton.performClick(nil)
         XCTAssertEqual(window.frame, beforeTabSwitch)
         XCTAssertEqual(controller.selectedTab, .settings)
-        XCTAssertEqual(controller.tabControl.frame.midX, homeTabMidX, accuracy: 0.5)
+        XCTAssertEqual(controller.previousWorkspaceTab, .ask)
+        XCTAssertTrue(window.toolbar === controller.workspaceToolbar)
         XCTAssertEqual(window.title, "Settings")
         XCTAssertEqual(window.subtitle, "")
-        XCTAssertFalse(controller.toggleSidebarButton.isHidden)
     }
 
     @MainActor
     func testSwitchingTabsNeverResizesWindowAcrossCompactDefaultAndWideSizes() throws {
+        let hosted = makeSettingsController()
+        defer {
+            hosted.controller.close()
+            hosted.cleanup()
+        }
         let controller = WorkspaceWindowController(
             services: makeServices(wordsToCheck: { _ in 2 }),
             activation: .fake(),
             present: { _ in },
             presentSheet: { _, _ in }
         )
+        controller.attachSettings(hosted.controller)
         defer {
             controller.meetingsSplit?.leave()
             controller.close()
@@ -274,58 +259,20 @@ final class WorkspaceWindowTests: XCTestCase {
         let window = try XCTUnwrap(controller.window)
 
         let sizes = [
-            ("default", NSSize(width: 1060, height: 700)),
+            ("default", WorkspaceWindowController.defaultContentSize),
             ("wide", NSSize(width: 1600, height: 1000)),
-            ("compact", NSSize(width: 640, height: 480))
+            ("compact", NSSize(width: 640, height: 460))
         ]
         for (label, size) in sizes {
             window.setContentSize(size)
             let expectedFrame = window.frame
-            controller.topBar.layoutSubtreeIfNeeded()
-            let expectedTabMidX = controller.tabControl.frame.midX
 
-            for tab: WorkspaceWindowController.Tab in [.meetings, .ask, .home] {
+            for tab: WorkspaceTab in [.meetings, .ask, .settings, .home] {
                 controller.selectTab(tab)
-                controller.topBar.layoutSubtreeIfNeeded()
+                if label == "compact" {
+                    window.contentView?.layoutSubtreeIfNeeded()
+                }
                 XCTAssertEqual(window.frame, expectedFrame, "\(label) \(tab.title) changed frame")
-                XCTAssertEqual(controller.tabControl.frame.midX, expectedTabMidX, accuracy: 0.5, "\(label) \(tab.title) shifted top menu")
-            }
-        }
-    }
-
-    @MainActor
-    func testSwitchingToHostedSettingsNeverResizesWindowAcrossCompactDefaultAndWideSizes() throws {
-        let hosted = makeSettingsController()
-        defer {
-            hosted.controller.close()
-            hosted.cleanup()
-        }
-        let controller = WorkspaceWindowController(
-            services: makeServices(),
-            activation: .fake(),
-            present: { _ in },
-            presentSheet: { _, _ in }
-        )
-        controller.attachSettings(hosted.controller)
-        defer { controller.close() }
-        let window = try XCTUnwrap(controller.window)
-
-        let sizes = [
-            ("default", NSSize(width: 1060, height: 700)),
-            ("wide", NSSize(width: 1600, height: 1000)),
-            ("compact", NSSize(width: 640, height: 480))
-        ]
-        for (label, size) in sizes {
-            window.setContentSize(size)
-            let expectedFrame = window.frame
-            controller.topBar.layoutSubtreeIfNeeded()
-            let expectedTabMidX = controller.tabControl.frame.midX
-
-            for tab: WorkspaceWindowController.Tab in [.settings, .home] {
-                controller.selectTab(tab)
-                controller.topBar.layoutSubtreeIfNeeded()
-                XCTAssertEqual(window.frame, expectedFrame, "\(label) \(tab.title) changed frame")
-                XCTAssertEqual(controller.tabControl.frame.midX, expectedTabMidX, accuracy: 0.5, "\(label) \(tab.title) shifted top menu")
             }
         }
     }
@@ -694,38 +641,44 @@ final class WorkspaceWindowTests: XCTestCase {
         }
 
         let window = try XCTUnwrap(controller.window)
-        let toggleButton = controller.toggleSidebarButton
-        let action = try XCTUnwrap(toggleButton.action)
-        XCTAssertEqual(action, #selector(NSSplitViewController.toggleSidebar(_:)))
+        let action = #selector(NSSplitViewController.toggleSidebar(_:))
 
         controller.show(.home)
-        XCTAssertTrue(toggleButton.isHidden)
-        XCTAssertFalse(toggleButton.isEnabled)
+        XCTAssertTrue(window.toolbar === controller.workspaceToolbar)
+        XCTAssertFalse(controller.isAppSidebarCollapsed)
         XCTAssertTrue(window.initialFirstResponder === controller.homeView.controls.first)
         controller.toggleSidebar(nil)
+        XCTAssertTrue(controller.isAppSidebarCollapsed)
         XCTAssertNil(controller.meetingsSplit)
+        controller.toggleSidebar(nil)
+        XCTAssertFalse(controller.isAppSidebarCollapsed)
 
         controller.selectTab(.meetings)
         let split = try XCTUnwrap(controller.meetingsSplit)
         let sidebarItem = try XCTUnwrap(split.splitViewItems.first)
-        XCTAssertFalse(toggleButton.isHidden)
-        XCTAssertTrue(toggleButton.isEnabled)
         XCTAssertTrue(window.initialFirstResponder === split.sidebar.tableView)
 
-        let initiallyCollapsed = sidebarItem.isCollapsed
-        window.makeFirstResponder(window)
-        XCTAssertTrue(window.tryToPerform(action, with: toggleButton))
-        XCTAssertEqual(sidebarItem.isCollapsed, !initiallyCollapsed)
+        window.makeFirstResponder(split.sidebar.tableView)
+        XCTAssertTrue(window.tryToPerform(action, with: nil))
+        XCTAssertTrue(controller.isAppSidebarCollapsed, "window toggle collapses the outer app sidebar even when meetings list has focus")
+        XCTAssertFalse(sidebarItem.isCollapsed, "outer toggle must not collapse nested meetings list")
         controller.toggleSidebar(nil)
+        XCTAssertFalse(controller.isAppSidebarCollapsed)
+
+        let initiallyCollapsed = sidebarItem.isCollapsed
+        split.detail.listToggleButton.performClick(nil)
+        XCTAssertEqual(sidebarItem.isCollapsed, !initiallyCollapsed, "meetings header list toggle collapses the meetings list")
+        split.detail.listToggleButton.performClick(nil)
         XCTAssertEqual(sidebarItem.isCollapsed, initiallyCollapsed)
 
         controller.selectTab(.ask)
         let askView = try XCTUnwrap(controller.askView)
-        XCTAssertTrue(toggleButton.isHidden)
-        XCTAssertFalse(toggleButton.isEnabled)
         XCTAssertTrue(window.initialFirstResponder === askView.questionField)
         controller.toggleSidebar(nil)
-        XCTAssertEqual(sidebarItem.isCollapsed, initiallyCollapsed, "toggleSidebar must no-op on Ask")
+        XCTAssertTrue(controller.isAppSidebarCollapsed)
+        controller.toggleSidebar(nil)
+        XCTAssertFalse(controller.isAppSidebarCollapsed)
+        XCTAssertEqual(sidebarItem.isCollapsed, initiallyCollapsed)
     }
 
     @MainActor
@@ -764,7 +717,7 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertEqual(hosted.controller.selectedPage, .ai)
         XCTAssertTrue(hosted.controller.isWindowShowingSettings)
         XCTAssertTrue(workspace.validateMenuItem(findItem))
-        XCTAssertFalse(workspace.toggleSidebarButton.isHidden)
+        XCTAssertTrue(workspace.window?.toolbar === workspace.workspaceToolbar)
         XCTAssertTrue(workspace.window?.initialFirstResponder === hosted.controller.sidebar.tableView)
 
         let settingsSidebarItem = try XCTUnwrap(hosted.controller.settingsSidebarItem)
@@ -777,6 +730,12 @@ final class WorkspaceWindowTests: XCTestCase {
         workspace.showFind(findItem)
         XCTAssertTrue(workspace.window?.firstResponder === hosted.controller.sidebar.searchField.currentEditor()
                       || workspace.window?.firstResponder === hosted.controller.sidebar.searchField)
+
+        XCTAssertFalse(hosted.controller.sidebar.backButton.isHidden)
+        XCTAssertEqual(hosted.controller.sidebar.backButton.keyEquivalent, "")
+        hosted.controller.sidebar.backButton.performClick(nil)
+        XCTAssertEqual(workspace.selectedTab, .home, "Clicking Back in hosted Settings returns to previous workspace section")
+        XCTAssertFalse(workspace.isAppSidebarCollapsed)
     }
 
     @MainActor
@@ -862,8 +821,7 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertEqual(presented.count, 1)
         XCTAssertTrue(presented[0] === workspace.window)
         XCTAssertEqual(workspace.selectedTab, .settings)
-        XCTAssertTrue(workspace.topBar.isHidden, "Onboarding must hide the workspace top bar")
-        XCTAssertTrue(workspace.toggleSidebarButton.isHidden)
+        XCTAssertNil(workspace.window?.toolbar, "Onboarding must hide the workspace toolbar")
         XCTAssertFalse(workspace.validateMenuItem(findItem))
         XCTAssertFalse(settingsController.isWindowShowingSettings)
         XCTAssertEqual(policies, [.regular])
@@ -873,9 +831,7 @@ final class WorkspaceWindowTests: XCTestCase {
 
         XCTAssertTrue(onboarding.isFinished)
         XCTAssertEqual(workspace.selectedTab, .home)
-        XCTAssertFalse(workspace.topBar.isHidden, "Finishing onboarding must reveal the workspace top bar")
-        workspace.window?.contentView?.layoutSubtreeIfNeeded()
-        XCTAssertEqual(workspace.topBar.frame.height, WorkspaceTopBar.height, accuracy: 0.5)
+        XCTAssertTrue(workspace.window?.toolbar === workspace.workspaceToolbar, "Finishing onboarding must reveal the workspace toolbar")
         XCTAssertEqual(presented.count, 1, "Onboarding finish must transition in place without reopening")
         XCTAssertEqual(policies, [.regular], "Onboarding finish must not bounce activation policy")
     }
@@ -897,6 +853,7 @@ final class WorkspaceWindowTests: XCTestCase {
             presentSheet: { _, _ in }
         )
         defer {
+            controller.askController?.reset()
             controller.meetingsSplit?.leave()
             controller.close()
         }
@@ -923,10 +880,14 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertEqual(controller.detail?.meeting, second)
 
         controller.selectTab(.ask)
+        window.contentView?.layoutSubtreeIfNeeded()
         let askView = try XCTUnwrap(controller.askView)
         askView.showState(.answered(answer))
         XCTAssertEqual(askView.sourceButtons.count, 1)
         askView.sourceButtons[0].performClick(nil)
+        XCTAssertEqual(controller.selectedTab, .ask, "Clicking a cited source opens the inline Source Reader without leaving Ask")
+        XCTAssertEqual(askView.sourceInspector.readingSource?.meeting, first)
+        askView.sourceInspector.openFullSourceButton.performClick(nil)
         XCTAssertTrue(controller.window === window)
         XCTAssertEqual(controller.selectedTab, .meetings)
         XCTAssertEqual(controller.detail?.meeting, first)
@@ -1104,14 +1065,138 @@ final class WorkspaceWindowTests: XCTestCase {
 
         let controls = controller.homeView.controls
         XCTAssertGreaterThanOrEqual(controls.count, 5)
-        for (control, next) in zip(controls, controls.dropFirst() + [controls[0]]) {
+        let fullLoop: [NSView] = [controller.sidebarController.tableView, controller.sidebarController.settingsButton] + controls
+        for (control, next) in zip(fullLoop, fullLoop.dropFirst() + [fullLoop[0]]) {
             XCTAssertTrue(control.nextKeyView === next)
+        }
+        for control in controls {
             XCTAssertFalse(control.accessibilityLabel()?.isEmpty ?? true, "\(control) has no VoiceOver label")
         }
         let recentButton = try XCTUnwrap(controls.first { $0 is HomeRecentMeetingRowButton })
         for label in descendants(recentButton).compactMap({ $0 as? NSTextField }) {
             XCTAssertFalse(label.isAccessibilityElement(), "internal row label must not duplicate VoiceOver reading")
         }
+    }
+
+    @MainActor
+    func testWorkspaceSidebarSelectionSuppressionEmptySelectionReturnKeyAndSettingsClick() throws {
+        let sidebar = WorkspaceSidebarController()
+        var selected: [WorkspaceTab] = []
+        sidebar.onSelect = { selected.append($0) }
+
+        // Programmatic setSelected suppresses onSelect.
+        sidebar.setSelected(.meetings)
+        XCTAssertEqual(sidebar.selectedItem, .meetings)
+        XCTAssertEqual(sidebar.tableView.selectedRow, 1)
+        XCTAssertTrue(selected.isEmpty)
+
+        // Setting .settings allows empty selection and deselects primary rows.
+        sidebar.setSelected(.settings)
+        XCTAssertEqual(sidebar.selectedItem, .settings)
+        XCTAssertTrue(sidebar.tableView.allowsEmptySelection)
+        XCTAssertEqual(sidebar.tableView.selectedRow, -1)
+        XCTAssertTrue(selected.isEmpty)
+
+        // Selecting a table row fires onSelect and restores non-empty selection.
+        sidebar.setSelected(.home)
+        XCTAssertFalse(sidebar.tableView.allowsEmptySelection)
+        sidebar.tableView.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
+        XCTAssertEqual(sidebar.selectedItem, .ask)
+        XCTAssertEqual(selected, [.ask])
+
+        // Return key on selected row activates it again.
+        let returnEvent = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, characters: "\r",
+            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
+        ))
+        sidebar.tableView.keyDown(with: returnEvent)
+        XCTAssertEqual(selected, [.ask, .ask])
+
+        // Clicking Settings updates selectedItem and fires onSelect(.settings).
+        sidebar.settingsButton.performClick(nil)
+        XCTAssertEqual(sidebar.selectedItem, .settings)
+        XCTAssertEqual(sidebar.tableView.selectedRow, -1)
+        XCTAssertEqual(selected, [.ask, .ask, .settings])
+    }
+
+    @MainActor
+    func testLeaveSettingsRestoresPreviousTabAndIgnoresNonSettingsOrOnboarding() throws {
+        let suite = "WorkspaceWindowTests.LeaveSettings.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
+        let onboarding = Onboarding(settings: settings, defaults: defaults, screenshotConflicts: { [] })
+        let hosted = makeSettingsController(defaultsSuite: suite, onboarding: onboarding)
+        defer {
+            hosted.controller.close()
+            hosted.cleanup()
+        }
+        let workspace = WorkspaceWindowController(
+            services: makeServices(),
+            activation: .fake(),
+            present: { _ in },
+            presentSheet: { _, _ in }
+        )
+        workspace.attachSettings(hosted.controller)
+        defer { workspace.close() }
+
+        // Ignored while not on .settings.
+        workspace.selectTab(.ask)
+        workspace.leaveSettings()
+        XCTAssertEqual(workspace.selectedTab, .ask)
+
+        // Ignored while onboarding is active.
+        workspace.selectTab(.settings)
+        XCTAssertEqual(workspace.selectedTab, .settings)
+        workspace.leaveSettings()
+        XCTAssertEqual(workspace.selectedTab, .settings, "leaveSettings must not exit active onboarding")
+
+        // Once onboarding finishes, entering Settings from Ask and leaving returns to Ask.
+        onboarding.skip()
+        workspace.selectTab(.ask)
+        workspace.selectTab(.settings)
+        XCTAssertEqual(workspace.selectedTab, .settings)
+        workspace.leaveSettings()
+        XCTAssertEqual(workspace.selectedTab, .ask)
+    }
+
+    @MainActor
+    func testHostedSettingsKeyViewLoopIncludesBackButtonAndTabSwitchesRestoreFocus() throws {
+        let hosted = makeSettingsController()
+        defer {
+            hosted.controller.close()
+            hosted.cleanup()
+        }
+        let workspace = WorkspaceWindowController(
+            services: makeServices(),
+            activation: .fake(),
+            present: { _ in },
+            presentSheet: { _, _ in }
+        )
+        workspace.attachSettings(hosted.controller)
+        defer { workspace.close() }
+
+        let window = try XCTUnwrap(workspace.window)
+
+        // Hosted Settings key-view loop starts with backButton -> searchField -> tableView.
+        XCTAssertTrue(hosted.controller.sidebar.backButton.nextKeyView === hosted.controller.sidebar.searchField)
+        XCTAssertTrue(hosted.controller.sidebar.searchField.nextKeyView === hosted.controller.sidebar.tableView)
+
+        workspace.show(.home)
+        window.makeFirstResponder(workspace.sidebarController.settingsButton)
+        workspace.sidebarController.settingsButton.performClick(nil)
+        XCTAssertEqual(workspace.selectedTab, .settings)
+        XCTAssertTrue(window.firstResponder === hosted.controller.sidebar.tableView,
+                      "switching to Settings must restore first responder rather than dropping to NSWindow")
+
+        window.makeFirstResponder(hosted.controller.sidebar.backButton)
+        hosted.controller.sidebar.backButton.performClick(nil)
+        XCTAssertEqual(workspace.selectedTab, .home)
+        XCTAssertTrue(window.firstResponder === workspace.homeView.controls.first,
+                      "clicking Back from Settings must restore focus on the workspace tab")
     }
 
     @MainActor
@@ -1540,13 +1625,21 @@ final class WorkspaceWindowTests: XCTestCase {
         window.setContentSize(NSSize(width: 1440, height: 860))
         try writeWindowPictures(named: "workspace-meetings-wide")
 
-        window.setContentSize(NSSize(width: 1060, height: 700))
+        window.setContentSize(WorkspaceWindowController.defaultContentSize)
         controller.selectTab(.ask)
         let askView = try XCTUnwrap(controller.askView)
+        askView.setKnowledgeBasesAvailable(true, names: ["aero-aa-docs"])
+        try writeWindowPictures(named: "workspace-ask-idle")
+
         let doneMeetings = split.sidebar.rows.filter { $0.state == .done }.map(\.meeting)
-        askView.setQuestion("What did we decide about version 2.4 and slow sync?")
-        askView.showState(.answered(MeetingViewerSample.sampleAskAnswer(meetings: Array(doneMeetings.prefix(3)))))
+        let sampleAnswer = MeetingViewerSample.sampleAskAnswer(meetings: Array(doneMeetings.prefix(3)))
+        askView.showAnswer(sampleAnswer, for: "What did we decide about version 2.4 and slow sync?")
         try writeWindowPictures(named: "workspace-ask")
+
+        if let firstSource = sampleAnswer.sources.first {
+            await askView.sourceInspector.openReader(for: firstSource).value
+            try writeWindowPictures(named: "workspace-ask-reader")
+        }
 
         controller.selectTab(.settings)
         try writeWindowPictures(named: "workspace-settings")

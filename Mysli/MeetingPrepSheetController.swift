@@ -18,7 +18,6 @@ final class MeetingPrepSheetController: NSWindowController, NSTextViewDelegate {
     let briefSpinner = NSProgressIndicator()
     let briefErrorLabel = NSTextField(wrappingLabelWithString: "")
     let briefResultLabel = NSTextField(wrappingLabelWithString: "")
-    let recordNowButton = NSButton(title: "Record Now", target: nil, action: nil)
 
     private(set) var context: MeetingPrepContext = .empty
     private(set) var actionCheckboxes: [(item: MeetingActionItem, button: NSButton)] = []
@@ -42,7 +41,6 @@ final class MeetingPrepSheetController: NSWindowController, NSTextViewDelegate {
     private let toggleActionItem: @MainActor (MeetingActionItem, Bool) throws -> Void
     private let openURL: (URL) -> Void
     private let onOpenMeeting: (MeetingFolder) -> Void
-    private let onRecordNow: (String?) -> Void
     private let onDismiss: (NSWindow) -> Void
 
     private var completedActionItemKeys: Set<String> = []
@@ -69,7 +67,6 @@ final class MeetingPrepSheetController: NSWindowController, NSTextViewDelegate {
          },
          openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
          onOpenMeeting: @escaping (MeetingFolder) -> Void,
-         onRecordNow: @escaping (String?) -> Void,
          onDismiss: @escaping (NSWindow) -> Void) {
         self.occurrence = occurrence
         self.now = now
@@ -84,7 +81,6 @@ final class MeetingPrepSheetController: NSWindowController, NSTextViewDelegate {
         self.toggleActionItem = toggleActionItem
         self.openURL = openURL
         self.onOpenMeeting = onOpenMeeting
-        self.onRecordNow = onRecordNow
         self.onDismiss = onDismiss
 
         let sheet = NSWindow(
@@ -322,14 +318,6 @@ final class MeetingPrepSheetController: NSWindowController, NSTextViewDelegate {
         startBriefGeneration()
     }
 
-    @objc private func recordNowClicked() {
-        flushPendingNotesSave()
-        let trimmed = notesTextView.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        let notesToPass = trimmed.isEmpty ? nil : trimmed
-        dismiss()
-        onRecordNow(notesToPass)
-    }
-
     @objc private func dynamicButtonClicked(_ sender: NSButton) {
         buttonHandlers[ObjectIdentifier(sender)]?()
     }
@@ -347,24 +335,7 @@ final class MeetingPrepSheetController: NSWindowController, NSTextViewDelegate {
         subtitleLabel.textColor = .secondaryLabelColor
         subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        doneButton.bezelStyle = .rounded
-        doneButton.keyEquivalent = ""
-        doneButton.target = self
-        doneButton.action = #selector(doneClicked)
-        doneButton.setAccessibilityLabel("Done")
-        doneButton.setContentHuggingPriority(.required, for: .horizontal)
-        doneButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-
-        let titleColumn = SettingsLayout.column([titleLabel, subtitleLabel], spacing: 3)
-        titleColumn.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        titleColumn.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
-        (titleColumn as? NSStackView)?.setHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
-
-        let header = NSStackView(views: [titleColumn, doneButton])
-        header.orientation = .horizontal
-        header.alignment = .top
-        header.distribution = .fill
-        header.spacing = 12
+        let header = SettingsLayout.column([titleLabel, subtitleLabel], spacing: 3)
 
         autoRecordSwitch.controlSize = .mini
         autoRecordSwitch.state = isAutoRecordEnabled ? .on : .off
@@ -419,17 +390,17 @@ final class MeetingPrepSheetController: NSWindowController, NSTextViewDelegate {
         privacyNote.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         privacyNote.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
 
-        recordNowButton.bezelStyle = .rounded
-        recordNowButton.bezelColor = .controlAccentColor
-        recordNowButton.tintProminence = .primary
-        recordNowButton.keyEquivalent = ""
-        recordNowButton.target = self
-        recordNowButton.action = #selector(recordNowClicked)
-        recordNowButton.setAccessibilityLabel("Record Now")
-        recordNowButton.setContentHuggingPriority(.required, for: .horizontal)
-        recordNowButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        doneButton.bezelStyle = .rounded
+        doneButton.bezelColor = .controlAccentColor
+        doneButton.tintProminence = .primary
+        doneButton.keyEquivalent = ""
+        doneButton.target = self
+        doneButton.action = #selector(doneClicked)
+        doneButton.setAccessibilityLabel("Done")
+        doneButton.setContentHuggingPriority(.required, for: .horizontal)
+        doneButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let footerRow = NSStackView(views: [privacyNote, recordNowButton])
+        let footerRow = NSStackView(views: [privacyNote, doneButton])
         footerRow.orientation = .horizontal
         footerRow.alignment = .centerY
         footerRow.distribution = .fill

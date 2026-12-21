@@ -194,11 +194,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             refreshCalendarReminders: { [weak self] in Task { await self?.calendarReminders?.refresh() } },
             openWordReview: { [weak self] in self?.wordReviewWindow.show(nil) },
             turnOffKeepAwake: { [weak self] in self?.keepAwake.deactivate() },
+            toggleKeepAwake: { [weak self] in
+                guard let self else { return }
+                if self.keepAwake.activeSessionLabel != nil {
+                    self.keepAwake.deactivate()
+                } else {
+                    self.keepAwake.select(.timed(60 * 60))
+                }
+            },
             startAdHocRecording: { [weak self] in Task { _ = await self?.meetingRecorder.startRecording() } },
+            togglePauseRecording: { [weak self] in self?.meetingRecorder.togglePause() },
             showRecordingControls: { [weak self] in self?.meetingRecorder.showControls() },
             stopRecording: { [weak self] in self?.meetingRecorder.stopRecording() },
-            recordOccurrence: { [weak self] occurrence, notes in
-                Task { _ = await self?.calendarReminders?.startRecording(for: occurrence, initialNotes: notes) }
+            recordOccurrence: { [weak self] occurrence in
+                Task { _ = await self?.calendarReminders?.startRecording(for: occurrence) }
             },
             setAutoRecord: { [weak self] enabled, id in
                 self?.calendarReminders?.setAutoRecord(enabled, for: id)
@@ -206,6 +215,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             openMeeting: { [weak self] folder in self?.viewMeeting(folder) },
             openAllMeetings: { [weak self] in self?.showMeetings() },
             copyLastDictation: { [weak self] text in self?.copyLastDictation(text) },
+            takeScreenshot: { [weak self] in self?.startCapture(.interactive) },
+            openClipboard: { [weak self] in self?.toggleClipboardPanel() },
+            openLauncher: { [weak self] in self?.toggleLauncherPanel() },
             onActionItemToggled: { [weak self] in self?.workspaceWindow.refreshMeetings() }
         )
     )
@@ -676,6 +688,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.onActionItemsViewChanged = { [weak self] in self?.workspaceWindow.refreshMeetings() }
         settingsWindow.onKnowledgeBasesChanged = { [weak self] in
             self?.workspaceWindow.refreshMeetings()
+            self?.homeCoordinator.refresh(reloadMeetings: self?.homeCoordinator.isHomeVisible == true)
             self?.featureSpotlights.refreshMenuAvailability()
         }
         settingsWindow.onLiveTranslationTargetChanged = { [weak self] target in
@@ -1005,7 +1018,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             addKnownWord: { [knownWords] in try knownWords.add($0) },
             asker: meetingAsker,
             knowledgeBaseFiler: knowledgeBaseFiler))
-        controller.attachSettings(settingsWindow)
         controller.onSettingsShown = { [weak self] in
             Task { await self?.calendarReminders?.refresh() }
         }

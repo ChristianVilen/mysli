@@ -368,7 +368,8 @@ final class KnowledgeBaseTests: XCTestCase {
             askKnowledgeBases: { [kbProfile] },
             asker: FakeAsker(pageURL: pageURL)
         )
-        let controller = MeetingAskController(services: services, onClose: {}, onOpenMeeting: { _ in })
+        let controller = MeetingAskController(services: services, onOpenMeeting: { _ in })
+        defer { controller.reset() }
         XCTAssertFalse(controller.view.scopeControl.isHidden)
         controller.view.selectScope(.knowledgeBase)
 
@@ -377,6 +378,7 @@ final class KnowledgeBaseTests: XCTestCase {
 
         XCTAssertEqual(controller.view.sourceButtons.count, 1)
         controller.view.sourceButtons[0].performClick(nil)
+        controller.view.sourceInspector.openFullSourceButton.performClick(nil)
         XCTAssertEqual(openedExternalURL, pageURL)
     }
 

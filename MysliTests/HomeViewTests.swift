@@ -132,25 +132,66 @@ final class HomeViewTests: XCTestCase {
         XCTAssertEqual(toggled?.1, true)
     }
 
-    func testLiveAndPausedRecordingStatesRouteControlsAndStop() throws {
+    func testLiveAndPausedRecordingStatesKeepUpcomingVisibleRoutePauseAndHideDuplicateRow() throws {
         var showedControls = 0
         var stopped = 0
+        var toggledPause = 0
+        var prepped: CalendarOccurrence?
+        var toggledAuto: (CalendarOccurrence.ID, Bool)?
 
-        let view = HomeView(frame: NSRect(x: 0, y: 0, width: 640, height: 600))
+        let currentCall = makeOccurrence(item: "now", title: "Weekly Product Sync", minutesFromNow: -5, durationMinutes: 30)
+        let nextCall = makeOccurrence(item: "next", title: "Design Review", minutesFromNow: 45, durationMinutes: 30)
+        let activeRow = HomeRecentMeeting(
+            folder: MeetingFolder(url: tempDir.appendingPathComponent("2026-12-20_13-45")),
+            title: "Weekly Product Sync",
+            date: baseNow.addingTimeInterval(-300),
+            status: .recording
+        )
+        let earlierRow = HomeRecentMeeting(
+            folder: MeetingFolder(url: tempDir.appendingPathComponent("2026-12-20_10-00")),
+            title: "Morning Standup",
+            date: calendar.date(byAdding: .hour, value: -3, to: baseNow),
+            status: .summarized
+        )
+
+        let view = HomeView(frame: NSRect(x: 0, y: 0, width: 640, height: 760))
+        view.actions.onTogglePauseRecording = { toggledPause += 1 }
         view.actions.onShowRecordingControls = { showedControls += 1 }
         view.actions.onStopRecording = { stopped += 1 }
+        view.actions.onPrepOccurrence = { prepped = $0 }
+        view.actions.onToggleAutoRecord = { toggledAuto = ($0.id, $1) }
 
         view.render(HomeSnapshot(
             now: baseNow,
             calendar: calendar,
             liveRecording: HomeLiveRecording(title: "Weekly Product Sync", isPaused: false),
-            calendarAccess: .full
+            calendarAccess: .full,
+            upcomingMeetings: [
+                HomeUpcomingMeeting(occurrence: currentCall, isAutoRecordEnabled: false),
+                HomeUpcomingMeeting(occurrence: nextCall, isAutoRecordEnabled: false)
+            ],
+            recentMeetings: [activeRow, earlierRow]
         ))
+        let liveButtons = visibleButtons(in: view)
         XCTAssertTrue(visibleText(in: view).contains("Recording"))
-        try XCTUnwrap(visibleButtons(in: view).first { $0.accessibilityLabel() == "Show Meeting Controls" }).performClick(nil)
-        try XCTUnwrap(visibleButtons(in: view).first { $0.accessibilityLabel() == "Stop Recording" }).performClick(nil)
+        try XCTUnwrap(liveButtons.first { $0.accessibilityLabel() == "Pause Recording" }).performClick(nil)
+        try XCTUnwrap(liveButtons.first { $0.accessibilityLabel() == "Show Meeting Controls" }).performClick(nil)
+        try XCTUnwrap(liveButtons.first { $0.accessibilityLabel() == "Stop Recording" }).performClick(nil)
+        XCTAssertEqual(toggledPause, 1)
         XCTAssertEqual(showedControls, 1)
         XCTAssertEqual(stopped, 1)
+
+        // Up Next + Prep remain visible while recording, without an imminent Record button.
+        XCTAssertNil(liveButtons.first { $0.accessibilityLabel() == "Record Weekly Product Sync" })
+        try XCTUnwrap(liveButtons.first { $0.accessibilityLabel() == "Prep for Design Review" }).performClick(nil)
+        XCTAssertEqual(prepped?.id, nextCall.id)
+        try XCTUnwrap(liveButtons.first { $0.accessibilityLabel() == "Auto-record Design Review, off" }).performClick(nil)
+        XCTAssertEqual(toggledAuto?.0, nextCall.id)
+        XCTAssertEqual(toggledAuto?.1, true)
+
+        // Duplicate live recording row is filtered out of Recent Meetings while earlier meetings stay.
+        XCTAssertNil(liveButtons.first { $0.accessibilityLabel()?.contains("Weekly Product Sync, ") == true })
+        XCTAssertNotNil(liveButtons.first { $0.accessibilityLabel()?.contains("Morning Standup") == true })
 
         view.render(HomeSnapshot(
             now: baseNow,
@@ -161,6 +202,304 @@ final class HomeViewTests: XCTestCase {
         let pausedText = visibleText(in: view)
         XCTAssertTrue(pausedText.contains("Paused"))
         XCTAssertFalse(pausedText.contains("Recording"))
+        try XCTUnwrap(visibleButtons(in: view).first { $0.accessibilityLabel() == "Resume Recording" }).performClick(nil)
+        XCTAssertEqual(toggledPause, 2)
+    }
+
+    func testQuickActionsBuilderAndChipRouting() throws {
+        var adHocStarts = 0
+        var keepAwakeToggles = 0
+        var screenshots = 0
+        var clipboards = 0
+        var launchers = 0
+
+        let quickActions = HomeQuickActionsBuilder.build(
+            meetingsEnabled: true,
+            isRecording: false,
+            keepAwakeEnabled: true,
+            keepAwakeRemaining: "45m",
+            screenshotsEnabled: true,
+            clipboardEnabled: true,
+            launcherEnabled: true
+        )
+        XCTAssertEqual(quickActions.map(\.kind), [
+            .recordMeeting,
+            .keepAwake(activeRemaining: "45m"),
+            .screenshot,
+            .clipboard,
+            .launcher
+        ])
+
+        let recordingQuickActions = HomeQuickActionsBuilder.build(
+            meetingsEnabled: true,
+            isRecording: true,
+            keepAwakeEnabled: false,
+            keepAwakeRemaining: nil,
+            screenshotsEnabled: true,
+            clipboardEnabled: false,
+            launcherEnabled: false
+        )
+        XCTAssertEqual(recordingQuickActions.map(\.kind), [.screenshot])
+
+        let view = HomeView(frame: NSRect(x: 0, y: 0, width: 640, height: 760))
+        view.actions.onStartAdHocRecording = { adHocStarts += 1 }
+        view.actions.onToggleKeepAwake = { keepAwakeToggles += 1 }
+        view.actions.onTakeScreenshot = { screenshots += 1 }
+        view.actions.onOpenClipboard = { clipboards += 1 }
+        view.actions.onOpenLauncher = { launchers += 1 }
+
+        view.render(HomeSnapshot(
+            now: baseNow,
+            calendar: calendar,
+            calendarAccess: .full,
+            quickActions: quickActions
+        ))
+
+        let buttons = visibleButtons(in: view)
+        for button in buttons {
+            XCTAssertEqual(button.keyEquivalent, "", "\(button.title) must not bind a window-local key equivalent")
+        }
+
+        let actionButtons = buttons.compactMap { $0 as? HomeQuickActionChipButton }
+        XCTAssertEqual(actionButtons.count, 5)
+        actionButtons.forEach { $0.performClick(nil) }
+        XCTAssertEqual(adHocStarts, 1)
+        XCTAssertEqual(keepAwakeToggles, 1)
+        XCTAssertEqual(screenshots, 1)
+        XCTAssertEqual(clipboards, 1)
+        XCTAssertEqual(launchers, 1)
+    }
+
+    func testQuickAskTypingMinuteRenderPreservationAndReturnSubmit() {
+        var submittedQuestions: [String] = []
+        let view = HomeView(frame: NSRect(x: 0, y: 0, width: 640, height: 760))
+        view.actions.onSubmitAsk = { submittedQuestions.append($0) }
+
+        let meetingsOnly = HomeSnapshot(
+            now: baseNow,
+            calendar: calendar,
+            calendarAccess: .full,
+            canAsk: true,
+            hasAskKnowledgeBases: false
+        )
+        view.render(meetingsOnly)
+        let meetingsOnlyPlaceholder = view.askField.placeholderString
+
+        let withKBs = HomeSnapshot(
+            now: baseNow,
+            calendar: calendar,
+            calendarAccess: .full,
+            canAsk: true,
+            hasAskKnowledgeBases: true
+        )
+        view.render(withKBs)
+        XCTAssertNotEqual(view.askField.placeholderString, meetingsOnlyPlaceholder)
+        XCTAssertFalse(view.askButton.isEnabled)
+
+        view.askField.stringValue = "  What did we decide?  "
+        view.askField.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: view.askField))
+        XCTAssertTrue(view.askButton.isEnabled)
+        XCTAssertTrue(submittedQuestions.isEmpty, "typing in Quick Ask must never submit")
+
+        var ticked = withKBs
+        ticked.now = baseNow.addingTimeInterval(60)
+        view.render(ticked)
+        XCTAssertEqual(view.askField.stringValue, "  What did we decide?  ", "minute re-render must preserve in-progress Ask text")
+
+        let handled = view.askField.delegate?.control?(
+            view.askField,
+            textView: NSTextView(),
+            doCommandBy: #selector(NSResponder.insertNewline(_:))
+        )
+        XCTAssertEqual(handled, true)
+        XCTAssertEqual(submittedQuestions, ["What did we decide?"])
+        XCTAssertEqual(view.askField.stringValue, "")
+        XCTAssertFalse(view.askButton.isEnabled)
+    }
+
+    func testRecentMeetingKnowledgeBaseFilingStatusAndSendAction() throws {
+        let filedFolder = MeetingFolder(url: tempDir.appendingPathComponent("2026-12-20_10-00"))
+        let unfiledFolder = MeetingFolder(url: tempDir.appendingPathComponent("2026-12-19_15-30"))
+        let processingFolder = MeetingFolder(url: tempDir.appendingPathComponent("2026-12-19_11-00"))
+
+        var sentToKB: [MeetingFolder] = []
+        var openedMeetings: [MeetingFolder] = []
+
+        let view = HomeView(frame: NSRect(x: 0, y: 0, width: 640, height: 760))
+        view.actions.onSendMeetingToKB = { sentToKB.append($0) }
+        view.actions.onOpenMeeting = { openedMeetings.append($0) }
+
+        view.render(HomeSnapshot(
+            now: baseNow,
+            calendar: calendar,
+            calendarAccess: .full,
+            recentMeetings: [
+                HomeRecentMeeting(folder: filedFolder, title: "Filed Standup", date: baseNow, status: .summarized, filedInKnowledgeBases: ["Team Docs"]),
+                HomeRecentMeeting(folder: unfiledFolder, title: "Unfiled Review", date: baseNow.addingTimeInterval(-3600), status: .summarized),
+                HomeRecentMeeting(folder: processingFolder, title: "Processing Sync", date: baseNow.addingTimeInterval(-7200), status: .processing)
+            ],
+            canSendToKnowledgeBase: true
+        ))
+
+        let buttons = visibleButtons(in: view)
+        XCTAssertTrue(visibleText(in: view).contains { $0.contains("Filed in Team Docs") })
+        XCTAssertNil(buttons.first { $0.accessibilityLabel() == "Send Filed Standup to Knowledge Base" })
+        XCTAssertNil(buttons.first { $0.accessibilityLabel() == "Send Processing Sync to Knowledge Base" })
+        try XCTUnwrap(buttons.first { $0.accessibilityLabel() == "Send Unfiled Review to Knowledge Base" }).performClick(nil)
+        XCTAssertEqual(sentToKB, [unfiledFolder])
+        XCTAssertTrue(openedMeetings.isEmpty)
+    }
+
+    func testRecentMeetingRowButtonHitTestTargetsSendToKBOrRow() throws {
+        let meeting = HomeRecentMeeting(
+            folder: MeetingFolder(url: tempDir.appendingPathComponent("2026-12-20_10-00")),
+            title: "Standup",
+            date: baseNow,
+            status: .summarized
+        )
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 60))
+        let row = HomeRecentMeetingRowButton(meeting: meeting, timeText: "10:00", showSendToKB: true)
+        row.frame = NSRect(x: 0, y: 0, width: 420, height: 48)
+        container.addSubview(row)
+        container.layoutSubtreeIfNeeded()
+
+        let sendButton = try XCTUnwrap(row.sendToKBButton)
+        let sendCenter = row.convert(NSPoint(x: sendButton.bounds.midX, y: sendButton.bounds.midY), from: sendButton)
+        let sendInContainer = container.convert(sendCenter, from: row)
+        XCTAssertTrue(row.hitTest(sendInContainer) === sendButton)
+
+        let rowLeft = container.convert(NSPoint(x: 12, y: row.bounds.midY), from: row)
+        XCTAssertTrue(row.hitTest(rowLeft) === row)
+
+        let outside = NSPoint(x: -10, y: -10)
+        XCTAssertNil(row.hitTest(outside))
+    }
+
+    func testHoverRowButtonResetsHoverOnHideDetachAndMouseDown() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+
+        let button = HoverRowButton(cornerRadius: 8)
+        button.frame = NSRect(x: 0, y: 0, width: 120, height: 32)
+        window.contentView?.addSubview(button)
+
+        let dummyEvent = NSEvent.otherEvent(
+            with: .applicationDefined, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0
+        )!
+
+        button.mouseEntered(with: dummyEvent)
+        XCTAssertTrue(button.isHovered)
+        button.isHidden = true
+        XCTAssertFalse(button.isHovered)
+
+        button.isHidden = false
+        button.mouseEntered(with: dummyEvent)
+        XCTAssertTrue(button.isHovered)
+        button.removeFromSuperview()
+        XCTAssertFalse(button.isHovered)
+
+        window.contentView?.addSubview(button)
+        button.mouseEntered(with: dummyEvent)
+        XCTAssertTrue(button.isHovered)
+        button.mouseDown(with: dummyEvent)
+        XCTAssertFalse(button.isHovered)
+    }
+
+    func testRecentMeetingLoaderChecksFiledKnowledgeBasesOnlyForFinishedMeetings() async {
+        let profile = KnowledgeBaseProfile(name: "Team Docs", kind: .localFolder(path: tempDir.path))
+        let doneFiled = HomeRecentMeeting(
+            folder: MeetingFolder(url: tempDir.appendingPathComponent("2026-12-20_10-00")),
+            title: "Filed Sync",
+            date: baseNow,
+            status: .summarized
+        )
+        let doneUnfiled = HomeRecentMeeting(
+            folder: MeetingFolder(url: tempDir.appendingPathComponent("2026-12-19_10-00")),
+            title: "Unfiled Sync",
+            date: baseNow,
+            status: .wordsToCheck(1)
+        )
+        let processing = HomeRecentMeeting(
+            folder: MeetingFolder(url: tempDir.appendingPathComponent("2026-12-20_11-00")),
+            title: "In Progress",
+            date: baseNow,
+            status: .processing
+        )
+
+        let fakeStore = StubFilingLookupStore(profile: profile, filedFolderNames: [doneFiled.folder.name])
+        let result = await HomeRecentMeetingLoader.loadFiledKnowledgeBases(
+            for: [doneFiled, doneUnfiled, processing],
+            knowledgeBases: [profile],
+            makeStore: { _ in fakeStore }
+        )
+        XCTAssertEqual(result, [doneFiled.folder: ["Team Docs"]])
+        XCTAssertEqual(Set(fakeStore.checkedFolders), [doneFiled.folder.name, doneUnfiled.folder.name])
+    }
+
+    func testHomeQuickAskSwitchesToAskTabAndAppleOnDeviceHidesAskAndKBControls() async throws {
+        let suite = "HomeQuickAskTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
+        settings.meetingsFolder = tempDir
+        settings.meetingsEnabled = true
+        settings.summaryTool = .claude
+        let profile = KnowledgeBaseProfile(name: "Team Docs", kind: .localFolder(path: tempDir.path))
+        settings.knowledgeBases = [profile]
+
+        let asker = RecordingHomeAsker()
+        let services = makeViewerServices(
+            summaryEngines: { [.cli(.claude)] },
+            askKnowledgeBases: { settings.askKnowledgeBases },
+            enabledKnowledgeBases: { settings.enabledKnowledgeBases },
+            asker: asker
+        )
+        let controller = WorkspaceWindowController(
+            services: services,
+            activation: .fake(),
+            present: { _ in },
+            presentSheet: { _, _ in }
+        )
+        defer { controller.close() }
+
+        let coordinator = HomeCoordinator(
+            settings: settings,
+            apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
+            shellPaths: .inert,
+            workspaceWindow: controller,
+            onOpenSettingsPage: { _ in },
+            prepNotesStore: MeetingPrepNotesStore(url: tempDir.appendingPathComponent("prep.json")),
+            prepBriefGenerator: InertMeetingPrepBriefGenerator(),
+            services: makeCoordinatorServices(
+                onDeviceAvailable: { true },
+                knowledgeBaseStore: { StubFilingLookupStore(profile: $0, filedFolderNames: []) }
+            ),
+            now: { self.baseNow },
+            calendar: { self.calendar },
+            scheduleTimer: { _, _, _ in {} },
+            prepSheetSaveDebounce: .zero
+        )
+        coordinator.start()
+        defer { coordinator.shutDown() }
+
+        controller.show(.home)
+        XCTAssertTrue(controller.homeView.snapshot.canAsk)
+        XCTAssertTrue(controller.homeView.snapshot.canSendToKnowledgeBase)
+
+        let task = controller.askFromHome("What shipped?")
+        await task?.value
+        XCTAssertEqual(controller.selectedTab, .ask)
+        XCTAssertEqual(asker.questions, ["What shipped?"])
+
+        settings.summaryTool = .appleOnDevice
+        coordinator.renderSnapshot()
+        XCTAssertFalse(controller.homeView.snapshot.canAsk, "Apple on-device must hide Quick Ask rather than falling back")
+        XCTAssertFalse(controller.homeView.snapshot.canSendToKnowledgeBase, "Apple on-device must hide Send to KB")
     }
 
     func testAttentionStripRendersOnlyActiveItemsAndFiresNavigationCallbacks() throws {
@@ -485,7 +824,6 @@ final class HomeViewTests: XCTestCase {
         var autoRecordChanges: [Bool] = []
         var savedNotes: [String] = []
         var openedURLs: [URL] = []
-        var recordedNotes: [String?] = []
         var dismissedCount = 0
 
         let generator = RecordingPrepBriefGenerator(outcome: .generated("- Follow up on launch notes"))
@@ -505,7 +843,6 @@ final class HomeViewTests: XCTestCase {
             onSaveNotes: { savedNotes.append($0) },
             openURL: { openedURLs.append($0) },
             onOpenMeeting: { _ in },
-            onRecordNow: { recordedNotes.append($0) },
             onDismiss: { _ in dismissedCount += 1 }
         )
 
@@ -548,9 +885,8 @@ final class HomeViewTests: XCTestCase {
         sheet.textDidChange(Notification(name: NSText.didChangeNotification, object: sheet.notesTextView))
         XCTAssertEqual(savedNotes, ["Updated agenda notes"])
 
-        sheet.recordNowButton.performClick(nil)
+        sheet.doneButton.performClick(nil)
         XCTAssertEqual(savedNotes, ["Updated agenda notes"], "already-flushed notes must not double-save on dismiss")
-        XCTAssertEqual(recordedNotes, ["Updated agenda notes"])
         XCTAssertEqual(dismissedCount, 1)
     }
 
@@ -589,7 +925,6 @@ final class HomeViewTests: XCTestCase {
             onSaveNotes: { _ in },
             openURL: { _ in },
             onOpenMeeting: { _ in },
-            onRecordNow: { _ in },
             onDismiss: { _ in }
         )
 
@@ -651,7 +986,6 @@ final class HomeViewTests: XCTestCase {
             toggleActionItem: { _, _ in throw CocoaError(.fileWriteNoPermission) },
             openURL: { _ in },
             onOpenMeeting: { openedMeetings.append($0) },
-            onRecordNow: { _ in },
             onDismiss: { _ in dismissedCount += 1 }
         )
         await sheet.loadTask?.value
@@ -697,7 +1031,6 @@ final class HomeViewTests: XCTestCase {
             onSaveNotes: { _ in saveCount += 1 },
             openURL: { _ in },
             onOpenMeeting: { _ in },
-            onRecordNow: { _ in },
             onDismiss: { _ in dismissed += 1 }
         )
         await onDeviceSheet.loadTask?.value
@@ -723,7 +1056,6 @@ final class HomeViewTests: XCTestCase {
             onSaveNotes: { _ in },
             openURL: { _ in },
             onOpenMeeting: { _ in },
-            onRecordNow: { _ in },
             onDismiss: { _ in }
         )
         await failedSheet.loadTask?.value
@@ -746,7 +1078,6 @@ final class HomeViewTests: XCTestCase {
             onSaveNotes: { _ in },
             openURL: { _ in },
             onOpenMeeting: { _ in },
-            onRecordNow: { _ in },
             onDismiss: { _ in }
         )
         await cancelledSheet.loadTask?.value
@@ -765,23 +1096,8 @@ final class HomeViewTests: XCTestCase {
         settings.meetingsFolder = tempDir
         let apiKeys = APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in })
         var isVisible = false
-        let services = MeetingViewerServices(
-            meetingsFolder: { self.tempDir },
-            recordingMeeting: { nil },
-            hasJob: { _ in false },
-            wordsToCheck: { _ in 0 },
-            knownWords: { .empty },
-            checkWords: { _ in },
-            canUpdateSummary: { _ in false },
-            updateSummary: { _, _ in },
-            updateNotes: { _ in },
-            canRetry: { _ in false },
-            retry: { _ in },
-            notesView: { _ in nil },
-            leftNotes: { _ in }
-        )
         let controller = WorkspaceWindowController(
-            services: services,
+            services: makeViewerServices(),
             activation: .fake(),
             present: { _ in isVisible = true },
             presentSheet: { _, _ in },
@@ -808,31 +1124,7 @@ final class HomeViewTests: XCTestCase {
             onOpenSettingsPage: { openedSettingsPages.append($0) },
             prepNotesStore: notesStore,
             prepBriefGenerator: InertMeetingPrepBriefGenerator(),
-            services: HomeCoordinator.Services(
-                permissionSnapshot: { nil },
-                onDeviceAvailable: { false },
-                keepAwakeRemaining: { nil },
-                liveRecording: { nil },
-                activeRecordingFolder: { nil },
-                processingMeetings: { [] },
-                calendarAccess: { .full },
-                upcomingOccurrences: { [occurrence] },
-                isAutoRecordEnabled: { _ in false },
-                lastDictationText: { nil },
-                summaryEngines: { [.cli(.claude)] },
-                refreshCalendarReminders: { },
-                openWordReview: { },
-                turnOffKeepAwake: { },
-                startAdHocRecording: { },
-                showRecordingControls: { },
-                stopRecording: { },
-                recordOccurrence: { _, _ in },
-                setAutoRecord: { _, _ in },
-                openMeeting: { _ in },
-                openAllMeetings: { },
-                copyLastDictation: { _ in },
-                onActionItemToggled: { }
-            ),
+            services: makeCoordinatorServices(upcomingOccurrences: { [occurrence] }),
             now: { currentNow },
             calendar: { self.calendar },
             scheduleTimer: { fireDate, _, callback in
@@ -843,6 +1135,7 @@ final class HomeViewTests: XCTestCase {
             prepSheetSaveDebounce: .zero
         )
         coordinator.start()
+        defer { coordinator.shutDown() }
 
         controller.show(.home)
         XCTAssertTrue(coordinator.isHomeVisible)
@@ -903,23 +1196,8 @@ final class HomeViewTests: XCTestCase {
         XCTAssertEqual(apiKeys.unreadable, [.anthropic])
         XCTAssertEqual(apiKeys.saved, [])
 
-        let services = MeetingViewerServices(
-            meetingsFolder: { self.tempDir },
-            recordingMeeting: { nil },
-            hasJob: { _ in false },
-            wordsToCheck: { _ in 0 },
-            knownWords: { .empty },
-            checkWords: { _ in },
-            canUpdateSummary: { _ in false },
-            updateSummary: { _, _ in },
-            updateNotes: { _ in },
-            canRetry: { _ in false },
-            retry: { _ in },
-            notesView: { _ in nil },
-            leftNotes: { _ in }
-        )
         let controller = WorkspaceWindowController(
-            services: services,
+            services: makeViewerServices(),
             activation: .fake(),
             present: { _ in },
             presentSheet: { _, _ in }
@@ -934,31 +1212,7 @@ final class HomeViewTests: XCTestCase {
             onOpenSettingsPage: { _ in },
             prepNotesStore: MeetingPrepNotesStore(url: tempDir.appendingPathComponent("prep.json")),
             prepBriefGenerator: InertMeetingPrepBriefGenerator(),
-            services: HomeCoordinator.Services(
-                permissionSnapshot: { nil },
-                onDeviceAvailable: { false },
-                keepAwakeRemaining: { nil },
-                liveRecording: { nil },
-                activeRecordingFolder: { nil },
-                processingMeetings: { [] },
-                calendarAccess: { .full },
-                upcomingOccurrences: { [] },
-                isAutoRecordEnabled: { _ in false },
-                lastDictationText: { nil },
-                summaryEngines: { [] },
-                refreshCalendarReminders: { },
-                openWordReview: { },
-                turnOffKeepAwake: { },
-                startAdHocRecording: { },
-                showRecordingControls: { },
-                stopRecording: { },
-                recordOccurrence: { _, _ in },
-                setAutoRecord: { _, _ in },
-                openMeeting: { _ in },
-                openAllMeetings: { },
-                copyLastDictation: { _ in },
-                onActionItemToggled: { }
-            ),
+            services: makeCoordinatorServices(summaryEngines: { [] }),
             now: { self.baseNow },
             calendar: { self.calendar },
             scheduleTimer: { _, _, _ in {} },
@@ -979,6 +1233,108 @@ final class HomeViewTests: XCTestCase {
         })
     }
 
+    func testHomeCoordinatorOnMeetingFiledSurvivesInFlightFiledLoadRace() async throws {
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let folder = try MeetingFolder.create(in: tempDir, startingAt: baseNow.addingTimeInterval(-3600))
+        try folder.saveDisplayTitle("Race Sync")
+        try folder.write("## Summary\nDone.\n", to: .summary)
+
+        let suite = "HomeCoordinatorFiledRace-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
+        settings.meetingsFolder = tempDir
+        let profile = KnowledgeBaseProfile(name: "Team Docs", kind: .localFolder(path: tempDir.path), isEnabled: true)
+        settings.knowledgeBases = [profile]
+
+        let controller = WorkspaceWindowController(
+            services: makeViewerServices(),
+            activation: .fake(),
+            present: { _ in },
+            presentSheet: { _, _ in }
+        )
+        defer { controller.close() }
+
+        let gate = GatedFilingLookupStore(profile: profile)
+        let coordinator = HomeCoordinator(
+            settings: settings,
+            apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
+            shellPaths: .inert,
+            workspaceWindow: controller,
+            onOpenSettingsPage: { _ in },
+            prepNotesStore: MeetingPrepNotesStore(url: tempDir.appendingPathComponent("prep.json")),
+            prepBriefGenerator: InertMeetingPrepBriefGenerator(),
+            services: makeCoordinatorServices(knowledgeBaseStore: { _ in gate }),
+            now: { self.baseNow },
+            calendar: { self.calendar },
+            scheduleTimer: { _, _, _ in {} },
+            prepSheetSaveDebounce: .zero
+        )
+        coordinator.start()
+        defer { coordinator.shutDown() }
+
+        coordinator.refresh(reloadMeetings: true)
+        await coordinator.recentLoadTask?.value
+        await gate.waitForLookupStart()
+
+        // User files the meeting while the initial KB scan is still in flight.
+        controller.onMeetingFiled?(folder, profile)
+        XCTAssertEqual(controller.homeView.snapshot.recentMeetings.first?.filedInKnowledgeBases, ["Team Docs"])
+
+        // Stale scan completes with empty duplicates — must not wipe out the locally filed badge.
+        gate.finish(with: [])
+        await coordinator.filedLoadTask?.value
+        XCTAssertEqual(controller.homeView.snapshot.recentMeetings.first?.filedInKnowledgeBases, ["Team Docs"])
+    }
+
+    func testHomeCoordinatorDictationHintReflectsCustomShortcutAndUnbound() throws {
+        let suite = "HomeCoordinatorDictationHint-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
+        settings.meetingsEnabled = false
+        settings.dictationEnabled = true
+        settings.dictationKeyMode = .carbon
+
+        let controller = WorkspaceWindowController(
+            services: makeViewerServices(),
+            activation: .fake(),
+            present: { _ in },
+            presentSheet: { _, _ in }
+        )
+        defer { controller.close() }
+
+        let coordinator = HomeCoordinator(
+            settings: settings,
+            apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
+            shellPaths: .inert,
+            workspaceWindow: controller,
+            onOpenSettingsPage: { _ in },
+            prepNotesStore: MeetingPrepNotesStore(url: tempDir.appendingPathComponent("prep.json")),
+            prepBriefGenerator: InertMeetingPrepBriefGenerator(),
+            services: makeCoordinatorServices(),
+            now: { self.baseNow },
+            calendar: { self.calendar },
+            scheduleTimer: { _, _, _ in {} },
+            prepSheetSaveDebounce: .zero
+        )
+        coordinator.start()
+        defer { coordinator.shutDown() }
+
+        let custom = KeyCombination(keyCode: 2, modifiers: KeyCombination.carbonModifiers(from: [.command, .shift]))
+        XCTAssertNil(settings.setKeyCombination(custom, for: .dictation))
+        coordinator.renderSnapshot()
+        XCTAssertEqual(controller.homeView.snapshot.dictationHint, "Hold \(custom.compactLabel) to dictate")
+
+        settings.unbindShortcut(.dictation)
+        coordinator.renderSnapshot()
+        XCTAssertNil(controller.homeView.snapshot.dictationHint)
+    }
+
     /// Run with:
     ///   just snapshots home /tmp/home-snapshots
     /// or:
@@ -997,7 +1353,8 @@ final class HomeViewTests: XCTestCase {
                 folder: MeetingFolder(url: tempDir.appendingPathComponent("2026-12-20_10-00")),
                 title: "Morning Standup",
                 date: calendar.date(byAdding: .hour, value: -3, to: baseNow),
-                status: .summarized
+                status: .summarized,
+                filedInKnowledgeBases: ["Product Docs"]
             ),
             HomeRecentMeeting(
                 folder: MeetingFolder(url: tempDir.appendingPathComponent("2026-12-19_15-30")),
@@ -1024,7 +1381,19 @@ final class HomeViewTests: XCTestCase {
             ],
             recentMeetings: recent,
             attentionItems: [],
-            lastDictationText: "Let's ship the native Home page and Meeting Prep sheet after verification."
+            lastDictationText: "Let's ship the native Home page and Meeting Prep sheet after verification.",
+            canAsk: true,
+            hasAskKnowledgeBases: true,
+            canSendToKnowledgeBase: true,
+            quickActions: HomeQuickActionsBuilder.build(
+                meetingsEnabled: true,
+                isRecording: false,
+                keepAwakeEnabled: true,
+                keepAwakeRemaining: nil,
+                screenshotsEnabled: true,
+                clipboardEnabled: true,
+                launcherEnabled: true
+            )
         )
 
         try writeHomeWindowSnapshot(normalSnapshot, named: "home-normal", appearances: [("light", .aqua), ("dark", .darkAqua)], in: folder)
@@ -1033,14 +1402,31 @@ final class HomeViewTests: XCTestCase {
         attentionSnapshot.attentionItems = [
             HomeAttentionItem(kind: .missingPermissions(title: "Screen Recording needed")),
             HomeAttentionItem(kind: .missingAITool(title: "Summary tool needed")),
-            HomeAttentionItem(kind: .wordsToCheck(count: 2)),
-            HomeAttentionItem(kind: .keepAwakeActive(remaining: "45m"))
+            HomeAttentionItem(kind: .wordsToCheck(count: 2))
         ]
+        attentionSnapshot.quickActions = HomeQuickActionsBuilder.build(
+            meetingsEnabled: true,
+            isRecording: false,
+            keepAwakeEnabled: true,
+            keepAwakeRemaining: "45m",
+            screenshotsEnabled: true,
+            clipboardEnabled: true,
+            launcherEnabled: true
+        )
         try writeHomeWindowSnapshot(attentionSnapshot, named: "home-attention", appearances: [("light", .aqua)], in: folder)
 
         var recordingSnapshot = normalSnapshot
-        recordingSnapshot.liveRecording = HomeLiveRecording(title: "Weekly Product Sync", isPaused: false)
-        try writeHomeWindowSnapshot(recordingSnapshot, named: "home-recording", appearances: [("light", .aqua)], in: folder)
+        recordingSnapshot.liveRecording = HomeLiveRecording(title: "AA Daily & Backlog refinement", isPaused: false)
+        recordingSnapshot.quickActions = HomeQuickActionsBuilder.build(
+            meetingsEnabled: true,
+            isRecording: true,
+            keepAwakeEnabled: true,
+            keepAwakeRemaining: nil,
+            screenshotsEnabled: true,
+            clipboardEnabled: true,
+            launcherEnabled: true
+        )
+        try writeHomeWindowSnapshot(recordingSnapshot, named: "home-recording", appearances: [("light", .aqua), ("dark", .darkAqua)], in: folder)
 
         let lastFolder = recent[0].folder
         let prepContext = MeetingPrepContext(
@@ -1098,7 +1484,6 @@ final class HomeViewTests: XCTestCase {
             onSaveNotes: { _ in },
             openURL: { _ in },
             onOpenMeeting: { _ in },
-            onRecordNow: { _ in },
             onDismiss: { _ in }
         )
         await sheet.loadTask?.value
@@ -1113,23 +1498,8 @@ final class HomeViewTests: XCTestCase {
                                          named name: String,
                                          appearances: [(String, NSAppearance.Name)],
                                          in folder: URL) throws {
-        let services = MeetingViewerServices(
-            meetingsFolder: { self.tempDir },
-            recordingMeeting: { nil },
-            hasJob: { _ in false },
-            wordsToCheck: { _ in 0 },
-            knownWords: { .empty },
-            checkWords: { _ in },
-            canUpdateSummary: { _ in false },
-            updateSummary: { _, _ in },
-            updateNotes: { _ in },
-            canRetry: { _ in false },
-            retry: { _ in },
-            notesView: { _ in nil },
-            leftNotes: { _ in }
-        )
         let controller = WorkspaceWindowController(
-            services: services,
+            services: makeViewerServices(),
             activation: .fake(),
             present: { _ in }
         )
@@ -1148,6 +1518,69 @@ final class HomeViewTests: XCTestCase {
                 to: folder.appendingPathComponent("\(name)-\(suffix).png")
             )
         }
+    }
+
+    private func makeViewerServices(
+        summaryEngines: @escaping @MainActor () async -> [SummaryEngine] = { [.cli(.claude)] },
+        askKnowledgeBases: @escaping () -> [KnowledgeBaseProfile] = { [] },
+        enabledKnowledgeBases: @escaping () -> [KnowledgeBaseProfile] = { [] },
+        asker: any MeetingAsking = InertMeetingAsker()
+    ) -> MeetingViewerServices {
+        MeetingViewerServices(
+            meetingsFolder: { self.tempDir },
+            recordingMeeting: { nil },
+            hasJob: { _ in false },
+            wordsToCheck: { _ in 0 },
+            knownWords: { .empty },
+            checkWords: { _ in },
+            canUpdateSummary: { _ in false },
+            updateSummary: { _, _ in },
+            updateNotes: { _ in },
+            canRetry: { _ in false },
+            retry: { _ in },
+            notesView: { _ in nil },
+            leftNotes: { _ in },
+            summaryEngines: summaryEngines,
+            askKnowledgeBases: askKnowledgeBases,
+            enabledKnowledgeBases: enabledKnowledgeBases,
+            asker: asker
+        )
+    }
+
+    private func makeCoordinatorServices(
+        onDeviceAvailable: @escaping () -> Bool = { false },
+        upcomingOccurrences: @escaping () -> [CalendarOccurrence] = { [] },
+        summaryEngines: @escaping @MainActor () async -> [SummaryEngine] = { [.cli(.claude)] },
+        knowledgeBaseStore: @escaping @Sendable (KnowledgeBaseProfile) -> any KnowledgeBaseStore = {
+            KnowledgeBaseStoreFactory.makeStore(for: $0)
+        }
+    ) -> HomeCoordinator.Services {
+        HomeCoordinator.Services(
+            permissionSnapshot: { nil },
+            onDeviceAvailable: onDeviceAvailable,
+            keepAwakeRemaining: { nil },
+            liveRecording: { nil },
+            activeRecordingFolder: { nil },
+            processingMeetings: { [] },
+            calendarAccess: { .full },
+            upcomingOccurrences: upcomingOccurrences,
+            isAutoRecordEnabled: { _ in false },
+            lastDictationText: { nil },
+            summaryEngines: summaryEngines,
+            refreshCalendarReminders: { },
+            openWordReview: { },
+            turnOffKeepAwake: { },
+            startAdHocRecording: { },
+            showRecordingControls: { },
+            stopRecording: { },
+            recordOccurrence: { _ in },
+            setAutoRecord: { _, _ in },
+            openMeeting: { _ in },
+            openAllMeetings: { },
+            copyLastDictation: { _ in },
+            onActionItemToggled: { },
+            knowledgeBaseStore: knowledgeBaseStore
+        )
     }
 
     private func writeReviewQuestions(_ pairs: [(heard: String, quote: String)], to folder: MeetingFolder) throws {
@@ -1241,4 +1674,145 @@ private final class ToggleableFailureKeyStore: APIKeyStoring, @unchecked Sendabl
 
     func save(_ key: String, for provider: LLMProvider) throws { try keys.save(key, for: provider) }
     func remove(for provider: LLMProvider) throws { try keys.remove(for: provider) }
+}
+
+private final class StubFilingLookupStore: KnowledgeBaseStore, @unchecked Sendable {
+    let profile: KnowledgeBaseProfile
+    let filedFolderNames: Set<String>
+    private let lock = NSLock()
+    private var checked: [String] = []
+
+    var checkedFolders: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return checked
+    }
+
+    init(profile: KnowledgeBaseProfile, filedFolderNames: Set<String>) {
+        self.profile = profile
+        self.filedFolderNames = filedFolderNames
+    }
+
+    func listPages() async throws -> [KnowledgeBasePageSummary] { [] }
+    func readPage(id: KnowledgeBasePageID, maxBytes: Int) async throws -> String? { nil }
+
+    func findDuplicates(meetingFolderName: String, date: Date?, title: String) async throws -> [KnowledgeBaseDuplicateMatch] {
+        lock.lock()
+        checked.append(meetingFolderName)
+        lock.unlock()
+        guard filedFolderNames.contains(meetingFolderName) else { return [] }
+        let page = KnowledgeBasePageSummary(
+            id: KnowledgeBasePageID("meetings/\(meetingFolderName).md"),
+            knowledgeBaseID: profile.id,
+            knowledgeBaseName: profile.displayName,
+            title: title,
+            relativePath: "meetings/\(meetingFolderName).md",
+            openURL: nil,
+            headings: [],
+            tags: [],
+            frontmatter: [:],
+            modifiedAt: date,
+            byteCount: 128
+        )
+        return [KnowledgeBaseDuplicateMatch(page: page, reason: .exactKey(meetingFolderName))]
+    }
+
+    func writePage(_ draft: KnowledgeBasePageDraft) async throws -> KnowledgeBaseWriteResult {
+        KnowledgeBaseWriteResult(id: KnowledgeBasePageID(draft.relativePath), openURL: nil)
+    }
+}
+
+private final class GatedFilingLookupStore: KnowledgeBaseStore, @unchecked Sendable {
+    let profile: KnowledgeBaseProfile
+    private let lock = NSLock()
+    private var started = false
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+    private var pendingContinuation: CheckedContinuation<[KnowledgeBaseDuplicateMatch], Never>?
+    private var pendingResult: [KnowledgeBaseDuplicateMatch]?
+
+    init(profile: KnowledgeBaseProfile) {
+        self.profile = profile
+    }
+
+    func waitForLookupStart() async {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            if started {
+                lock.unlock()
+                continuation.resume()
+            } else {
+                startWaiters.append(continuation)
+                lock.unlock()
+            }
+        }
+    }
+
+    func finish(with matches: [KnowledgeBaseDuplicateMatch]) {
+        lock.lock()
+        if let continuation = pendingContinuation {
+            pendingContinuation = nil
+            lock.unlock()
+            continuation.resume(returning: matches)
+        } else {
+            pendingResult = matches
+            lock.unlock()
+        }
+    }
+
+    func listPages() async throws -> [KnowledgeBasePageSummary] { [] }
+    func readPage(id: KnowledgeBasePageID, maxBytes: Int) async throws -> String? { nil }
+
+    func findDuplicates(meetingFolderName: String, date: Date?, title: String) async throws -> [KnowledgeBaseDuplicateMatch] {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            started = true
+            let waiters = startWaiters
+            startWaiters.removeAll()
+            if let result = pendingResult {
+                pendingResult = nil
+                lock.unlock()
+                waiters.forEach { $0.resume() }
+                continuation.resume(returning: result)
+            } else {
+                pendingContinuation = continuation
+                lock.unlock()
+                waiters.forEach { $0.resume() }
+            }
+        }
+    }
+
+    func writePage(_ draft: KnowledgeBasePageDraft) async throws -> KnowledgeBaseWriteResult {
+        KnowledgeBaseWriteResult(id: KnowledgeBasePageID(draft.relativePath), openURL: nil)
+    }
+}
+
+private final class RecordingHomeAsker: MeetingAsking, @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [String] = []
+
+    var questions: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recorded
+    }
+
+    func ask(_ question: String,
+             in meetingsFolder: URL,
+             engines: [SummaryEngine]) async -> MeetingAskOutcome {
+        lock.lock()
+        recorded.append(question)
+        lock.unlock()
+        return .noSummaries
+    }
+
+    func ask(_ question: String,
+             in folder: URL,
+             knowledgeBases: [KnowledgeBaseProfile],
+             scope: MeetingAskScope,
+             engines: [SummaryEngine]) async -> MeetingAskOutcome {
+        lock.lock()
+        recorded.append(question)
+        lock.unlock()
+        return .noSummaries
+    }
 }

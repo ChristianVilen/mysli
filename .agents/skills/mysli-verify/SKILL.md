@@ -41,8 +41,19 @@ Use `just snapshots <surface> <output-dir>` (wrapping `scripts/snapshots.sh`) to
 | `spotlights` | `MYSLI_SPOTLIGHT_SNAPSHOTS` | `FeatureSpotlightTests/testWritesSpotlightSnapshots` |
 | `thumbnail` | `MYSLI_THUMBNAIL_SNAPSHOTS` | `ThumbnailStackManagerTests/testWritesAPictureOfOneThumbnailAndAStack` |
 | `typed-notes` | `MYSLI_TYPED_NOTES_SNAPSHOTS` | `MeetingTypedNotesViewTests/testNativeSnapshots` |
+| `workspace` | `MYSLI_WORKSPACE_SNAPSHOTS` | `WorkspaceWindowTests/testWritesWorkspaceSnapshots` |
 
 For combined typed-notes + panel verification, `scripts/verify-typed-notes.sh <output-dir>` runs both snapshot suites together.
+
+### Visual Review Gate (required before `just install-local` or declaring UI work done)
+
+Never treat a passing snapshot test as visual approval, and never inspect only the one bug you just fixed. Open the rendered light **and** dark PNGs with `read_file` and explicitly audit every surface on these five points:
+
+1. **Inner card padding:** Verify text and controls have breathing room inside every card border on all four sides (typically 12–16 pt; never touching a border or 0 pt on left/right — remember `SettingsLayout.add` pins width and breaks `stack.edgeInsets`, so always pad cards via `SettingsLayout.fill(..., insets:)`).
+2. **Outer canvas margins & toolbar clearance:** Check left/right/bottom window margins (20–28 pt) and top clearance under the unified toolbar / sidebar toggle so nothing looks cramped against edges or pushed down by a dead gap.
+3. **Shared alignment rails:** Verify icons, headings, section titles, buttons, and split-pane edges line up on clean vertical and horizontal rails (e.g., sidebar brand, nav icons, and footer Settings icon on one rail).
+4. **Spacing rhythm & proportion:** Check hierarchy from title → subtitle → section heading → cards → composer/footer; verify sibling cards in a grid share equal height and top-align cleanly, and no cluster looks crammed beside a large empty void.
+5. **Dark, Light, and state coverage:** Check both appearances plus idle, populated, active/reader, and compact states; fix any visual flaw and re-render before running `just install-local`.
 
 ## 3. Isolated preview host (`--uitesting`)
 

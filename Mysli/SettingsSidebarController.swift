@@ -4,6 +4,7 @@ import Cocoa
 final class SettingsSidebarController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     let tableView: NSTableView
     let searchField = NSSearchField()
+    let backButton = NSButton(title: "Back", target: nil, action: nil)
     /// Runs at the first search, so that the pages behind the results can wait until then.
     var makeCatalog: () -> [SettingsSearchDestination] = { [] }
     private lazy var catalog = makeCatalog()
@@ -15,6 +16,10 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
     private var searchedAvailability: [Bool] = []
     private var reloading = false
     private let resultStatus = SettingsLayout.label("", size: 11, secondary: true)
+    private let brandHeaderView: NSView
+    private var searchBelowBrandConstraint: NSLayoutConstraint!
+    private var searchBelowBackConstraint: NSLayoutConstraint!
+    private var hostedBackAction: (() -> Void)?
     private(set) var isSearching = false
     var resultItems: [SettingsSearchItem] { rows.compactMap(\.item) }
     var onSelect: ((SettingsSidebarRow) -> Void)?
@@ -23,6 +28,7 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
     init() {
         let navigationTable = SettingsNavigationTable()
         tableView = navigationTable
+        brandHeaderView = Self.brandHeader()
         super.init(nibName: nil, bundle: nil)
         rows = SettingsSidebarRow.navigation(enabledTools: enabledTools, drawerExpanded: isDrawerExpanded)
         let root = NSView(frame: .zero)
@@ -53,35 +59,70 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
         searchField.target = self
         searchField.action = #selector(refreshSearchResults)
         resultStatus.isHidden = true
+        backButton.isHidden = true
+        backButton.bezelStyle = .accessoryBarAction
+        backButton.isBordered = false
+        backButton.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)
+        backButton.symbolConfiguration = NSImage.SymbolConfiguration(scale: .small)
+        backButton.imagePosition = .imageLeading
+        backButton.imageHugsTitle = true
+        backButton.alignment = .left
+        backButton.font = .systemFont(ofSize: 13, weight: .medium)
+        backButton.contentTintColor = .labelColor
+        backButton.keyEquivalent = ""
+        backButton.setAccessibilityLabel("Back")
+        backButton.toolTip = "Back to workspace"
+        backButton.target = self
+        backButton.action = #selector(backClicked)
         let scroll = NSScrollView()
         scroll.documentView = tableView
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
-        let header = Self.brandHeader()
         let search = SettingsLayout.stack([searchField, resultStatus], spacing: 8)
         searchField.widthAnchor.constraint(equalTo: search.widthAnchor).isActive = true
         resultStatus.widthAnchor.constraint(equalTo: search.widthAnchor).isActive = true
-        for child in [header, search, scroll] {
+        for child in [brandHeaderView, backButton, search, scroll] {
             child.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(child)
         }
         // An app icon leaves clear space around its artwork (100 of 1024 points), so the
         // image starts that far left of the search field to line up the visible edges.
         let iconClearSpace = (Self.brandIconSize * 100 / 1024).rounded()
+        let brandTopConstraint = brandHeaderView.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 12)
+        let backTopConstraint = backButton.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 10)
+        searchBelowBrandConstraint = search.topAnchor.constraint(equalTo: brandHeaderView.bottomAnchor, constant: 16)
+        searchBelowBackConstraint = search.topAnchor.constraint(equalTo: backButton.bottomAnchor, constant: 10)
         NSLayoutConstraint.activate([
-            header.leadingAnchor.constraint(equalTo: search.leadingAnchor, constant: -iconClearSpace),
-            header.trailingAnchor.constraint(equalTo: search.trailingAnchor),
-            header.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 12),
+            brandHeaderView.leadingAnchor.constraint(equalTo: search.leadingAnchor, constant: -iconClearSpace),
+            brandHeaderView.trailingAnchor.constraint(equalTo: search.trailingAnchor),
+            brandTopConstraint,
+            backButton.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            backButton.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -12),
+            backButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 20),
+            backTopConstraint,
             search.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             search.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
-            search.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 16),
+            searchBelowBrandConstraint,
             scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 12),
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor)
         ])
         tableView.reloadData()
+    }
+
+    func setHostedBackAction(_ action: (() -> Void)?) {
+        hostedBackAction = action
+        let isHosted = action != nil
+        brandHeaderView.isHidden = isHosted
+        backButton.isHidden = !isHosted
+        searchBelowBrandConstraint.isActive = !isHosted
+        searchBelowBackConstraint.isActive = isHosted
+    }
+
+    @objc private func backClicked() {
+        hostedBackAction?()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -262,7 +303,7 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
         cell.addSubview(label)
         cell.textField = label
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
+            label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 8),
             label.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor),
             label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
         ])
@@ -292,11 +333,11 @@ final class SettingsSidebarController: NSViewController, NSTableViewDataSource, 
                 cell.addSubview(child)
             }
             NSLayoutConstraint.activate([
-                chevron.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
+                chevron.leadingAnchor.constraint(equalTo: cell.leadingAnchor),
                 chevron.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                chevron.widthAnchor.constraint(equalToConstant: 14),
-                chevron.heightAnchor.constraint(equalToConstant: 14),
-                label.leadingAnchor.constraint(equalTo: chevron.trailingAnchor, constant: 6),
+                chevron.widthAnchor.constraint(equalToConstant: 20),
+                chevron.heightAnchor.constraint(equalToConstant: 20),
+                label.leadingAnchor.constraint(equalTo: chevron.trailingAnchor, constant: 8),
                 label.trailingAnchor.constraint(equalTo: cell.trailingAnchor),
                 label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
             ])

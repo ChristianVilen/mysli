@@ -83,35 +83,5 @@ final class MeetingViewerPictureTests: XCTestCase {
             content.leave()
         }
     }
-
-    func testWritesAPictureOfAskAcrossMeetingsStates() async throws {
-        let folder = try pictureFolder("MYSLI_MEETING_VIEWER_SNAPSHOTS",
-                                       skipMessage: "Set MYSLI_MEETING_VIEWER_SNAPSHOTS for meeting viewer pictures.")
-        let root = try makeTemporaryDirectory()
-        let sample = try MeetingViewerSample.library(in: root)
-        let content = MeetingViewerSample.libraryContent(root: root, recording: sample.recording)
-        content.view.frame = NSRect(x: 0, y: 0, width: 1100, height: 648)
-        content.show(sample.selected, pane: .transcript)
-        await content.reload().value
-
-        let doneMeetings = content.sidebar.rows.filter { $0.state == .done }.map(\.meeting)
-        let cited = Array(doneMeetings.prefix(3))
-
-        content.showAsk()
-        content.askView.setQuestion("What did we decide about version 2.4 and slow sync?")
-        content.askView.showState(.answered(MeetingViewerSample.sampleAskAnswer(meetings: cited)))
-        content.view.layoutSubtreeIfNeeded()
-        try writePictures(of: content.view, named: "ask-answered", in: folder)
-
-        content.askView.showState(.loading)
-        content.view.layoutSubtreeIfNeeded()
-        try writePictures(of: content.view, named: "ask-loading", in: folder)
-
-        content.askView.showState(.failed("Claude API has no API key. Add one in Settings → AI."))
-        content.view.layoutSubtreeIfNeeded()
-        try writePictures(of: content.view, named: "ask-failed", in: folder)
-
-        content.leave()
-    }
 }
 #endif

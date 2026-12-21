@@ -10,23 +10,22 @@ final class MeetingAskController {
     private var root: URL?
 
     init(services: MeetingViewerServices,
-         style: MeetingAskView.Style = .panel,
          now: @escaping () -> Date = Date.init,
-         onClose: @escaping () -> Void = {},
          onOpenMeeting: @escaping (MeetingFolder) -> Void) {
         self.services = services
-        view = MeetingAskView(style: style, now: now)
+        view = MeetingAskView(now: now)
         view.onSubmit = { [weak self] question in self?.submit(question) }
         view.onCancel = { [weak self] in self?.cancel() }
-        view.onClose = onClose
+        view.onClearSession = { [weak self] in self?.reset() }
+        view.onCopyAnswer = { [services] text in services.copy(text) }
         view.onOpenMeeting = onOpenMeeting
         view.onOpenExternalURL = { [services] url in services.openURL(url) }
         refreshKnowledgeBases()
     }
 
     func refreshKnowledgeBases() {
-        let hasKBs = !services.askKnowledgeBases().isEmpty
-        view.setKnowledgeBasesAvailable(hasKBs)
+        let names = services.askKnowledgeBases().map(\.displayName)
+        view.setKnowledgeBasesAvailable(!names.isEmpty, names: names)
     }
 
     func focus() {
@@ -53,7 +52,7 @@ final class MeetingAskController {
         task?.cancel()
         task = nil
         self.root = nil
-        view.showState(.idle)
+        view.clearSessionPreservingQuestion()
     }
 
     /// Starts one cross-meeting question request. Call only on an explicit user action.
@@ -70,7 +69,7 @@ final class MeetingAskController {
         let knowledgeBases = services.askKnowledgeBases()
         let scope: MeetingAskScope = knowledgeBases.isEmpty ? .meetings : view.selectedScope
         root = folder
-        view.showState(.loading)
+        view.showLoading(for: question)
         let running = Task { @MainActor [weak self] in
             guard let self else { return }
             let engines = await self.services.summaryEngines()
@@ -82,16 +81,17 @@ final class MeetingAskController {
                                                         engines: engines)
             guard !Task.isCancelled else { return }
             self.task = nil
-            self.apply(outcome)
+            self.apply(outcome, question: question)
         }
         task = running
         return running
     }
 
-    private func apply(_ outcome: MeetingAskOutcome) {
+    private func apply(_ outcome: MeetingAskOutcome, question: String) {
         switch outcome {
         case .answered(let answer):
-            view.showState(.answered(answer))
+            view.setQuestion("")
+            view.showAnswer(answer, for: question)
         case .noSummaries:
             view.showState(.noSummaries)
         case .failed(let failures):
@@ -107,14 +107,10 @@ final class MeetingAskController {
     }
 }
 
-/// Question/answer view for Ask (`.panel` or `.fullPage`). Sends nothing while typing; requests start only on Return or Ask.
+/// Full-page Ask view with a scrollable multi-turn thread and side-by-side Sources Inspector.
+/// Sends nothing while typing; requests start only on Return or Ask.
 @MainActor
 final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
-    enum Style: Equatable {
-        case panel
-        case fullPage
-    }
-
     enum State: Equatable {
         case idle
         case loading
@@ -124,21 +120,25 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     private static let sourceLinkScheme = "mysli-ask-source"
-    private static let minAnswerHeight: CGFloat = 24
-    private var maxAnswerHeight: CGFloat { style == .fullPage ? 420 : 180 }
-
-    let style: Style
+    private static let compactBreakpoint: CGFloat = 760
 
     let questionField = NSTextField()
     let scopeControl = NSSegmentedControl(labels: MeetingAskScope.allCases.map(\.title),
                                           trackingMode: .selectOne, target: nil, action: nil)
     let askButton = NSButton(title: "Ask", target: nil, action: nil)
     let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
-    let closeButton = NSButton()
-    let answerTextView = NSTextView()
+    let clearSessionButton = NSButton(title: "Clear", target: nil, action: nil)
+    let sourceInspector: AskSourceInspectorView
+    private(set) var starterButtons: [AskStarterCardButton] = []
+    private(set) var turns: [MeetingAskTurn] = []
     private(set) var sourceButtons: [NSButton] = []
+    private(set) var turnCompactSourceButtons: [[NSButton]] = []
+    private(set) var turnAnswerTextViews: [NSTextView] = []
+    private(set) var turnCopyButtons: [NSButton] = []
     private(set) var state: State = .idle
     private(set) var hasKnowledgeBases = false
+    private(set) var knowledgeBaseNames: [String] = []
+    private(set) var isCompactFullPage = false
 
     var selectedScope: MeetingAskScope {
         let index = scopeControl.selectedSegment
@@ -151,37 +151,42 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
 
     var onSubmit: ((String) -> Void)?
     var onCancel: (() -> Void)?
-    var onClose: (() -> Void)?
+    var onClearSession: (() -> Void)?
+    var onCopyAnswer: ((String) -> Void)?
     var onOpenMeeting: ((MeetingFolder) -> Void)?
     var onOpenExternalURL: ((URL) -> Void)?
 
     private var currentAnswer: MeetingAskAnswer? {
-        guard case .answered(let answer) = state else { return nil }
-        return answer
+        if case .answered(let answer) = state { return answer }
+        return turns.last?.answer
     }
 
-    private let glass = SettingsGlass(radius: 14)
+    private let composerGlass = SettingsGlass(radius: 14)
     private let iconView = NSImageView()
-    private let separator = MeetingPanelFill(color: .separatorColor, rounded: .none)
-    private let resultStack = NSStackView()
-    private let loadingRow = NSStackView()
     private let progressIndicator = NSProgressIndicator()
     private let loadingLabel = NSTextField(labelWithString: "Searching summaries and asking…")
-    private let answerScroll = NSScrollView()
-    private lazy var answerScrollHeight = answerScroll.heightAnchor.constraint(equalToConstant: Self.minAnswerHeight)
-    private let sourcesContainer = NSView()
-    private let sourcesTitleLabel = NSTextField(labelWithString: "Sources")
-    private let sourcesFlow = MeetingAskSourcesFlowView()
-    private let footnoteLabel = NSTextField(wrappingLabelWithString: "")
-    private let messageRow = NSStackView()
-    private let messageIcon = NSImageView()
-    private let messageLabel = NSTextField(wrappingLabelWithString: "")
+    private let threadScroll = NSScrollView()
+    private let threadStack = SettingsLayout.stack(spacing: 14)
+    private let idleContainer = SettingsLayout.stack(spacing: 10)
+    private let startersGrid = NSStackView()
+    private let scopeHintLabel = NSTextField(labelWithString: "")
+    private var inspectorWidthConstraint: NSLayoutConstraint?
+    private var splitGapConstraint: NSLayoutConstraint?
+    private var loadingQuestion: String?
+    private var copyHandlers: [ObjectIdentifier: String] = [:]
+    private var compactSourceHandlers: [ObjectIdentifier: MeetingAskSource] = [:]
+    private var turnAnswerLookup: [ObjectIdentifier: MeetingAskAnswer] = [:]
+    private var cardGlasses: [SettingsGlass] = []
+    private var userSelectedScope = false
+    private var pendingScrollToLatest = false
+
     private var displayOptionsObserver: NSObjectProtocol?
+    private var displayOptions = SettingsDisplayOptions.current
     private let now: () -> Date
 
-    init(style: Style = .panel, now: @escaping () -> Date = Date.init) {
-        self.style = style
+    init(now: @escaping () -> Date = Date.init) {
         self.now = now
+        self.sourceInspector = AskSourceInspectorView(now: now)
         super.init(frame: .zero)
         buildView()
         observeDisplayOptions()
@@ -206,35 +211,80 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         window.makeFirstResponder(questionField)
     }
 
+    func showLoading(for question: String) {
+        loadingQuestion = question
+        showState(.loading)
+    }
+
+    func showAnswer(_ answer: MeetingAskAnswer, for question: String) {
+        loadingQuestion = nil
+        let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        turns.append(MeetingAskTurn(question: trimmed.isEmpty ? "Question" : trimmed, answer: answer))
+        state = .answered(answer)
+        applyState()
+    }
+
     func showState(_ newState: State) {
+        if case .answered(let answer) = newState {
+            let fallbackQuestion = loadingQuestion ?? questionField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            loadingQuestion = nil
+            turns.append(MeetingAskTurn(question: fallbackQuestion.isEmpty ? "Question" : fallbackQuestion, answer: answer))
+        } else if newState != .loading {
+            loadingQuestion = nil
+        }
         state = newState
+        applyState()
+    }
+
+    func clearSessionPreservingQuestion() {
+        loadingQuestion = nil
+        turns = []
+        state = .idle
         applyState()
     }
 
     func reset() {
         questionField.stringValue = ""
-        state = .idle
-        applyState()
+        userSelectedScope = false
+        clearSessionPreservingQuestion()
     }
 
-    func setKnowledgeBasesAvailable(_ available: Bool) {
+    func setKnowledgeBasesAvailable(_ available: Bool, names: [String] = []) {
+        let hadKnowledgeBases = hasKnowledgeBases
         hasKnowledgeBases = available
+        knowledgeBaseNames = available ? names : []
         scopeControl.isHidden = !available
         if !available {
             scopeControl.selectedSegment = 0
+            userSelectedScope = false
+        } else if !hadKnowledgeBases, !userSelectedScope, turns.isEmpty, state == .idle, scopeControl.selectedSegment == 0 {
+            scopeControl.selectedSegment = MeetingAskScope.allCases.firstIndex(of: .both) ?? 0
         }
         updateScopeCopy()
+        rebuildStarterCards()
+        if turns.isEmpty {
+            sourceInspector.showIdle(knowledgeBaseNames: knowledgeBaseNames)
+        }
     }
 
     func selectScope(_ scope: MeetingAskScope) {
         guard let index = MeetingAskScope.allCases.firstIndex(of: scope) else { return }
+        userSelectedScope = true
         scopeControl.selectedSegment = index
         updateScopeCopy()
+        rebuildStarterCards()
     }
 
     override func layout() {
         super.layout()
-        updateAnswerScrollHeight()
+        let layoutChanged = updateResponsiveLayout()
+        if layoutChanged {
+            super.layout()
+        }
+        if pendingScrollToLatest {
+            pendingScrollToLatest = false
+            scrollThreadToLatest()
+        }
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -247,8 +297,8 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
             submitIfPossible()
             return true
         }
-        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            if isAsking { onCancel?() } else { onClose?() }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)), isAsking {
+            onCancel?()
             return true
         }
         return false
@@ -258,10 +308,20 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         guard let url = link as? URL else { return true }
         if url.scheme == Self.sourceLinkScheme,
            let host = url.host,
-           let number = Int(host),
-           let source = currentAnswer?.sources.first(where: { $0.number == number }) {
-            openSource(source)
-            return true
+           let number = Int(host) {
+            let answer = turnAnswerLookup[ObjectIdentifier(textView)] ?? currentAnswer
+            if let source = answer?.sources.first(where: { $0.number == number }) {
+                if !isCompactFullPage {
+                    if let answer {
+                        sourceInspector.showSources(answer.sources, knowledgeBaseNames: knowledgeBaseNames)
+                        sourceButtons = sourceInspector.sourceCards
+                    }
+                    _ = sourceInspector.openReader(for: source)
+                } else {
+                    openSource(source)
+                }
+                return true
+            }
         }
         if ["http", "https", "mailto"].contains(url.scheme?.lowercased()) {
             onOpenExternalURL?(url)
@@ -271,11 +331,25 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
 
     @objc private func askClicked() { submitIfPossible() }
     @objc private func cancelClicked() { onCancel?() }
-    @objc private func closeClicked() { onClose?() }
-    @objc private func scopeChanged() { updateScopeCopy() }
+    @objc private func clearSessionClicked() { onClearSession?() }
+    @objc private func scopeChanged() {
+        userSelectedScope = true
+        updateScopeCopy()
+        rebuildStarterCards()
+    }
+
+    @objc private func starterClicked(_ sender: AskStarterCardButton) {
+        guard !isAsking else { return }
+        onSubmit?(sender.starter.prompt)
+    }
+
+    @objc private func copyTurnAnswerClicked(_ sender: NSButton) {
+        guard let text = copyHandlers[ObjectIdentifier(sender)] else { return }
+        onCopyAnswer?(text)
+    }
 
     @objc private func sourceButtonClicked(_ sender: NSButton) {
-        guard let source = currentAnswer?.sources.first(where: { $0.number == sender.tag }) else { return }
+        guard let source = compactSourceHandlers[ObjectIdentifier(sender)] else { return }
         openSource(source)
     }
 
@@ -289,16 +363,20 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     private func updateScopeCopy() {
+        let kbSummary = knowledgeBaseNames.isEmpty ? "Knowledge bases" : knowledgeBaseNames.joined(separator: ", ")
         switch selectedScope {
         case .meetings:
             questionField.placeholderString = "Ask a question across past meeting summaries…"
             loadingLabel.stringValue = "Searching summaries and asking…"
+            scopeHintLabel.stringValue = "Up to 30 finished summaries"
         case .knowledgeBase:
             questionField.placeholderString = "Ask a question across your knowledge bases…"
             loadingLabel.stringValue = "Searching knowledge bases and asking…"
+            scopeHintLabel.stringValue = kbSummary
         case .both:
             questionField.placeholderString = "Ask across meeting summaries and knowledge bases…"
             loadingLabel.stringValue = "Searching meetings and knowledge bases…"
+            scopeHintLabel.stringValue = "Up to 30 summaries · \(kbSummary)"
         }
     }
 
@@ -320,20 +398,21 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.refreshDisplayOptions()
+                self?.applyDisplayOptions(.current)
             }
         }
     }
 
     func applyDisplayOptions(_ options: SettingsDisplayOptions) {
-        glass.apply(options)
+        displayOptions = options
+        composerGlass.apply(options)
+        sourceInspector.applyDisplayOptions(options)
+        for card in cardGlasses {
+            card.apply(options)
+        }
         if isAsking {
             syncProgressIndicator()
         }
-    }
-
-    private func refreshDisplayOptions() {
-        applyDisplayOptions(.current)
     }
 
     private func syncProgressIndicator() {
@@ -347,13 +426,58 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     }
 
     private func buildView() {
-        glass.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(glass)
+        let titleLabel = SettingsLayout.label("Ask", size: 22)
+        titleLabel.font = .systemFont(ofSize: 22, weight: .bold)
+        let subtitleLabel = SettingsLayout.label(
+            "Query past meeting summaries and connected Markdown vaults — read cited sources side-by-side.",
+            size: 12.5,
+            secondary: true
+        )
+        let headerCopy = SettingsLayout.column([titleLabel, subtitleLabel], spacing: 4)
+        headerCopy.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        headerCopy.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+
+        clearSessionButton.bezelStyle = .rounded
+        clearSessionButton.controlSize = .small
+        clearSessionButton.keyEquivalent = ""
+        clearSessionButton.target = self
+        clearSessionButton.action = #selector(clearSessionClicked)
+        clearSessionButton.setAccessibilityLabel("Clear Ask session")
+        clearSessionButton.isHidden = true
+        clearSessionButton.setContentHuggingPriority(.required, for: .horizontal)
+        clearSessionButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let headerRow = NSStackView(views: [headerCopy, clearSessionButton])
+        headerRow.orientation = .horizontal
+        headerRow.alignment = .top
+        headerRow.distribution = .fill
+        headerRow.spacing = 12
+
+        let startersHeading = NSTextField(labelWithString: "SUGGESTED QUESTIONS")
+        startersHeading.font = .systemFont(ofSize: 10.5, weight: .semibold)
+        startersHeading.textColor = .tertiaryLabelColor
+        startersGrid.orientation = .vertical
+        startersGrid.alignment = .leading
+        startersGrid.spacing = 10
+        SettingsLayout.add(startersHeading, to: idleContainer)
+        SettingsLayout.add(startersGrid, to: idleContainer)
+        rebuildStarterCards()
+
+        threadScroll.hasVerticalScroller = true
+        threadScroll.autohidesScrollers = true
+        threadScroll.drawsBackground = false
+        threadScroll.borderType = .noBorder
+        let threadDoc = FlippedView()
+        threadDoc.translatesAutoresizingMaskIntoConstraints = false
+        threadScroll.documentView = threadDoc
+        threadStack.translatesAutoresizingMaskIntoConstraints = false
+        threadDoc.addSubview(threadStack)
         NSLayoutConstraint.activate([
-            glass.leadingAnchor.constraint(equalTo: leadingAnchor),
-            glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            glass.topAnchor.constraint(equalTo: topAnchor),
-            glass.bottomAnchor.constraint(equalTo: bottomAnchor),
+            threadStack.topAnchor.constraint(equalTo: threadDoc.topAnchor, constant: 4),
+            threadStack.bottomAnchor.constraint(equalTo: threadDoc.bottomAnchor, constant: -10),
+            threadStack.leadingAnchor.constraint(equalTo: threadDoc.leadingAnchor),
+            threadStack.trailingAnchor.constraint(equalTo: threadDoc.trailingAnchor),
+            threadDoc.widthAnchor.constraint(equalTo: threadScroll.contentView.widthAnchor)
         ])
 
         let sparkleConfig = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
@@ -365,35 +489,26 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         iconView.setAccessibilityElement(false)
 
         questionField.placeholderString = "Ask a question across past meeting summaries…"
-        questionField.bezelStyle = .roundedBezel
+        questionField.isBordered = false
+        questionField.drawsBackground = false
+        questionField.focusRingType = .none
         questionField.usesSingleLineMode = true
         questionField.lineBreakMode = .byTruncatingTail
-        questionField.font = .systemFont(ofSize: NSFont.systemFontSize)
+        questionField.font = .systemFont(ofSize: 14)
+        questionField.textColor = .labelColor
         questionField.delegate = self
         questionField.setAccessibilityLabel("Ask across meetings")
         questionField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        questionField.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
 
-        askButton.bezelStyle = .push
-        askButton.keyEquivalent = ""
-        askButton.target = self
-        askButton.action = #selector(askClicked)
-        askButton.setContentHuggingPriority(.required, for: .horizontal)
-        askButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let promptRow = NSStackView(views: [iconView, questionField])
+        promptRow.orientation = .horizontal
+        promptRow.alignment = .centerY
+        promptRow.distribution = .fill
+        promptRow.spacing = 8
 
-        let closeConfig = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [.secondaryLabelColor]))
-        closeButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Close Ask")?
-            .withSymbolConfiguration(closeConfig)
-        closeButton.title = ""
-        closeButton.isBordered = false
-        closeButton.keyEquivalent = ""
-        closeButton.toolTip = "Close Ask"
-        closeButton.setAccessibilityLabel("Close Ask")
-        closeButton.target = self
-        closeButton.action = #selector(closeClicked)
-        closeButton.setContentHuggingPriority(.required, for: .horizontal)
-        closeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        closeButton.isHidden = style == .fullPage
+        let composerSep = MeetingPanelFill(color: .separatorColor, rounded: .none)
+        composerSep.heightAnchor.constraint(equalToConstant: 1).isActive = true
 
         scopeControl.segmentStyle = .automatic
         scopeControl.controlSize = .small
@@ -405,154 +520,211 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         scopeControl.setContentHuggingPriority(.required, for: .horizontal)
         scopeControl.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let inputRow = NSStackView(views: [iconView, questionField, scopeControl, askButton, closeButton])
-        inputRow.orientation = .horizontal
-        inputRow.alignment = .centerY
-        inputRow.spacing = 8
-        inputRow.detachesHiddenViews = true
+        scopeHintLabel.font = .systemFont(ofSize: 11.5)
+        scopeHintLabel.textColor = .secondaryLabelColor
+        scopeHintLabel.lineBreakMode = .byTruncatingTail
+        scopeHintLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        scopeHintLabel.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
 
-        progressIndicator.style = .spinning
-        progressIndicator.controlSize = .small
-        progressIndicator.isDisplayedWhenStopped = false
-        loadingLabel.font = .systemFont(ofSize: NSFont.systemFontSize)
-        loadingLabel.textColor = .secondaryLabelColor
-        cancelButton.bezelStyle = .push
+        askButton.bezelStyle = .rounded
+        askButton.bezelColor = .controlAccentColor
+        askButton.tintProminence = .primary
+        askButton.keyEquivalent = ""
+        askButton.target = self
+        askButton.action = #selector(askClicked)
+        askButton.setContentHuggingPriority(.required, for: .horizontal)
+        askButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        cancelButton.bezelStyle = .rounded
         cancelButton.controlSize = .small
         cancelButton.keyEquivalent = ""
         cancelButton.target = self
         cancelButton.action = #selector(cancelClicked)
-        let loadingSpacer = NSView()
-        loadingSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        loadingRow.setViews([progressIndicator, loadingLabel, loadingSpacer, cancelButton], in: .leading)
-        loadingRow.orientation = .horizontal
-        loadingRow.alignment = .centerY
-        loadingRow.spacing = 8
+        cancelButton.isHidden = true
+        cancelButton.setContentHuggingPriority(.required, for: .horizontal)
+        cancelButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        answerTextView.isEditable = false
-        answerTextView.isSelectable = true
-        answerTextView.isRichText = true
-        answerTextView.drawsBackground = false
-        answerTextView.isAutomaticLinkDetectionEnabled = false
-        answerTextView.textContainerInset = NSSize(width: 0, height: 2)
-        answerTextView.textContainer?.lineFragmentPadding = 0
-        answerTextView.isVerticallyResizable = true
-        answerTextView.isHorizontallyResizable = false
-        answerTextView.autoresizingMask = [.width]
-        answerTextView.textContainer?.widthTracksTextView = true
-        answerTextView.delegate = self
-        answerTextView.setAccessibilityLabel("Answer")
-        answerTextView.linkTextAttributes = [
-            .foregroundColor: NSColor.linkColor,
-            .cursor: NSCursor.pointingHand,
-        ]
+        let footerLeft = NSStackView(views: [scopeControl, scopeHintLabel])
+        footerLeft.orientation = .horizontal
+        footerLeft.alignment = .centerY
+        footerLeft.spacing = 10
+        footerLeft.detachesHiddenViews = true
+        footerLeft.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        footerLeft.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
 
-        answerScroll.documentView = answerTextView
-        answerScroll.hasVerticalScroller = true
-        answerScroll.hasHorizontalScroller = false
-        answerScroll.autohidesScrollers = true
-        answerScroll.borderType = .noBorder
-        answerScroll.drawsBackground = false
+        let footerRow = NSStackView(views: [footerLeft, cancelButton, askButton])
+        footerRow.orientation = .horizontal
+        footerRow.alignment = .centerY
+        footerRow.distribution = .fill
+        footerRow.spacing = 8
+        footerRow.detachesHiddenViews = true
 
-        sourcesTitleLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
-        sourcesTitleLabel.textColor = .secondaryLabelColor
-        sourcesTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        sourcesFlow.translatesAutoresizingMaskIntoConstraints = false
-        sourcesContainer.addSubview(sourcesTitleLabel)
-        sourcesContainer.addSubview(sourcesFlow)
+        let composerStack = SettingsLayout.stack(spacing: 10)
+        SettingsLayout.add(promptRow, to: composerStack)
+        SettingsLayout.add(composerSep, to: composerStack)
+        SettingsLayout.add(footerRow, to: composerStack)
+        SettingsLayout.fill(composerStack, in: composerGlass.content, insets: NSEdgeInsets(top: 14, left: 16, bottom: 12, right: 14))
+
+        progressIndicator.style = .spinning
+        progressIndicator.controlSize = .small
+        progressIndicator.isDisplayedWhenStopped = false
+        loadingLabel.font = .systemFont(ofSize: 13)
+        loadingLabel.textColor = .secondaryLabelColor
+
+        let leftColumn = NSView()
+        for child in [headerRow, threadScroll, composerGlass] as [NSView] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            leftColumn.addSubview(child)
+        }
         NSLayoutConstraint.activate([
-            sourcesTitleLabel.topAnchor.constraint(equalTo: sourcesContainer.topAnchor),
-            sourcesTitleLabel.leadingAnchor.constraint(equalTo: sourcesContainer.leadingAnchor),
-            sourcesTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: sourcesContainer.trailingAnchor),
-            sourcesFlow.topAnchor.constraint(equalTo: sourcesTitleLabel.bottomAnchor, constant: 5),
-            sourcesFlow.leadingAnchor.constraint(equalTo: sourcesContainer.leadingAnchor),
-            sourcesFlow.trailingAnchor.constraint(equalTo: sourcesContainer.trailingAnchor),
-            sourcesFlow.bottomAnchor.constraint(equalTo: sourcesContainer.bottomAnchor),
+            headerRow.topAnchor.constraint(equalTo: leftColumn.topAnchor),
+            headerRow.leadingAnchor.constraint(equalTo: leftColumn.leadingAnchor),
+            headerRow.trailingAnchor.constraint(equalTo: leftColumn.trailingAnchor),
+
+            threadScroll.topAnchor.constraint(equalTo: headerRow.bottomAnchor, constant: 20),
+            threadScroll.leadingAnchor.constraint(equalTo: leftColumn.leadingAnchor),
+            threadScroll.trailingAnchor.constraint(equalTo: leftColumn.trailingAnchor),
+            threadScroll.bottomAnchor.constraint(equalTo: composerGlass.topAnchor, constant: -16),
+
+            composerGlass.leadingAnchor.constraint(equalTo: leftColumn.leadingAnchor),
+            composerGlass.trailingAnchor.constraint(equalTo: leftColumn.trailingAnchor),
+            composerGlass.bottomAnchor.constraint(equalTo: leftColumn.bottomAnchor),
+            promptRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 28)
         ])
 
-        footnoteLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        footnoteLabel.textColor = .secondaryLabelColor
+        sourceInspector.onOpenFullSource = { [weak self] source in
+            self?.openSource(source)
+        }
 
-        messageIcon.setContentHuggingPriority(.required, for: .horizontal)
-        messageIcon.setContentCompressionResistancePriority(.required, for: .horizontal)
-        messageIcon.setAccessibilityElement(false)
-        messageLabel.font = .systemFont(ofSize: NSFont.systemFontSize)
-        messageLabel.textColor = .secondaryLabelColor
-        messageLabel.isSelectable = true
-        messageLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        messageRow.setViews([messageIcon, messageLabel], in: .leading)
-        messageRow.orientation = .horizontal
-        messageRow.alignment = .top
-        messageRow.spacing = 8
+        leftColumn.translatesAutoresizingMaskIntoConstraints = false
+        sourceInspector.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(leftColumn)
+        addSubview(sourceInspector)
 
-        resultStack.orientation = .vertical
-        resultStack.alignment = .leading
-        resultStack.spacing = 10
-        resultStack.setViews([loadingRow, answerScroll, sourcesContainer, footnoteLabel, messageRow], in: .top)
+        let widthConstraint = sourceInspector.widthAnchor.constraint(equalToConstant: 340)
+        let gapConstraint = sourceInspector.leadingAnchor.constraint(equalTo: leftColumn.trailingAnchor, constant: 20)
+        inspectorWidthConstraint = widthConstraint
+        splitGapConstraint = gapConstraint
 
-        let outer = NSStackView(views: [inputRow, separator, resultStack])
-        outer.orientation = .vertical
-        outer.alignment = .leading
-        outer.spacing = 10
-        outer.translatesAutoresizingMaskIntoConstraints = false
-        glass.content.addSubview(outer)
-
+        let safe = safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            outer.topAnchor.constraint(equalTo: glass.content.topAnchor, constant: 10),
-            outer.bottomAnchor.constraint(equalTo: glass.content.bottomAnchor, constant: -10),
-            outer.leadingAnchor.constraint(equalTo: glass.content.leadingAnchor, constant: 12),
-            outer.trailingAnchor.constraint(equalTo: glass.content.trailingAnchor, constant: -12),
-            inputRow.widthAnchor.constraint(equalTo: outer.widthAnchor),
-            separator.widthAnchor.constraint(equalTo: outer.widthAnchor),
-            separator.heightAnchor.constraint(equalToConstant: 0.5),
-            resultStack.widthAnchor.constraint(equalTo: outer.widthAnchor),
-            loadingRow.widthAnchor.constraint(equalTo: resultStack.widthAnchor),
-            answerScroll.widthAnchor.constraint(equalTo: resultStack.widthAnchor),
-            answerScrollHeight,
-            sourcesContainer.widthAnchor.constraint(equalTo: resultStack.widthAnchor),
-            footnoteLabel.widthAnchor.constraint(equalTo: resultStack.widthAnchor),
-            messageRow.widthAnchor.constraint(equalTo: resultStack.widthAnchor),
+            leftColumn.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
+            leftColumn.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 28),
+            leftColumn.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -20),
+
+            sourceInspector.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
+            gapConstraint,
+            widthConstraint,
+            sourceInspector.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -24),
+            sourceInspector.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -20)
         ])
+
+        updateScopeCopy()
+    }
+
+    private func updateResponsiveLayout() -> Bool {
+        guard bounds.width > 1 else { return false }
+        let compact = bounds.width < Self.compactBreakpoint
+        guard compact != isCompactFullPage else { return false }
+        isCompactFullPage = compact
+        sourceInspector.isHidden = compact
+        inspectorWidthConstraint?.constant = compact ? 0 : 340
+        splitGapConstraint?.constant = compact ? 0 : 20
+        rebuildThread()
+        return true
+    }
+
+    private func rebuildStarterCards() {
+        for view in startersGrid.arrangedSubviews {
+            startersGrid.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        let starters = MeetingAskStarter.defaults(for: selectedScope, knowledgeBaseNames: knowledgeBaseNames)
+        var buttons: [AskStarterCardButton] = []
+        for rowStart in stride(from: 0, to: starters.count, by: 2) {
+            let pair = starters[rowStart..<min(rowStart + 2, starters.count)]
+            let rowButtons = pair.map { starter -> AskStarterCardButton in
+                let button = AskStarterCardButton(starter: starter)
+                button.target = self
+                button.action = #selector(starterClicked(_:))
+                return button
+            }
+            buttons.append(contentsOf: rowButtons)
+            let row = NSStackView(views: rowButtons)
+            row.orientation = .horizontal
+            row.alignment = .top
+            row.distribution = .fillEqually
+            row.spacing = 10
+            if rowButtons.count == 2 {
+                rowButtons[0].heightAnchor.constraint(equalTo: rowButtons[1].heightAnchor).isActive = true
+            }
+            SettingsLayout.add(row, to: startersGrid)
+        }
+        starterButtons = buttons
     }
 
     private func applyState() {
         updateAskButtonState()
         syncProgressIndicator()
+        cancelButton.isHidden = !isAsking
+        clearSessionButton.isHidden = turns.isEmpty || isAsking
 
-        let isIdle = state == .idle
-        separator.isHidden = isIdle
-        resultStack.isHidden = isIdle
-        loadingRow.isHidden = !isAsking
-        answerScroll.isHidden = true
-        sourcesContainer.isHidden = true
-        footnoteLabel.isHidden = true
-        messageRow.isHidden = true
-
-        switch state {
-        case .idle, .loading:
-            clearRenderedOutput()
-        case .answered(let answer):
-            messageLabel.stringValue = ""
-            answerScroll.isHidden = false
-            answerTextView.textStorage?.setAttributedString(Self.renderAnswer(answer))
-            answerScroll.contentView.scroll(to: .zero)
-            answerScroll.reflectScrolledClipView(answerScroll.contentView)
-            rebuildSources(answer.sources)
-            sourcesContainer.isHidden = answer.sources.isEmpty
-            if answer.usedFallback {
-                let n = answer.checkedSummaryCount
-                let noun: String = switch answer.scope {
-                case .meetings: n == 1 ? "summary" : "summaries"
-                case .knowledgeBase: n == 1 ? "knowledge base page" : "knowledge base pages"
-                case .both: n == 1 ? "source" : "sources"
-                }
-                footnoteLabel.stringValue = "No direct keyword match — answered from the \(n) most recent \(noun)."
-                footnoteLabel.isHidden = false
-            } else {
-                footnoteLabel.stringValue = ""
+        if let latest = turns.last {
+            if case .answered = state {
+                sourceInspector.showSources(latest.answer.sources, knowledgeBaseNames: knowledgeBaseNames)
             }
-            updateAnswerScrollHeight()
-        case .noSummaries:
-            clearRenderedOutput()
+        } else {
+            sourceInspector.showIdle(knowledgeBaseNames: knowledgeBaseNames)
+        }
+
+        rebuildThread()
+        pendingScrollToLatest = !turns.isEmpty || isAsking
+        needsLayout = true
+    }
+
+    private func rebuildThread() {
+        copyHandlers.removeAll()
+        compactSourceHandlers.removeAll()
+        turnAnswerLookup.removeAll()
+        cardGlasses.removeAll()
+        turnCompactSourceButtons.removeAll()
+        turnAnswerTextViews.removeAll()
+        turnCopyButtons.removeAll()
+
+        for view in threadStack.arrangedSubviews {
+            threadStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+
+        if turns.isEmpty && !isAsking {
+            SettingsLayout.add(idleContainer, to: threadStack)
+        }
+
+        var latestCompactButtons: [NSButton] = []
+        for (index, turn) in turns.enumerated() {
+            let isLatest = (index == turns.count - 1)
+            let (turnView, inlineButtons) = buildTurnView(turn)
+            SettingsLayout.add(turnView, to: threadStack)
+            turnCompactSourceButtons.append(inlineButtons)
+            if isLatest {
+                latestCompactButtons = inlineButtons
+            }
+        }
+
+        if isAsking {
+            if let pending = loadingQuestion, !pending.isEmpty {
+                SettingsLayout.add(makeQuestionBubble(pending), to: threadStack)
+            }
+            let loadingGlass = SettingsGlass(radius: 14)
+            loadingGlass.apply(displayOptions)
+            cardGlasses.append(loadingGlass)
+            let row = NSStackView(views: [progressIndicator, loadingLabel])
+            row.orientation = .horizontal
+            row.alignment = .centerY
+            row.spacing = 8
+            SettingsLayout.fill(row, in: loadingGlass.content, inset: 14)
+            SettingsLayout.add(loadingGlass, to: threadStack)
+        } else if case .noSummaries = state {
             let emptyText: String = switch selectedScope {
             case .meetings:
                 "There are no finished meeting summaries to search in this folder yet."
@@ -561,48 +733,168 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
             case .both:
                 "No finished meeting summaries or readable knowledge base pages were found."
             }
-            showMessage(symbol: "doc.text.magnifyingglass", iconColor: .secondaryLabelColor,
-                        textColor: .secondaryLabelColor,
-                        text: emptyText)
-        case .failed(let message):
-            clearRenderedOutput()
-            showMessage(symbol: "exclamationmark.triangle.fill", iconColor: .systemOrange,
-                        textColor: .labelColor, text: message)
+            SettingsLayout.add(makeNoticeCard(symbol: "doc.text.magnifyingglass", color: .secondaryLabelColor, text: emptyText),
+                               to: threadStack)
+        } else if case .failed(let message) = state {
+            SettingsLayout.add(makeNoticeCard(symbol: "exclamationmark.triangle.fill", color: .systemOrange, text: message),
+                               to: threadStack)
         }
-        needsLayout = true
+
+        sourceButtons = isCompactFullPage ? latestCompactButtons : sourceInspector.sourceCards
     }
 
-    private func clearRenderedOutput() {
-        answerTextView.string = ""
-        footnoteLabel.stringValue = ""
-        messageLabel.stringValue = ""
-        rebuildSources([])
+    private func scrollThreadToLatest() {
+        guard let doc = threadScroll.documentView else { return }
+        let maxY = max(0, doc.bounds.height - threadScroll.contentView.bounds.height)
+        threadScroll.contentView.scroll(to: NSPoint(x: 0, y: maxY))
+        threadScroll.reflectScrolledClipView(threadScroll.contentView)
     }
 
-    private func showMessage(symbol: String, iconColor: NSColor, textColor: NSColor, text: String) {
-        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [iconColor]))
-        messageIcon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+    private func buildTurnView(_ turn: MeetingAskTurn) -> (NSView, [NSButton]) {
+        let stack = SettingsLayout.stack(spacing: 8)
+        SettingsLayout.add(makeQuestionBubble(turn.question), to: stack)
+
+        let card = SettingsGlass(radius: 14)
+        card.apply(displayOptions)
+        cardGlasses.append(card)
+
+        let n = turn.answer.checkedSummaryCount
+        let scopeNoun: String = switch turn.answer.scope {
+        case .meetings: n == 1 ? "summary" : "summaries"
+        case .knowledgeBase: n == 1 ? "knowledge base page" : "knowledge base pages"
+        case .both: n == 1 ? "source" : "sources"
+        }
+        let metaText = turn.answer.usedFallback
+            ? "✦ Answered from \(n) most recent \(scopeNoun)"
+            : "✦ Checked \(n) \(scopeNoun)"
+        let metaLabel = NSTextField(labelWithString: metaText)
+        metaLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
+        metaLabel.textColor = .secondaryLabelColor
+        metaLabel.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let copyButton = NSButton(title: "Copy", target: self, action: #selector(copyTurnAnswerClicked(_:)))
+        copyButton.bezelStyle = .accessoryBarAction
+        copyButton.controlSize = .small
+        copyButton.font = .systemFont(ofSize: 11.5, weight: .medium)
+        copyButton.keyEquivalent = ""
+        copyButton.setAccessibilityLabel("Copy answer")
+        copyHandlers[ObjectIdentifier(copyButton)] = turn.answer.markdown
+        turnCopyButtons.append(copyButton)
+
+        let metaRow = NSStackView(views: [metaLabel, copyButton])
+        metaRow.orientation = .horizontal
+        metaRow.alignment = .centerY
+        metaRow.spacing = 8
+
+        let bodyView = AskAutoSizingTextView()
+        bodyView.isEditable = false
+        bodyView.isSelectable = true
+        bodyView.isRichText = true
+        bodyView.drawsBackground = false
+        bodyView.isAutomaticLinkDetectionEnabled = false
+        bodyView.textContainerInset = NSSize(width: 0, height: 2)
+        bodyView.textContainer?.lineFragmentPadding = 0
+        bodyView.isVerticallyResizable = true
+        bodyView.isHorizontallyResizable = false
+        bodyView.textContainer?.widthTracksTextView = true
+        bodyView.delegate = self
+        bodyView.setAccessibilityLabel("Answer")
+        bodyView.linkTextAttributes = [
+            .foregroundColor: NSColor.linkColor,
+            .cursor: NSCursor.pointingHand,
+        ]
+        bodyView.textStorage?.setAttributedString(Self.renderAnswer(turn.answer))
+        turnAnswerLookup[ObjectIdentifier(bodyView)] = turn.answer
+        turnAnswerTextViews.append(bodyView)
+
+        let cardBody = SettingsLayout.stack(spacing: 10)
+        SettingsLayout.add(metaRow, to: cardBody)
+        SettingsLayout.add(bodyView, to: cardBody)
+
+        var inlineButtons: [NSButton] = []
+        if isCompactFullPage && !turn.answer.sources.isEmpty {
+            let flow = MeetingAskSourcesFlowView()
+            let buttons = makeCompactSourceButtons(for: turn.answer.sources)
+            flow.setButtons(buttons)
+            SettingsLayout.add(flow, to: cardBody)
+            inlineButtons = buttons
+        }
+
+        SettingsLayout.fill(cardBody, in: card.content, insets: NSEdgeInsets(top: 14, left: 16, bottom: 16, right: 16))
+        SettingsLayout.add(card, to: stack)
+        return (stack, inlineButtons)
+    }
+
+    private func makeQuestionBubble(_ question: String) -> NSView {
+        let bubble = TintedCardView(
+            cornerRadius: 12,
+            fillColor: .controlAccentColor,
+            fillAlpha: 0.15,
+            borderColor: .controlAccentColor,
+            borderAlpha: 0.32
+        )
+
+        let label = NSTextField(wrappingLabelWithString: question)
+        label.font = .systemFont(ofSize: 13.5, weight: .medium)
+        label.textColor = .labelColor
+        label.isSelectable = true
+        label.translatesAutoresizingMaskIntoConstraints = false
+        bubble.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: bubble.topAnchor, constant: 9),
+            label.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -9),
+            label.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 13),
+            label.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -13)
+        ])
+
+        let wrapper = NSView()
+        bubble.translatesAutoresizingMaskIntoConstraints = false
+        wrapper.addSubview(bubble)
+        NSLayoutConstraint.activate([
+            bubble.topAnchor.constraint(equalTo: wrapper.topAnchor),
+            bubble.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor),
+            bubble.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor),
+            bubble.leadingAnchor.constraint(greaterThanOrEqualTo: wrapper.leadingAnchor, constant: 48)
+        ])
+        return wrapper
+    }
+
+    private func makeNoticeCard(symbol: String, color: NSColor, text: String) -> NSView {
+        let card = SettingsGlass(radius: 14)
+        card.apply(displayOptions)
+        cardGlasses.append(card)
+        let icon = NSImageView()
+        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+        icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(config)
-        messageLabel.textColor = textColor
-        messageLabel.stringValue = text
-        messageRow.isHidden = false
+        icon.setContentHuggingPriority(.required, for: .horizontal)
+        icon.setAccessibilityElement(false)
+
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = .systemFont(ofSize: 13)
+        label.textColor = .secondaryLabelColor
+        label.isSelectable = true
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let row = NSStackView(views: [icon, label])
+        row.orientation = .horizontal
+        row.alignment = .top
+        row.spacing = 8
+        SettingsLayout.fill(row, in: card.content, inset: 14)
+        return card
     }
 
-    private func rebuildSources(_ sources: [MeetingAskSource]) {
-        sourceButtons = sources.map { source in
+    private func makeCompactSourceButtons(for sources: [MeetingAskSource]) -> [NSButton] {
+        sources.map { source in
             let label: String
-            let accessibility: String
             switch source.target {
             case .meeting:
                 let dateText = MeetingLibrary.dateText(source.start, now: now(), calendar: .current, locale: .current)
-                label = dateText.isEmpty
-                    ? "[\(source.number)] \(source.title)"
-                    : "[\(source.number)] \(source.title) · \(dateText)"
-                accessibility = "Open meeting \(source.title)"
+                label = dateText.isEmpty ? "[\(source.number)] \(source.title)" : "[\(source.number)] \(source.title) · \(dateText)"
             case .knowledgeBasePage(let kbName, _, _):
                 label = "[\(source.number)] \(source.title) · \(kbName)"
-                accessibility = "Open knowledge base page \(source.title) in \(kbName)"
             }
             let button = NSButton(title: label, target: self, action: #selector(sourceButtonClicked(_:)))
             button.tag = source.number
@@ -612,22 +904,9 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
             button.lineBreakMode = .byTruncatingTail
             button.keyEquivalent = ""
             button.toolTip = "Open \(source.title)"
-            button.setAccessibilityLabel(accessibility)
+            button.setAccessibilityLabel("Open \(source.title)")
+            compactSourceHandlers[ObjectIdentifier(button)] = source
             return button
-        }
-        sourcesFlow.setButtons(sourceButtons)
-    }
-
-    private func updateAnswerScrollHeight() {
-        guard !answerScroll.isHidden else { return }
-        let width = max(120, answerScroll.contentSize.width)
-        guard let container = answerTextView.textContainer, let layoutManager = answerTextView.layoutManager else { return }
-        container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
-        layoutManager.ensureLayout(for: container)
-        let used = ceil(layoutManager.usedRect(for: container).height) + 6
-        let clamped = min(maxAnswerHeight, max(Self.minAnswerHeight, used))
-        if abs(answerScrollHeight.constant - clamped) > 0.5 {
-            answerScrollHeight.constant = clamped
         }
     }
 
@@ -638,7 +917,6 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
             blocks.insert(.heading(title), at: 0)
         }
         let rendered = NSMutableAttributedString(attributedString: MeetingDocumentRenderer.summaryBody(blocks))
-        // Trim trailing newline so compact answers do not carry an extra empty line.
         if rendered.string.hasSuffix("\n") {
             rendered.deleteCharacters(in: NSRange(location: rendered.length - 1, length: 1))
         }
@@ -708,6 +986,27 @@ private final class MeetingAskSourcesFlowView: NSView {
         let totalHeight = buttons.isEmpty ? 0 : y + rowHeight
         if abs(cachedHeight - totalHeight) > 0.5 {
             cachedHeight = totalHeight
+            invalidateIntrinsicContentSize()
+        }
+    }
+}
+
+private final class AskAutoSizingTextView: NSTextView {
+    override var intrinsicContentSize: NSSize {
+        guard let container = textContainer, let manager = layoutManager else {
+            return super.intrinsicContentSize
+        }
+        let width = bounds.width > 1 ? bounds.width : 480
+        container.containerSize = NSSize(width: width, height: .greatestFiniteMagnitude)
+        manager.ensureLayout(for: container)
+        let used = manager.usedRect(for: container)
+        return NSSize(width: NSView.noIntrinsicMetric, height: max(20, ceil(used.height) + 4))
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let widthChanged = abs(newSize.width - bounds.width) > 0.5
+        super.setFrameSize(newSize)
+        if widthChanged {
             invalidateIntrinsicContentSize()
         }
     }

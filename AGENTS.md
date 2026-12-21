@@ -34,6 +34,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 - Computer-use `getApp` can launch Mysli without `--uitesting`. Start the isolated preview explicitly before binding to it; never bind to an absent app for verification.
 - Tests use fakes, temporary folders, and isolated defaults. They never use the Keychain, the network, the login shell, real capture, EventKit, Teams Accessibility, notification delivery, permission prompts, model downloads, the log folder, or `~/mysli-meetings`. The calendar source `"synthetic"` is for tests only.
 - The `Real*Tests` classes and the picture writers (`MYSLI_*_SNAPSHOTS`) are opt-in. They skip unless their variables are set, and the comment above each one gives its command (or use `just snapshots <surface> <dir>`). xcodebuild passes a variable to the tests only with the `TEST_RUNNER_` prefix.
+- Before `just install-local` or reporting a UI change done, inspect rendered light and dark snapshots against the visual review gate in `.agents/skills/mysli-verify/SKILL.md` (inner card padding, outer margins, alignment rails, spacing rhythm).
 - Unit tests and pictures do not prove that capture, tiling, paste, keyboard use, sheets, or VoiceOver work in the real app. Report those checks as not done.
 
 ## App-wide rules

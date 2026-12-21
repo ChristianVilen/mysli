@@ -17,15 +17,23 @@ final class HomeCoordinator {
         var refreshCalendarReminders: () -> Void
         var openWordReview: () -> Void
         var turnOffKeepAwake: () -> Void
+        var toggleKeepAwake: () -> Void = {}
         var startAdHocRecording: () -> Void
+        var togglePauseRecording: () -> Void = {}
         var showRecordingControls: () -> Void
         var stopRecording: () -> Void
-        var recordOccurrence: (CalendarOccurrence, String?) -> Void
+        var recordOccurrence: (CalendarOccurrence) -> Void
         var setAutoRecord: (Bool, CalendarOccurrence.ID) -> Void
         var openMeeting: (MeetingFolder) -> Void
         var openAllMeetings: () -> Void
         var copyLastDictation: (String) -> Void
+        var takeScreenshot: () -> Void = {}
+        var openClipboard: () -> Void = {}
+        var openLauncher: () -> Void = {}
         var onActionItemToggled: () -> Void
+        var knowledgeBaseStore: @Sendable (KnowledgeBaseProfile) -> any KnowledgeBaseStore = {
+            KnowledgeBaseStoreFactory.makeStore(for: $0)
+        }
     }
 
     typealias TimerScheduler = (Date, TimeInterval, @escaping @MainActor () -> Void) -> () -> Void
@@ -44,8 +52,11 @@ final class HomeCoordinator {
     private let prepSheetSaveDebounce: Duration
 
     private var recentMeetings: [HomeRecentMeeting] = []
+    private var filedKnowledgeBases: [MeetingFolder: [String]] = [:]
+    private var locallyFiledKnowledgeBases: [MeetingFolder: [String]] = [:]
     private var openWordReviewCount = 0
-    private var recentLoadTask: Task<Void, Never>?
+    private(set) var recentLoadTask: Task<Void, Never>?
+    private(set) var filedLoadTask: Task<Void, Never>?
     private(set) var keyRetryTask: Task<Void, Never>?
     private var recentLoadRevision = 0
     private var cancelMinuteTicker: (() -> Void)?
@@ -77,6 +88,13 @@ final class HomeCoordinator {
         self.prepSheetSaveDebounce = prepSheetSaveDebounce
     }
 
+    isolated deinit {
+        cancelMinuteTicker?()
+        recentLoadTask?.cancel()
+        filedLoadTask?.cancel()
+        keyRetryTask?.cancel()
+    }
+
     func start() {
         workspaceWindow.onHomeShown = { [weak self, apiKeys] in
             self?.refresh(reloadMeetings: true)
@@ -94,6 +112,20 @@ final class HomeCoordinator {
         workspaceWindow.onHomeBecameKey = { [weak self] in
             self?.refresh(reloadMeetings: true)
         }
+        workspaceWindow.onMeetingFiled = { [weak self] meeting, profile in
+            guard let self else { return }
+            var local = self.locallyFiledKnowledgeBases[meeting] ?? []
+            if !local.contains(profile.displayName) {
+                local.append(profile.displayName)
+                self.locallyFiledKnowledgeBases[meeting] = local
+            }
+            var names = self.filedKnowledgeBases[meeting] ?? []
+            if !names.contains(profile.displayName) {
+                names.append(profile.displayName)
+                self.filedKnowledgeBases[meeting] = names
+                self.renderSnapshot()
+            }
+        }
         workspaceWindow.homeActions = HomeActions(
             onOpenPermissions: { [weak self] in self?.onOpenSettingsPage(.permissions) },
             onOpenAI: { [weak self] in self?.onOpenSettingsPage(.ai) },
@@ -101,11 +133,13 @@ final class HomeCoordinator {
             onOpenMeetingsSettings: { [weak self] in self?.onOpenSettingsPage(.meetings) },
             onOpenWordReview: { [weak self] in self?.services.openWordReview() },
             onTurnOffKeepAwake: { [weak self] in self?.services.turnOffKeepAwake() },
+            onToggleKeepAwake: { [weak self] in self?.services.toggleKeepAwake() },
             onStartAdHocRecording: { [weak self] in self?.services.startAdHocRecording() },
+            onTogglePauseRecording: { [weak self] in self?.services.togglePauseRecording() },
             onShowRecordingControls: { [weak self] in self?.services.showRecordingControls() },
             onStopRecording: { [weak self] in self?.services.stopRecording() },
             onRecordOccurrence: { [weak self] occurrence in
-                self?.services.recordOccurrence(occurrence, nil)
+                self?.services.recordOccurrence(occurrence)
             },
             onPrepOccurrence: { [weak self] occurrence in
                 self?.openPrepSheet(for: occurrence)
@@ -114,8 +148,19 @@ final class HomeCoordinator {
                 self?.services.setAutoRecord(enabled, occurrence.id)
             },
             onOpenMeeting: { [weak self] folder in self?.services.openMeeting(folder) },
+            onSendMeetingToKB: { [weak self] folder in
+                guard let self else { return }
+                let title = self.recentMeetings.first { $0.folder == folder }?.title
+                _ = self.workspaceWindow.openFilingSheet(for: folder, title: title)
+            },
             onOpenAllMeetings: { [weak self] in self?.services.openAllMeetings() },
-            onCopyLastDictation: { [weak self] text in self?.services.copyLastDictation(text) }
+            onSubmitAsk: { [weak self] question in
+                _ = self?.workspaceWindow.askFromHome(question)
+            },
+            onCopyLastDictation: { [weak self] text in self?.services.copyLastDictation(text) },
+            onTakeScreenshot: { [weak self] in self?.services.takeScreenshot() },
+            onOpenClipboard: { [weak self] in self?.services.openClipboard() },
+            onOpenLauncher: { [weak self] in self?.services.openLauncher() }
         )
         apiKeys.addObserver { [weak self] in self?.renderSnapshot() }
         shellPaths.addObserver { [weak self] in self?.renderSnapshot() }
@@ -125,6 +170,8 @@ final class HomeCoordinator {
         setHomeVisible(false)
         recentLoadTask?.cancel()
         recentLoadTask = nil
+        filedLoadTask?.cancel()
+        filedLoadTask = nil
         keyRetryTask?.cancel()
         keyRetryTask = nil
     }
@@ -144,12 +191,17 @@ final class HomeCoordinator {
         guard reloadMeetings else { return }
         recentLoadRevision += 1
         let revision = recentLoadRevision
+        locallyFiledKnowledgeBases.removeAll()
         let root = settings.meetingsFolder
         let knownWordsURL = settings.knownWordsFile
         let activeRecording = services.activeRecordingFolder()
         let processing = services.processingMeetings()
         let currentCalendar = calendar()
+        let enabledKBs = settings.enabledKnowledgeBases
+        let makeStore = services.knowledgeBaseStore
         recentLoadTask?.cancel()
+        filedLoadTask?.cancel()
+        filedLoadTask = nil
         recentLoadTask = Task { @MainActor [weak self] in
             let loaded = await HomeRecentMeetingLoader.loadOffMainActor(
                 in: root,
@@ -161,7 +213,31 @@ final class HomeCoordinator {
             guard !Task.isCancelled, let self, self.recentLoadRevision == revision else { return }
             self.recentMeetings = loaded.recent
             self.openWordReviewCount = loaded.openWordReviewCount
+            if enabledKBs.isEmpty {
+                self.filedKnowledgeBases = [:]
+                self.locallyFiledKnowledgeBases = [:]
+            }
             self.renderSnapshot()
+            guard !enabledKBs.isEmpty else { return }
+            let enabledNames = Set(enabledKBs.map(\.displayName))
+            self.filedLoadTask = Task { @MainActor [weak self] in
+                let filed = await HomeRecentMeetingLoader.loadFiledKnowledgeBases(
+                    for: loaded.recent,
+                    knowledgeBases: enabledKBs,
+                    makeStore: makeStore
+                )
+                guard !Task.isCancelled, let self, self.recentLoadRevision == revision else { return }
+                var merged = filed
+                for (folder, localNames) in self.locallyFiledKnowledgeBases {
+                    for name in localNames where enabledNames.contains(name) {
+                        if !(merged[folder]?.contains(name) ?? false) {
+                            merged[folder, default: []].append(name)
+                        }
+                    }
+                }
+                self.filedKnowledgeBases = merged
+                self.renderSnapshot()
+            }
         }
     }
 
@@ -174,6 +250,8 @@ final class HomeCoordinator {
             )
         }
 
+        let live = services.liveRecording()
+        let keepAwakeRemaining = services.keepAwakeRemaining()
         let attention = HomeAttentionBuilder.build(
             requiredPermissions: settings.requiredPermissions,
             permissionSnapshot: services.permissionSnapshot(),
@@ -186,19 +264,55 @@ final class HomeCoordinator {
             shellPaths: shellPaths,
             onDeviceAvailable: services.onDeviceAvailable(),
             openWordReviewCount: openWordReviewCount,
-            keepAwakeRemaining: services.keepAwakeRemaining()
+            keepAwakeRemaining: settings.keepAwakeEnabled ? nil : keepAwakeRemaining
         )
+
+        let enabledKBs = settings.enabledKnowledgeBases
+        let askKBs = settings.askKnowledgeBases
+        let summaryTool = settings.summaryTool
+        let canAsk = (settings.meetingsEnabled || !askKBs.isEmpty) && summaryTool != .appleOnDevice
+        let canSendToKB = !enabledKBs.isEmpty && summaryTool != .appleOnDevice
+        let quickActions = HomeQuickActionsBuilder.build(
+            meetingsEnabled: settings.meetingsEnabled,
+            isRecording: live != nil,
+            keepAwakeEnabled: settings.keepAwakeEnabled,
+            keepAwakeRemaining: keepAwakeRemaining,
+            screenshotsEnabled: settings.screenshotShortcutsEnabled,
+            clipboardEnabled: settings.clipboardHistoryEnabled,
+            launcherEnabled: settings.launcherEnabled
+        )
+        let dictationHint: String?
+        if settings.dictationEnabled && !settings.meetingsEnabled {
+            if settings.dictationKeyMode == .fn {
+                dictationHint = "Hold Fn to dictate"
+            } else {
+                dictationHint = settings.keyCombination(for: .dictation).map { "Hold \($0.compactLabel) to dictate" }
+            }
+        } else {
+            dictationHint = nil
+        }
+
+        let recentWithFiling: [HomeRecentMeeting] = recentMeetings.map { meeting in
+            var copy = meeting
+            copy.filedInKnowledgeBases = enabledKBs.isEmpty ? [] : (filedKnowledgeBases[meeting.folder] ?? [])
+            return copy
+        }
 
         let snapshot = HomeSnapshot(
             now: now(),
             calendar: calendar(),
             meetingsEnabled: settings.meetingsEnabled,
-            liveRecording: services.liveRecording(),
+            liveRecording: live,
             calendarAccess: services.calendarAccess(),
             upcomingMeetings: upcoming,
-            recentMeetings: recentMeetings,
+            recentMeetings: recentWithFiling,
             attentionItems: attention,
-            lastDictationText: services.lastDictationText()
+            lastDictationText: services.lastDictationText(),
+            canAsk: canAsk,
+            hasAskKnowledgeBases: !askKBs.isEmpty,
+            canSendToKnowledgeBase: canSendToKB,
+            quickActions: quickActions,
+            dictationHint: dictationHint
         )
         workspaceWindow.renderHome(snapshot)
     }
@@ -255,9 +369,6 @@ final class HomeCoordinator {
             },
             onOpenMeeting: { [weak self] folder in
                 self?.services.openMeeting(folder)
-            },
-            onRecordNow: { [weak self] notes in
-                self?.services.recordOccurrence(occurrence, notes)
             },
             onDismiss: { [weak self] sheetWindow in
                 self?.workspaceWindow.endPrepSheet(sheetWindow)

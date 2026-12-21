@@ -5,7 +5,7 @@ protocol SettingsWindowHosting: AnyObject {
     var hostWindow: NSWindow? { get }
     var isShowingHostedSettings: Bool { get }
     var hasHostedSpotlight: Bool { get }
-    func presentHostedSettings(isOnboarding: Bool, spotlight: FeatureSpotlightTrigger)
+    func presentHostedSettings(isOnboarding: Bool)
     func hostedOnboardingDidFinish()
     func presentHostedSpotlight(_ spotlight: FeatureSpotlight,
                                 canRemindLater: Bool,
@@ -92,6 +92,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     private var microphoneDevices = DictationInputDevices(all: [], systemDefault: nil)
     private(set) weak var host: (any SettingsWindowHosting)?
     var embeddedViewController: NSViewController { content }
+    var isSidebarCollapsed: Bool { sidebarSplitItem?.isCollapsed ?? false }
     var activeWindow: NSWindow? { host?.hostWindow ?? window }
     var isOnboardingActive: Bool { onboarding?.isFinished == false }
     var settingsSplitView: NSSplitView { settingsContent.splitView }
@@ -283,11 +284,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         window.makeKeyAndOrderFront(nil)
     }
 
-    func attachHost(_ host: any SettingsWindowHosting) {
+    func attachHost(_ host: any SettingsWindowHosting, onBack: (() -> Void)? = nil) {
         self.host = host
+        sidebar.setHostedBackAction(onBack)
         sidebarSplitItem?.canCollapse = true
         detailSplitItem?.minimumThickness = 360
         window?.contentViewController = nil
+        updateKeyViewLoop()
     }
 
     func prepareForHostedSelection() {
@@ -360,7 +363,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             selectPage(page)
         }
         if let host {
-            host.presentHostedSettings(isOnboarding: isOnboardingActive, spotlight: spotlight)
+            host.presentHostedSettings(isOnboarding: isOnboardingActive)
             if isOnboardingActive {
                 activeWindow?.makeFirstResponder(onboardingView?.controls.first)
             } else if spotlight == .automatic, !hasActiveSheet, spotlightOverlay == nil {
@@ -892,8 +895,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         detail.view = pageContainer
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
         sidebarItem.canCollapse = false
-        sidebarItem.minimumThickness = 210
-        sidebarItem.maximumThickness = 260
+        sidebarItem.minimumThickness = WorkspaceWindowController.primarySidebarMinWidth
+        sidebarItem.maximumThickness = WorkspaceWindowController.primarySidebarMaxWidth
         sidebarItem.holdingPriority = .defaultHigh
         let detailItem = NSSplitViewItem(viewController: detail)
         detailItem.minimumThickness = 400
@@ -1002,9 +1005,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         case .permissions: permissionsPage.controls
         case .help: helpPage.controls
         }
-        let navigation: [NSView] = [sidebar.searchField] + (sidebar.tableView.numberOfRows > 0 ? [sidebar.tableView] : [])
+        let back: [NSView] = sidebar.backButton.isHidden ? [] : [sidebar.backButton]
+        let navigation: [NSView] = back + [sidebar.searchField] + (sidebar.tableView.numberOfRows > 0 ? [sidebar.tableView] : [])
         let keyViews = navigation + controls + pages.shortcutControls(for: selectedPage) + (pages.guides(for: selectedPage)?.buttons ?? [])
-        for (control, next) in zip(keyViews, keyViews.dropFirst() + [sidebar.searchField]) { control.nextKeyView = next }
+        if let first = keyViews.first {
+            for (control, next) in zip(keyViews, keyViews.dropFirst() + [first]) { control.nextKeyView = next }
+        }
         if !isOnboardingActive {
             activeWindow?.initialFirstResponder = sidebar.tableView
         }

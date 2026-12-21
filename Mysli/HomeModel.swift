@@ -46,6 +46,94 @@ struct HomeUpcomingMeeting: Equatable, Sendable {
     var hasPrepNotes: Bool = false
 }
 
+struct HomeQuickAction: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        case recordMeeting
+        case keepAwake(activeRemaining: String?)
+        case screenshot
+        case clipboard
+        case launcher
+    }
+
+    let kind: Kind
+
+    var title: String {
+        switch kind {
+        case .recordMeeting: return "Record"
+        case .keepAwake(let remaining):
+            if let remaining, !remaining.isEmpty {
+                return "Awake · \(remaining)"
+            }
+            return "Keep Awake"
+        case .screenshot: return "Screenshot"
+        case .clipboard: return "Clipboard"
+        case .launcher: return "Launcher"
+        }
+    }
+
+    var symbolName: String {
+        switch kind {
+        case .recordMeeting: return "record.circle"
+        case .keepAwake(let remaining):
+            return (remaining?.isEmpty == false) ? "cup.and.saucer.fill" : "cup.and.saucer"
+        case .screenshot: return "camera.viewfinder"
+        case .clipboard: return "doc.on.clipboard"
+        case .launcher: return "magnifyingglass"
+        }
+    }
+
+    var isActive: Bool {
+        if case .keepAwake(let remaining) = kind {
+            return remaining?.isEmpty == false
+        }
+        return false
+    }
+
+    var accessibilityLabel: String {
+        switch kind {
+        case .recordMeeting: return "Start Recording Meeting"
+        case .keepAwake(let remaining):
+            if let remaining, !remaining.isEmpty {
+                return "Keep Awake, \(remaining) remaining. Turn off."
+            }
+            return "Keep Awake for 1 hour"
+        case .screenshot: return "Take Screenshot"
+        case .clipboard: return "Open Clipboard History"
+        case .launcher: return "Open Launcher"
+        }
+    }
+}
+
+enum HomeQuickActionsBuilder {
+    static func build(meetingsEnabled: Bool,
+                      isRecording: Bool,
+                      keepAwakeEnabled: Bool,
+                      keepAwakeRemaining: String?,
+                      screenshotsEnabled: Bool,
+                      clipboardEnabled: Bool,
+                      launcherEnabled: Bool) -> [HomeQuickAction] {
+        var actions: [HomeQuickAction] = []
+        if meetingsEnabled && !isRecording {
+            actions.append(HomeQuickAction(kind: .recordMeeting))
+        }
+        if keepAwakeEnabled {
+            let trimmed = keepAwakeRemaining?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let active = (trimmed?.isEmpty == false) ? trimmed : nil
+            actions.append(HomeQuickAction(kind: .keepAwake(activeRemaining: active)))
+        }
+        if screenshotsEnabled {
+            actions.append(HomeQuickAction(kind: .screenshot))
+        }
+        if clipboardEnabled {
+            actions.append(HomeQuickAction(kind: .clipboard))
+        }
+        if launcherEnabled {
+            actions.append(HomeQuickAction(kind: .launcher))
+        }
+        return actions
+    }
+}
+
 struct HomeRecentMeeting: Equatable, Sendable {
     enum Status: Equatable, Sendable {
         case summarized
@@ -64,12 +152,20 @@ struct HomeRecentMeeting: Equatable, Sendable {
             case .recording: return "Recording"
             }
         }
+
+        var isFinished: Bool {
+            switch self {
+            case .summarized, .wordsToCheck: return true
+            case .processing, .failed, .recording: return false
+            }
+        }
     }
 
     let folder: MeetingFolder
     let title: String
     let date: Date?
     let status: Status
+    var filedInKnowledgeBases: [String] = []
 }
 
 struct HomeLiveRecording: Equatable, Sendable {
@@ -87,6 +183,11 @@ struct HomeSnapshot: Equatable, Sendable {
     var recentMeetings: [HomeRecentMeeting] = []
     var attentionItems: [HomeAttentionItem] = []
     var lastDictationText: String? = nil
+    var canAsk: Bool = false
+    var hasAskKnowledgeBases: Bool = false
+    var canSendToKnowledgeBase: Bool = false
+    var quickActions: [HomeQuickAction] = []
+    var dictationHint: String? = nil
 
     static let empty = HomeSnapshot()
 }
@@ -98,15 +199,22 @@ struct HomeActions {
     var onOpenMeetingsSettings: () -> Void = {}
     var onOpenWordReview: () -> Void = {}
     var onTurnOffKeepAwake: () -> Void = {}
+    var onToggleKeepAwake: () -> Void = {}
     var onStartAdHocRecording: () -> Void = {}
+    var onTogglePauseRecording: () -> Void = {}
     var onShowRecordingControls: () -> Void = {}
     var onStopRecording: () -> Void = {}
     var onRecordOccurrence: (CalendarOccurrence) -> Void = { _ in }
     var onPrepOccurrence: (CalendarOccurrence) -> Void = { _ in }
     var onToggleAutoRecord: (CalendarOccurrence, Bool) -> Void = { _, _ in }
     var onOpenMeeting: (MeetingFolder) -> Void = { _ in }
+    var onSendMeetingToKB: (MeetingFolder) -> Void = { _ in }
     var onOpenAllMeetings: () -> Void = {}
+    var onSubmitAsk: (String) -> Void = { _ in }
     var onCopyLastDictation: (String) -> Void = { _ in }
+    var onTakeScreenshot: () -> Void = {}
+    var onOpenClipboard: () -> Void = {}
+    var onOpenLauncher: () -> Void = {}
 }
 
 enum HomeRecentMeetingLoader {
@@ -174,6 +282,49 @@ enum HomeRecentMeetingLoader {
             processingMeetings: processingMeetings,
             calendar: calendar
         )
+    }
+
+    /// Queries enabled knowledge bases for each finished recent meeting without reading summaries or transcripts.
+    @concurrent
+    static func loadFiledKnowledgeBases(
+        for meetings: [HomeRecentMeeting],
+        knowledgeBases: [KnowledgeBaseProfile],
+        makeStore: @escaping @Sendable (KnowledgeBaseProfile) -> any KnowledgeBaseStore
+    ) async -> [MeetingFolder: [String]] {
+        let finished = meetings.filter { $0.status.isFinished }
+        guard !finished.isEmpty, !knowledgeBases.isEmpty else { return [:] }
+
+        return await withTaskGroup(of: (MeetingFolder, [String]).self, returning: [MeetingFolder: [String]].self) { group in
+            for meeting in finished {
+                let folder = meeting.folder
+                let folderName = folder.name
+                let date = meeting.date
+                let title = meeting.title
+                group.addTask {
+                    var matched: [String] = []
+                    for profile in knowledgeBases {
+                        if Task.isCancelled { break }
+                        let store = makeStore(profile)
+                        let duplicates = try? await store.findDuplicates(
+                            meetingFolderName: folderName,
+                            date: date,
+                            title: title
+                        )
+                        if duplicates?.isEmpty == false {
+                            matched.append(profile.displayName)
+                        }
+                    }
+                    return (folder, matched)
+                }
+            }
+            var result: [MeetingFolder: [String]] = [:]
+            for await (folder, names) in group {
+                if !names.isEmpty {
+                    result[folder] = names
+                }
+            }
+            return result
+        }
     }
 }
 

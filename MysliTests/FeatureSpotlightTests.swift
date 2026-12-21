@@ -410,7 +410,7 @@ final class FeatureSpotlightTests: XCTestCase {
             occurrence: occurrence, isAutoRecordEnabled: false, initialNotes: "", summaryTool: .automatic,
             summaryEngines: { [] }, loadContext: { MeetingPrepContext(lastMeeting: nil, relatedDocs: []) },
             briefGenerator: InertMeetingPrepBriefGenerator(), onSetAutoRecord: { _ in }, onSaveNotes: { _ in },
-            toggleActionItem: { _, _ in }, openURL: { _ in }, onOpenMeeting: { _ in }, onRecordNow: { _ in }, onDismiss: { _ in }
+            toggleActionItem: { _, _ in }, openURL: { _ in }, onOpenMeeting: { _ in }, onDismiss: { _ in }
         )
         workspace.presentPrepSheet(prep)
         XCTAssertNil(workspace.prepSheet)

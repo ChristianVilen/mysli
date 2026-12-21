@@ -21,6 +21,9 @@ struct MeetingDetailHeaderActions {
 
 @MainActor
 final class MeetingDetailHeaderBar: NSView {
+    let listToggleButton = MeetingHeaderIconButton(symbolName: "list.bullet",
+                                                   label: "Hide Meetings List",
+                                                   toolTip: "Hide Meetings List")
     let metadataLabel = NSTextField(labelWithString: "")
     let filedPill = MeetingHeaderFiledPill()
     let retryButton = MeetingHeaderPillButton(title: "Retry", symbolName: "arrow.clockwise", style: .neutral)
@@ -39,6 +42,7 @@ final class MeetingDetailHeaderBar: NSView {
                                                         toolTip: "Hide Transcript & Notes")
 
     var actions: MeetingDetailHeaderActions?
+    var onToggleList: (() -> Void)?
     var onToggleInspector: (() -> Void)?
 
     override init(frame: NSRect) {
@@ -69,10 +73,14 @@ final class MeetingDetailHeaderBar: NSView {
         moreButton.target = self
         moreButton.action = #selector(moreClicked)
 
+        listToggleButton.target = self
+        listToggleButton.action = #selector(listToggleClicked)
+        listToggleButton.isHidden = true
+
         inspectorToggleButton.target = self
         inspectorToggleButton.action = #selector(inspectorToggleClicked)
 
-        let leftStack = NSStackView(views: [metadataLabel, filedPill])
+        let leftStack = NSStackView(views: [listToggleButton, metadataLabel, filedPill])
         leftStack.orientation = .horizontal
         leftStack.alignment = .centerY
         leftStack.spacing = 8
@@ -103,7 +111,7 @@ final class MeetingDetailHeaderBar: NSView {
 
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 30),
-            leftStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            leftStack.leadingAnchor.constraint(equalTo: leadingAnchor),
             leftStack.centerYAnchor.constraint(equalTo: centerYAnchor),
             leftStack.trailingAnchor.constraint(lessThanOrEqualTo: rightStack.leadingAnchor, constant: -8),
             rightStack.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -117,7 +125,17 @@ final class MeetingDetailHeaderBar: NSView {
     func update(_ state: MeetingDetailHeaderState,
                 isCompactLayout: Bool,
                 isShowingMeeting: Bool,
-                isInspectorVisible: Bool) {
+                isInspectorVisible: Bool,
+                isListVisible: Bool? = nil) {
+        if let isListVisible, onToggleList != nil {
+            listToggleButton.isHidden = false
+            listToggleButton.isActive = isListVisible
+            let label = isListVisible ? "Hide Meetings List" : "Show Meetings List"
+            listToggleButton.toolTip = label
+            listToggleButton.setAccessibilityLabel(label)
+        } else {
+            listToggleButton.isHidden = true
+        }
         metadataLabel.stringValue = state.metadataText
         metadataLabel.isHidden = state.metadataText.isEmpty
         metadataLabel.toolTip = state.metadataText.isEmpty ? nil : state.metadataText
@@ -153,6 +171,7 @@ final class MeetingDetailHeaderBar: NSView {
     }
 
     func applyDisplayOptions(_ options: SettingsDisplayOptions) {
+        listToggleButton.applyDisplayOptions(options)
         filedPill.applyDisplayOptions(options)
         retryButton.applyDisplayOptions(options)
         checkWordsButton.applyDisplayOptions(options)
@@ -182,6 +201,10 @@ final class MeetingDetailHeaderBar: NSView {
         guard let menu = actions?.moreMenu else { return }
         moreButton.clearHover()
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: moreButton.bounds.height + 4), in: moreButton)
+    }
+
+    @objc private func listToggleClicked() {
+        onToggleList?()
     }
 
     @objc private func inspectorToggleClicked() {

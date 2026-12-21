@@ -12,12 +12,21 @@ final class HomeView: NSView {
     private let titleLabel = SettingsLayout.label("Home", size: 28)
     private let dateLabel = SettingsLayout.label("", size: 13, secondary: true)
     private let attentionStrip = HomeChipFlowView()
+    private let quickAskContainer = NSView()
+    private var quickAskBarStorage: HomeQuickAskBarView?
+    private let quickActionsSection = SettingsLayout.stack(spacing: 6)
+    private let quickActionsStrip = HomeChipFlowView()
+    private let dictationHintLabel = SettingsLayout.label("", size: 11.5, secondary: true)
+    private let liveRecordingContainer = NSView()
     private let heroContainer = NSView()
     private let recentHeader = NSView()
     private let allMeetingsButton = NSButton(title: "All Meetings ›", target: nil, action: nil)
     private let recentContainer = NSView()
     private let dictationSection = SettingsLayout.stack(spacing: 8)
     private let dictationContainer = NSView()
+
+    var askField: NSTextField { ensureQuickAskBar().questionField }
+    var askButton: NSButton { ensureQuickAskBar().askButton }
 
     private var buttonHandlers: [ObjectIdentifier: () -> Void] = [:]
 
@@ -46,9 +55,43 @@ final class HomeView: NSView {
         attentionStrip.isHidden = chipButtons.isEmpty
         nextControls.append(contentsOf: chipButtons)
 
-        let (heroCard, heroControls) = buildHeroCard(for: snapshot)
-        SettingsLayout.replaceContent(in: heroContainer, with: heroCard)
-        nextControls.append(contentsOf: heroControls)
+        if snapshot.canAsk {
+            let askBar = ensureQuickAskBar()
+            askBar.updatePlaceholder(hasKnowledgeBases: snapshot.hasAskKnowledgeBases)
+            quickAskContainer.isHidden = false
+            nextControls.append(contentsOf: askBar.focusableControls)
+        } else {
+            quickAskContainer.isHidden = true
+        }
+
+        let quickButtons = snapshot.quickActions.map { makeQuickActionChip(for: $0) }
+        quickActionsStrip.setChips(quickButtons)
+        quickActionsStrip.isHidden = quickButtons.isEmpty
+        let trimmedHint = snapshot.dictationHint?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasHint = trimmedHint?.isEmpty == false
+        dictationHintLabel.stringValue = trimmedHint ?? ""
+        dictationHintLabel.isHidden = !hasHint
+        quickActionsSection.isHidden = quickButtons.isEmpty && !hasHint
+        nextControls.append(contentsOf: quickButtons)
+
+        if let live = snapshot.liveRecording {
+            let (liveCard, liveControls) = buildLiveRecordingCard(live)
+            SettingsLayout.replaceContent(in: liveRecordingContainer, with: liveCard)
+            liveRecordingContainer.isHidden = false
+            nextControls.append(contentsOf: liveControls)
+        } else {
+            SettingsLayout.replaceContent(in: liveRecordingContainer, with: nil)
+            liveRecordingContainer.isHidden = true
+        }
+
+        if let (heroCard, heroControls) = buildHeroCard(for: snapshot) {
+            SettingsLayout.replaceContent(in: heroContainer, with: heroCard)
+            heroContainer.isHidden = false
+            nextControls.append(contentsOf: heroControls)
+        } else {
+            SettingsLayout.replaceContent(in: heroContainer, with: nil)
+            heroContainer.isHidden = true
+        }
 
         nextControls.append(allMeetingsButton)
         let (recentCard, recentControls) = buildRecentMeetingsCard(for: snapshot)
@@ -79,6 +122,20 @@ final class HomeView: NSView {
 
         attentionStrip.isHidden = true
         SettingsLayout.add(attentionStrip, to: rootStack)
+
+        quickAskContainer.isHidden = true
+        SettingsLayout.add(quickAskContainer, to: rootStack)
+
+        quickActionsSection.detachesHiddenViews = true
+        quickActionsStrip.isHidden = true
+        dictationHintLabel.isHidden = true
+        SettingsLayout.add(quickActionsStrip, to: quickActionsSection)
+        SettingsLayout.add(dictationHintLabel, to: quickActionsSection)
+        quickActionsSection.isHidden = true
+        SettingsLayout.add(quickActionsSection, to: rootStack)
+
+        liveRecordingContainer.isHidden = true
+        SettingsLayout.add(liveRecordingContainer, to: rootStack)
         SettingsLayout.add(heroContainer, to: rootStack)
 
         let recentTitle = SettingsLayout.sectionTitle("Recent Meetings")
@@ -119,6 +176,17 @@ final class HomeView: NSView {
         SettingsLayout.fill(rootStack, in: self)
     }
 
+    private func ensureQuickAskBar() -> HomeQuickAskBarView {
+        if let quickAskBarStorage { return quickAskBarStorage }
+        let bar = HomeQuickAskBarView()
+        bar.onSubmit = { [weak self] query in
+            self?.actions.onSubmitAsk(query)
+        }
+        SettingsLayout.fill(bar, in: quickAskContainer)
+        quickAskBarStorage = bar
+        return bar
+    }
+
     private func makeAttentionChip(for item: HomeAttentionItem) -> NSButton {
         let tint: NSColor = switch item.kind {
         case .missingPermissions, .missingAITool: .systemOrange
@@ -139,20 +207,37 @@ final class HomeView: NSView {
         return chip
     }
 
-    private func buildHeroCard(for snapshot: HomeSnapshot) -> (SettingsGlass, [NSView]) {
-        if let live = snapshot.liveRecording {
-            return buildLiveRecordingCard(live)
+    private func makeQuickActionChip(for action: HomeQuickAction) -> NSButton {
+        let chip = HomeQuickActionChipButton(action: action)
+        bind(chip) { [weak self] in
+            guard let self else { return }
+            switch action.kind {
+            case .recordMeeting: self.actions.onStartAdHocRecording()
+            case .keepAwake: self.actions.onToggleKeepAwake()
+            case .screenshot: self.actions.onTakeScreenshot()
+            case .clipboard: self.actions.onOpenClipboard()
+            case .launcher: self.actions.onOpenLauncher()
+            }
         }
+        return chip
+    }
+
+    private func buildHeroCard(for snapshot: HomeSnapshot) -> (SettingsGlass, [NSView])? {
         if !snapshot.meetingsEnabled {
-            return buildMeetingsDisabledCard()
+            return snapshot.liveRecording == nil ? buildMeetingsDisabledCard() : nil
         }
         if snapshot.calendarAccess == .full {
             if !snapshot.upcomingMeetings.isEmpty {
-                return buildUpcomingMeetingsCard(snapshot.upcomingMeetings, now: snapshot.now, calendar: snapshot.calendar)
+                return buildUpcomingMeetingsCard(
+                    snapshot.upcomingMeetings,
+                    now: snapshot.now,
+                    calendar: snapshot.calendar,
+                    isRecording: snapshot.liveRecording != nil
+                )
             }
-            return buildNoMoreMeetingsCard()
+            return snapshot.liveRecording == nil ? buildNoMoreMeetingsCard() : nil
         }
-        return buildCalendarConnectCard()
+        return snapshot.liveRecording == nil ? buildCalendarConnectCard() : nil
     }
 
     private func buildLiveRecordingCard(_ live: HomeLiveRecording) -> (SettingsGlass, [NSView]) {
@@ -167,6 +252,14 @@ final class HomeView: NSView {
         let title = SettingsLayout.label(live.title, size: 16)
         title.font = .systemFont(ofSize: 16, weight: .semibold)
 
+        let pauseTitle = live.isPaused ? "Resume" : "Pause"
+        let pauseButton = makeActionButton(
+            title: pauseTitle,
+            symbolName: live.isPaused ? "play.fill" : "pause.fill",
+            accessibilityLabel: live.isPaused ? "Resume Recording" : "Pause Recording"
+        )
+        bind(pauseButton) { [weak self] in self?.actions.onTogglePauseRecording() }
+
         let showControls = makeActionButton(title: "Show Controls", accessibilityLabel: "Show Meeting Controls")
         bind(showControls) { [weak self] in self?.actions.onShowRecordingControls() }
 
@@ -178,7 +271,7 @@ final class HomeView: NSView {
         )
         bind(stop) { [weak self] in self?.actions.onStopRecording() }
 
-        let buttons = NSStackView(views: [showControls, stop])
+        let buttons = NSStackView(views: [pauseButton, showControls, stop])
         buttons.orientation = .horizontal
         buttons.spacing = 8
 
@@ -189,7 +282,7 @@ final class HomeView: NSView {
         body.addArrangedSubview(buttons)
 
         SettingsLayout.fill(body, in: glass.content, inset: SettingsLayout.groupInset)
-        return (glass, [showControls, stop])
+        return (glass, [pauseButton, showControls, stop])
     }
 
     private func buildMeetingsDisabledCard() -> (SettingsGlass, [NSView]) {
@@ -204,14 +297,20 @@ final class HomeView: NSView {
 
     private func buildUpcomingMeetingsCard(_ upcoming: [HomeUpcomingMeeting],
                                            now: Date,
-                                           calendar: Calendar) -> (SettingsGlass, [NSView]) {
+                                           calendar: Calendar,
+                                           isRecording: Bool) -> (SettingsGlass, [NSView]) {
         let glass = SettingsGlass()
         glass.setTint(.controlAccentColor)
 
         var cardControls: [NSView] = []
         let stack = SettingsLayout.stack(spacing: 10)
 
-        let (primaryView, primaryControls) = buildPrimaryUpcomingView(upcoming[0], now: now, calendar: calendar)
+        let (primaryView, primaryControls) = buildPrimaryUpcomingView(
+            upcoming[0],
+            now: now,
+            calendar: calendar,
+            isRecording: isRecording
+        )
         SettingsLayout.add(primaryView, to: stack)
         cardControls.append(contentsOf: primaryControls)
 
@@ -231,7 +330,8 @@ final class HomeView: NSView {
 
     private func buildPrimaryUpcomingView(_ item: HomeUpcomingMeeting,
                                           now: Date,
-                                          calendar: Calendar) -> (NSView, [NSView]) {
+                                          calendar: Calendar,
+                                          isRecording: Bool) -> (NSView, [NSView]) {
         let occurrence = item.occurrence
         var kickerParts: [String] = []
         if occurrence.start <= now {
@@ -261,8 +361,16 @@ final class HomeView: NSView {
         let prep = makeActionButton(title: "Prep", accessibilityLabel: "Prep for \(occurrence.displayTitle)")
         bind(prep) { [weak self] in self?.actions.onPrepOccurrence(occurrence) }
 
-        let secondaryOrPrimary: NSButton
-        if HomeFormatting.isImminent(occurrence, now: now) {
+        var actionButtons: [NSView] = [prep]
+        if isRecording {
+            if occurrence.start > now {
+                let autoButton = makeAutoRecordButton(for: occurrence, enabled: item.isAutoRecordEnabled)
+                bind(autoButton) { [weak self] in
+                    self?.actions.onToggleAutoRecord(occurrence, !item.isAutoRecordEnabled)
+                }
+                actionButtons.append(autoButton)
+            }
+        } else if HomeFormatting.isImminent(occurrence, now: now) {
             let record = makeActionButton(
                 title: "Record",
                 symbolName: "record.circle",
@@ -270,16 +378,16 @@ final class HomeView: NSView {
                 accessibilityLabel: "Record \(occurrence.displayTitle)"
             )
             bind(record) { [weak self] in self?.actions.onRecordOccurrence(occurrence) }
-            secondaryOrPrimary = record
+            actionButtons.append(record)
         } else {
             let autoButton = makeAutoRecordButton(for: occurrence, enabled: item.isAutoRecordEnabled)
             bind(autoButton) { [weak self] in
                 self?.actions.onToggleAutoRecord(occurrence, !item.isAutoRecordEnabled)
             }
-            secondaryOrPrimary = autoButton
+            actionButtons.append(autoButton)
         }
 
-        let buttonRow = NSStackView(views: [prep, secondaryOrPrimary])
+        let buttonRow = NSStackView(views: actionButtons)
         buttonRow.orientation = .horizontal
         buttonRow.spacing = 8
 
@@ -289,7 +397,7 @@ final class HomeView: NSView {
         SettingsLayout.add(meta, to: container)
         container.setCustomSpacing(10, after: meta)
         container.addArrangedSubview(buttonRow)
-        return (container, [prep, secondaryOrPrimary])
+        return (container, actionButtons)
     }
 
     private func buildLaterUpcomingRow(_ item: HomeUpcomingMeeting,
@@ -408,18 +516,22 @@ final class HomeView: NSView {
     }
 
     private func buildRecentMeetingsCard(for snapshot: HomeSnapshot) -> (SettingsGlass, [NSView]) {
-        let limited = Array(snapshot.recentMeetings.prefix(HomeRecentMeetingLoader.limit))
+        let visibleRecent = snapshot.liveRecording == nil
+            ? snapshot.recentMeetings
+            : snapshot.recentMeetings.filter { $0.status != .recording }
+        let limited = Array(visibleRecent.prefix(HomeRecentMeetingLoader.limit))
         if limited.isEmpty {
+            let showStartButton = snapshot.meetingsEnabled && snapshot.liveRecording == nil
             return makeMessageCard(
                 title: "No meetings recorded yet",
                 subtitle: "Recorded meetings appear here with summaries and word review.",
                 titleSize: 13,
                 titleWeight: .medium,
                 subtitleSize: 11,
-                buttonTitle: snapshot.meetingsEnabled ? "Start Recording" : nil,
+                buttonTitle: showStartButton ? "Start Recording" : nil,
                 buttonControlSize: .small,
                 buttonAccessibilityLabel: "Start Recording Meeting",
-                action: snapshot.meetingsEnabled ? { [weak self] in self?.actions.onStartAdHocRecording() } : nil
+                action: showStartButton ? { [weak self] in self?.actions.onStartAdHocRecording() } : nil
             )
         }
 
@@ -437,33 +549,57 @@ final class HomeView: NSView {
             }
         }
 
+        let rowHorizontalInset: CGFloat = 6
+        func insetHorizontally(_ child: NSView) -> NSView {
+            let container = NSView()
+            SettingsLayout.fill(child, in: container, insets: NSEdgeInsets(top: 0, left: rowHorizontalInset, bottom: 0, right: rowHorizontalInset))
+            return container
+        }
+
         for (groupIndex, (bucket, meetings)) in grouped.enumerated() {
             if groupIndex > 0 {
                 let spacer = NSBox()
                 spacer.boxType = .separator
-                SettingsLayout.add(spacer, to: stack)
-                stack.setCustomSpacing(8, after: spacer)
+                let wrappedSpacer = insetHorizontally(spacer)
+                SettingsLayout.add(wrappedSpacer, to: stack)
+                stack.setCustomSpacing(8, after: wrappedSpacer)
             }
             let heading = NSTextField(labelWithString: bucket.title.uppercased())
             heading.font = .systemFont(ofSize: 10.5, weight: .semibold)
             heading.textColor = .tertiaryLabelColor
-            SettingsLayout.add(heading, to: stack)
+            SettingsLayout.add(insetHorizontally(heading), to: stack)
 
             for (rowIndex, meeting) in meetings.enumerated() {
                 if rowIndex > 0 {
                     let separator = NSBox()
                     separator.boxType = .separator
-                    SettingsLayout.add(separator, to: stack)
+                    SettingsLayout.add(insetHorizontally(separator), to: stack)
                 }
                 let timeLabel = HomeFormatting.recentMeetingTime(meeting.date, now: snapshot.now, calendar: snapshot.calendar)
-                let rowButton = HomeRecentMeetingRowButton(meeting: meeting, timeText: timeLabel)
+                let showSendToKB = snapshot.canSendToKnowledgeBase
+                    && meeting.status.isFinished
+                    && meeting.filedInKnowledgeBases.isEmpty
+                let rowButton = HomeRecentMeetingRowButton(
+                    meeting: meeting,
+                    timeText: timeLabel,
+                    showSendToKB: showSendToKB
+                )
                 bind(rowButton) { [weak self] in self?.actions.onOpenMeeting(meeting.folder) }
                 SettingsLayout.add(rowButton, to: stack)
                 rowControls.append(rowButton)
+                if let sendButton = rowButton.sendToKBButton {
+                    bind(sendButton) { [weak self] in self?.actions.onSendMeetingToKB(meeting.folder) }
+                    rowControls.append(sendButton)
+                }
             }
         }
 
-        SettingsLayout.fill(stack, in: glass.content, inset: SettingsLayout.groupInset)
+        let cardInset = SettingsLayout.groupInset - rowHorizontalInset
+        SettingsLayout.fill(
+            stack,
+            in: glass.content,
+            insets: NSEdgeInsets(top: SettingsLayout.groupInset - 2, left: cardInset, bottom: cardInset, right: cardInset)
+        )
         return (glass, rowControls)
     }
 
@@ -566,11 +702,12 @@ final class HomeView: NSView {
         button.controlSize = controlSize
         button.keyEquivalent = ""
         if let symbolName {
-            let pointSize: CGFloat = controlSize == .small ? 10.5 : 12
-            let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
-            button.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
-                .withSymbolConfiguration(config)
+            button.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
+            button.symbolConfiguration = NSImage.SymbolConfiguration(
+                scale: controlSize == .small ? .small : .medium
+            )
             button.imagePosition = .imageLeading
+            button.imageHugsTitle = true
         }
         if let prominentColor {
             button.bezelColor = prominentColor
