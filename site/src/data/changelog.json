@@ -1,6 +1,41 @@
 {
 	"releases": [
 		{
+			"version": "1.5.1",
+			"tag": "V1.5.1",
+			"date": "2026-12-21",
+			"title": "Sharper screenshots and a fresh Workspace",
+			"summary": "Mysli 1.5.1 gives the Workspace a new look and makes screenshots of open menus work as you expect. Launcher and Teams meeting notes get a few helpful fixes too.",
+			"sections": [
+				{
+					"heading": "New",
+					"items": [
+						{
+							"lead": "Redesigned Workspace",
+							"text": "The Workspace now has a clean sidebar that fits the latest macOS look. The Home page is better, and Ask lets you read the source next to the answer."
+						}
+					]
+				},
+				{
+					"heading": "Fixed",
+					"items": [
+						{
+							"lead": "Menus stay open in screenshots",
+							"text": "When you capture an area, Mysli now freezes the screen first. Menus that are open stay visible in your screenshot."
+						},
+						{
+							"lead": "Launcher finds more apps",
+							"text": "Launcher now finds apps that are inside folders in your Applications folder."
+						},
+						{
+							"lead": "Cleaner Teams speaker names",
+							"text": "Mysli now ignores some extra items in the Teams window when it looks for who is speaking. This helps meeting notes use the right names."
+						}
+					]
+				}
+			]
+		},
+		{
 			"version": "1.5.0",
 			"tag": "V1.5.0",
 			"date": "2026-12-20",
