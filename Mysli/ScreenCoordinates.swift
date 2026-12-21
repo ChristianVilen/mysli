@@ -16,12 +16,9 @@ enum ScreenCoordinates {
         )
     }
 
-    /// CG capture rect for a selection made on the screen with `screenFrame`
-    /// (`rect` is view-local, bottom-left origin): offset to global NS
-    /// coordinates, then the standard flip against the primary's height.
-    /// Replaces a long-standing formula that flipped against the screen's own
-    /// height — identical whenever the screen's top edge lines up with the
-    /// primary's, wrong for other arrangements.
+    /// CG capture rect for a selection made on `screenFrame` (`rect` is
+    /// view-local, bottom-left origin): offset to global NS coordinates, then
+    /// flip against the primary screen's height.
     static func cgRect(forSelection rect: CGRect, inScreenFrame screenFrame: CGRect, primaryHeight: CGFloat) -> CGRect {
         let globalNS = CGRect(
             x: screenFrame.origin.x + rect.origin.x,
@@ -30,6 +27,28 @@ enum ScreenCoordinates {
             height: rect.height
         )
         return flipVertical(globalNS, primaryScreenHeight: primaryHeight)
+    }
+
+    /// Maps a rect in view-local points (origin bottom-left, inside `boundsSize`)
+    /// to top-left image pixel coordinates clamped to `imagePixelSize`. Edges
+    /// are rounded rather than origin and size so the far edge cannot drift a
+    /// pixel. Returns nil when inputs are degenerate or the clamped crop is empty.
+    static func clampedPixelRect(for rect: CGRect, in boundsSize: CGSize, imagePixelSize: CGSize) -> CGRect? {
+        guard !rect.isNull, rect.width > 0, rect.height > 0,
+              boundsSize.width > 0, boundsSize.height > 0,
+              imagePixelSize.width > 0, imagePixelSize.height > 0 else { return nil }
+        let scaleX = imagePixelSize.width / boundsSize.width
+        let scaleY = imagePixelSize.height / boundsSize.height
+
+        let left = min(max((rect.minX * scaleX).rounded(), 0), imagePixelSize.width)
+        let right = min(max((rect.maxX * scaleX).rounded(), 0), imagePixelSize.width)
+        let top = min(max(((boundsSize.height - rect.maxY) * scaleY).rounded(), 0), imagePixelSize.height)
+        let bottom = min(max(((boundsSize.height - rect.minY) * scaleY).rounded(), 0), imagePixelSize.height)
+
+        let width = right - left
+        let height = bottom - top
+        guard width > 0, height > 0 else { return nil }
+        return CGRect(x: left, y: top, width: width, height: height)
     }
 
     /// Index of the screen `rect` overlaps the most; ties break toward the

@@ -69,4 +69,92 @@ final class ScreenCoordinatesTests: XCTestCase {
         let window = CGRect(x: 100, y: 0, width: 200, height: 200)
         XCTAssertEqual(ScreenCoordinates.bestScreenIndex(for: window, screenFrames: screens), 0)
     }
+
+    // MARK: - clampedPixelRect(for:in:imagePixelSize:)
+
+    func testClampedPixelRect1xFlipsVerticalAgainstBoundsHeight() {
+        XCTAssertEqual(
+            ScreenCoordinates.clampedPixelRect(
+                for: CGRect(x: 10, y: 0, width: 100, height: 50),
+                in: CGSize(width: 1440, height: 900),
+                imagePixelSize: CGSize(width: 1440, height: 900)
+            ),
+            CGRect(x: 10, y: 850, width: 100, height: 50)
+        )
+
+        XCTAssertEqual(
+            ScreenCoordinates.clampedPixelRect(
+                for: CGRect(x: 20, y: 875, width: 200, height: 25),
+                in: CGSize(width: 1440, height: 900),
+                imagePixelSize: CGSize(width: 1440, height: 900)
+            ),
+            CGRect(x: 20, y: 0, width: 200, height: 25)
+        )
+    }
+
+    func testClampedPixelRect2xAndNonIntegerScaleMapsToImagePixels() {
+        // rect: minX=10.2, maxX=110.8, minY=20.4, maxY=70.7 on 1440x900 -> 2880x1800 (@2x)
+        // x0=round(20.4)=20, x1=round(221.6)=222 -> width=202
+        // yTop=round((900-70.7)*2)=1659, yBottom=round((900-20.4)*2)=1759 -> height=100
+        XCTAssertEqual(
+            ScreenCoordinates.clampedPixelRect(
+                for: CGRect(x: 10.2, y: 20.4, width: 100.6, height: 50.3),
+                in: CGSize(width: 1440, height: 900),
+                imagePixelSize: CGSize(width: 2880, height: 1800)
+            ),
+            CGRect(x: 20, y: 1659, width: 202, height: 100)
+        )
+
+        // When backing image dimensions differ from an integer scale (e.g. 1.5x scaled display),
+        // crop scales by imagePixelSize / boundsSize so it matches what SelectionView displays.
+        XCTAssertEqual(
+            ScreenCoordinates.clampedPixelRect(
+                for: CGRect(x: 100, y: 200, width: 200, height: 100),
+                in: CGSize(width: 1000, height: 500),
+                imagePixelSize: CGSize(width: 1500, height: 750)
+            ),
+            CGRect(x: 150, y: 300, width: 300, height: 150)
+        )
+    }
+
+    func testClampedPixelRectClampsToImageBoundsAndRejectsEmptyOrDegenerateInputs() {
+        XCTAssertEqual(
+            ScreenCoordinates.clampedPixelRect(
+                for: CGRect(x: -10, y: -5, width: 1460, height: 910),
+                in: CGSize(width: 1440, height: 900),
+                imagePixelSize: CGSize(width: 2880, height: 1800)
+            ),
+            CGRect(x: 0, y: 0, width: 2880, height: 1800)
+        )
+
+        XCTAssertEqual(
+            ScreenCoordinates.clampedPixelRect(
+                for: CGRect(x: 1400, y: 880, width: 100, height: 50),
+                in: CGSize(width: 1440, height: 900),
+                imagePixelSize: CGSize(width: 1440, height: 900)
+            ),
+            CGRect(x: 1400, y: 0, width: 40, height: 20)
+        )
+
+        XCTAssertNil(ScreenCoordinates.clampedPixelRect(
+            for: CGRect(x: 1500, y: 100, width: 50, height: 50),
+            in: CGSize(width: 1440, height: 900),
+            imagePixelSize: CGSize(width: 1440, height: 900)
+        ))
+        XCTAssertNil(ScreenCoordinates.clampedPixelRect(
+            for: CGRect(x: 10, y: 10, width: 0, height: 50),
+            in: CGSize(width: 1440, height: 900),
+            imagePixelSize: CGSize(width: 1440, height: 900)
+        ))
+        XCTAssertNil(ScreenCoordinates.clampedPixelRect(
+            for: CGRect(x: 10.1, y: 10.1, width: 0.2, height: 0.2),
+            in: CGSize(width: 1440, height: 900),
+            imagePixelSize: CGSize(width: 1440, height: 900)
+        ))
+        XCTAssertNil(ScreenCoordinates.clampedPixelRect(
+            for: CGRect(x: 10, y: 10, width: 50, height: 50),
+            in: CGSize(width: 0, height: 900),
+            imagePixelSize: CGSize(width: 1440, height: 900)
+        ))
+    }
 }

@@ -26,7 +26,6 @@ import SwiftUI
 #Preview("Select screenshot region") {
     let desktop = CapturePreview.desktop()
     let selection = SelectionView(frame: desktop.bounds)
-    selection.wantsLayer = true
     selection.showPreviewSelection(NSRect(x: 146, y: 66, width: 310, height: 165))
     desktop.addSubview(selection)
     return AppKitPreview.host(desktop)

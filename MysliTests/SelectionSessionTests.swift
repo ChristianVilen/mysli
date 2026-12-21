@@ -8,13 +8,15 @@ final class FakeOverlayPresenter: OverlayPresenting {
     private(set) var lastLayout: [ScreenGeometry] = []
     private(set) var lastKeyScreen: ScreenGeometry?
     var makesOverlays = true
+    var onPresent: (() -> Void)?
     private var handler: ((OverlayEvent) -> Void)?
 
-    func present(on layout: [ScreenGeometry], keyScreen: ScreenGeometry?, handler: @escaping (OverlayEvent) -> Void) -> Bool {
+    func present(on layout: [ScreenGeometry], keyScreen: ScreenGeometry?, backdrops: [CGImage?], handler: @escaping (OverlayEvent) -> Void) -> Bool {
         presentCount += 1
         lastLayout = layout
         lastKeyScreen = keyScreen
         self.handler = handler
+        onPresent?()
         return makesOverlays
     }
 
@@ -42,12 +44,18 @@ final class SelectionSessionTests: XCTestCase {
         session = SelectionSession(presenter: presenter)
     }
 
-    /// Starts run() in a child task and yields until the presenter has been
-    /// asked to present, so the test can emit overlay events.
+    /// Starts run() in a child task and resumes once the presenter has been
+    /// asked to present, so the test can emit overlay events deterministically.
     private func startRun(on layout: [ScreenGeometry]? = nil, mouseLocation: CGPoint) async -> Task<SelectionResult, Never> {
         let layout = layout ?? [screen]
-        let task = Task { await self.session.run(on: layout, mouseLocation: mouseLocation) }
-        for _ in 0..<100 where presenter.presentCount == 0 { await Task.yield() }
+        var task: Task<SelectionResult, Never>!
+        await withCheckedContinuation { (presented: CheckedContinuation<Void, Never>) in
+            presenter.onPresent = {
+                self.presenter.onPresent = nil
+                presented.resume()
+            }
+            task = Task { await self.session.run(on: layout, mouseLocation: mouseLocation) }
+        }
         return task
     }
 
@@ -123,20 +131,14 @@ final class SelectionSessionTests: XCTestCase {
 
     func testNoOverlayMadeCancelsAndAllowsANextRun() async {
         presenter.makesOverlays = false
-        let task = Task { await self.session.run(on: [screen], mouseLocation: mouseOnScreen) }
-        for _ in 0..<100 where presenter.presentCount == 0 { await Task.yield() }
-        for _ in 0..<20 { await Task.yield() }
-        let finishedByItself = presenter.dismissCount == 1
-        // Release a hung session so a failing run ends instead of waiting forever.
-        if !finishedByItself { presenter.emit(.cancelled) }
-        let result = await task.value
+        let result = await session.run(on: [screen], mouseLocation: mouseOnScreen)
 
-        XCTAssertTrue(finishedByItself, "a session with no overlay must not wait for an event")
         XCTAssertEqual(result, .cancelled)
+        XCTAssertEqual(presenter.presentCount, 1)
+        XCTAssertEqual(presenter.dismissCount, 1)
 
         presenter.makesOverlays = true
         let next = await startRun(mouseLocation: mouseOnScreen)
-        for _ in 0..<20 where presenter.presentCount < 2 { await Task.yield() }
         XCTAssertEqual(presenter.presentCount, 2)
         presenter.emit(.cancelled)
         let nextResult = await next.value
@@ -162,41 +164,95 @@ final class SelectionSessionTests: XCTestCase {
 
     // MARK: - OverlayPresenter multi-display wiring
 
-    func testOverlayPresenterFallsBackToFirstOverlayWhenKeyScreenIsNilOrMissing() async throws {
+    private func makeRealOverlaySession(
+        windowListProvider: WindowListProvider = MockWindowListProvider(),
+        shouldCreate: @escaping (ScreenGeometry) -> Bool = { _ in true },
+        configure: @escaping (OverlayWindow) -> Void = { _ in },
+        activateApp: @escaping @MainActor () -> Void = {},
+        captureFrontmostAppRestore: @escaping @MainActor () -> (() -> Void)? = { nil },
+        orderFrontOverlay: @escaping @MainActor (OverlayWindow) -> Void = { _ in },
+        makeKeyOverlay: @escaping @MainActor (OverlayWindow) -> Void = { overlay in
+            overlay.makeFirstResponder(overlay.selectionView)
+        },
+        closeOverlay: @escaping @MainActor (OverlayWindow) -> Void = { $0.close() }
+    ) throws -> (presenter: OverlayPresenter, session: SelectionSession) {
         guard let hostScreen = NSScreen.screens.first else {
             throw XCTSkip("Requires an active display")
         }
-        let provider = MockWindowListProvider()
-        var orderedKeyFlags: [Bool] = []
         let realPresenter = OverlayPresenter(
-            windowListProvider: provider,
-            makeOverlay: { geometry in
-                let overlay = OverlayWindow(screen: hostScreen)
+            windowListProvider: windowListProvider,
+            makeOverlay: { geometry, backdrop in
+                guard shouldCreate(geometry) else { return nil }
+                let overlay = OverlayWindow(screen: hostScreen, backdrop: backdrop)
                 overlay.setFrame(geometry.frame, display: false)
                 overlay.selectionView.frame = NSRect(origin: .zero, size: geometry.frame.size)
+                configure(overlay)
                 return overlay
             },
-            activateApp: {},
-            orderOverlay: { overlay, isKey in
-                orderedKeyFlags.append(isKey)
-                if isKey {
-                    overlay.makeFirstResponder(overlay.selectionView)
-                }
-            }
+            activateApp: activateApp,
+            captureFrontmostAppRestore: captureFrontmostAppRestore,
+            orderFrontOverlay: orderFrontOverlay,
+            makeKeyOverlay: makeKeyOverlay,
+            closeOverlay: closeOverlay
         )
-        let realSession = SelectionSession(presenter: realPresenter)
-        defer {
-            if !realPresenter.overlayWindows.isEmpty {
-                realPresenter.dismissAll()
+        return (realPresenter, SelectionSession(presenter: realPresenter))
+    }
+
+    private func startRealRun(
+        windowListProvider: WindowListProvider = MockWindowListProvider(),
+        shouldCreate: @escaping (ScreenGeometry) -> Bool = { _ in true },
+        configure: @escaping (OverlayWindow) -> Void = { _ in },
+        activateApp: @escaping @MainActor () -> Void = {},
+        captureFrontmostAppRestore: @escaping @MainActor () -> (() -> Void)? = { nil },
+        orderFrontOverlay: @escaping @MainActor (OverlayWindow) -> Void = { _ in },
+        makeKeyOverlay: @escaping @MainActor (OverlayWindow) -> Void = { overlay in
+            overlay.makeFirstResponder(overlay.selectionView)
+        },
+        closeOverlay: @escaping @MainActor (OverlayWindow) -> Void = { $0.close() },
+        layout: [ScreenGeometry],
+        mouseLocation: CGPoint,
+        backdrops: [CGImage?] = []
+    ) async throws -> (presenter: OverlayPresenter, task: Task<SelectionResult, Never>) {
+        var onReady: (() -> Void)?
+        let (realPresenter, realSession) = try makeRealOverlaySession(
+            windowListProvider: windowListProvider,
+            shouldCreate: shouldCreate,
+            configure: configure,
+            activateApp: activateApp,
+            captureFrontmostAppRestore: captureFrontmostAppRestore,
+            orderFrontOverlay: orderFrontOverlay,
+            makeKeyOverlay: { overlay in
+                makeKeyOverlay(overlay)
+                onReady?()
+                onReady = nil
+            },
+            closeOverlay: closeOverlay
+        )
+        var task: Task<SelectionResult, Never>!
+        await withCheckedContinuation { (ready: CheckedContinuation<Void, Never>) in
+            onReady = { ready.resume() }
+            task = Task {
+                await realSession.run(on: layout, mouseLocation: mouseLocation, backdrops: backdrops)
             }
         }
-        let runTask = Task {
-            await realSession.run(on: [screen, rightScreen], mouseLocation: CGPoint(x: -50_000, y: -50_000))
-        }
-        for _ in 0..<100 where realPresenter.overlayWindows.isEmpty { await Task.yield() }
+        return (realPresenter, task)
+    }
 
-        XCTAssertEqual(orderedKeyFlags, [true, false])
+    func testOverlayPresenterFallsBackToFirstOverlayWhenKeyScreenIsNil() async throws {
+        var keyOverlays: [OverlayWindow] = []
+        let (realPresenter, runTask) = try await startRealRun(
+            makeKeyOverlay: { overlay in
+                keyOverlays.append(overlay)
+                overlay.makeFirstResponder(overlay.selectionView)
+            },
+            layout: [screen, rightScreen],
+            mouseLocation: CGPoint(x: -50_000, y: -50_000)
+        )
+        defer { if !realPresenter.overlayWindows.isEmpty { realPresenter.dismissAll() } }
+
         let firstOverlay = try XCTUnwrap(realPresenter.overlayWindows.first)
+        XCTAssertEqual(keyOverlays.count, 1)
+        XCTAssertTrue(keyOverlays.first === firstOverlay)
         XCTAssertTrue(firstOverlay.firstResponder === firstOverlay.selectionView)
 
         let esc = try XCTUnwrap(NSEvent.keyEvent(
@@ -211,42 +267,58 @@ final class SelectionSessionTests: XCTestCase {
         XCTAssertTrue(realPresenter.overlayWindows.isEmpty)
     }
 
+    func testOverlayPresenterElectsRightScreenAsKeyAndFallsBackWhenKeyScreenVanishes() async throws {
+        let rightMouse = CGPoint(x: rightScreen.frame.midX, y: rightScreen.frame.midY)
+        var keyOverlays: [OverlayWindow] = []
+        let (bothPresenter, bothTask) = try await startRealRun(
+            makeKeyOverlay: { overlay in
+                keyOverlays.append(overlay)
+                overlay.makeFirstResponder(overlay.selectionView)
+            },
+            layout: [screen, rightScreen],
+            mouseLocation: rightMouse
+        )
+        defer { if !bothPresenter.overlayWindows.isEmpty { bothPresenter.dismissAll() } }
+
+        XCTAssertEqual(bothPresenter.overlayWindows.count, 2)
+        XCTAssertTrue(keyOverlays.first === bothPresenter.overlayWindows[1])
+        XCTAssertTrue(bothPresenter.overlayWindows[1].firstResponder === bothPresenter.overlayWindows[1].selectionView)
+        bothPresenter.overlayWindows[1].selectionView.onCancel?()
+        _ = await bothTask.value
+
+        var fallbackKeyOverlays: [OverlayWindow] = []
+        let (fallbackPresenter, fallbackTask) = try await startRealRun(
+            shouldCreate: { $0 == self.screen },
+            makeKeyOverlay: { overlay in
+                fallbackKeyOverlays.append(overlay)
+                overlay.makeFirstResponder(overlay.selectionView)
+            },
+            layout: [screen, rightScreen],
+            mouseLocation: rightMouse
+        )
+        defer { if !fallbackPresenter.overlayWindows.isEmpty { fallbackPresenter.dismissAll() } }
+
+        XCTAssertEqual(fallbackPresenter.overlayWindows.count, 1)
+        XCTAssertTrue(fallbackKeyOverlays.first === fallbackPresenter.overlayWindows[0])
+        fallbackPresenter.overlayWindows[0].selectionView.onCancel?()
+        _ = await fallbackTask.value
+    }
+
     func testOverlayPresenterSynchronizesModeAcrossDisplaysAndSelectsSecondDisplayWindow() async throws {
-        guard let hostScreen = NSScreen.screens.first else {
-            throw XCTSkip("Requires an active display")
-        }
         let provider = MockWindowListProvider()
         let rightWindowFrame = CGRect(x: rightScreen.frame.midX - 100, y: rightScreen.frame.midY - 80, width: 200, height: 160)
         provider.windows = [
             WindowInfo(windowID: 99, frame: rightWindowFrame, ownerName: "Preview", layer: 0)
         ]
         var pointer = mouseOnScreen
-        let realPresenter = OverlayPresenter(
+        let (realPresenter, runTask) = try await startRealRun(
             windowListProvider: provider,
-            makeOverlay: { geometry in
-                let overlay = OverlayWindow(screen: hostScreen)
-                overlay.setFrame(geometry.frame, display: false)
-                overlay.selectionView.frame = NSRect(origin: .zero, size: geometry.frame.size)
-                overlay.selectionView.pointerLocation = { pointer }
-                return overlay
-            },
-            activateApp: {},
-            orderOverlay: { overlay, isKey in
-                if isKey {
-                    overlay.makeFirstResponder(overlay.selectionView)
-                }
-            }
+            configure: { overlay in overlay.selectionView.pointerLocation = { pointer } },
+            layout: [screen, rightScreen],
+            mouseLocation: mouseOnScreen
         )
-        let realSession = SelectionSession(presenter: realPresenter)
-        defer {
-            if !realPresenter.overlayWindows.isEmpty {
-                realPresenter.dismissAll()
-            }
-        }
-        let runTask = Task {
-            await realSession.run(on: [screen, rightScreen], mouseLocation: mouseOnScreen)
-        }
-        for _ in 0..<100 where realPresenter.overlayWindows.count < 2 { await Task.yield() }
+        defer { if !realPresenter.overlayWindows.isEmpty { realPresenter.dismissAll() } }
+        XCTAssertEqual(realPresenter.overlayWindows.count, 2)
 
         let primaryOverlay = realPresenter.overlayWindows[0]
         let secondaryOverlay = realPresenter.overlayWindows[1]
@@ -271,5 +343,121 @@ final class SelectionSessionTests: XCTestCase {
 
         let result = await runTask.value
         XCTAssertEqual(result, .window(99, on: rightScreen))
+    }
+
+    func testOverlayPresenterAssignsBackdropsPerScreenAndClearsOnDismiss() async throws {
+        let leftBackdrop = MockScreenCapture.makeImage(width: 4, height: 4, red: 1, green: 0, blue: 0)
+        var createdOverlays: [OverlayWindow] = []
+        let (realPresenter, runTask) = try await startRealRun(
+            configure: { createdOverlays.append($0) },
+            makeKeyOverlay: { _ in },
+            layout: [screen, rightScreen],
+            mouseLocation: mouseOnScreen,
+            // Short backdrops array: trailing screen must receive nil safely.
+            backdrops: [leftBackdrop]
+        )
+        defer { if !realPresenter.overlayWindows.isEmpty { realPresenter.dismissAll() } }
+        XCTAssertEqual(realPresenter.overlayWindows.count, 2)
+        XCTAssertEqual(createdOverlays.count, 2)
+
+        XCTAssertTrue(realPresenter.overlayWindows[0].selectionView.backdrop === leftBackdrop)
+        XCTAssertNil(realPresenter.overlayWindows[1].selectionView.backdrop)
+
+        realPresenter.overlayWindows[0].selectionView.onCancel?()
+        let result = await runTask.value
+        XCTAssertEqual(result, .cancelled)
+        XCTAssertNil(createdOverlays[0].selectionView.backdrop)
+        XCTAssertNil(createdOverlays[1].selectionView.backdrop)
+    }
+
+    func testOverlayPresenterKeepsBackdropAlignedWhenEarlierScreenVanishes() async throws {
+        let leftBackdrop = MockScreenCapture.makeImage(width: 4, height: 4, red: 1, green: 0, blue: 0)
+        let rightBackdrop = MockScreenCapture.makeImage(width: 4, height: 4, red: 0, green: 1, blue: 0)
+        let (realPresenter, runTask) = try await startRealRun(
+            shouldCreate: { $0 == self.rightScreen },
+            makeKeyOverlay: { _ in },
+            layout: [screen, rightScreen],
+            mouseLocation: mouseOnScreen,
+            backdrops: [leftBackdrop, rightBackdrop]
+        )
+        defer { if !realPresenter.overlayWindows.isEmpty { realPresenter.dismissAll() } }
+        let soleOverlay = try XCTUnwrap(realPresenter.overlayWindows.first)
+        XCTAssertEqual(realPresenter.overlayWindows.count, 1)
+        XCTAssertTrue(soleOverlay.selectionView.backdrop === rightBackdrop)
+
+        soleOverlay.selectionView.onCancel?()
+        _ = await runTask.value
+    }
+
+    func testOverlayPresenterOrdersFrontBeforeActivatingRestoresBeforeClosingAndDismissesIdempotently() async throws {
+        var events: [String] = []
+        var created: [OverlayWindow] = []
+        let labelFor: (OverlayWindow) -> Int = { overlay in
+            created.firstIndex { $0 === overlay } ?? -1
+        }
+        let (realPresenter, runTask) = try await startRealRun(
+            configure: { created.append($0) },
+            activateApp: { events.append("activateMysli") },
+            captureFrontmostAppRestore: {
+                events.append("captureFrontmost")
+                return { events.append("restorePrevious") }
+            },
+            orderFrontOverlay: { events.append("orderFront:\(labelFor($0))") },
+            makeKeyOverlay: { events.append("makeKey:\(labelFor($0))") },
+            closeOverlay: {
+                events.append("close:\(labelFor($0))")
+                $0.close()
+            },
+            layout: [screen, rightScreen],
+            mouseLocation: mouseOnScreen
+        )
+        defer { if !realPresenter.overlayWindows.isEmpty { realPresenter.dismissAll() } }
+
+        XCTAssertEqual(events, [
+            "captureFrontmost",
+            "orderFront:0",
+            "orderFront:1",
+            "activateMysli",
+            "makeKey:0",
+        ])
+
+        realPresenter.overlayWindows[0].selectionView.onSelection?(CGRect(x: 10, y: 10, width: 100, height: 80))
+        _ = await runTask.value
+
+        XCTAssertEqual(events, [
+            "captureFrontmost",
+            "orderFront:0",
+            "orderFront:1",
+            "activateMysli",
+            "makeKey:0",
+            "restorePrevious",
+            "close:0",
+            "close:1",
+        ])
+
+        // A second dismissAll() must be a no-op.
+        realPresenter.dismissAll()
+        XCTAssertEqual(events.count, 8)
+    }
+
+    func testOverlayPresenterSkipsCaptureActivateAndRestoreWhenNoOverlayIsMade() async throws {
+        var events: [String] = []
+        let (realPresenter, realSession) = try makeRealOverlaySession(
+            shouldCreate: { _ in false },
+            activateApp: { events.append("activateMysli") },
+            captureFrontmostAppRestore: {
+                events.append("captureFrontmost")
+                return { events.append("restorePrevious") }
+            },
+            orderFrontOverlay: { _ in events.append("orderFront") },
+            makeKeyOverlay: { _ in events.append("makeKey") },
+            closeOverlay: { _ in events.append("close") }
+        )
+
+        let result = await realSession.run(on: [screen], mouseLocation: mouseOnScreen)
+        XCTAssertEqual(result, .cancelled)
+        XCTAssertTrue(events.isEmpty)
+        realPresenter.dismissAll()
+        XCTAssertTrue(events.isEmpty)
     }
 }

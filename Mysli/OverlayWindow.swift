@@ -3,7 +3,7 @@ import Cocoa
 class OverlayWindow: NSWindow {
     let selectionView = SelectionView()
 
-    init(screen: NSScreen) {
+    init(screen: NSScreen, backdrop: CGImage? = nil) {
         super.init(
             contentRect: screen.frame,
             styleMask: .borderless,
@@ -19,6 +19,7 @@ class OverlayWindow: NSWindow {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
         selectionView.frame = NSRect(origin: .zero, size: screen.frame.size)
+        selectionView.backdrop = backdrop
         contentView = selectionView
     }
 

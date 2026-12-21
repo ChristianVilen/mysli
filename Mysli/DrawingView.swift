@@ -126,16 +126,8 @@ class DrawingView: NSView {
 
     /// Map a rect in view points (origin bottom-left, inside `bounds`) to
     /// image pixels (origin top-left, which is what CGImage.cropping expects).
-    /// Edges are rounded, not origin and size, so the far edge can't drift
-    /// a pixel. The crop overlay uses the same mapping for its size label.
     static func pixelRect(for rect: CGRect, in bounds: CGRect, imagePixelSize: CGSize) -> CGRect {
-        let scaleX = imagePixelSize.width / bounds.width
-        let scaleY = imagePixelSize.height / bounds.height
-        let left = (rect.minX * scaleX).rounded()
-        let right = (rect.maxX * scaleX).rounded()
-        let top = ((bounds.height - rect.maxY) * scaleY).rounded()
-        let bottom = ((bounds.height - rect.minY) * scaleY).rounded()
-        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
+        ScreenCoordinates.clampedPixelRect(for: rect, in: bounds.size, imagePixelSize: imagePixelSize) ?? .zero
     }
 
     override func resetCursorRects() {

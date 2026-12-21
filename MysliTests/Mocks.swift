@@ -68,12 +68,12 @@ class MockScreenCapture: ScreenCapturing {
     var imageToReturn: CGImage?
     var windowImageToReturn: CGImage?
 
-    func captureScreen(rect: CGRect, excludingWindowIDs: Set<CGWindowID>) async -> CGImage? {
-        imageToReturn
+    func captureScreenImages(rects: [CGRect], excludingWindowIDs: Set<CGWindowID>) async -> [CapturedImage?] {
+        rects.map { _ in imageToReturn.map { CapturedImage(cgImage: $0) } }
     }
 
-    func captureWindow(windowID: CGWindowID) async -> CGImage? {
-        windowImageToReturn ?? imageToReturn
+    func captureWindowImage(windowID: CGWindowID) async -> CapturedImage? {
+        (windowImageToReturn ?? imageToReturn).map { CapturedImage(cgImage: $0) }
     }
 
     /// Creates a 1x1 red CGImage for testing
@@ -87,6 +87,26 @@ class MockScreenCapture: ScreenCapturing {
         let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         context.setFillColor(red: red, green: green, blue: blue, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()!
+    }
+
+    /// Creates a 4-quadrant CGImage (bottom-left blue, bottom-right yellow,
+    /// top-left red, top-right green in CGContext bottom-left coordinates).
+    static func makeQuadrantImage(width: Int, height: Int) -> CGImage {
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        let halfW = width / 2
+        let halfH = height / 2
+        context.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: halfW, height: halfH))
+        context.setFillColor(red: 1, green: 1, blue: 0, alpha: 1)
+        context.fill(CGRect(x: halfW, y: 0, width: width - halfW, height: halfH))
+        context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        context.fill(CGRect(x: 0, y: halfH, width: halfW, height: height - halfH))
+        context.setFillColor(red: 0, green: 1, blue: 0, alpha: 1)
+        context.fill(CGRect(x: halfW, y: halfH, width: width - halfW, height: height - halfH))
         return context.makeImage()!
     }
 }
@@ -209,6 +229,7 @@ class FakeSleepPreventer: SleepPreventing {
 
 class FakeImageStore: ImageStoring {
     private(set) var storedImages: [CGImage] = []
+    private(set) var storedPointScales: [CGFloat] = []
     private(set) var combinedCalls: [(top: NSImage, bottom: NSImage)] = []
     private(set) var annotatedCalls: [(image: NSImage, url: URL)] = []
     private(set) var deletedURLs: [URL] = []
@@ -216,8 +237,16 @@ class FakeImageStore: ImageStoring {
     var annotatedSaveError: Error?
 
     func store(cgImage: CGImage) -> CaptureResult {
+        store(cgImage: cgImage, pointScale: 1)
+    }
+
+    func store(cgImage: CGImage, pointScale: CGFloat) -> CaptureResult {
         storedImages.append(cgImage)
-        let image = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        storedPointScales.append(pointScale)
+        let scale = pointScale > 0 ? pointScale : 1
+        let image = NSImage(cgImage: cgImage,
+                            size: NSSize(width: CGFloat(cgImage.width) / scale,
+                                         height: CGFloat(cgImage.height) / scale))
         return CaptureResult(image: image, fileURL: URL(fileURLWithPath: "/tmp/mysli-test/stored-\(storedImages.count).png"))
     }
 

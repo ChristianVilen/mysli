@@ -193,15 +193,22 @@ final class StatusMenuTests: XCTestCase {
         ])
 
         menu.menuWillOpen(menu.menu)
+        XCTAssertTrue(menu.isOpen)
         XCTAssertNil(menu.menu.item(withTitle: "Show thumbnail for"))
         XCTAssertFalse(menu.menu.items.contains { $0.view is KeepAwakePanelView })
+
+        menu.menuDidClose(menu.menu)
+        XCTAssertFalse(menu.isOpen)
 
         screenshotsOn = true
         keepAwakeOn = true
         menu.menuWillOpen(menu.menu)
+        XCTAssertTrue(menu.isOpen)
         XCTAssertNotNil(menu.menu.item(withTitle: "Show thumbnail for"))
         XCTAssertTrue(menu.menu.items.contains { $0.view is KeepAwakePanelView })
         XCTAssertNil(menu.menu.item(withTitle: "Utilities"))
+        menu.menuDidClose(menu.menu)
+        XCTAssertFalse(menu.isOpen)
     }
 
     func testIconDiffersWhenKeepAwakeIsActive() {

@@ -10,6 +10,9 @@ class SelectionView: NSView {
     var onPointerMoved: (() -> Void)?
     var windowListProvider: WindowListProvider = CGWindowListProvider()
     var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
+    var backdrop: CGImage? {
+        didSet { updateBackdropLayer() }
+    }
 
     private(set) var mode: Mode = .selection
     private var origin: NSPoint = .zero
@@ -18,6 +21,82 @@ class SelectionView: NSView {
     private var windows: [WindowInfo] = []
     private(set) var highlightedWindow: WindowInfo?
     private var trackingArea: NSTrackingArea?
+
+    // GPU-composited sublayers so the frozen full-display backdrop uploads once
+    // and dragging only updates lightweight vector paths at display refresh rate.
+    let backdropLayer = CALayer()
+    let dimLayer = CAShapeLayer()
+    let selectionBorderLayer = CAShapeLayer()
+    let windowHighlightLayer = CAShapeLayer()
+    let sizeLabelLayer = CATextLayer()
+
+    private static let sizeLabelTextAttributes: [NSAttributedString.Key: Any] =
+        SizeLabel.attributes.filter { $0.key != .backgroundColor }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setupLayers()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        setupLayers()
+    }
+
+    private func setupLayers() {
+        let rootLayer = CALayer()
+        rootLayer.backgroundColor = NSColor.clear.cgColor
+
+        backdropLayer.contentsGravity = .resize
+
+        dimLayer.fillColor = NSColor.black.withAlphaComponent(0.3).cgColor
+        dimLayer.fillRule = .evenOdd
+
+        selectionBorderLayer.fillColor = nil
+        selectionBorderLayer.strokeColor = NSColor.white.withAlphaComponent(0.8).cgColor
+        selectionBorderLayer.lineWidth = 1.5
+
+        windowHighlightLayer.lineWidth = 2
+
+        sizeLabelLayer.backgroundColor = (SizeLabel.attributes[.backgroundColor] as? NSColor)?.cgColor
+        sizeLabelLayer.alignmentMode = .center
+        sizeLabelLayer.isHidden = true
+
+        rootLayer.addSublayer(backdropLayer)
+        rootLayer.addSublayer(dimLayer)
+        rootLayer.addSublayer(selectionBorderLayer)
+        rootLayer.addSublayer(windowHighlightLayer)
+        rootLayer.addSublayer(sizeLabelLayer)
+
+        // Assign the hosting layer before opting into layer hosting.
+        layer = rootLayer
+        wantsLayer = true
+        updateAppearanceColors()
+        updateBackdropLayer()
+        updateLayerLayout()
+    }
+
+    override func layout() {
+        super.layout()
+        updateLayerLayout()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        updateLayerLayout()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateAppearanceColors()
+    }
+
+    private func updateAppearanceColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            windowHighlightLayer.fillColor = NSColor.systemBlue.withAlphaComponent(0.2).cgColor
+            windowHighlightLayer.strokeColor = NSColor.systemBlue.withAlphaComponent(0.5).cgColor
+        }
+    }
 
     /// Keeps mode, cursor stack, and window highlights in sync across every
     /// screen's overlay in a multi-display selection session.
@@ -78,7 +157,7 @@ class SelectionView: NSView {
             isDragging = false
             selectionRect = .zero
             self.windows = windows
-            refreshWindowHighlight()
+            highlightedWindow = windows.first { $0.frame.contains(pointerLocation()) }
             setupTrackingArea()
         } else {
             highlightedWindow = nil
@@ -86,7 +165,7 @@ class SelectionView: NSView {
             removeTrackingArea()
         }
         window?.invalidateCursorRects(for: self)
-        needsDisplay = true
+        updateSelectionAndHighlightLayers()
     }
 
     // MARK: - Tracking Area
@@ -120,7 +199,7 @@ class SelectionView: NSView {
             width: abs(current.x - origin.x),
             height: abs(current.y - origin.y)
         )
-        needsDisplay = true
+        updateSelectionAndHighlightLayers()
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -160,7 +239,7 @@ class SelectionView: NSView {
         guard mode == .windowCapture else { return }
         let screenPoint = pointerLocation()
         highlightedWindow = windows.first { $0.frame.contains(screenPoint) }
-        needsDisplay = true
+        updateSelectionAndHighlightLayers()
     }
 
     private func clamp(_ point: NSPoint) -> NSPoint {
@@ -170,52 +249,108 @@ class SelectionView: NSView {
         )
     }
 
-    // MARK: - Drawing
+    // MARK: - Layer Rendering
 
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.black.withAlphaComponent(0.3).setFill()
-        bounds.fill()
+    private func updateBackdropLayer() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        backdropLayer.contents = backdrop
+        backdropLayer.isHidden = mode == .windowCapture || backdrop == nil
+    }
+
+    private func updateLayerLayout() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        layer?.contentsScale = scale
+        dimLayer.contentsScale = scale
+        selectionBorderLayer.contentsScale = scale
+        windowHighlightLayer.contentsScale = scale
+        sizeLabelLayer.contentsScale = scale
+
+        backdropLayer.frame = bounds
+        dimLayer.frame = bounds
+        selectionBorderLayer.frame = bounds
+        windowHighlightLayer.frame = bounds
+
+        updateSelectionAndHighlightLayers()
+    }
+
+    private func updateSelectionAndHighlightLayers() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        backdropLayer.isHidden = mode == .windowCapture || backdrop == nil
 
         if mode == .windowCapture {
-            drawWindowHighlight()
+            // Window mode hit-tests and captures live windows, so hide the frozen
+            // backdrop while keeping it stored in case the user toggles back.
+            dimLayer.path = CGPath(rect: bounds, transform: nil)
+            selectionBorderLayer.isHidden = true
+            sizeLabelLayer.isHidden = true
+
+            if let win = highlightedWindow,
+               let screenOrigin = window?.screen?.frame.origin ?? window?.frame.origin {
+                let viewRect = CGRect(
+                    x: win.frame.origin.x - screenOrigin.x,
+                    y: win.frame.origin.y - screenOrigin.y,
+                    width: win.frame.width,
+                    height: win.frame.height
+                )
+                windowHighlightLayer.path = CGPath(rect: viewRect, transform: nil)
+                windowHighlightLayer.isHidden = false
+            } else {
+                windowHighlightLayer.isHidden = true
+            }
             return
         }
 
-        guard isDragging, selectionRect.width > 0 else { return }
+        windowHighlightLayer.isHidden = true
 
-        NSColor.clear.setFill()
-        selectionRect.fill(using: .copy)
+        let hasSelection = isDragging && selectionRect.width > 0 && selectionRect.height > 0
+        let dimPath = CGMutablePath()
+        dimPath.addRect(bounds)
+        if hasSelection {
+            dimPath.addRect(selectionRect)
+        }
+        dimLayer.path = dimPath
 
-        NSColor.white.withAlphaComponent(0.8).setStroke()
-        let path = NSBezierPath(rect: selectionRect)
-        path.lineWidth = 1.5
-        path.stroke()
+        guard hasSelection else {
+            selectionBorderLayer.isHidden = true
+            sizeLabelLayer.isHidden = true
+            return
+        }
+
+        selectionBorderLayer.path = CGPath(rect: selectionRect, transform: nil)
+        selectionBorderLayer.isHidden = false
 
         let text = "\(Int(selectionRect.width)) × \(Int(selectionRect.height))"
-        let size = (text as NSString).size(withAttributes: SizeLabel.attributes)
-        let labelOrigin = NSPoint(
-            x: selectionRect.midX - size.width / 2,
-            y: selectionRect.minY - size.height - 6
-        )
-        (text as NSString).draw(at: labelOrigin, withAttributes: SizeLabel.attributes)
-    }
+        let attributed = NSAttributedString(string: text, attributes: Self.sizeLabelTextAttributes)
+        let size = attributed.size()
+        let labelWidth = ceil(size.width) + 8
+        let labelHeight = ceil(size.height)
+        let gap: CGFloat = 6
+        var originY = selectionRect.minY - labelHeight - gap
+        if originY < bounds.minY {
+            originY = selectionRect.minY + gap
+        }
+        originY = min(max(originY, bounds.minY), max(bounds.minY, bounds.maxY - labelHeight))
+        let maxOriginX = max(bounds.minX, bounds.maxX - labelWidth)
+        let originX = min(max((selectionRect.midX - labelWidth / 2).rounded(), bounds.minX), maxOriginX)
 
-    private func drawWindowHighlight() {
-        guard let win = highlightedWindow,
-              let screenOrigin = window?.screen?.frame.origin ?? window?.frame.origin else { return }
-        // Convert NS screen coords to view coords
-        let viewRect = NSRect(
-            x: win.frame.origin.x - screenOrigin.x,
-            y: win.frame.origin.y - screenOrigin.y,
-            width: win.frame.width,
-            height: win.frame.height
+        sizeLabelLayer.string = attributed
+        sizeLabelLayer.frame = CGRect(
+            x: originX,
+            y: originY.rounded(),
+            width: labelWidth,
+            height: labelHeight
         )
-        NSColor.systemBlue.withAlphaComponent(0.2).setFill()
-        viewRect.fill()
-        NSColor.systemBlue.withAlphaComponent(0.5).setStroke()
-        let path = NSBezierPath(rect: viewRect)
-        path.lineWidth = 2
-        path.stroke()
+        sizeLabelLayer.isHidden = false
     }
 
     // MARK: - Camera Cursor
@@ -235,6 +370,7 @@ extension SelectionView {
     func showPreviewSelection(_ rect: NSRect) {
         selectionRect = rect
         isDragging = true
+        updateSelectionAndHighlightLayers()
     }
 }
 #endif

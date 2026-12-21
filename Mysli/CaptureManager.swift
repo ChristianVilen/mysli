@@ -15,19 +15,13 @@ struct CapturedImage {
 }
 
 protocol ScreenCapturing {
-    func captureScreen(rect: CGRect, excludingWindowIDs: Set<CGWindowID>) async -> CGImage?
-    func captureWindow(windowID: CGWindowID) async -> CGImage?
-    func captureScreenImage(rect: CGRect, excludingWindowIDs: Set<CGWindowID>) async -> CapturedImage?
+    func captureScreenImages(rects: [CGRect], excludingWindowIDs: Set<CGWindowID>) async -> [CapturedImage?]
     func captureWindowImage(windowID: CGWindowID) async -> CapturedImage?
 }
 
 extension ScreenCapturing {
     func captureScreenImage(rect: CGRect, excludingWindowIDs: Set<CGWindowID>) async -> CapturedImage? {
-        await captureScreen(rect: rect, excludingWindowIDs: excludingWindowIDs).map { CapturedImage(cgImage: $0) }
-    }
-
-    func captureWindowImage(windowID: CGWindowID) async -> CapturedImage? {
-        await captureWindow(windowID: windowID).map { CapturedImage(cgImage: $0) }
+        await captureScreenImages(rects: [rect], excludingWindowIDs: excludingWindowIDs).first ?? nil
     }
 }
 
@@ -51,20 +45,54 @@ class SystemScreenCapture: ScreenCapturing {
         max(1, Int((points * scale).rounded()))
     }
 
-    /// `rect` is in CG global coordinates (top-left origin), same contract as
-    /// the old CGWindowListCreateImage-based implementation.
-    func captureScreen(rect: CGRect, excludingWindowIDs: Set<CGWindowID>) async -> CGImage? {
-        await captureScreenImage(rect: rect, excludingWindowIDs: excludingWindowIDs)?.cgImage
+    /// Each rect is in CG global coordinates (top-left origin).
+    func captureScreenImages(rects: [CGRect], excludingWindowIDs: Set<CGWindowID>) async -> [CapturedImage?] {
+        guard !rects.isEmpty else { return [] }
+        guard let content = await shareableContent() else {
+            return Array(repeating: nil, count: rects.count)
+        }
+        let excludedWindows = content.windows.filter { excludingWindowIDs.contains($0.windowID) }
+        if rects.count == 1 {
+            return [await captureScreenImage(rect: rects[0], in: content, excludedWindows: excludedWindows)]
+        }
+        let requests = rects.map { captureRequest(for: $0, in: content, excludedWindows: excludedWindows) }
+        return await withTaskGroup(of: (Int, CapturedImage?).self) { group in
+            for (index, request) in requests.enumerated() {
+                guard let request else { continue }
+                group.addTask {
+                    let image = await self.capture(
+                        filter: request.filter,
+                        sourceRect: request.sourceRect,
+                        pointSize: request.sourceRect.size,
+                        label: "Screen capture"
+                    )
+                    return (index, image)
+                }
+            }
+            var images = Array<CapturedImage?>(repeating: nil, count: rects.count)
+            for await (index, image) in group {
+                images[index] = image
+            }
+            return images
+        }
     }
 
-    func captureScreenImage(rect: CGRect, excludingWindowIDs: Set<CGWindowID>) async -> CapturedImage? {
-        guard let content = await shareableContent() else { return nil }
-        let bestOverlapDisplay = ScreenCoordinates.bestScreenIndex(
-            for: rect,
-            screenFrames: content.displays.map(\.frame)
-        ).map { content.displays[$0] }
+    private func captureScreenImage(rect: CGRect, in content: SCShareableContent, excludedWindows: [SCWindow]) async -> CapturedImage? {
+        guard let request = captureRequest(for: rect, in: content, excludedWindows: excludedWindows) else { return nil }
+        return await capture(filter: request.filter,
+                             sourceRect: request.sourceRect,
+                             pointSize: request.sourceRect.size,
+                             label: "Screen capture")
+    }
+
+    private func captureRequest(
+        for rect: CGRect,
+        in content: SCShareableContent,
+        excludedWindows: [SCWindow]
+    ) -> (filter: SCContentFilter, sourceRect: CGRect)? {
         guard let display = content.displays.first(where: { $0.frame.contains(CGPoint(x: rect.midX, y: rect.midY)) })
-                ?? bestOverlapDisplay
+                ?? ScreenCoordinates.bestScreenIndex(for: rect, screenFrames: content.displays.map(\.frame))
+                    .map({ content.displays[$0] })
                 ?? content.displays.first else {
             Log.capture.error("No display found for capture rect")
             return nil
@@ -74,15 +102,7 @@ class SystemScreenCapture: ScreenCapturing {
             Log.capture.error("Capture rect is outside display bounds")
             return nil
         }
-        let excludedWindows = content.windows.filter { excludingWindowIDs.contains($0.windowID) }
-        return await capture(filter: SCContentFilter(display: display, excludingWindows: excludedWindows),
-                             sourceRect: sourceRect,
-                             pointSize: sourceRect.size,
-                             label: "Screen capture")
-    }
-
-    func captureWindow(windowID: CGWindowID) async -> CGImage? {
-        await captureWindowImage(windowID: windowID)?.cgImage
+        return (SCContentFilter(display: display, excludingWindows: excludedWindows), sourceRect)
     }
 
     func captureWindowImage(windowID: CGWindowID) async -> CapturedImage? {
@@ -167,6 +187,52 @@ class CaptureManager {
             return nil
         }
         return try store.store(cgImage: captured.cgImage, pointScale: captured.pointScale)
+    }
+
+    func freeze(screenFrames: [CGRect], primaryHeight: CGFloat, excludingWindowIDs: Set<CGWindowID>) async -> [CapturedImage?] {
+        let cgRects = screenFrames.map { ScreenCoordinates.flipVertical($0, primaryScreenHeight: primaryHeight) }
+        return await screenCapture.captureScreenImages(rects: cgRects, excludingWindowIDs: excludingWindowIDs)
+    }
+
+    @concurrent
+    func capture(rect: CGRect, from frozen: CapturedImage, screenFrame: CGRect) async throws -> CaptureResult? {
+        let imageSize = CGSize(width: frozen.cgImage.width, height: frozen.cgImage.height)
+        guard let cropRect = ScreenCoordinates.clampedPixelRect(
+            for: rect,
+            in: screenFrame.size,
+            imagePixelSize: imageSize
+        ), let cropped = frozen.cgImage.cropping(to: cropRect) else {
+            Log.capture.error("Frozen screen crop returned nil")
+            return nil
+        }
+        return try store.store(cgImage: Self.detachCrop(cropped), pointScale: frozen.pointScale)
+    }
+
+    /// Copies a cropped sub-image into its own bitmap so the full-display
+    /// frozen buffer can be freed as soon as the capture session ends.
+    private static func detachCrop(_ cropped: CGImage) -> CGImage {
+        let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        let candidateSpaces: [CGColorSpace] = [
+            cropped.colorSpace,
+            CGColorSpace(name: CGColorSpace.displayP3),
+            CGColorSpaceCreateDeviceRGB(),
+        ].compactMap { $0 }
+
+        for space in candidateSpaces {
+            if let context = CGContext(
+                data: nil,
+                width: cropped.width,
+                height: cropped.height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: space,
+                bitmapInfo: bitmapInfo
+            ) {
+                context.draw(cropped, in: CGRect(x: 0, y: 0, width: cropped.width, height: cropped.height))
+                if let image = context.makeImage() { return image }
+            }
+        }
+        return cropped
     }
 
     func capture(rect: CGRect, screenFrame: CGRect, primaryHeight: CGFloat, excludingWindowIDs: Set<CGWindowID>) async throws -> CaptureResult? {

@@ -76,6 +76,7 @@ extension MenuSection {
 @MainActor
 final class StatusMenu: NSObject, NSMenuDelegate {
     let menu = NSMenu()
+    private(set) var isOpen = false
     var onOpenHome: (() -> Void)?
     var onShowSettings: (() -> Void)?
     var onShowWhatsNew: (() -> Void)?
@@ -348,6 +349,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func showLog() { onShowLog?() }
 
     func menuWillOpen(_ menu: NSMenu) {
+        isOpen = true
         onMenuWillOpen?()
         for section in sections { section.menuWillOpen() }
         refreshTimer?.invalidate()
@@ -363,6 +365,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     func menuDidClose(_ menu: NSMenu) {
+        isOpen = false
         refreshTimer?.invalidate()
         refreshTimer = nil
         for section in sections { section.menuDidClose() }

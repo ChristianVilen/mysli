@@ -26,7 +26,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         selection: SelectionSession(),
         capture: CaptureManager(store: imageStore),
         thumbnails: thumbnailStack,
-        thumbnailDuration: { [settings] in settings.thumbnailDuration }
+        thumbnailDuration: { [settings] in settings.thumbnailDuration },
+        endMenuTracking: { [weak self] in
+            guard let self, self.statusMenu.isOpen else { return }
+            self.statusMenu.menu.cancelTrackingWithoutAnimation()
+            CFRunLoopWakeUp(CFRunLoopGetMain())
+            // Wait for NSMenu tracking to unwind to default mode before
+            // overlays push the crosshair cursor, activate, and take focus.
+            await withCheckedContinuation { continuation in
+                RunLoop.main.perform(inModes: [.default]) {
+                    continuation.resume()
+                }
+            }
+        },
+        extraExcludedWindowIDs: { [weak self] in
+            guard let windowNumber = self?.launcherPanel?.windowNumber, windowNumber > 0 else { return [] }
+            return [CGWindowID(windowNumber)]
+        }
     )
     private lazy var thumbnailStack = ThumbnailStackManager(store: imageStore)
     private var editorWindows: [EditorWindow] = []
@@ -912,7 +928,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func startCapture(_ mode: CaptureFlow.Mode, onCaptured: ((CaptureResult) -> Void)? = nil) {
-        guard !CaptureFlow.isShowingSaveFailureAlert else { return }
+        guard NSApp.modalWindow == nil, !CaptureFlow.isShowingSaveFailureAlert else { return }
         // Screen Recording can be revoked at any time, so re-check at press
         // time so a missing grant opens Permissions instead of capturing a black frame.
         permissions.refresh()

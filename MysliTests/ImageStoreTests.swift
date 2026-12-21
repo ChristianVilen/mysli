@@ -134,14 +134,8 @@ final class ImageStoreTests: XCTestCase {
 
     func testCaptureManagerForwardsPointScaleToImageStore() async throws {
         final class ScaledScreenCapture: ScreenCapturing {
-            func captureScreen(rect: CGRect, excludingWindowIDs: Set<CGWindowID>) async -> CGImage? {
-                MockScreenCapture.makeImage(width: 200, height: 100)
-            }
-            func captureWindow(windowID: CGWindowID) async -> CGImage? {
-                MockScreenCapture.makeImage(width: 160, height: 80)
-            }
-            func captureScreenImage(rect: CGRect, excludingWindowIDs: Set<CGWindowID>) async -> CapturedImage? {
-                CapturedImage(cgImage: MockScreenCapture.makeImage(width: 200, height: 100), pointScale: 2)
+            func captureScreenImages(rects: [CGRect], excludingWindowIDs: Set<CGWindowID>) async -> [CapturedImage?] {
+                rects.map { _ in CapturedImage(cgImage: MockScreenCapture.makeImage(width: 200, height: 100), pointScale: 2) }
             }
             func captureWindowImage(windowID: CGWindowID) async -> CapturedImage? {
                 CapturedImage(cgImage: MockScreenCapture.makeImage(width: 160, height: 80), pointScale: 2)
