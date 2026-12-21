@@ -503,10 +503,49 @@ final class TeamsAccessibilityTests: XCTestCase {
         XCTAssertTrue(zip(multiCall.timeouts, multiCall.timeouts.dropFirst()).allSatisfy { $0 > $1 })
     }
 
-    func testANodeThatAppearsTwiceInOneWindowIsUnexpectedData() {
+    func testCyclesAndDuplicateNodesInActiveScopesAreUnexpectedData() {
+        let cycle = FakeTeamsAX.meeting()
+        cycle.nodes[3]!.children += [0]
+        XCTAssertEqual(TeamsAccessibility(reader: cycle).snapshot().result, .unnamed(.unexpectedAXValue))
+
+        let tableCycle = FakeTeamsAX.meeting()
+        tableCycle.nodes[0]!.children += [10]
+        tableCycle.nodes[10] = .init(metadata: TeamsAXMetadata(role: "AXTable"), children: [11])
+        tableCycle.nodes[11] = .init(metadata: TeamsAXMetadata(role: "AXRow"), children: [12])
+        tableCycle.nodes[12] = .init(metadata: TeamsAXMetadata(role: "AXCell"), children: [11])
+        XCTAssertEqual(TeamsAccessibility(reader: tableCycle).snapshot().result, .unnamed(.unexpectedAXValue))
+
+        let rootDuplicate = FakeTeamsAX.meeting()
+        rootDuplicate.nodes[0]!.children += [10, 11]
+        rootDuplicate.nodes[10] = .init(children: [12])
+        rootDuplicate.nodes[11] = .init(children: [12])
+        rootDuplicate.nodes[12] = .init()
+        XCTAssertEqual(TeamsAccessibility(reader: rootDuplicate).snapshot().result, .unnamed(.unexpectedAXValue))
+
+        let toolbarDuplicate = FakeTeamsAX.meeting()
+        toolbarDuplicate.nodes[1]!.children += [2]
+        XCTAssertEqual(TeamsAccessibility(reader: toolbarDuplicate).snapshot().result, .unnamed(.unexpectedAXValue))
+
+        let tileDuplicate = FakeTeamsAX.shareView()
+        tileDuplicate.nodes[40]!.children += [47]
+        XCTAssertEqual(TeamsAccessibility(reader: tileDuplicate).snapshot().result, .unnamed(.unexpectedAXValue))
+    }
+
+    func testTableColumnsAndRepeatedCellsOutsideActiveScopesDoNotBreakTheScan() {
         let tree = FakeTeamsAX.meeting()
-        tree.nodes[3]!.children += [0]
-        XCTAssertEqual(TeamsAccessibility(reader: tree).snapshot().result, .unnamed(.unexpectedAXValue))
+        tree.roots = [0, 10]
+        tree.nodes[10] = .init(metadata: TeamsAXMetadata(role: "AXWindow"), children: [11])
+        tree.nodes[11] = .init(metadata: TeamsAXMetadata(role: "AXTable"), children: [12, 13, 14])
+        tree.nodes[12] = .init(metadata: TeamsAXMetadata(role: "AXRow"), children: [15])
+        tree.nodes[13] = .init(metadata: TeamsAXMetadata(role: "AXColumn"), children: [15, 16])
+        tree.nodes[14] = .init(metadata: TeamsAXMetadata(role: "AXGroup"), children: [15])
+        tree.nodes[15] = .init(metadata: TeamsAXMetadata(role: "AXCell"))
+        tree.nodes[16] = .init(metadata: TeamsAXMetadata(role: "AXCell"))
+
+        let snapshot = TeamsAccessibility(reader: tree).snapshot()
+        XCTAssertEqual(snapshot.result.speaker?.value, "Ada Lovelace")
+        XCTAssertEqual(tree.metadataReads.filter { $0 == 15 }.count, 1)
+        XCTAssertFalse(tree.metadataReads.contains(16))
     }
 
     func testSnapshotCountsTheNodesItRead() {

@@ -259,11 +259,13 @@ final class TeamsAccessibility<Reader: TeamsAXReading> {
         var bounds = CGRect.infinite
         var rootScope = true
         var selfScope = false
+        var tileScope = false
         var control: Int?
     }
     private struct Tree {
         var items: [Item] = []
         var nodes: Set<Reader.Node> = []
+        var active: Set<Reader.Node> = []
         var tiles: Set<Int> = []
         var controls: [MeetingControls] = []
 
@@ -366,8 +368,17 @@ final class TeamsAccessibility<Reader: TeamsAXReading> {
     private func walk(_ node: Reader.Node, parent: Int?, ownership: Ownership, depth: Int, tree: inout Tree, count: inout Int,
                       deadline: TimeInterval) throws {
         guard depth <= TeamsScanLimit.depth.maximum else { throw TeamsScanReason.scanLimit(.depth) }
+        guard tree.active.insert(node).inserted else { throw TeamsScanReason.unexpectedAXValue }
+        defer { tree.active.remove(node) }
+        // macOS AXTable exposes AXCell elements under both AXRow and AXColumn (and header groups).
+        // Skip non-cyclic repeats outside scopes that can supply controls or tiles, but fail closed inside them.
+        if !tree.nodes.insert(node).inserted {
+            guard !ownership.rootScope, ownership.control == nil, !ownership.tileScope else {
+                throw TeamsScanReason.unexpectedAXValue
+            }
+            return
+        }
         guard count < TeamsScanLimit.nodes.maximum else { throw TeamsScanReason.scanLimit(.nodes) }
-        guard tree.nodes.insert(node).inserted else { throw TeamsScanReason.unexpectedAXValue }
         count += 1
         let metadata = try reader.metadata(node, timeout: budget(deadline))
         let index = tree.items.count
@@ -386,7 +397,8 @@ final class TeamsAccessibility<Reader: TeamsAXReading> {
             } else if let parent, tree.items[parent].metadata.classes.contains("vdi-frame-occlusion"),
                     tree.items[parent].metadata.bounds == metadata.bounds { tree.tiles.insert(parent) }
         }
-        guard !excluded, metadata.visible else { return }
+        // AXColumn only re-lists table cells already exposed under AXRow.
+        guard !excluded, metadata.visible, metadata.role != "AXColumn" else { return }
         var control: Int?
         if metadata.role == "AXToolbar", metadata.enabled, ownership.rootScope, bounded,
            tree.items.first?.metadata.role == "AXWindow" {
@@ -403,6 +415,7 @@ final class TeamsAccessibility<Reader: TeamsAXReading> {
             bounds: Self.validBounds(metadata.bounds) ? ownership.bounds.intersection(metadata.bounds) : .null,
             rootScope: ownership.rootScope && ["AXWindow", "AXWebArea", "AXScrollArea", "AXGroup"].contains(metadata.role),
             selfScope: selfScope,
+            tileScope: ownership.tileScope || metadata.role == "AXMenuItem" || metadata.classes.contains("vdi-frame-occlusion"),
             control: control)
         let children = try reader.children(node, timeout: budget(deadline))
         guard children.count <= TeamsScanLimit.children.maximum else { throw TeamsScanReason.scanLimit(.children) }
