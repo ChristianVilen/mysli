@@ -3,9 +3,9 @@
 		{
 			"version": "1.5.1",
 			"tag": "V1.5.1",
-			"date": "2026-12-21",
-			"title": "Sharper screenshots and a fresh Workspace",
-			"summary": "Mysli 1.5.1 gives the Workspace a new look and makes screenshots of open menus work as you expect. Launcher and Teams meeting notes get a few helpful fixes too.",
+			"date": "2026-12-22",
+			"title": "Safer recordings, macOS 27.3, and a fresh Workspace",
+			"summary": "Mysli 1.5.1 records with more microphones, works with the new permission in macOS 27.3, and lets you report a problem by email. The Workspace has a new look too.",
 			"sections": [
 				{
 					"heading": "New",
@@ -13,6 +13,35 @@
 						{
 							"lead": "Redesigned Workspace",
 							"text": "The Workspace now has a clean sidebar that fits the latest macOS look. The Home page is better, and Ask lets you read the source next to the answer."
+						},
+						{
+							"lead": "Report a Problem",
+							"text": "Choose Report a Problem in the menu or on the Help page. Mysli writes an email with your note and the technical details. You see all of it, and nothing leaves your Mac until you send the email."
+						},
+						{
+							"lead": "Start from the reminder",
+							"text": "Click a meeting reminder to start the recording."
+						},
+						{
+							"lead": "Move a meeting to the Trash",
+							"text": "Right-click a meeting in the list and choose Move to Trash. The recording, the transcript, the summary, and your notes go together, and you can put them back from the Trash."
+						}
+					]
+				},
+				{
+					"heading": "Improved",
+					"items": [
+						{
+							"lead": "New permission name in macOS 27.3",
+							"text": "macOS 27.3 moved the access for pasting and moving windows to a new list, System & App Protection Override. Mysli now shows the new steps, and it tells you when macOS allows it in only some apps. If you gave Mysli this access before, open Permissions in Settings to see if you have to do anything."
+						},
+						{
+							"lead": "Warning for a silent microphone",
+							"text": "Mysli tells you during the recording when it gets no sound from your microphone."
+						},
+						{
+							"lead": "Clearer summary errors",
+							"text": "When a summary fails, Mysli shows the reason. A failed update keeps your previous summary."
 						}
 					]
 				},
@@ -20,8 +49,16 @@
 					"heading": "Fixed",
 					"items": [
 						{
+							"lead": "Recording with more microphones",
+							"text": "A recording stopped at once when the microphone had three or more channels. Mysli now records from these microphones."
+						},
+						{
+							"lead": "Your edits stay safe",
+							"text": "Mysli asks before it closes a screenshot, a knowledge base page, or a meeting background that you changed."
+						},
+						{
 							"lead": "Menus stay open in screenshots",
-							"text": "When you capture an area, Mysli now freezes the screen first. Menus that are open stay visible in your screenshot."
+							"text": "When you capture an area, Mysli now freezes the screen first. Menus that are open stay visible in your screenshot. The shortcuts now also work while the menu of Mysli is open."
 						},
 						{
 							"lead": "Launcher finds more apps",
