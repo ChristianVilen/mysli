@@ -1,4 +1,5 @@
 import AVFAudio
+import Accelerate
 import CoreMedia
 import ScreenCaptureKit
 import os
@@ -117,6 +118,7 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
     /// per buffer and never changes it.
     private let clock: OSAllocatedUnfairLock<RecordingClock>
     private var startedTracks: Set<MeetingTrack> = []
+    private var loggedFormats: [MeetingTrack: AudioSourceFormat] = [:]
     private var isClosed = false
     private let meter = OSAllocatedUnfairLock(initialState: RecordingAudioMeter())
 
@@ -154,18 +156,26 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
         guard !isClosed, let track = MeetingTrack(type), sampleBuffer.isValid else { return }
         let clock = self.clock.withLock { $0 }
         let isRecordingStart = startedTracks.isEmpty
+        let format = AudioSourceFormat(sampleBuffer)
         if startedTracks.insert(track).inserted {
+            loggedFormats[track] = format
             let offset = HostTime(sampleBuffer.presentationTimeStamp) - clock.origin
-            Log.meeting.notice("First \(String(describing: track), privacy: .public) buffer starts \(String(format: "%.3f", offset), privacy: .public) s after the clock origin")
+            let offsetText = String(format: "%.3f", offset)
+            log.notice("First \(String(describing: track), privacy: .public) buffer starts \(offsetText, privacy: .public) s after the clock origin (\(format))")
             guard !isRecordingStart || Self.firstBufferOffsets.contains(offset) else {
-                interrupt(reason: "Mysli could not match the audio clock (offset \(Int(offset.rounded())) s).")
+                interrupt(reason: "Mysli could not match the audio clock (offset \(Int(offset.rounded())) s).",
+                          cause: "the first buffer is \(offsetText, privacy: .public) s from the clock origin")
                 return
             }
+        } else if loggedFormats[track] != format, sampleBuffer.numSamples > 0 {
+            loggedFormats[track] = format
+            log.notice("The \(String(describing: track), privacy: .public) format changed to \(format)")
         }
         do {
             try process(sampleBuffer, track: track, clock: clock)
         } catch {
-            interrupt(reason: "Mysli could not write the audio file (\(error.localizedDescription)).")
+            interrupt(reason: "Mysli could not write the audio file (\(error.localizedDescription)).",
+                      cause: "could not process a \(String(describing: track), privacy: .public) buffer, \(ErrorTag(error))")
         }
     }
 
@@ -231,7 +241,9 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         // Async: the SDK does not say which thread calls this, and a sync
         // hop from `queue` onto itself would deadlock.
-        queue.async { self.interrupt(reason: error.localizedDescription) }
+        queue.async {
+            self.interrupt(reason: error.localizedDescription, cause: "the stream stopped with \(ErrorTag(error))")
+        }
     }
 
     @MainActor
@@ -240,8 +252,10 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
         queue.sync { closeFiles() }
     }
 
-    private func interrupt(reason: String) {
+    /// `reason` is for the user and can hold an error description. `cause` is for the log.
+    private func interrupt(reason: String, cause: LogMessage) {
         guard !isClosed else { return }
+        log.error("The recording was interrupted: \(cause)")
         closeFiles()
         Task { @MainActor in
             stopStream()
@@ -271,6 +285,41 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
     private func stopStream() {
         stream?.stopCapture { _ in }
         stream = nil
+    }
+}
+
+/// The format that a device sends, for the log. It never holds the device name, because that
+/// can contain a person's name.
+enum AudioSourceFormat: Equatable, PublicLogValue {
+    case unreadable
+    case linearPCM(sampleRate: Double, channels: UInt32, bits: UInt32, isFloat: Bool, isInterleaved: Bool)
+    case other(formatID: AudioFormatID)
+
+    init(_ sampleBuffer: CMSampleBuffer) {
+        guard let stream = sampleBuffer.formatDescription?.audioStreamBasicDescription else {
+            self = .unreadable
+            return
+        }
+        guard stream.mFormatID == kAudioFormatLinearPCM else {
+            self = .other(formatID: stream.mFormatID)
+            return
+        }
+        self = .linearPCM(sampleRate: stream.mSampleRate, channels: stream.mChannelsPerFrame,
+                          bits: stream.mBitsPerChannel,
+                          isFloat: stream.mFormatFlags & kAudioFormatFlagIsFloat != 0,
+                          isInterleaved: stream.mFormatFlags & kAudioFormatFlagIsNonInterleaved == 0)
+    }
+
+    var description: String {
+        switch self {
+        case .unreadable:
+            return "no readable format description"
+        case let .linearPCM(sampleRate, channels, bits, isFloat, isInterleaved):
+            return "\(sampleRate) Hz, \(channels) ch, \(isFloat ? "Float" : "Int")\(bits), "
+                + (isInterleaved ? "interleaved" : "non-interleaved")
+        case let .other(formatID):
+            return "not linear PCM, format ID \(formatID)"
+        }
     }
 }
 
@@ -330,9 +379,15 @@ final class AudioTrackWriter {
         /// Set on the single transition where a run closes into a pause (even if the converter
         /// drained 0 frames, as at 16 kHz). Nil on subsequent buffers inside the same pause.
         let closedRun: Int?
-        /// True when a mid-call device/format change replaced an active `AVAudioConverter`.
+        /// True when the device's format changed in mid-call, also when both formats mix to the
+        /// same mono format and the converter stays.
         let formatChanged: Bool
     }
+
+    /// The device format of the last converted piece, before any mix to mono.
+    private var sourceFormat: AVAudioFormat?
+    /// Splits a source with 3 or more channels into one Float32 buffer for each channel.
+    private var channelSplitter: AVAudioConverter?
 
     /// Built from each buffer's own format and rebuilt when it changes: the
     /// microphone's format depends on the device (24 kHz for AirPods, 48 kHz
@@ -453,8 +508,8 @@ final class AudioTrackWriter {
     func convert(_ sampleBuffer: CMSampleBuffer, clock: RecordingClock) throws -> ConvertedAudio {
         let frameCount = sampleBuffer.numSamples
         guard frameCount > 0 else { return ConvertedAudio(pieces: [], closedRun: nil, formatChanged: false) }
-        guard var description = sampleBuffer.formatDescription?.audioStreamBasicDescription,
-              let inputFormat = AVAudioFormat(streamDescription: &description) else {
+        guard let description = sampleBuffer.formatDescription?.audioStreamBasicDescription,
+              let inputFormat = Self.inputFormat(description) else {
             throw MeetingCaptureError.unsupportedAudioFormat
         }
         let cut = clock.cut(start: HostTime(sampleBuffer.presentationTimeStamp), frameCount: frameCount,
@@ -465,13 +520,12 @@ final class AudioTrackWriter {
             if let openRun, openRun != piece.run {
                 pieces.append(contentsOf: try drainConverted(forRun: openRun))
             }
-            let input = try copy(piece.frames, of: sampleBuffer, format: inputFormat)
+            if let sourceFormat, sourceFormat != inputFormat { formatChanged = true }
+            sourceFormat = inputFormat
+            let input = try mixedToMono(copy(piece.frames, of: sampleBuffer, format: inputFormat))
             let silence = AudioTimeline.silenceFrames(
                 written: convertedFramePosition, bufferStart: piece.filePosition, sampleRate: Self.fileFormat.sampleRate)
             convertedFramePosition += Int64(silence)
-            if let current = converter, current.inputFormat != input.format {
-                formatChanged = true
-            }
             if let output = try convertBuffer(input) {
                 pieces.append(ConvertedAudio.Piece(run: piece.run, startSample: convertedFramePosition,
                                                    buffer: output, isDrained: false))
@@ -518,6 +572,54 @@ final class AudioTrackWriter {
             buffer.int16ChannelData![0].update(from: src.baseAddress!, count: chunk.samples.count)
         }
         return try writeAndPublish(buffer, at: chunk.startSample)
+    }
+
+    private static func inputFormat(_ description: AudioStreamBasicDescription) -> AVAudioFormat? {
+        var description = description
+        guard description.mChannelsPerFrame > 2 else { return AVAudioFormat(streamDescription: &description) }
+        // Without a layout, AVAudioFormat is nil for more than 2 channels.
+        guard description.mFormatID == kAudioFormatLinearPCM,
+              let layout = discreteLayout(channels: description.mChannelsPerFrame) else { return nil }
+        return AVAudioFormat(streamDescription: &description, channelLayout: layout)
+    }
+
+    private static func discreteLayout(channels: AVAudioChannelCount) -> AVAudioChannelLayout? {
+        AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | channels)
+    }
+
+    /// Gives a buffer with 1 or 2 channels back unchanged. Sums 3 or more channels here, because
+    /// `AVAudioConverter` makes silence from a discrete layout, also with `downmix` (measured).
+    /// A sum, not an average: usually one input is live, and an average would make it too quiet.
+    private func mixedToMono(_ input: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer {
+        let channelCount = input.format.channelCount
+        guard channelCount > 2 else { return input }
+        if channelSplitter?.inputFormat != input.format {
+            guard let layout = Self.discreteLayout(channels: channelCount) else {
+                throw MeetingCaptureError.unsupportedAudioFormat
+            }
+            channelSplitter = AVAudioConverter(from: input.format, to: AVAudioFormat(
+                commonFormat: .pcmFormatFloat32, sampleRate: input.format.sampleRate,
+                interleaved: false, channelLayout: layout))
+        }
+        guard let channelSplitter,
+              let split = AVAudioPCMBuffer(pcmFormat: channelSplitter.outputFormat, frameCapacity: input.frameLength),
+              let monoFormat = AVAudioFormat(standardFormatWithSampleRate: input.format.sampleRate, channels: 1),
+              let mono = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: input.frameLength) else {
+            throw MeetingCaptureError.unsupportedAudioFormat
+        }
+        try channelSplitter.convert(to: split, from: input)
+        mono.frameLength = split.frameLength
+
+        let channels = split.floatChannelData!
+        let sum = mono.floatChannelData![0]
+        let count = vDSP_Length(split.frameLength)
+        vDSP_vadd(channels[0], 1, channels[1], 1, sum, 1, count)
+        for channel in 2..<Int(channelCount) {
+            vDSP_vadd(sum, 1, channels[channel], 1, sum, 1, count)
+        }
+        var low: Float = -1, high: Float = 1
+        vDSP_vclip(sum, 1, &low, &high, sum, 1, count)
+        return mono
     }
 
     private func copy(_ frames: Range<Int>, of sampleBuffer: CMSampleBuffer,

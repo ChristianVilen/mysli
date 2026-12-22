@@ -428,7 +428,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         LogOutput.shared.enableFiles(logFiles)
-        Log.app.notice("Mysli launched")
+        Log.app.notice("Mysli launched: version \(Bundle.main.shortVersion, privacy: .public), macOS \(ProcessInfo.processInfo.operatingSystemVersionString, privacy: .public)")
         // Before the status item and the setup guide, so that a move quits before anything starts.
         if MoveToApplications().askToMove(updaterIsOn: SparkleUpdater.hasFeed()) {
             NSApp.terminate(nil)

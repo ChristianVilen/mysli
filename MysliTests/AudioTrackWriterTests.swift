@@ -2,6 +2,7 @@ import AVFAudio
 import CoreMedia
 import ScreenCaptureKit
 import XCTest
+import os
 @testable import Mysli
 
 final class AudioTrackWriterTests: XCTestCase {
@@ -271,6 +272,119 @@ final class AudioTrackWriterTests: XCTestCase {
         XCTAssertNil(firstDifference(try samples(in: url), runZero))
     }
 
+    func testASignalOnlyOnALaterChannelOfAFourChannelDeviceIsWrittenAtItsLevel() throws {
+        let url = try makeTemporaryDirectory().appendingPathComponent("track.caf")
+        let writer = try AudioTrackWriter(url: url)
+        let silent = [Int16](repeating: 0, count: 160)
+        let speech = [Int16](repeating: 1_000, count: 160)
+
+        _ = try writer.append(buffer(channels: [silent, silent, speech, silent], at: 0),
+                              clock: RecordingClock(origin: HostTime(seconds: 0)))
+        writer.close()
+
+        XCTAssertEqual(try runLengths(in: url), [SampleRun(1_000, 160)])
+    }
+
+    func testEveryLayoutKeepsAllChannelsAndIsCutAtAPause() throws {
+        var clock = RecordingClock(origin: HostTime(seconds: 0))
+        clock.pause(at: HostTime(seconds: 0.0025))
+        clock.resume(at: HostTime(seconds: 0.005))
+        // Frames 40 to 79 are in the pause. No other set of the channels has the same sum.
+        let channels = [1_000, 200, 30, 4].map { level in
+            (0..<160).map { frame -> Int16 in frame < 40 ? level : frame < 80 ? .max : 2 * level }
+        }
+
+        for (isFloat, interleaved) in [(true, true), (true, false), (false, true), (false, false)] {
+            let url = try makeTemporaryDirectory().appendingPathComponent("track.caf")
+            let writer = try AudioTrackWriter(url: url)
+            _ = try writer.append(buffer(channels: channels, at: 0, isFloat: isFloat, interleaved: interleaved), clock: clock)
+            writer.close()
+
+            XCTAssertEqual(try runLengths(in: url), [SampleRun(1_234, 40), SampleRun(0, 48_000), SampleRun(2_468, 80)],
+                           "float \(isFloat), interleaved \(interleaved)")
+        }
+    }
+
+    func testASumOverFullScaleIsClamped() throws {
+        let url = try makeTemporaryDirectory().appendingPathComponent("track.caf")
+        let writer = try AudioTrackWriter(url: url)
+        let loud = [Int16](repeating: 30_000, count: 80) + [Int16](repeating: -30_000, count: 80)
+
+        _ = try writer.append(buffer(channels: [loud, loud, loud], at: 0),
+                              clock: RecordingClock(origin: HostTime(seconds: 0)))
+        writer.close()
+
+        XCTAssertEqual(try runLengths(in: url), [SampleRun(.max, 80), SampleRun(.min, 80)])
+    }
+
+    func testAChangeOfTheChannelCountIsAFormatChangeAtTheSameRate() throws {
+        let writer = try AudioTrackWriter(url: makeTemporaryDirectory().appendingPathComponent("track.caf"))
+        defer { writer.close() }
+        let clock = RecordingClock(origin: HostTime(seconds: 0))
+        let samples = [Int16](repeating: 100, count: 160)
+
+        let changes = try [4, 4, 8].enumerated().map { index, channelCount in
+            try writer.convert(buffer(channels: Array(repeating: samples, count: channelCount), at: Double(index) / 100),
+                               clock: clock).formatChanged
+        }
+
+        XCTAssertEqual(changes, [false, false, true])
+    }
+
+    @MainActor
+    func testTheLogGivesTheFormatOfTheFirstBufferAndEachChangeOnce() throws {
+        let logged = OSAllocatedUnfairLock(initialState: [LogLine]())
+        let recording = try makeRecording(
+            into: MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: Date()),
+            clock: RecordingClock(origin: HostTime(seconds: 0)), log: log(into: logged))
+        defer { recording.stop() }
+        let samples = [Int16](repeating: 100, count: 160)
+        let buffers = try [
+            buffer(channels: Array(repeating: samples, count: 4), at: 0),
+            buffer(channels: Array(repeating: samples, count: 4), at: 0.01),
+            buffer(channels: Array(repeating: samples, count: 8), at: 0.02, isFloat: false, interleaved: false),
+            buffer(channels: Array(repeating: samples, count: 8), at: 0.03, isFloat: false, interleaved: false),
+        ]
+
+        recording.queue.sync {
+            for buffer in buffers { recording.stream(stream, didOutputSampleBuffer: buffer, of: .microphone) }
+        }
+
+        XCTAssertEqual(logged.withLock { $0.map(\.message) }, [
+            "First microphone buffer starts 0.000 s after the clock origin (16000.0 Hz, 4 ch, Float32, interleaved)",
+            "The microphone format changed to 16000.0 Hz, 8 ch, Int16, non-interleaved",
+        ])
+    }
+
+    @MainActor
+    func testABufferThatCannotBeConvertedLogsItsFormatAndThenTheCause() async throws {
+        let logged = OSAllocatedUnfairLock(initialState: [LogLine]())
+        let interrupted = expectation(description: "the recording stopped")
+        let recording = try ScreenCaptureRecording(
+            meeting: MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: Date()),
+            clock: RecordingClock(origin: HostTime(seconds: 0)), log: log(into: logged)) { _ in interrupted.fulfill() }
+        defer { recording.stop() }
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 16_000),
+                                        presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        var result: CMSampleBuffer?
+        XCTAssertEqual(CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: nil,
+            formatDescription: nil, sampleCount: 160, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+            sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &result), noErr)
+        let unreadable = try XCTUnwrap(result)
+
+        recording.queue.sync {
+            recording.stream(stream, didOutputSampleBuffer: unreadable, of: .microphone)
+        }
+
+        await fulfillment(of: [interrupted], timeout: 1)
+        let lines = logged.withLock { $0 }
+        XCTAssertEqual(lines.prefix(2).map(\.message), [
+            "First microphone buffer starts 0.000 s after the clock origin (no readable format description)",
+            "The recording was interrupted: could not process a microphone buffer, MeetingCaptureError (2)",
+        ])
+        XCTAssertEqual(lines.prefix(2).map(\.level), [.notice, .error])
+    }
+
     func testSpeechWindowsFindsSpeechSkipsSilenceAndDropsShortTailAfterFullWindow() throws {
         let withShortTail = try makeTrackFile(runs: [
             (16_000, 1_000),  // window 0: speech
@@ -478,10 +592,15 @@ final class AudioTrackWriterTests: XCTestCase {
     private lazy var stream = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: nil)
 
     @MainActor
-    private func makeRecording(into meeting: MeetingFolder, clock: RecordingClock) throws -> ScreenCaptureRecording {
-        try ScreenCaptureRecording(meeting: meeting, clock: clock) { reason in
+    private func makeRecording(into meeting: MeetingFolder, clock: RecordingClock,
+                               log: Log = .meeting) throws -> ScreenCaptureRecording {
+        try ScreenCaptureRecording(meeting: meeting, clock: clock, log: log) { reason in
             XCTFail("Synthetic audio interrupted the recording: \(reason)")
         }
+    }
+
+    private func log(into lines: OSAllocatedUnfairLock<[LogLine]>) -> Log {
+        Log(category: "meeting", output: LogOutput(unified: { line in lines.withLock { $0.append(line) } }))
     }
 
     /// The whole input through a new converter, ended with `.endOfStream`.
@@ -556,12 +675,33 @@ final class AudioTrackWriterTests: XCTestCase {
     private func buffer(_ samples: [Int16], at seconds: Double, sampleRate: Double = 16_000) throws -> CMSampleBuffer {
         let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: sampleRate,
                                                  channels: 1, interleaved: true))
+        return try sampleBuffer(samples, frameCount: samples.count, format: format, at: seconds)
+    }
+
+    /// Every channel must have the same number of samples.
+    private func buffer(channels: [[Int16]], at seconds: Double, isFloat: Bool = true,
+                        interleaved: Bool = true) throws -> CMSampleBuffer {
+        let layout = try XCTUnwrap(AVAudioChannelLayout(
+            layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | AudioChannelLayoutTag(channels.count)))
+        let format = AVAudioFormat(commonFormat: isFloat ? .pcmFormatFloat32 : .pcmFormatInt16, sampleRate: 16_000,
+                                   interleaved: interleaved, channelLayout: layout)
+        let frameCount = channels[0].count
+        let samples = interleaved
+            ? (0..<frameCount).flatMap { frame in channels.map { $0[frame] } }
+            : channels.flatMap { $0 }
+        return isFloat
+            ? try sampleBuffer(samples.map { Float($0) / 32_768 }, frameCount: frameCount, format: format, at: seconds)
+            : try sampleBuffer(samples, frameCount: frameCount, format: format, at: seconds)
+    }
+
+    private func sampleBuffer<Sample>(_ samples: [Sample], frameCount: Int, format: AVAudioFormat,
+                                      at seconds: Double) throws -> CMSampleBuffer {
         var description: CMAudioFormatDescription?
         XCTAssertEqual(CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault,
             asbd: format.streamDescription, layoutSize: 0, layout: nil,
             magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &description), noErr)
         var block: CMBlockBuffer?
-        let byteCount = samples.count * MemoryLayout<Int16>.size
+        let byteCount = samples.count * MemoryLayout<Sample>.size
         XCTAssertEqual(CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil,
             blockLength: byteCount, blockAllocator: kCFAllocatorDefault, customBlockSource: nil,
             offsetToData: 0, dataLength: byteCount, flags: 0, blockBufferOut: &block), kCMBlockBufferNoErr)
@@ -570,12 +710,12 @@ final class AudioTrackWriterTests: XCTestCase {
             XCTAssertEqual(CMBlockBufferReplaceDataBytes(with: try XCTUnwrap($0.baseAddress),
                 blockBuffer: data, offsetIntoDestination: 0, dataLength: byteCount), kCMBlockBufferNoErr)
         }
-        let timescale = CMTimeScale(sampleRate)
+        let timescale = CMTimeScale(format.sampleRate)
         var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: timescale),
             presentationTimeStamp: CMTime(seconds: seconds, preferredTimescale: timescale), decodeTimeStamp: .invalid)
         var result: CMSampleBuffer?
         XCTAssertEqual(CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: data,
-            formatDescription: try XCTUnwrap(description), sampleCount: samples.count, sampleTimingEntryCount: 1,
+            formatDescription: try XCTUnwrap(description), sampleCount: frameCount, sampleTimingEntryCount: 1,
             sampleTimingArray: &timing, sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &result), noErr)
         return try XCTUnwrap(result)
     }
