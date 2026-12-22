@@ -129,13 +129,13 @@ final class AppStateLog {
 
 extension AppStateLog.Setup {
     var line: LogMessage {
-        let keys = LLMProvider.allCases.map { "\($0.rawValue) key=\(keys[$0, default: .notReadYet].rawValue)" }
+        let keyStates = LLMProvider.allCases.map { "\($0.rawValue) key=\(keys[$0, default: .notReadYet].rawValue)" }
         return """
             Setup: tools=\(AppStateLog.names(tools), privacy: .public); summary tool=\(summaryTool.rawValue, privacy: .public); \
             dictation polish=\(polishTool.rawValue, privacy: .public); \
             meeting language=\(meetingLanguage.rawValue, privacy: .public); \
             dictation language=\(dictationLanguage.rawValue, privacy: .public); \
-            \(keys.joined(separator: ", "), privacy: .public); speech models=\(speechModels.logName, privacy: .public)
+            \(keyStates.joined(separator: ", "), privacy: .public); speech models=\(speechModels.logName, privacy: .public)
             """
     }
 }
