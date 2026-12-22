@@ -18,7 +18,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 
 ## Chasm
 
-- Start agents and worktrees with `chasm agent new --harness agy` (add `--branch <branch>` for a new worktree, or `--worktree <name>` for an existing one). Default to `--harness agy` unless the user asks for another harness, because `.chasm.yaml` cannot set a per-project default harness. Do not create worktrees with `workmux`, in `.claude/worktrees/`, or with an agent tool's worktree option.
+- Start agents and worktrees with `chasm agent new` (add `--branch <branch>` for a new worktree, or `--worktree <name>` for an existing one). Leave out `--harness`, so that they use the same agent program as the session that starts them. Name another one only when the user asks for it. Do not create worktrees with `workmux`, in `.claude/worktrees/`, or with an agent tool's worktree option.
 - Remove or merge worktrees with `chasm worktree remove` or `chasm worktree merge` (or `chasm agent remove`), so Chasm archives agents, closes terminals, and snapshots the checkout cleanly. Never pass `--delete-branch` to `gh pr merge` inside a Chasm worktree.
 - When multiple worktree agents run in parallel, wrap `xcodebuild` / `just test` with `lockf /tmp/mysli-xcodebuild.lock <cmd>` so only one test suite runs at a time and the 0.15 s per-test limit does not flake under CPU contention.
 
