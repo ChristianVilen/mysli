@@ -73,6 +73,44 @@ final class TilingSnapOutlineTests: XCTestCase {
         XCTAssertEqual(tinyPlacement, TilingSnapOutlinePlacement(frame: tiny, screenIndex: 0))
     }
 
+    // MARK: - Start frame of the glide
+
+    func testStartFrameIsTheOldFrameOnlyForARealMoveOnTheSameDisplay() throws {
+        let primary = ScreenGeometry(
+            frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+            visibleFrame: CGRect(x: 0, y: 25, width: 1920, height: 1030)
+        )
+        let right = ScreenGeometry(
+            frame: CGRect(x: 1920, y: 0, width: 1440, height: 900),
+            visibleFrame: CGRect(x: 1920, y: 25, width: 1440, height: 850)
+        )
+        let screens = [primary, right]
+        let target = CGRect(x: 0, y: 25, width: 960, height: 1030)
+        let placement = try XCTUnwrap(TilingSnapOutlinePlacement.resolve(for: target, in: screens, inset: 4))
+        func start(from previous: CGRect?, outline: CGRect? = nil) -> CGRect? {
+            placement.startFrame(from: previous, outlineOnScreen: outline, in: screens, inset: 4)
+        }
+
+        let sameDisplay = CGRect(x: 700, y: 200, width: 600, height: 400)
+        XCTAssertEqual(start(from: sameDisplay), sameDisplay.insetBy(dx: 4, dy: 4))
+
+        // Mostly on the display of the target: the part on the other display is cut off.
+        let straddling = CGRect(x: 1500, y: 200, width: 600, height: 400)
+        XCTAssertEqual(start(from: straddling), CGRect(x: 1504, y: 204, width: 412, height: 392))
+
+        XCTAssertNil(start(from: CGRect(x: 2000, y: 200, width: 600, height: 400)))
+        XCTAssertNil(start(from: target.offsetBy(dx: 1, dy: -1)))
+        XCTAssertNil(start(from: nil))
+
+        // An outline that is still on the display wins over the window, exactly where it is.
+        let outline = CGRect(x: 301.5, y: 120, width: 700, height: 500)
+        XCTAssertEqual(start(from: sameDisplay, outline: outline), outline)
+        XCTAssertEqual(
+            start(from: sameDisplay, outline: outline.offsetBy(dx: 1920, dy: 0)),
+            sameDisplay.insetBy(dx: 4, dy: 4)
+        )
+    }
+
     // MARK: - Panel invariants, motion, transparency, and rapid repeats
 
     func testPanelNeverTakesFocusIgnoresMouseAndDoesNotConstrainAcrossStackedDisplays() {

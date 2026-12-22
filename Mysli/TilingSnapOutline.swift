@@ -32,6 +32,29 @@ struct TilingSnapOutlinePlacement: Equatable {
         }
         return TilingSnapOutlinePlacement(frame: finalFrame.integral, screenIndex: screenIndex)
     }
+
+    /// Where a glide to this placement starts, or nil when the outline shows at the target only.
+    /// An outline that is still visible continues from its own frame. A glide never crosses displays,
+    /// because a window cannot span them when each display has its own Space.
+    func startFrame(
+        from previousFrame: CGRect?,
+        outlineOnScreen: CGRect?,
+        in screens: [ScreenGeometry],
+        inset: CGFloat = 4
+    ) -> CGRect? {
+        let start: CGRect
+        if let outlineOnScreen,
+           ScreenCoordinates.bestScreenIndex(for: outlineOnScreen, screenFrames: screens.map(\.frame)) == screenIndex {
+            start = outlineOnScreen
+        } else if let previousFrame,
+                  let previous = Self.resolve(for: previousFrame, in: screens, inset: inset),
+                  previous.screenIndex == screenIndex {
+            start = previous.frame
+        } else {
+            return nil
+        }
+        return TilingLayoutEngine.isWithinTolerance(start, frame) ? nil : start
+    }
 }
 
 @MainActor
