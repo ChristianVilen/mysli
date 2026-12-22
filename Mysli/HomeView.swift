@@ -624,15 +624,15 @@ final class HomeView: NSView {
                 let showSendToKB = snapshot.canSendToKnowledgeBase
                     && meeting.status.isFinished
                     && meeting.filedInKnowledgeBases.isEmpty
-                let rowButton = HomeRecentMeetingRowButton(
+                let rowView = HomeRecentMeetingRowView(
                     meeting: meeting,
                     timeText: timeLabel,
                     showSendToKB: showSendToKB
                 )
-                bind(rowButton, as: .meeting(meeting.folder, "open")) { [weak self] in self?.actions.onOpenMeeting(meeting.folder) }
-                SettingsLayout.add(rowButton, to: stack)
-                rowControls.append(rowButton)
-                if let sendButton = rowButton.sendToKBButton {
+                bind(rowView.rowButton, as: .meeting(meeting.folder, "open")) { [weak self] in self?.actions.onOpenMeeting(meeting.folder) }
+                SettingsLayout.add(rowView, to: stack)
+                rowControls.append(rowView.rowButton)
+                if let sendButton = rowView.sendToKBButton {
                     bind(sendButton, as: .meeting(meeting.folder, "send")) { [weak self] in self?.actions.onSendMeetingToKB(meeting.folder) }
                     rowControls.append(sendButton)
                 }

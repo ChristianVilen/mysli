@@ -370,14 +370,18 @@ final class HomeRowIconButton: HoverRowButton {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 }
 
+/// Keeps the Send to Knowledge Base button as a sibling of the row button instead of nesting an `NSButton` inside an `NSButton`, which breaks AppKit's accessibility parent/child tree.
 @MainActor
-final class HomeRecentMeetingRowButton: HoverRowButton {
+final class HomeRecentMeetingRowView: NSView {
+    let rowButton: HomeRecentMeetingRowButton
     let sendToKBButton: HomeRowIconButton?
-    private let pillContainer = NSView()
-    private let pillTint: NSColor
 
     init(meeting: HomeRecentMeeting, timeText: String, showSendToKB: Bool = false) {
-        pillTint = Self.pillColor(for: meeting.status)
+        rowButton = HomeRecentMeetingRowButton(
+            meeting: meeting,
+            timeText: timeText,
+            reserveSendToKBSlot: showSendToKB
+        )
         if showSendToKB {
             sendToKBButton = HomeRowIconButton(
                 symbolName: "tray.and.arrow.up",
@@ -386,6 +390,44 @@ final class HomeRecentMeetingRowButton: HoverRowButton {
             )
         } else {
             sendToKBButton = nil
+        }
+        super.init(frame: .zero)
+
+        SettingsLayout.fill(rowButton, in: self)
+        if let sendToKBButton, let slot = rowButton.sendToKBSlot {
+            sendToKBButton.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(sendToKBButton)
+            NSLayoutConstraint.activate([
+                sendToKBButton.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
+                sendToKBButton.centerYAnchor.constraint(equalTo: slot.centerYAnchor)
+            ])
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+}
+
+@MainActor
+final class HomeRecentMeetingRowButton: HoverRowButton {
+    let sendToKBSlot: NSView?
+    private let pillContainer = NSView()
+    private let pillTint: NSColor
+
+    init(meeting: HomeRecentMeeting, timeText: String, reserveSendToKBSlot: Bool = false) {
+        pillTint = Self.pillColor(for: meeting.status)
+        if reserveSendToKBSlot {
+            let slot = NSView()
+            slot.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                slot.widthAnchor.constraint(equalToConstant: 26),
+                slot.heightAnchor.constraint(equalToConstant: 26)
+            ])
+            slot.setContentHuggingPriority(.required, for: .horizontal)
+            slot.setContentCompressionResistancePriority(.required, for: .horizontal)
+            Self.hideInternalAccessibility(in: slot)
+            sendToKBSlot = slot
+        } else {
+            sendToKBSlot = nil
         }
         super.init(cornerRadius: 8)
 
@@ -445,8 +487,8 @@ final class HomeRecentMeetingRowButton: HoverRowButton {
         chevron.setContentHuggingPriority(.required, for: .horizontal)
 
         var rowViews: [NSView] = [leftStack]
-        if let sendToKBButton {
-            rowViews.append(sendToKBButton)
+        if let sendToKBSlot {
+            rowViews.append(sendToKBSlot)
         }
         rowViews.append(contentsOf: [pillContainer, chevron])
 
@@ -467,18 +509,6 @@ final class HomeRecentMeetingRowButton: HoverRowButton {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let local = convert(point, from: superview)
-        guard bounds.contains(local) else { return nil }
-        if let sendToKBButton {
-            let buttonPoint = sendToKBButton.convert(local, from: self)
-            if sendToKBButton.bounds.contains(buttonPoint) {
-                return sendToKBButton
-            }
-        }
-        return self
-    }
 
     override func updateAppearance() {
         super.updateAppearance()

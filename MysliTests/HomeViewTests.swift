@@ -358,7 +358,7 @@ final class HomeViewTests: XCTestCase {
             status: .summarized
         )
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 60))
-        let row = HomeRecentMeetingRowButton(meeting: meeting, timeText: "10:00", showSendToKB: true)
+        let row = HomeRecentMeetingRowView(meeting: meeting, timeText: "10:00", showSendToKB: true)
         row.frame = NSRect(x: 0, y: 0, width: 420, height: 48)
         container.addSubview(row)
         container.layoutSubtreeIfNeeded()
@@ -369,10 +369,56 @@ final class HomeViewTests: XCTestCase {
         XCTAssertTrue(row.hitTest(sendInContainer) === sendButton)
 
         let rowLeft = container.convert(NSPoint(x: 12, y: row.bounds.midY), from: row)
-        XCTAssertTrue(row.hitTest(rowLeft) === row)
+        XCTAssertTrue(row.hitTest(rowLeft) === row.rowButton)
 
         let outside = NSPoint(x: -10, y: -10)
         XCTAssertNil(row.hitTest(outside))
+    }
+
+    func testRecentMeetingSendToKBButtonIsInAccessibilityParentsChildren() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 760),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+
+        let view = HomeView(frame: NSRect(x: 0, y: 0, width: 640, height: 760))
+        window.contentView = view
+
+        let unfiledFolder = MeetingFolder(url: tempDir.appendingPathComponent("2026-12-19_15-30"))
+        view.render(HomeSnapshot(
+            now: baseNow,
+            calendar: calendar,
+            calendarAccess: .full,
+            recentMeetings: [
+                HomeRecentMeeting(
+                    folder: unfiledFolder,
+                    title: "Unfiled Review",
+                    date: baseNow.addingTimeInterval(-3600),
+                    status: .summarized
+                )
+            ],
+            canSendToKnowledgeBase: true
+        ))
+        window.contentView?.layoutSubtreeIfNeeded()
+
+        let buttons = visibleButtons(in: view)
+        let rowButton = try XCTUnwrap(buttons.first {
+            $0.accessibilityLabel()?.contains("Unfiled Review") == true
+                && $0.accessibilityLabel() != "Send Unfiled Review to Knowledge Base"
+        })
+        let sendButton = try XCTUnwrap(buttons.first {
+            $0.accessibilityLabel() == "Send Unfiled Review to Knowledge Base"
+        })
+
+        for (name, button) in [("rowButton", rowButton), ("sendButton", sendButton)] {
+            let cell = try XCTUnwrap(button.cell)
+            let parent = try XCTUnwrap(cell.accessibilityParent() as? NSAccessibilityProtocol, "\(name) must have an accessibility parent")
+            let children = parent.accessibilityChildren() ?? []
+            XCTAssertTrue(
+                children.contains { ($0 as AnyObject).isEqual(cell) },
+                "\(name) cell must appear in its accessibility parent's children (parent: \(type(of: parent)), children count: \(children.count))"
+            )
+        }
     }
 
     func testHoverRowButtonResetsHoverOnHideDetachAndMouseDown() {
