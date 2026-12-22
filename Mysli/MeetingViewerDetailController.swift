@@ -1,5 +1,13 @@
 import AppKit
 
+/// What shows in place of a meeting: the text, and the buttons for the next step. The first button
+/// is the main one.
+@MainActor
+struct MeetingViewerMessage {
+    var text: String
+    var buttons: [(title: String, action: () -> Void)] = []
+}
+
 /// Displays one meeting's summary and transcript/notes, switching between a two-card split
 /// and a compact 3-tab single card at `compactBreakpoint`.
 @MainActor
@@ -24,7 +32,10 @@ final class MeetingViewerDetailController: NSViewController {
     /// Fires when the meeting, its files, or its recording state changes.
     var onChange: (() -> Void)?
     private(set) var loadTask: Task<Void, Never>?
-    private var emptyMessage: String?
+    private var emptyMessage: MeetingViewerMessage?
+    private var messageActions: [() -> Void] = []
+    /// The job state that the page of a failed meeting was written with, or nil for another page.
+    private var writtenJobStatus: MeetingJobStatus?
     private var pendingHighlight: MeetingSearchSnippet?
     private(set) var highlightedSource: MeetingSearchSource?
     private(set) var highlightedRange: NSRange?
@@ -52,6 +63,22 @@ final class MeetingViewerDetailController: NSViewController {
     var isNotesFindBarVisible: Bool { notesView?.isFindBarVisible == true }
     var isUpdateNotesBarVisible: Bool { !updateNotesBar.isHidden }
     var headerMoreMenu: NSMenu? { headerBar.actions?.moreMenu }
+    /// The buttons below the message that shows in place of a meeting.
+    private(set) var messageButtons: [NSButton] = []
+    let jobStatusBar = MeetingJobStatusBar()
+    /// Fires when `keyViews` can be different.
+    var onKeyViewsChanged: (() -> Void)?
+    /// The controls and the texts in reading order, for Tab. AppKit steps over the hidden ones.
+    var keyViews: [NSView] {
+        let summary: [NSView] = [summaryTitleTextView, executiveSummaryView.headerButton, executiveSummaryView.expandedTextView,
+                                 summaryTextView, failureDetailsButton, failureDetailsTextView]
+        let card: [NSView] = isCompactLayout
+            ? [compactTabs, updateNotesButton] + summary
+            : summary + [panes, updateNotesButton]
+        return headerBar.keyViews + messageButtons + card + [transcriptView] + (notesView?.keyViews ?? [])
+    }
+    var failureDetailsButton: NSButton { summaryColumn.detailsButton }
+    var failureDetailsTextView: NSTextView { summaryColumn.detailsTextView }
 
     let headerBar = MeetingDetailHeaderBar()
     var listToggleButton: MeetingHeaderIconButton { headerBar.listToggleButton }
@@ -84,6 +111,8 @@ final class MeetingViewerDetailController: NSViewController {
     private let notesHolder = NSView()
     private let notesMessage = NSTextField.makeWrappingLabel(size: 13, color: .secondaryLabelColor)
     private let wholeMessage = NSTextField.makeWrappingLabel(size: 15, color: .secondaryLabelColor)
+    private let messageButtonRow = NSStackView()
+    private lazy var messageStack = NSStackView(views: [wholeMessage, messageButtonRow])
     private let bodyGuide = NSLayoutGuide()
     private var notesView: MeetingTypedNotesView?
     /// Shown above transcript/notes in wide mode and below the 3-tab bar in compact mode while Update Notes is pending.
@@ -95,7 +124,7 @@ final class MeetingViewerDetailController: NSViewController {
     private var isInLayoutPass = false
 
     private var topLayoutConstraints: [NSLayoutConstraint] = []
-    private var appliedShowHeader: Bool?
+    private var appliedTopLayout: (header: Bool, jobStatus: Bool)?
     private var appliedLayout: (compact: Bool, inspectorVisible: Bool, showUpdateNotesBar: Bool)?
     private var wideSplitConstraints: [NSLayoutConstraint] = []
     private var fullWidthSummaryConstraints: [NSLayoutConstraint] = []
@@ -148,7 +177,14 @@ final class MeetingViewerDetailController: NSViewController {
         wholeMessage.alignment = .center
         wholeMessage.preferredMaxLayoutWidth = 440
         wholeMessage.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        wholeMessage.isHidden = true
+        messageButtonRow.orientation = .horizontal
+        messageButtonRow.spacing = 8
+        messageStack.orientation = .vertical
+        messageStack.alignment = .centerX
+        messageStack.spacing = 14
+        messageStack.detachesHiddenViews = true
+        messageStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        messageStack.isHidden = true
 
         headerBar.onToggleInspector = { [weak self] in self?.toggleInspector() }
         buildUpdateNotesBar()
@@ -169,15 +205,15 @@ final class MeetingViewerDetailController: NSViewController {
         wideInspectorHeader.translatesAutoresizingMaskIntoConstraints = false
         inspectorCard.content.addSubview(wideInspectorHeader)
 
-        for child in [headerBar, summaryCard, inspectorCard, wholeMessage] {
+        for child in [headerBar, jobStatusBar, summaryCard, inspectorCard, messageStack] {
             child.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(child)
         }
         root.addLayoutGuide(bodyGuide)
 
-        let wholeMessageLeading = wholeMessage.leadingAnchor.constraint(greaterThanOrEqualTo: bodyGuide.leadingAnchor, constant: 24)
+        let wholeMessageLeading = messageStack.leadingAnchor.constraint(greaterThanOrEqualTo: bodyGuide.leadingAnchor, constant: 24)
         wholeMessageLeading.priority = NSLayoutConstraint.Priority(480)
-        let wholeMessageTrailing = wholeMessage.trailingAnchor.constraint(lessThanOrEqualTo: bodyGuide.trailingAnchor, constant: -24)
+        let wholeMessageTrailing = messageStack.trailingAnchor.constraint(lessThanOrEqualTo: bodyGuide.trailingAnchor, constant: -24)
         wholeMessageTrailing.priority = NSLayoutConstraint.Priority(480)
 
         let inspectorProportional = inspectorCard.widthAnchor.constraint(equalTo: bodyGuide.widthAnchor, multiplier: 0.38)
@@ -230,9 +266,9 @@ final class MeetingViewerDetailController: NSViewController {
             notesMessage.leadingAnchor.constraint(equalTo: inspectorContentView.leadingAnchor, constant: 24),
             notesMessage.trailingAnchor.constraint(equalTo: inspectorContentView.trailingAnchor, constant: -24),
 
-            wholeMessage.centerXAnchor.constraint(equalTo: bodyGuide.centerXAnchor),
-            wholeMessage.centerYAnchor.constraint(equalTo: bodyGuide.centerYAnchor),
-            wholeMessage.widthAnchor.constraint(lessThanOrEqualToConstant: 440),
+            messageStack.centerXAnchor.constraint(equalTo: bodyGuide.centerXAnchor),
+            messageStack.centerYAnchor.constraint(equalTo: bodyGuide.centerYAnchor),
+            messageStack.widthAnchor.constraint(lessThanOrEqualToConstant: 440),
             wholeMessageLeading,
             wholeMessageTrailing,
         ]
@@ -282,8 +318,9 @@ final class MeetingViewerDetailController: NSViewController {
         inspectorCard.apply(options)
         summaryColumn.applyDisplayOptions(options)
         headerBar.applyDisplayOptions(options)
+        jobStatusBar.applyDisplayOptions(options)
         if let step = activeProcessingStep, let card = processingCardView {
-            card.show(step: step, reducedMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            card.show(step: step, isWaiting: card.isWaiting, reducedMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         }
     }
 
@@ -356,6 +393,7 @@ final class MeetingViewerDetailController: NSViewController {
         loadTask?.cancel()
         loadTask = nil
         notesView?.onTimestampClick = nil
+        notesView?.onRowsChanged = nil
         notesView?.removeFromSuperview()
         notesView = nil
         self.meeting = nil
@@ -367,7 +405,7 @@ final class MeetingViewerDetailController: NSViewController {
     }
 
     /// Shows no meeting: only `message` in the middle, or nothing while it is nil.
-    func showNothing(message: String?) {
+    func showNothing(message: MeetingViewerMessage?) {
         loadViewIfNeeded()
         leave()
         emptyMessage = message
@@ -531,7 +569,10 @@ final class MeetingViewerDetailController: NSViewController {
     private func apply(_ new: MeetingViewerFiles) {
         let old = files
         files = new
-        if old?.summary != new.summary || old?.stage != new.stage || old?.title != new.title || old?.failure != new.failure {
+        let jobStatus: MeetingJobStatus? = if case .failed = new.stage { meeting.flatMap(services.jobStatus) } else { nil }
+        if old?.summary != new.summary || old?.stage != new.stage || old?.title != new.title || old?.failure != new.failure
+            || old?.actionItemOverrides != new.actionItemOverrides || jobStatus != writtenJobStatus {
+            writtenJobStatus = jobStatus
             applySummaryContent(new, keepingPlace: old != nil)
         }
         if old?.transcript != new.transcript || old?.stage != new.stage {
@@ -599,33 +640,48 @@ final class MeetingViewerDetailController: NSViewController {
         summaryColumn.show(title: rendered.title,
                            executiveSummary: rendered.executiveSummary,
                            body: rendered.body,
+                           details: rendered.details,
                            keepingPlace: keepingPlace)
     }
 
-    private func summaryContent(_ files: MeetingViewerFiles) -> (title: String, executiveSummary: SummaryPage.ExecutiveSummary?, body: NSAttributedString) {
+    private typealias SummaryContent = (title: String, executiveSummary: SummaryPage.ExecutiveSummary?,
+                                        body: NSAttributedString, details: NSAttributedString?)
+
+    /// The plain words come first. The text of `error.md` can be raw tool output, so it is only in the details.
+    private func failureContent(_ files: MeetingViewerFiles, step: MeetingStep) -> SummaryContent {
         let appName = Bundle.main.appName
-        if case .failed(let step) = files.stage {
-            var reason: FailureReason
-            switch files.failure {
-            case .page(let found, _):
-                reason = found
-            case .unreadable(let why):
-                reason = FailureReason(markdown: "\(appName) could not read the reason. \(why)")
-            case .missing:
-                reason = FailureReason(markdown: "\(appName) could not read the reason.")
+        var sentences: [String]
+        if case .failed(let text) = writtenJobStatus {
+            sentences = [text]
+        } else {
+            switch step {
+            case .transcribe:
+                sentences = ["\(appName) could not turn the recording into text. The recording is safe. To try again, click Retry."]
+            case .summarize:
+                sentences = ["\(appName) could not write the summary. The transcript is ready. To try again, click Retry."]
             }
-            reason.heading = reason.heading ?? step.failureHeading
-            return (files.title, nil, MeetingDocumentRenderer.failureBody(reason))
         }
+        var details: NSAttributedString?
+        switch files.failure {
+        case .page(let reason, _): details = MeetingDocumentRenderer.failureDetails(reason)
+        case .unreadable(let why): sentences.append("\(appName) could not read the reason. \(why)")
+        case .missing: sentences.append("\(appName) could not read the reason.")
+        }
+        return (files.title, nil, MeetingDocumentRenderer.failureBody(heading: step.failureHeading, sentences: sentences), details)
+    }
+
+    private func summaryContent(_ files: MeetingViewerFiles) -> SummaryContent {
+        let appName = Bundle.main.appName
+        if case .failed(let step) = files.stage { return failureContent(files, step: step) }
         switch files.summary {
         case .page(let page, _):
             let split = page.splitExecutiveSummary()
             let blocks = MeetingActionItems.applyingOverrides(files.actionItemOverrides, to: split.bodyBlocks)
-            return (page.title ?? files.title, split.executiveSummary, MeetingDocumentRenderer.summaryBody(blocks))
+            return (page.title ?? files.title, split.executiveSummary, MeetingDocumentRenderer.summaryBody(blocks), nil)
         case .unreadable(let reason):
-            return (files.title, nil, MeetingDocumentRenderer.summaryMessageBody("\(appName) could not read summary.md. \(reason)"))
+            return (files.title, nil, MeetingDocumentRenderer.summaryMessageBody("\(appName) could not read summary.md. \(reason)"), nil)
         case .missing:
-            return (files.title, nil, MeetingDocumentRenderer.summaryMessageBody("The summary is not ready yet."))
+            return (files.title, nil, MeetingDocumentRenderer.summaryMessageBody("The summary is not ready yet."), nil)
         }
     }
 
@@ -651,7 +707,7 @@ final class MeetingViewerDetailController: NSViewController {
     }
 
     private enum Content {
-        case nothing(message: String?)
+        case nothing(message: MeetingViewerMessage?)
         case recording
         case folderMissing
         case meeting(MeetingFolder)
@@ -745,27 +801,34 @@ final class MeetingViewerDetailController: NSViewController {
     private func updateTopLayoutConstraints() {
         guard isViewLoaded else { return }
         let showHeader = shouldShowHeaderBar
-        if appliedShowHeader == showHeader {
+        let showJobStatus = !jobStatusBar.isHidden
+        if let appliedTopLayout, appliedTopLayout == (showHeader, showJobStatus) {
             return
         }
-        appliedShowHeader = showHeader
+        appliedTopLayout = (showHeader, showJobStatus)
         NSLayoutConstraint.deactivate(topLayoutConstraints)
         topLayoutConstraints = []
         let safe = view.safeAreaLayoutGuide
         headerBar.isHidden = !showHeader
 
+        var top: (anchor: NSLayoutYAxisAnchor, gap: CGFloat) = (safe.topAnchor, Self.margin)
         if showHeader {
             topLayoutConstraints += [
                 headerBar.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
                 headerBar.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: Self.margin),
                 headerBar.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -Self.margin),
-                bodyGuide.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: 8),
             ]
-        } else {
-            topLayoutConstraints += [
-                bodyGuide.topAnchor.constraint(equalTo: safe.topAnchor, constant: Self.margin),
-            ]
+            top = (headerBar.bottomAnchor, 8)
         }
+        if showJobStatus {
+            topLayoutConstraints += [
+                jobStatusBar.topAnchor.constraint(equalTo: top.anchor, constant: top.gap),
+                jobStatusBar.leadingAnchor.constraint(equalTo: bodyGuide.leadingAnchor),
+                jobStatusBar.trailingAnchor.constraint(equalTo: bodyGuide.trailingAnchor),
+            ]
+            top = (jobStatusBar.bottomAnchor, 8)
+        }
+        topLayoutConstraints.append(bodyGuide.topAnchor.constraint(equalTo: top.anchor, constant: top.gap))
         NSLayoutConstraint.activate(topLayoutConstraints)
     }
 
@@ -932,22 +995,26 @@ final class MeetingViewerDetailController: NSViewController {
 
     private func updateLayout() {
         let shown: MeetingFolder?
-        let message: String?
+        let message: MeetingViewerMessage?
         switch content {
-        case .nothing(let text):
-            (shown, message) = (nil, text)
+        case .nothing(let empty):
+            (shown, message) = (nil, empty)
         case .recording:
-            (shown, message) = (nil, "This meeting is recording now. Its notes are in the floating meeting panel.")
+            (shown, message) = (nil, MeetingViewerMessage(
+                text: "This meeting is recording now. Its notes are in the floating meeting panel.",
+                buttons: [("Show Meeting Controls", services.showMeetingControls)]))
         case .folderMissing:
-            (shown, message) = (nil, "\(Bundle.main.appName) cannot find this meeting. Its folder was moved or deleted.")
+            (shown, message) = (nil, MeetingViewerMessage(
+                text: "\(Bundle.main.appName) cannot find this meeting. Its folder was moved or deleted, or it cannot be read."))
         case .meeting(let meeting):
             (shown, message) = (meeting, nil)
         }
-        wholeMessage.stringValue = message ?? ""
-        wholeMessage.isHidden = message == nil
+        showMessage(message)
 
+        let jobStatus = shown.flatMap(services.jobStatus)
+        let jobFailed = if case .failed = jobStatus { true } else { false }
         let processingStep: MeetingProcessingCardView.Step?
-        if shown != nil, files?.summary == .missing {
+        if shown != nil, files?.summary == .missing, !jobFailed {
             switch files?.stage {
             case .pending(.transcribe): processingStep = .transcribing
             case .pending(.summarize): processingStep = .summarizing
@@ -957,6 +1024,11 @@ final class MeetingViewerDetailController: NSViewController {
             processingStep = nil
         }
         activeProcessingStep = processingStep
+
+        // The progress card and the page of a failed meeting already say it.
+        let pageFailed = if case .failed = files?.stage { true } else { false }
+        jobStatusBar.show(files == nil || processingStep != nil || (pageFailed && jobFailed) ? nil : jobStatus)
+        updateTopLayoutConstraints()
 
         let needsUpdateNotes = shown.map { files?.needsUpdateNotes == true && !services.hasJob($0) } ?? false
         applyLayout(showUpdateNotesBar: needsUpdateNotes)
@@ -973,6 +1045,7 @@ final class MeetingViewerDetailController: NSViewController {
         if let processingStep {
             let card = ensureProcessingCard()
             card.show(step: processingStep,
+                      isWaiting: jobStatus == .waiting,
                       reducedMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             card.isHidden = !showingSummary
             summaryColumn.isHidden = true
@@ -1001,6 +1074,36 @@ final class MeetingViewerDetailController: NSViewController {
         }
 
         applyHeaderState()
+        onKeyViewsChanged?()
+    }
+
+    /// Keeps the buttons while their titles stay the same, so that a refresh does not take the keyboard focus.
+    private func showMessage(_ message: MeetingViewerMessage?) {
+        messageStack.isHidden = message == nil
+        wholeMessage.stringValue = message?.text ?? ""
+        let buttons = message?.buttons ?? []
+        messageActions = buttons.map(\.action)
+        guard messageButtons.map(\.title) != buttons.map(\.title) else { return }
+        for button in messageButtons { button.removeFromSuperview() }
+        messageButtons = buttons.enumerated().map { index, item in
+            let button = NSButton(title: item.title, target: self, action: #selector(messageButtonClicked(_:)))
+            button.bezelStyle = .rounded
+            button.keyEquivalent = ""
+            button.tag = index
+            if index == 0 {
+                button.bezelColor = .controlAccentColor
+                button.tintProminence = .primary
+            }
+            button.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(490), for: .horizontal)
+            messageButtonRow.addArrangedSubview(button)
+            return button
+        }
+        messageButtonRow.isHidden = messageButtons.isEmpty
+    }
+
+    @objc private func messageButtonClicked(_ sender: NSButton) {
+        guard messageActions.indices.contains(sender.tag) else { return }
+        messageActions[sender.tag]()
     }
 
     private func ensureProcessingCard() -> MeetingProcessingCardView {
@@ -1044,6 +1147,7 @@ final class MeetingViewerDetailController: NSViewController {
         view.onTimestampClick = { [weak self] position in
             self?.jumpToTranscript(at: position)
         }
+        view.onRowsChanged = { [weak self] in self?.onKeyViewsChanged?() }
         if notesHolder.bounds.isEmpty, !isInLayoutPass, self.view.bounds.width > 0 {
             self.view.layoutSubtreeIfNeeded()
         }

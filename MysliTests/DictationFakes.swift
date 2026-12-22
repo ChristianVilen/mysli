@@ -94,8 +94,14 @@ final class DictationTestRecorder: DictationCapturing {
     var next = DictationTestCapture()
     var level: (@MainActor (Float) -> Void)?
     var failed: (@MainActor (DictationCaptureFailure) -> Void)?
-    func begin(level: @escaping @MainActor (Float) -> Void,
+    var started: (@MainActor () -> Void)?
+    /// False stands for a microphone that needs time, such as a Bluetooth headset. The test calls `started`.
+    var startsAtOnce = true
+    func begin(started: @escaping @MainActor () -> Void,
+               level: @escaping @MainActor (Float) -> Void,
                failed: @escaping @MainActor (DictationCaptureFailure) -> Void) throws -> any DictationCapture {
+        self.started = started
+        if startsAtOnce { started() }
         self.level = level
         self.failed = failed
         let capture = next
@@ -135,9 +141,17 @@ final class DictationTestSession: DictationSpeechSession {
 final class DictationTestSpeech: DictationSpeechPreparing {
     var session = DictationTestSession()
     var gate: DictationTestGate<any DictationSpeechSession>?
+    var fails = false
+    var failsWhileDownloading = false
+    private(set) var loads = 0
     private(set) var downloading: (@MainActor (Bool) -> Void)?
     func prepare(downloading: @escaping @MainActor (Bool) -> Void) async throws -> any DictationSpeechSession {
+        loads += 1
         self.downloading = downloading
+        if fails {
+            if failsWhileDownloading { downloading(true) }
+            throw DictationTestError.failed
+        }
         if let gate { return await gate.value() }
         return session
     }
@@ -162,7 +176,7 @@ final class DictationTestPolisher: DictationPolishing {
 @MainActor
 final class DictationTestPaste: DictationPasting {
     var texts: [PasteText] = []
-    var fails = false
+    var failure: Error?
     var gate: DictationTestGate<Void>?
     private(set) var isBusy = false
     private var idle: [CheckedContinuation<Void, Never>] = []
@@ -175,7 +189,7 @@ final class DictationTestPaste: DictationPasting {
             idle = []
         }
         if let gate { await gate.value() }
-        if fails { throw DictationTestError.failed }
+        if let failure { throw failure }
     }
     func whenIdle() async {
         guard isBusy else { return }
@@ -250,7 +264,13 @@ final class DictationFixture {
     func hold(_ seconds: Double = 0.3) {
         controller.receive(.pressed)
         clock.now += seconds
+        release()
+    }
+
+    /// The recording goes on for a moment after the key release.
+    func release() {
         controller.receive(.released)
+        clock.advance(to: clock.now + 0.15)
     }
 
     func waitFor(_ expected: DictationPresentation) async {
@@ -259,7 +279,7 @@ final class DictationFixture {
 
     /// Waits until the dictation ends, with or without a paste.
     func waitUntilDone() async {
-        await waitUntil { ![.transcribing, .polishing].contains($0) }
+        await waitUntil { ![.transcribing, .polishing, .stillWorking].contains($0) }
     }
 
     private func waitUntil(_ matches: @escaping (DictationPresentation) -> Bool) async {

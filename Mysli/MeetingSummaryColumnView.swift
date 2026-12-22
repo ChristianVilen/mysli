@@ -5,6 +5,8 @@ enum SummaryFindSection: Equatable, Hashable, CaseIterable {
     case title
     case executiveSummary
     case body
+    /// The text of `error.md`, behind a button.
+    case details
 }
 
 extension NSTextView {
@@ -43,6 +45,8 @@ final class MeetingSummaryColumnView: NSView {
     var titleTextView: NSTextView { titleView }
     var executiveSummaryView: MeetingExecutiveSummaryView { executiveSummary }
     var bodyTextView: NSTextView { bodyView }
+    let detailsButton = NSButton(title: "Show Details", target: nil, action: nil)
+    let detailsTextView = NSTextView()
     var isFindBarVisible: Bool { scroll.isFindBarVisible }
     let findClient = MultiTextViewFinderClient()
 
@@ -59,6 +63,13 @@ final class MeetingSummaryColumnView: NSView {
 
         titleView.configureStaticRichText(accessibilityLabel: "Meeting title")
         bodyView.configureStaticRichText(accessibilityLabel: "Summary")
+        detailsTextView.configureStaticRichText(accessibilityLabel: "Details of the failure")
+        detailsTextView.isHidden = true
+        detailsButton.isHidden = true
+        detailsButton.bezelStyle = .rounded
+        detailsButton.controlSize = .small
+        detailsButton.target = self
+        detailsButton.action = #selector(detailsClicked)
 
         executiveSummary.isHidden = true
         executiveSummary.onToggle = { [weak self] in
@@ -72,6 +83,8 @@ final class MeetingSummaryColumnView: NSView {
         document.addSubview(titleView)
         document.addSubview(executiveSummary)
         document.addSubview(bodyView)
+        document.addSubview(detailsButton)
+        document.addSubview(detailsTextView)
 
         scroll.documentView = document
         scroll.hasVerticalScroller = true
@@ -100,7 +113,7 @@ final class MeetingSummaryColumnView: NSView {
             focused: { [weak self] in self?.focusedSection() },
             visible: { [weak self] in self?.visibleSections() ?? [] },
             prepareReveal: { [weak self] section in
-                if section == .executiveSummary { self?.ensureExecutiveSummaryExpanded() }
+                self?.reveal(section)
             },
             scrollToMatch: { [weak self] section, localRange in
                 self?.scrollMatchToVisible(section: section, localRange: localRange)
@@ -129,11 +142,13 @@ final class MeetingSummaryColumnView: NSView {
         executiveSummary.configure(nil, expanded: false)
         executiveSummary.isHidden = true
         bodyView.string = ""
+        setDetails(nil, shown: false)
         relayoutDocument()
     }
 
+    /// `details` stay behind a button until the user asks for them.
     func show(title: String, executiveSummary executive: SummaryPage.ExecutiveSummary?,
-              body: NSAttributedString, keepingPlace: Bool) {
+              body: NSAttributedString, details: NSAttributedString?, keepingPlace: Bool) {
         let origin = scroll.contentView.bounds.origin
         findClient.clearSelection()
         textFinder.noteClientStringWillChange()
@@ -147,9 +162,26 @@ final class MeetingSummaryColumnView: NSView {
             executiveSummary.isHidden = true
         }
         bodyView.textStorage?.setAttributedString(body)
+        setDetails(details, shown: keepingPlace && !detailsTextView.isHidden)
         relayoutDocument()
         scroll.contentView.scroll(to: keepingPlace ? origin : NSPoint(x: 0, y: -scroll.contentInsets.top))
         scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    private func setDetails(_ details: NSAttributedString?, shown: Bool) {
+        detailsTextView.textStorage?.setAttributedString(details ?? NSAttributedString())
+        detailsButton.isHidden = details == nil
+        setDetailsShown(shown && details != nil)
+    }
+
+    private func setDetailsShown(_ shown: Bool) {
+        detailsTextView.isHidden = !shown
+        detailsButton.title = shown ? "Hide Details" : "Show Details"
+    }
+
+    @objc private func detailsClicked() {
+        setDetailsShown(detailsTextView.isHidden)
+        relayoutDocument()
     }
 
     func showFind() {
@@ -165,7 +197,7 @@ final class MeetingSummaryColumnView: NSView {
     }
 
     func clearSearchHighlight() {
-        for textView in [titleView, executiveSummary.expandedTextView, bodyView] {
+        for textView in [titleView, executiveSummary.expandedTextView, bodyView, detailsTextView] {
             let length = (textView.string as NSString).length
             guard length > 0 else { continue }
             textView.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: length))
@@ -178,9 +210,7 @@ final class MeetingSummaryColumnView: NSView {
         for section in order {
             guard let textView = textView(for: section),
                   let range = MeetingSearch.firstMatchRange(for: term, in: textView.string) else { continue }
-            if section == .executiveSummary {
-                ensureExecutiveSummaryExpanded()
-            }
+            reveal(section)
             textView.layoutManager?.addTemporaryAttribute(.backgroundColor, value: color, forCharacterRange: range)
             textView.scrollRangeToVisible(range)
             textView.showFindIndicator(for: range)
@@ -197,6 +227,9 @@ final class MeetingSummaryColumnView: NSView {
             sections.append((.executiveSummary, executiveSummary.expandedTextView.string))
         }
         sections.append((.body, bodyView.string))
+        if !detailsButton.isHidden {
+            sections.append((.details, detailsTextView.string))
+        }
         return MultiTextViewFindIndex(sections: sections)
     }
 
@@ -205,6 +238,7 @@ final class MeetingSummaryColumnView: NSView {
         case .title: return titleView
         case .executiveSummary: return executiveSummary.isHidden ? nil : executiveSummary.expandedTextView
         case .body: return bodyView
+        case .details: return detailsButton.isHidden ? nil : detailsTextView
         }
     }
 
@@ -230,24 +264,34 @@ final class MeetingSummaryColumnView: NSView {
         if !bodyView.string.isEmpty, visibleRect.intersects(bodyView.frame) {
             result.insert(.body)
         }
+        if !detailsTextView.isHidden, visibleRect.intersects(detailsTextView.frame) {
+            result.insert(.details)
+        }
         return result
     }
 
-    private func ensureExecutiveSummaryExpanded() {
-        guard !executiveSummary.isHidden, !executiveSummary.isExpanded else { return }
-        executiveSummary.setExpanded(true)
+    /// Opens the part of the column that a search hit is in.
+    private func reveal(_ section: SummaryFindSection) {
+        switch section {
+        case .title, .body:
+            return
+        case .executiveSummary:
+            guard !executiveSummary.isHidden, !executiveSummary.isExpanded else { return }
+            executiveSummary.setExpanded(true)
+        case .details:
+            guard !detailsButton.isHidden, detailsTextView.isHidden else { return }
+            setDetailsShown(true)
+        }
         relayoutDocument()
     }
 
     private func scrollMatchToVisible(section: SummaryFindSection, localRange: NSRange) {
-        if section == .executiveSummary {
-            ensureExecutiveSummaryExpanded()
-        }
+        reveal(section)
         textView(for: section)?.scrollRangeToVisible(localRange)
     }
 
     private func sectionOrder(preferringSnippet snippetText: String?) -> [SummaryFindSection] {
-        let defaultOrder: [SummaryFindSection] = [.executiveSummary, .body, .title]
+        let defaultOrder: [SummaryFindSection] = [.executiveSummary, .body, .title, .details]
         guard let snippetText else { return defaultOrder }
         let core = snippetText.trimmingCharacters(in: CharacterSet(charactersIn: "…").union(.whitespacesAndNewlines))
         guard !core.isEmpty else { return defaultOrder }
@@ -295,6 +339,19 @@ final class MeetingSummaryColumnView: NSView {
             y += bodyHeight
         } else {
             bodyView.frame = .zero
+        }
+
+        if !detailsButton.isHidden {
+            y += 12
+            let size = detailsButton.fittingSize
+            detailsButton.frame = NSRect(x: side, y: y, width: size.width, height: size.height)
+            y += size.height
+        }
+        if !detailsTextView.isHidden {
+            y += 12
+            let height = detailsTextView.measuredHeight(forWidth: contentWidth)
+            detailsTextView.frame = NSRect(x: side, y: y, width: contentWidth, height: height)
+            y += height
         }
 
         let visibleHeight = max(0, viewport.height - scroll.contentInsets.top - scroll.contentInsets.bottom)

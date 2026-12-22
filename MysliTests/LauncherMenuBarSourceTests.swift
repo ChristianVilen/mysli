@@ -239,6 +239,48 @@ final class LauncherMenuBarSourceTests: XCTestCase {
         XCTAssertEqual(leaves[2].readCount, 0)
     }
 
+    func testReadsTheTopLevelOfEveryMenuBeforeASubmenuAndKeepsMenuOrder() async {
+        func menu(_ title: String, _ items: [FakeAXMenuNode]) -> FakeAXMenuNode {
+            FakeAXMenuNode(role: "AXMenuBarItem", title: title, children: [FakeAXMenuNode(role: "AXMenu", children: items)])
+        }
+        let deepItems = (0..<10).map { FakeAXMenuNode(role: "AXMenuItem", title: "Recent \($0)") }
+        let recent = FakeAXMenuNode(
+            role: "AXMenuItem", title: "Open Recent", children: [FakeAXMenuNode(role: "AXMenu", children: deepItems)]
+        )
+        let root = FakeAXMenuNode(role: "AXMenuBar", children: [
+            makeAppleMenu(),
+            menu("File", [recent, FakeAXMenuNode(role: "AXMenuItem", title: "Save")]),
+            menu("Window", [FakeAXMenuNode(role: "AXMenuItem", title: "Zoom")]),
+        ])
+        // root, 2 menu titles, 2 menus, 3 top items, and the submenu with two of its items.
+        let source = LauncherMenuBarSource(
+            accessibility: FakeMenuBarAccessibility(isTrusted: true, root: root),
+            maxVisitedNodes: 11
+        )
+
+        let result = await source.loadMenuBar(for: sampleApp)
+
+        guard case .loaded(let snapshot) = result else {
+            return XCTFail("Expected .loaded snapshot")
+        }
+        XCTAssertTrue(snapshot.truncated)
+        XCTAssertEqual(snapshot.items.map(\.fullPath), [
+            "File → Open Recent → Recent 0", "File → Open Recent → Recent 1", "File → Save", "Window → Zoom",
+        ])
+    }
+
+    func testCutMenuListSaysThatNotAllMenusWereRead() {
+        func message(items: [LauncherMenuBarItem], truncated: Bool) -> String? {
+            let snapshot = LauncherMenuBarSnapshot.preview(frontApp: sampleApp, items: items, truncated: truncated)
+            return LauncherMenuSessionState.loaded(snapshot, LauncherMenuBarSearchIndex(snapshot: snapshot))
+                .statusMessage(frontApp: sampleApp, hasRows: false)
+        }
+        let save = LauncherMenuBarItem(id: "menu.0", title: "Save", path: ["File"], shortcutHint: nil)
+
+        XCTAssertNotEqual(message(items: [save], truncated: true), message(items: [save], truncated: false))
+        XCTAssertNotEqual(message(items: [], truncated: true), message(items: [], truncated: false))
+    }
+
     func testEnforcesMaxCollectedItems() async {
         let leaves = (0..<6).map { FakeAXMenuNode(role: "AXMenuItem", title: "Action \($0)") }
         let fileTop = FakeAXMenuNode(

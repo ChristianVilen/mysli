@@ -18,18 +18,36 @@ final class MoveToApplications {
 
     /// True when Mysli moved and must quit now, so that the copy in /Applications can start.
     func askToMove(updaterIsOn: Bool) -> Bool {
-        let running = Bundle.main.bundleURL
-        let original = Translocation.originalURL(of: running)
-        let question = MoveToApplicationsQuestion(bundle: original ?? running,
-                                                  homeFolder: fileManager.homeDirectoryForCurrentUser,
-                                                  updaterIsOn: updaterIsOn,
-                                                  dontAskAgain: defaults.bool(forKey: Self.dontAskAgainKey))
-        guard question.shouldAsk else { return false }
+        guard question(updaterIsOn: updaterIsOn).shouldAsk else { return false }
         activation.open(self)
         defer { activation.close(self) }
         guard userChoosesMove() else { return false }
+        return moveNow()
+    }
+
+    func updatesCanFail(updaterIsOn: Bool) -> Bool { question(updaterIsOn: updaterIsOn).updatesCanFail }
+
+    /// The question of the Updates section, where Mysli already runs and can hold a clipboard history.
+    func confirmMoveWhileRunning() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Move \(Bundle.main.appName) to the Applications folder?"
+        alert.informativeText = "\(Bundle.main.appName) restarts from there, and the restart clears the clipboard history. If you record, dictate, or edit a screenshot now, \(Bundle.main.appName) waits until you finish."
+        alert.addButton(withTitle: "Move and Restart")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    private var source: URL { Translocation.originalURL(of: Bundle.main.bundleURL) ?? Bundle.main.bundleURL }
+
+    private func question(updaterIsOn: Bool) -> MoveToApplicationsQuestion {
+        MoveToApplicationsQuestion(bundle: source, homeFolder: fileManager.homeDirectoryForCurrentUser,
+                                   updaterIsOn: updaterIsOn, dontAskAgain: defaults.bool(forKey: Self.dontAskAgainKey))
+    }
+
+    /// True when Mysli moved and must quit now. A failure shows an alert.
+    func moveNow() -> Bool {
         do {
-            try move(original ?? running)
+            try move(source)
             Log.app.notice("Mysli moved to the Applications folder and starts again from there")
             return true
         } catch {

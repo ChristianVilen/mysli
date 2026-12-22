@@ -8,11 +8,12 @@ protocol SelectionRunning {
     func run(on layout: [ScreenGeometry], mouseLocation: CGPoint, backdrops: [CGImage?]) async -> SelectionResult
 }
 
-/// `capture*` methods return nil when the capture itself fails, and throw when
-/// the screenshot could not be saved. `freeze` never saves and returns nil per
+/// All methods throw `CaptureTimedOut` when macOS never answers. `capture*`
+/// methods return nil when the capture itself fails, and throw when the
+/// screenshot could not be saved. `freeze` never saves and returns nil per
 /// screen on failure.
 protocol CaptureProviding {
-    func freeze(screenFrames: [CGRect], primaryHeight: CGFloat, excludingWindowIDs: Set<CGWindowID>) async -> [CapturedImage?]
+    func freeze(screenFrames: [CGRect], primaryHeight: CGFloat, excludingWindowIDs: Set<CGWindowID>) async throws -> [CapturedImage?]
     func capture(rect: CGRect, from frozen: CapturedImage, screenFrame: CGRect) async throws -> CaptureResult?
     func capture(rect: CGRect, screenFrame: CGRect, primaryHeight: CGFloat, excludingWindowIDs: Set<CGWindowID>) async throws -> CaptureResult?
     func captureWindow(windowID: CGWindowID) async throws -> CaptureResult?
@@ -42,6 +43,7 @@ final class CaptureFlow {
     private let thumbnailDuration: () -> TimeInterval
     private let flash: (ScreenGeometry) -> Void
     private let alertSaveFailure: @MainActor (Error) -> Void
+    private let alertCaptureFailure: @MainActor () -> Void
     private let endMenuTracking: @MainActor () async -> Void
     private let extraExcludedWindowIDs: @MainActor () -> Set<CGWindowID>
     private let settleDelay: TimeInterval
@@ -55,6 +57,7 @@ final class CaptureFlow {
          thumbnailDuration: @escaping () -> TimeInterval,
          flash: @escaping (ScreenGeometry) -> Void = { FlashView.flash(on: $0) },
          alertSaveFailure: @escaping @MainActor (Error) -> Void = CaptureFlow.showSaveFailureAlert,
+         alertCaptureFailure: @escaping @MainActor () -> Void = CaptureFlow.showCaptureFailureAlert,
          endMenuTracking: @escaping @MainActor () async -> Void = {},
          extraExcludedWindowIDs: @escaping @MainActor () -> Set<CGWindowID> = { [] },
          settleDelay: TimeInterval = 0.05,
@@ -68,6 +71,7 @@ final class CaptureFlow {
         self.thumbnailDuration = thumbnailDuration
         self.flash = flash
         self.alertSaveFailure = alertSaveFailure
+        self.alertCaptureFailure = alertCaptureFailure
         self.endMenuTracking = endMenuTracking
         self.extraExcludedWindowIDs = extraExcludedWindowIDs
         self.settleDelay = settleDelay
@@ -77,21 +81,31 @@ final class CaptureFlow {
 
     func start(_ mode: Mode, layout: [ScreenGeometry], mouseLocation: CGPoint,
                onCaptured: ((CaptureResult) -> Void)? = nil) async {
-        guard let primaryHeight = layout.first?.frame.height else { return }
+        guard let primaryHeight = layout.first?.frame.height else {
+            Log.capture.info("Capture press ignored: no screen")
+            return
+        }
 
         switch mode {
         case .interactive:
-            guard !isInteractiveInFlight else { return }
+            guard !ignoresPressDuringCapture() else { return }
             isInteractiveInFlight = true
             var frozen: [CapturedImage?] = []
             let selectionResult: SelectionResult
             do {
                 defer { isInteractiveInFlight = false }
-                frozen = await capture.freeze(
-                    screenFrames: layout.map(\.frame),
-                    primaryHeight: primaryHeight,
-                    excludingWindowIDs: excludedWindowIDs()
-                )
+                do {
+                    frozen = try await capture.freeze(
+                        screenFrames: layout.map(\.frame),
+                        primaryHeight: primaryHeight,
+                        excludingWindowIDs: excludedWindowIDs()
+                    )
+                } catch {
+                    Log.capture.error("Screenshot not started, the still image failed: \(ErrorTag(error))")
+                    await endMenuTracking()
+                    alertCaptureFailure()
+                    return
+                }
                 // Freeze first so Mysli's own status menu is captured in the still,
                 // then unwind menu tracking before overlays appear and activate.
                 await endMenuTracking()
@@ -136,7 +150,7 @@ final class CaptureFlow {
             }
 
         case .fullScreen:
-            guard !isInteractiveInFlight else { return }
+            guard !ignoresPressDuringCapture() else { return }
             guard let screen = ScreenGeometry.under(mouseLocation, in: layout) ?? layout.first else { return }
             guard let result = await savedCapture({
                 try await self.capture.captureFullScreen(
@@ -152,6 +166,13 @@ final class CaptureFlow {
                 show(result: result, screen: screen)
             }
         }
+    }
+
+    private func ignoresPressDuringCapture() -> Bool {
+        if isInteractiveInFlight {
+            Log.capture.info("Capture press ignored: another capture is open")
+        }
+        return isInteractiveInFlight
     }
 
     private func excludedWindowIDs() -> Set<CGWindowID> {
@@ -182,17 +203,20 @@ final class CaptureFlow {
         return true
     }
 
-    /// Nil when the capture failed or the screenshot could not be saved.
-    /// Only a failed save gets an alert. A screenshot that is not saved has
-    /// no file, so it gets no thumbnail.
+    /// Nil when the capture failed or the screenshot could not be saved. Each
+    /// has its own alert. A screenshot that is not saved has no file, so it
+    /// gets no thumbnail.
     private func savedCapture(_ produce: () async throws -> CaptureResult?) async -> CaptureResult? {
         do {
-            return try await produce()
+            if let result = try await produce() { return result }
+            alertCaptureFailure()
+        } catch is CaptureTimedOut {
+            alertCaptureFailure()
         } catch {
-            Log.capture.error("Screenshot not saved (code \((error as NSError).code)): \(error.localizedDescription)")
+            Log.capture.error("Screenshot not saved: \(ErrorTag(error))")
             alertSaveFailure(error)
-            return nil
         }
+        return nil
     }
 
     private func show(result: CaptureResult, screen: ScreenGeometry) {
@@ -210,6 +234,23 @@ final class CaptureFlow {
         alert.messageText = "Screenshot Not Saved"
         alert.informativeText = error is NoImageData ? error.localizedDescription
             : "\(error.localizedDescription) The screenshot is on the clipboard."
+        alert.addButton(withTitle: "OK")
+        runModalAlert(alert)
+    }
+
+    static func showCaptureFailureAlert() {
+        let alert = NSAlert()
+        alert.messageText = "Screenshot Not Taken"
+        alert.informativeText = "macOS did not give \(Bundle.main.appName) a picture. The clipboard did not change. Try again."
+        alert.addButton(withTitle: "OK")
+        runModalAlert(alert)
+    }
+
+    /// `ThumbnailStackManager` shows it.
+    static func showDeleteFailureAlert(for error: Error) {
+        let alert = NSAlert()
+        alert.messageText = "Screenshot Not Deleted"
+        alert.informativeText = error.localizedDescription
         alert.addButton(withTitle: "OK")
         runModalAlert(alert)
     }

@@ -15,8 +15,7 @@ final class DictationPanel: FloatingPanel {
         static let aroundContent = inset + markSize + gap + inset
         static let spinnerWidth: CGFloat = 96
         static let meterWidth: ClosedRange<CGFloat> = 136...340
-        static let messageMaxWidth: CGFloat = 380
-        static let actionMessageMaxWidth: CGFloat = 460
+        static let messageMaxWidth: CGFloat = 460
     }
 
     private enum Animation {
@@ -34,7 +33,7 @@ final class DictationPanel: FloatingPanel {
     fileprivate struct Look {
         enum Content {
             case spinner(shimmer: Bool = false)
-            case meter(level: Float, warning: Bool, microphone: String?)
+            case meter(level: Float, warning: Bool, label: String?)
             case pasted
             case message(String, canSwitchMicrophone: Bool = false)
 
@@ -87,7 +86,7 @@ final class DictationPanel: FloatingPanel {
     lazy var switchButton = MeetingPanelButton(target: self, action: #selector(switchClicked))
     private let mark = NSImageView()
     private let progress = NSProgressIndicator()
-    private let microphoneName = NSTextField.makeLabel(size: NSFont.smallSystemFontSize, color: .secondaryLabelColor)
+    private let meterLabel = NSTextField.makeLabel(size: NSFont.smallSystemFontSize, color: .secondaryLabelColor)
     private let message = NSTextField.makeLabel(size: 13)
     private let pill = NSView()
     private let contentArea = NSLayoutGuide()
@@ -148,12 +147,12 @@ final class DictationPanel: FloatingPanel {
         switchButton.toolTip = "Choose a different microphone for dictation"
         switchButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         switchButton.setContentHuggingPriority(.required, for: .horizontal)
-        for view in [shimmer, mark, checkmark, meter, progress, microphoneName, message, switchButton] as [NSView] {
+        for view in [shimmer, mark, checkmark, meter, progress, meterLabel, message, switchButton] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             pill.addSubview(view)
         }
         // The pill's label already holds this text for VoiceOver.
-        microphoneName.setAccessibilityElement(false)
+        meterLabel.setAccessibilityElement(false)
         message.setAccessibilityElement(false)
         checkmark.setAccessibilityElement(false)
         pill.addLayoutGuide(contentArea)
@@ -175,9 +174,9 @@ final class DictationPanel: FloatingPanel {
             meter.leadingAnchor.constraint(equalTo: contentArea.leadingAnchor),
             meter.widthAnchor.constraint(equalToConstant: DictationWaveformView.clusterWidth),
             meter.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
-            microphoneName.leadingAnchor.constraint(equalTo: meter.trailingAnchor, constant: Layout.meterToNameGap),
-            microphoneName.trailingAnchor.constraint(lessThanOrEqualTo: contentArea.trailingAnchor),
-            microphoneName.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
+            meterLabel.leadingAnchor.constraint(equalTo: meter.trailingAnchor, constant: Layout.meterToNameGap),
+            meterLabel.trailingAnchor.constraint(lessThanOrEqualTo: contentArea.trailingAnchor),
+            meterLabel.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
             message.leadingAnchor.constraint(equalTo: contentArea.leadingAnchor),
             messageTrailingContent,
             message.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
@@ -201,11 +200,7 @@ final class DictationPanel: FloatingPanel {
     func show(_ state: DictationPresentation) {
         let previous = presentation
         let wasVisible = isVisible && !isDismissing
-        let startsListening: Bool
-        if case .listening = state {
-            if case .listening = previous { startsListening = false }
-            else { startsListening = true }
-        } else { startsListening = false }
+        let startsListening = state.isHeld && !previous.isHeld
         presentation = state
 
         guard let look = state.look else {
@@ -296,12 +291,12 @@ final class DictationPanel: FloatingPanel {
 
     /// Shows only the views of this content, sets their constraints, and returns the pill width.
     private func lay(out content: Look.Content, reducedMotion reduced: Bool, animateEntry: Bool) -> CGFloat {
-        for view in [meter, progress, microphoneName, message, switchButton, checkmark] as [NSView] {
+        for view in [meter, progress, meterLabel, message, switchButton, checkmark] as [NSView] {
             view.isHidden = true
         }
         mark.isHidden = false
         // A hidden label still sets a minimum window width from its text, so it must hold none.
-        microphoneName.stringValue = ""
+        meterLabel.stringValue = ""
         message.stringValue = ""
         messageTrailingAction.isActive = false
         messageTrailingContent.isActive = true
@@ -309,14 +304,14 @@ final class DictationPanel: FloatingPanel {
         case .spinner:
             progress.isHidden = false
             return Layout.spinnerWidth
-        case .meter(let level, let warning, let name):
+        case .meter(let level, let warning, let label):
             meter.isHidden = false
             meter.setLevel(level, warning: warning, reducedMotion: reduced)
-            guard let name else { return Layout.meterWidth.lowerBound }
-            microphoneName.stringValue = name
-            microphoneName.isHidden = false
+            guard let label else { return Layout.meterWidth.lowerBound }
+            meterLabel.stringValue = label
+            meterLabel.isHidden = false
             let width = Layout.aroundContent + DictationWaveformView.clusterWidth + Layout.meterToNameGap
-                + ceil(microphoneName.intrinsicContentSize.width)
+                + ceil(meterLabel.intrinsicContentSize.width)
             return min(max(width, Layout.meterWidth.lowerBound), Layout.meterWidth.upperBound)
         case .pasted:
             mark.isHidden = true
@@ -340,7 +335,7 @@ final class DictationPanel: FloatingPanel {
             let width = Layout.inset + Layout.markSize + Layout.gap
                 + ceil(message.intrinsicContentSize.width) + Layout.gap
                 + buttonWidth + MeetingControlsPanel.Layout.pillTrailing
-            return min(width, Layout.actionMessageMaxWidth)
+            return min(width, Layout.messageMaxWidth)
         }
     }
 
@@ -493,6 +488,13 @@ final class DictationPanel: FloatingPanel {
 }
 
 private extension DictationPresentation {
+    var isHeld: Bool {
+        switch self {
+        case .startingMicrophone, .listening: true
+        default: false
+        }
+    }
+
     /// Nil when the panel is hidden.
     var look: DictationPanel.Look? {
         switch self {
@@ -502,6 +504,10 @@ private extension DictationPresentation {
                          content: .message("Downloading the speech model…"))
         case .preparingModel:
             return .init(symbol: "hourglass", accessibilityLabel: "Preparing dictation", content: .message("Preparing dictation…"))
+        case .startingMicrophone:
+            return .init(symbol: "mic.fill", accessibilityLabel: "Starting microphone",
+                         content: .meter(level: 0, warning: false, label: "Starting microphone…"),
+                         symbolColor: .secondaryLabelColor)
         case .listening(let level, let warning, let microphone):
             let listening = microphone.map { "Dictation listening on \($0)" } ?? "Dictation listening"
             let tint: NSColor = warning
@@ -509,7 +515,7 @@ private extension DictationPresentation {
                 : (level > 0.05 ? NSColor(srgbRed: 0.36, green: 0.89, blue: 0.78, alpha: 1) : .secondaryLabelColor)
             return .init(symbol: warning ? "exclamationmark.triangle" : "mic.fill",
                          accessibilityLabel: warning ? "\(listening), ten seconds remaining" : listening,
-                         content: .meter(level: level, warning: warning, microphone: microphone),
+                         content: .meter(level: level, warning: warning, label: warning ? "10 s left" : microphone),
                          symbolColor: tint)
         case .transcribing: return .init(symbol: "waveform", accessibilityLabel: "Transcribing dictation", content: .spinner())
         case .polishing: return .init(symbol: "sparkles", accessibilityLabel: "Polishing dictation", content: .spinner(shimmer: true))
@@ -528,16 +534,18 @@ private extension DictationPresentation {
                          content: .message("Not pasted: the focus changed"))
         case .noSpeech(let microphone, let canSwitchMicrophone):
             return .init(symbol: "mic.slash",
-                         accessibilityLabel: microphone.map { "Didn't hear anything from \($0)" } ?? "Didn't hear anything",
-                         content: .message(microphone.map { "Didn't hear anything · \($0)" } ?? "Didn't hear anything",
+                         accessibilityLabel: microphone.map { "No speech from \($0)" } ?? "No speech",
+                         content: .message(microphone.map { "No speech · \($0)" } ?? "No speech",
                                            canSwitchMicrophone: canSwitchMicrophone))
         case .microphoneSwitched(let name):
             return .init(symbol: "mic.fill",
                          accessibilityLabel: "Dictation microphone switched to \(name)",
                          content: .message("Using \(name)"))
-        case .error:
-            return .init(symbol: "xmark.octagon", accessibilityLabel: "Dictation unavailable",
-                         content: .message("Dictation unavailable"), symbolColor: .systemRed)
+        case .stillWorking:
+            return .init(symbol: "hourglass", accessibilityLabel: "Still working on the last dictation", content: .message("Still working…"))
+        case .error(let problem):
+            return .init(symbol: "xmark.octagon", accessibilityLabel: "Dictation problem. \(problem.message)",
+                         content: .message(problem.message), symbolColor: .systemRed)
         }
     }
 }

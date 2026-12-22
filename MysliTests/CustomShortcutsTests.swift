@@ -95,6 +95,38 @@ final class CustomShortcutsTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: "customShortcuts"))
     }
 
+    func testCombinationsThatBreakTypingAreRefusedAndSavedOnesKeepWorking() {
+        func combination(_ key: Int, _ modifiers: Int) -> KeyCombination {
+            KeyCombination(keyCode: UInt32(key), modifiers: UInt32(modifiers))
+        }
+        let refused = [combination(kVK_ANSI_A, shiftKey), combination(kVK_ANSI_7, optionKey), combination(kVK_Space, shiftKey)]
+            + [kVK_ANSI_C, kVK_ANSI_V, kVK_ANSI_X, kVK_ANSI_Z, kVK_ANSI_A, kVK_ANSI_Q, kVK_ANSI_W, kVK_ANSI_S]
+            .map { combination($0, cmdKey) }
+        for combination in refused {
+            XCTAssertNotNil(settings.setKeyCombination(combination, for: .center), combination.spokenName)
+        }
+        XCTAssertNil(defaults.object(forKey: "customShortcuts"))
+        for combination in [combination(kVK_F5, shiftKey), combination(kVK_Space, optionKey), combination(kVK_ANSI_K, cmdKey),
+                            combination(kVK_ANSI_V, cmdKey | shiftKey), combination(kVK_LeftArrow, optionKey)] {
+            XCTAssertNil(settings.setKeyCombination(combination, for: .center), combination.spokenName)
+        }
+
+        defaults.set(["center": ["keyCode": kVK_ANSI_A, "modifiers": optionKey]], forKey: "customShortcuts")
+        XCTAssertEqual(settings.shortcutCombinations[.center], combination(kVK_ANSI_A, optionKey))
+    }
+
+    func testRecordingEndsWhenItsWindowIsNoLongerKey() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [], backing: .buffered, defer: true)
+        let recorder = ShortcutRecorderButton()
+        window.contentView?.addSubview(recorder)
+        var states: [Bool] = []
+        recorder.onRecordingChanged = { states.append($0) }
+        recorder.beginRecording()
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        XCTAssertFalse(recorder.isRecording)
+        XCTAssertEqual(states, [true, false])
+    }
+
     func testRecorderRowHandlesRecordingValidationEscapeUnbindAndReset() {
         let row = ShortcutRecorderRow(title: "Center window", shortcut: .center, settings: settings)
         var changes = 0

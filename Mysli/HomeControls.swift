@@ -174,7 +174,7 @@ final class HomeAttentionChipButton: NSButton {
             .withSymbolConfiguration(config)
         imagePosition = .imageLeading
         imageHugsTitle = true
-        contentTintColor = tint
+        contentTintColor = ReadableColor.text(tint)
         keyEquivalent = ""
         updateAppearance()
     }
@@ -220,12 +220,13 @@ final class HomeQuickActionChipButton: NSButton {
         if action.isActive {
             bezelColor = .systemTeal
             tintProminence = .secondary
-            contentTintColor = .systemTeal
+            let textColor = ReadableColor.text(.systemTeal, on: .button)
+            contentTintColor = textColor
             attributedTitle = NSAttributedString(
                 string: action.title,
                 attributes: [
                     .font: NSFont.systemFont(ofSize: NSFont.systemFontSize(for: .regular), weight: .medium),
-                    .foregroundColor: NSColor.systemTeal
+                    .foregroundColor: textColor
                 ]
             )
         }
@@ -418,7 +419,9 @@ final class HomeRecentMeetingRowButton: HoverRowButton {
 
         let pillLabel = NSTextField(labelWithString: meeting.status.label)
         pillLabel.font = .systemFont(ofSize: 10.5, weight: .medium)
-        pillLabel.textColor = pillTint
+        pillLabel.textColor = meeting.status == .summarized
+            ? ReadableColor.quiet
+            : ReadableColor.text(pillTint, onFillAlpha: 0.12)
         pillLabel.setContentHuggingPriority(.required, for: .horizontal)
         pillLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 

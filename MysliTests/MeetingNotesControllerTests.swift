@@ -278,7 +278,7 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
         capture.interrupt(reason: "The display was disconnected.")
 
         XCTAssertEqual(recorder.phase, .idle)
-        XCTAssertEqual(notifications, ["Recording Stopped: The display was disconnected. Mysli makes notes from what it recorded. To record the rest, choose Start Recording Meeting."])
+        XCTAssertEqual(notifications, ["Recording Stopped: The display was disconnected. Mysli makes notes from what it recorded. To record the rest, click Record the Rest in the meeting controls."])
         await sut.waitUntilIdle()
         XCTAssertEqual(notifications.last, "Meeting Notes Ready: Meeting on 2026-10-23 at 14:02. Click to open the summary.")
     }
@@ -289,7 +289,7 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
         await recorder.toggleRecording()
 
         XCTAssertEqual(recorder.phase, .idle)
-        XCTAssertEqual(notifications, ["Recording Stopped: The microphone stopped. Mysli makes notes from what it recorded. To record the rest, choose Start Recording Meeting."])
+        XCTAssertEqual(notifications, ["Recording Stopped: The microphone stopped. Mysli makes notes from what it recorded. To record the rest, click Record the Rest in the meeting controls."])
         XCTAssertEqual(liveTranscriber.starts.count, 0)
         await sut.waitUntilIdle()
         XCTAssertEqual(notifications.last, "Meeting Notes Ready: Meeting on 2026-10-23 at 14:02. Click to open the summary.")

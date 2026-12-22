@@ -411,12 +411,14 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         case .meetings:
             let split = ensureMeetingsSplit()
             window?.initialFirstResponder = split.sidebar.tableView
+            updateActiveKeyViewLoop()
             if triggerReload {
                 split.reload()
             }
         case .ask:
             let ask = ensureAskController()
             window?.initialFirstResponder = ask.view.questionField
+            updateActiveKeyViewLoop()
             if triggerReload {
                 ask.refreshKnowledgeBases()
                 ask.focus()
@@ -542,7 +544,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         dismissSpotlight(animated: false, restoreFocus: false)
         dismissActiveSheets()
         meetingsSplit?.leave()
-        askController?.reset()
+        askController?.cancel()
         settingsController?.hostedVisibilityDidChange(visible: false)
         refreshVisibility(windowOpen: false)
         updateWindow()
@@ -703,6 +705,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         split.interceptsWindowSidebarToggle = false
         split.detail.onChange = { [weak self] in self?.updateWindow() }
         split.onFiledStatusChange = { [weak self] in self?.updateWindow() }
+        split.onOpenSettings = { [weak self] page in self?.openSettings(page) }
+        split.detail.onKeyViewsChanged = { [weak self] in
+            if self?.selectedTab == .meetings { self?.updateActiveKeyViewLoop() }
+        }
         split.detail.configureHeader(actions: MeetingDetailHeaderActions(
             onRetry: { [weak self] in self?.retryClicked() },
             onCheckWords: { [weak self] in self?.checkWordsClicked() },
@@ -724,6 +730,10 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             now: now,
             onOpenMeeting: { [weak self] meeting in self?.showMeeting(meeting) }
         )
+        controller.onOpenAISettings = { [weak self] in self?.openSettings(.ai) }
+        controller.view.onKeyViewsChanged = { [weak self] in
+            if self?.selectedTab == .ask { self?.updateActiveKeyViewLoop() }
+        }
         askController = controller
         return controller
     }
@@ -740,26 +750,31 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             updateHomeKeyViewLoop()
         case .settings:
             settingsController?.updateKeyViewLoop()
-        case .meetings, .ask:
-            break
+        case .meetings:
+            guard let meetingsSplit else { return }
+            linkKeyViews(navigationKeyViews + meetingsSplit.sidebar.keyViews + meetingsSplit.detail.keyViews)
+        case .ask:
+            guard let askController else { return }
+            linkKeyViews(navigationKeyViews + askController.view.keyViews)
+        }
+    }
+
+    private var navigationKeyViews: [NSView] { [sidebarController.tableView, sidebarController.settingsButton] }
+
+    private func linkKeyViews(_ views: [NSView]) {
+        for (view, next) in zip(views, views.dropFirst() + views.prefix(1)) {
+            view.nextKeyView = next
         }
     }
 
     private func updateHomeKeyViewLoop() {
         if let overlay = spotlightOverlay {
-            let controls = overlay.controls
             window?.initialFirstResponder = overlay.primaryButton
-            for (control, next) in zip(controls, controls.dropFirst() + controls.prefix(1)) {
-                control.nextKeyView = next
-            }
+            linkKeyViews(overlay.controls)
             return
         }
-        let navigation: [NSView] = [sidebarController.tableView, sidebarController.settingsButton]
-        let controls = navigation + homeView.controls
         window?.initialFirstResponder = homeView.controls.first ?? sidebarController.tableView
-        for (control, next) in zip(controls, controls.dropFirst() + controls.prefix(1)) {
-            control.nextKeyView = next
-        }
+        linkKeyViews(navigationKeyViews + homeView.controls)
     }
 
     private func updateToolbarChrome() {
@@ -1003,11 +1018,13 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         if let meeting = detail?.meeting { services.updateNotes(meeting) }
     }
 
-    @objc private func meetingSettingsClicked() {
+    @objc private func meetingSettingsClicked() { openSettings(.meetings) }
+
+    private func openSettings(_ page: SettingsPage) {
         if let onOpenSettings {
-            onOpenSettings(.meetings)
+            onOpenSettings(page)
         } else {
-            settingsController?.show(.meetings)
+            settingsController?.show(page)
         }
     }
 

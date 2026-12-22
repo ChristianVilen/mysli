@@ -117,7 +117,9 @@ enum ScreenShareDetector {
 }
 
 /// Best-effort screen-share detector using on-screen CG window metadata.
-/// Runs only while a meeting is capturing and `Settings.autoHidePillWhenSharing` is enabled.
+/// Runs only while `Settings.autoHidePillWhenSharing` is enabled and a meeting starts or records.
+/// A share that outlasts the recording is watched until it ends, so the panel can bring back the
+/// notes only then.
 /// Never requests Accessibility, never writes AX attributes, and never logs window titles or owner names.
 @MainActor
 final class ScreenShareObserver: ScreenShareObserving {
@@ -126,7 +128,7 @@ final class ScreenShareObserver: ScreenShareObserving {
 
     private static let restoreNegativeThreshold = 2
 
-    private let isCapturing: @MainActor () -> Bool
+    private let isRecorderBusy: @MainActor () -> Bool
     private let isEnabled: @MainActor () -> Bool
     private let onSharingChanged: @MainActor (Bool) -> Void
     private let screens: any Screens
@@ -139,7 +141,7 @@ final class ScreenShareObserver: ScreenShareObserving {
     private(set) var isSharing = false
     private var consecutiveNegatives = 0
 
-    init(isCapturing: @escaping @MainActor () -> Bool,
+    init(isRecorderBusy: @escaping @MainActor () -> Bool,
          isEnabled: @escaping @MainActor () -> Bool,
          onSharingChanged: @escaping @MainActor (Bool) -> Void,
          screens: any Screens = SystemScreens(),
@@ -147,7 +149,7 @@ final class ScreenShareObserver: ScreenShareObserving {
          readWindows: @escaping WindowReader = ScreenShareObserver.systemWindows,
          pollInterval: TimeInterval = 1.0,
          startTimer: @escaping RepeatingPoll = ScreenShareObserver.everyInterval) {
-        self.isCapturing = isCapturing
+        self.isRecorderBusy = isRecorderBusy
         self.isEnabled = isEnabled
         self.onSharingChanged = onSharingChanged
         self.screens = screens
@@ -161,14 +163,16 @@ final class ScreenShareObserver: ScreenShareObserving {
         stopTimer?()
     }
 
+    private var shouldWatch: Bool { isEnabled() && (isRecorderBusy() || isSharing) }
+
     func reconcile() {
-        guard isCapturing(), isEnabled() else {
+        guard shouldWatch else {
             stop()
             return
         }
         guard stopTimer == nil else { return }
         pollNow()
-        guard isCapturing(), isEnabled() else { return }
+        guard shouldWatch else { return }
         stopTimer = startTimer(pollInterval) { [weak self] in
             self?.pollNow()
         }
@@ -182,10 +186,8 @@ final class ScreenShareObserver: ScreenShareObserving {
     }
 
     private func pollNow() {
-        guard isCapturing(), isEnabled() else {
-            stop()
-            return
-        }
+        defer { if !shouldWatch { stop() } }
+        guard shouldWatch else { return }
         let layout = screens.all
         let primaryHeight = layout.first?.frame.height ?? 0
         let windows = readWindows(primaryHeight)

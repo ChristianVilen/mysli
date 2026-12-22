@@ -42,9 +42,11 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
     private let protectedFoldersLabel = NSTextField(labelWithString: "")
     private let protectedFoldersButton = NSButton(title: "Allow", target: nil, action: nil)
     private let emojiGridView: LauncherEmojiGridView
+    private let footer = LauncherFooterView()
     private let actionMenuOverlay: LauncherActionMenuOverlay
 
     private var drawerHeightConstraint: NSLayoutConstraint!
+    private var footerHeightConstraint: NSLayoutConstraint!
     private var scrollViewFullTrailingConstraint: NSLayoutConstraint!
     private var scrollViewSplitTrailingConstraint: NSLayoutConstraint!
     private var scrollViewBottomToDrawerConstraint: NSLayoutConstraint!
@@ -309,10 +311,15 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         modeBadge.configure(mode: controller.mode)
         calcPill.configure(result: controller.calculation, selected: controller.isCalculationSelected)
 
+        // The emoji grid and the expanded preview have their own strip of key hints.
+        let showsFooter = !isEmoji && !isExpanded && !isCalcOnlyActionMenu
+        footer.isHidden = !showsFooter
+        footerHeightConstraint.constant = showsFooter ? LauncherMetrics.footerHeight : 0
+
         let showDrawer = shouldShowDrawer
         drawerSurface.isHidden = !showDrawer
         if showDrawer {
-            drawerHeightConstraint.constant = desiredDrawerHeight()
+            drawerHeightConstraint.constant = desiredDrawerHeight() + footerHeightConstraint.constant
         }
         scrollView.isHidden = isEmoji || isCalcOnlyActionMenu || isExpanded
         filePreviewPane.isHidden = !isFiles || isExpanded
@@ -552,6 +559,7 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
             return
         }
         calcPill.configure(result: controller.calculation, selected: controller.isCalculationSelected)
+        footer.configure(controller.footerHints)
         if !controller.isCalculationSelected,
            let row = controller.selectedRowIndex,
            row >= 0,
@@ -851,7 +859,9 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
         drawerSurface.content.addSubview(protectedFoldersBar)
         drawerSurface.content.addSubview(expandedFilePreviewView)
         drawerSurface.content.addSubview(emojiGridView)
+        drawerSurface.content.addSubview(footer)
         drawerSurface.content.addSubview(actionMenuOverlay)
+        footerHeightConstraint = footer.heightAnchor.constraint(equalToConstant: LauncherMetrics.footerHeight)
 
         scrollViewFullTrailingConstraint = scrollView.trailingAnchor.constraint(
             equalTo: drawerSurface.content.trailingAnchor,
@@ -862,7 +872,7 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
             constant: -4
         )
         scrollViewBottomToDrawerConstraint = scrollView.bottomAnchor.constraint(
-            equalTo: drawerSurface.content.bottomAnchor,
+            equalTo: footer.topAnchor,
             constant: -LauncherMetrics.tableVerticalInset
         )
         scrollViewBottomToBannerConstraint = scrollView.bottomAnchor.constraint(
@@ -870,7 +880,7 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
             constant: -4
         )
         filePreviewBottomConstraint = filePreviewPane.bottomAnchor.constraint(
-            equalTo: drawerSurface.content.bottomAnchor
+            equalTo: footer.topAnchor
         )
         filePreviewBottomToBannerConstraint = filePreviewPane.bottomAnchor.constraint(
             equalTo: protectedFoldersBar.topAnchor
@@ -879,7 +889,7 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
             equalTo: drawerSurface.content.bottomAnchor
         )
         actionMenuBottomConstraint = actionMenuOverlay.bottomAnchor.constraint(
-            equalTo: drawerSurface.content.bottomAnchor,
+            equalTo: footer.topAnchor,
             constant: -10
         )
 
@@ -895,8 +905,13 @@ final class LauncherPanel: FloatingPanel, LauncherCommandHandling {
 
             protectedFoldersBar.leadingAnchor.constraint(equalTo: drawerSurface.content.leadingAnchor),
             protectedFoldersBar.trailingAnchor.constraint(equalTo: drawerSurface.content.trailingAnchor),
-            protectedFoldersBar.bottomAnchor.constraint(equalTo: drawerSurface.content.bottomAnchor),
+            protectedFoldersBar.bottomAnchor.constraint(equalTo: footer.topAnchor),
             protectedFoldersBar.heightAnchor.constraint(equalToConstant: 36),
+
+            footer.leadingAnchor.constraint(equalTo: drawerSurface.content.leadingAnchor),
+            footer.trailingAnchor.constraint(equalTo: drawerSurface.content.trailingAnchor),
+            footer.bottomAnchor.constraint(equalTo: drawerSurface.content.bottomAnchor),
+            footerHeightConstraint,
 
             expandedFilePreviewView.leadingAnchor.constraint(equalTo: drawerSurface.content.leadingAnchor),
             expandedFilePreviewView.trailingAnchor.constraint(equalTo: drawerSurface.content.trailingAnchor),

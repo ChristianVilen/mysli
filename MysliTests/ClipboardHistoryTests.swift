@@ -112,6 +112,24 @@ final class ClipboardHistoryTests: XCTestCase {
         XCTAssertEqual(history.items.map(\.contentHash), [plainC.contentHash, richB.contentHash])
     }
 
+    func testSizeLimitDropsImagesBeforeOlderTextAndNeverTheNewCopy() {
+        let oldText = text(String(repeating: "a", count: 30), at: 0)
+        let oldImage = image(bytes: 40, fill: 0x01, at: 1)
+        var history = smallHistory()
+        history.add(oldText)
+        history.add(oldImage)
+        let newImage = image(bytes: 45, fill: 0x02, at: 2)
+        history.add(newImage)
+        XCTAssertEqual(history.items.map(\.contentHash), [newImage.contentHash, oldText.contentHash])
+
+        var texts = smallHistory()
+        let newerText = text(String(repeating: "b", count: 30), at: 1)
+        texts.add(oldText)
+        texts.add(newerText)
+        texts.add(newImage)
+        XCTAssertEqual(texts.items.map(\.contentHash), [newImage.contentHash, newerText.contentHash])
+    }
+
     func testItemAboveMaxItemBytesIsRefused() {
         var history = smallHistory()
         let keeper = text("keeper", at: 0)

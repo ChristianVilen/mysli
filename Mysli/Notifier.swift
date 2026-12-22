@@ -66,7 +66,9 @@ final class SystemNotifier: NSObject, Notifying, UNUserNotificationCenterDelegat
     func requestPermission() {
         guard !didRequestPermission else { return }
         didRequestPermission = true
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, error in
+            if let error { Log.app.error("Could not ask for notification permission: \(ErrorTag(error))") }
+        }
     }
 
     func post(title: String, body: String, onClick click: NotificationClick?) {
@@ -76,7 +78,9 @@ final class SystemNotifier: NSObject, Notifying, UNUserNotificationCenterDelegat
         if let click { content.userInfo = click.userInfo }
         // A unique identifier, so two meetings' notices do not replace each other.
         UNUserNotificationCenter.current().add(
-            UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+            UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { error in
+                if let error { Log.app.error("Could not show a notification: \(ErrorTag(error))") }
+            }
     }
 
     @MainActor

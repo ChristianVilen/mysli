@@ -82,6 +82,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var onShowWhatsNew: (() -> Void)?
     var onCheckForUpdates: (() -> Void)?
     var onShowLog: (() -> Void)?
+    var onAllowPermission: ((MysliPermission) -> Void)?
     var onOpenKeyboardSettings: (() -> Void)?
     var onShowScreenshotShortcuts: (() -> Void)?
     var onShowLauncherShortcuts: (() -> Void)?
@@ -92,6 +93,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private var refreshTimer: Timer?
     private var hotkeyWarningItems: [NSMenuItem] = []
     private var renderedHealth: HotkeyHealth?
+    private var permissionItems: [NSMenuItem] = []
+    private var renderedPermissions: [MysliPermission] = []
     private var updatesItem: NSMenuItem?
     private var whatsNewVisible = false
     private lazy var whatsNewItem: NSMenuItem = {
@@ -184,6 +187,28 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         return badged
     }
 
+    /// One line at the top of the menu for each permission. Nothing shows while the list is empty.
+    func showMissingPermissions(_ permissions: [MysliPermission]) {
+        guard permissions != renderedPermissions else { return }
+        renderedPermissions = permissions
+        for item in permissionItems { menu.removeItem(item) }
+        permissionItems = []
+        guard !permissions.isEmpty else { return }
+        let lines = permissions.map { permission in
+            let item = NSMenuItem(title: "Allow \(permission.title)…", action: #selector(allowPermission), keyEquivalent: "")
+            item.target = self
+            item.representedObject = permission
+            return item
+        }
+        permissionItems = [.sectionHeader(title: "Missing Permissions")] + lines + [.separator()]
+        for (index, item) in permissionItems.enumerated() { menu.insertItem(item, at: index) }
+    }
+
+    @objc private func allowPermission(_ sender: NSMenuItem) {
+        guard let permission = sender.representedObject as? MysliPermission else { return }
+        onAllowPermission?(permission)
+    }
+
     /// Rebuild warnings so recovery removes only the resolved problems.
     func updateHotkeyHealth(_ health: HotkeyHealth) {
         guard health != renderedHealth else { return }
@@ -196,10 +221,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             item.isEnabled = false
             item.indentationLevel = indented ? 1 : 0
             hotkeyWarningItems.append(item)
-        }
-        if health.accessibilityMissing {
-            addLine("⚠️ Window tiling and paste need Accessibility permission")
-            addLine("Grant it in Settings…, on the Permissions page", indented: true)
         }
         for issue in health.issues {
             switch issue.failure {
@@ -251,7 +272,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         guard !hotkeyWarningItems.isEmpty else { return }
         hotkeyWarningItems.append(.separator())
         for (index, item) in hotkeyWarningItems.enumerated() {
-            menu.insertItem(item, at: index)
+            menu.insertItem(item, at: permissionItems.count + index)
         }
     }
 

@@ -141,6 +141,24 @@ struct MeetingLibraryResult: Equatable {
 enum MeetingSearch {
     private static let compareOptions: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
 
+    /// Everything that one search needs, so that it can run away from the main actor.
+    struct Query: Sendable {
+        let rows: [MeetingLibraryRow]
+        let text: String
+        let cache: MeetingSearchCache?
+        let now: Date
+        var calendar: Calendar = .current
+        var locale: Locale = .current
+    }
+
+    /// A cancelled search ends early with a part of the results, so check for a cancel before you
+    /// show them.
+    @concurrent
+    static func run(_ query: Query) async -> [MeetingLibraryResult] {
+        search(query.rows, by: query.text, cache: query.cache, now: query.now,
+               calendar: query.calendar, locale: query.locale)
+    }
+
     /// Searches `rows` by title, date, folder name, and cached body content.
     /// Title/date matches always come before body matches, each group preserving `rows` order.
     static func search(_ rows: [MeetingLibraryRow], by text: String, cache: MeetingSearchCache?,
@@ -154,6 +172,7 @@ enum MeetingSearch {
         var bodyMatches: [MeetingLibraryResult] = []
 
         for row in rows {
+            if Task.isCancelled { break }
             let headerFields = [
                 row.title,
                 MeetingLibrary.dateText(row.start, now: now, calendar: calendar, locale: locale),

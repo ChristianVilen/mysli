@@ -9,8 +9,8 @@ enum KnowledgeBaseFilingRequestMode: Equatable, Sendable {
         switch self {
         case .create:
             return .create
-        case .update(let existing, _):
-            return .update(existingID: existing.id)
+        case .update(let existing, let markdown):
+            return .update(existingID: existing.id, readMarkdown: markdown)
         }
     }
 
@@ -72,24 +72,25 @@ struct KnowledgeBaseFilingFlag: Equatable, Sendable {
 
     let kind: Kind
     let message: String
-    /// Optional canonical spelling suggested for appending to `known-words.md`.
+    /// The right spelling that the tool suggests, trimmed and never empty. Not checked.
     let suggestedKnownWord: String?
-    /// Optional mis-heard form to pair with `suggestedKnownWord` as a confirmed replacement.
+    /// The form that the tool says is wrong, trimmed and never empty. Not checked.
     let heardForm: String?
+    /// `.other` when the tool gave none or one that Mysli does not know.
+    var wordKind: WordKind = .other
+    /// The line that one click adds to `known-words.md`. `KnowledgeBaseFiler` sets it after it
+    /// checked the suggestion against the transcript. Nil offers no button.
+    var knownWordAddition: KnownWordAddition?
 
-    /// Builds the `KnownWordAddition` for one-click append, or nil if no valid word is suggested.
-    func knownWordAddition() -> KnownWordAddition? {
-        guard let canonical = suggestedKnownWord?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !canonical.isEmpty else {
-            return nil
-        }
-        if let heard = heardForm?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !heard.isEmpty,
-           heard != canonical,
-           let replacement = try? KnownWordAddition.replacement(heard: heard, right: canonical, confirmed: true) {
-            return replacement
-        }
-        return try? KnownWordAddition.correctAsHeard(canonical)
+    /// Nil when the list cannot hold the words, or when `transcript` does not have the heard form,
+    /// because then the replacement would change nothing in this meeting. A heard form has the
+    /// length limit of a word question, so a tool cannot replace a sentence.
+    func checkedAddition(transcript: String, isOrdinary: @MainActor (String, WordKind) -> Bool) async -> KnownWordAddition? {
+        guard let right = suggestedKnownWord else { return nil }
+        guard let heard = heardForm, heard != right else { return try? .correctAsHeard(right) }
+        guard let phrase = Phrase(heard), phrase.tokens.count <= WordQuestions.maximumTokens,
+              !PhraseMatcher([phrase]).matches(in: transcript).isEmpty else { return nil }
+        return try? .replacement(heard: heard, right: right, confirmed: !(await isOrdinary(heard, wordKind)))
     }
 }
 
@@ -106,6 +107,13 @@ enum KnowledgeBaseFilingOutcome: Equatable, Sendable {
     case drafted(KnowledgeBaseFilingDraft)
     case failed([SummaryFailure])
     case cancelled
+}
+
+extension [SummaryFailure] {
+    var logSummary: LogMessage {
+        guard let first else { return "no tool ran" }
+        return dropFirst().reduce(first.logMessage) { "\($0); \($1.logMessage)" }
+    }
 }
 
 /// Bounded context assembled locally off the main actor before invoking the summary tool.
@@ -226,10 +234,7 @@ enum KnowledgeBaseFilingCollector {
         // 4. Existing page content (when updating/merging).
         let existingExcerpt: KnowledgeBaseFilingContext.DocumentExcerpt?
         if let existing = mode.existingPage {
-            let trimmed = KnowledgeBaseContextProvider.truncateUTF8(
-                existing.markdown.replacingOccurrences(of: "\0", with: "").trimmingCharacters(in: .whitespacesAndNewlines),
-                maxBytes: maximumExistingPageBytes
-            )
+            let trimmed = existing.markdown.replacingOccurrences(of: "\0", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
             existingExcerpt = trimmed.isEmpty
                 ? nil
                 : .init(relativePath: existing.relativePath, content: trimmed)
@@ -412,7 +417,7 @@ enum KnowledgeBaseFilingPrompt {
             \(updateRule)
             - Include YAML frontmatter at the top of the Markdown page with `\(safeDedupKey): \(safeFolder)` preserved.
             - Prefer existing tags from <kb-structure> when they fit.
-            - Record useful items in "flags" for any uncertain spelling/name ("term"), contradiction with existing KB material ("contradiction"), disagreement between notes and summary ("disagreement"), or new term worth adding to known-words.md ("known_word"). Include "knownWord" (and optional "heardForm") only when suggesting a canonical spelling to add to known-words.md.
+            - Record useful items in "flags" for any uncertain spelling/name ("term"), contradiction with existing KB material ("contradiction"), disagreement between notes and summary ("disagreement"), or new term worth adding to known-words.md ("known_word"). Include "knownWord" only when suggesting a canonical spelling to add to known-words.md. Set its "wordKind" to "person", "company", "product", "term", or "other". When <meeting-transcript> spells the word wrong, copy that wrong form exactly into "heardForm".
             - Optionally include "shortSummary": a concise 2-4 sentence plain-text gist ready to paste into chat.
             - Reply in TWO parts with no extra commentary before or between them:
               1. One fenced JSON metadata block with info string `\(metaBlockInfoString)`:
@@ -425,6 +430,7 @@ enum KnowledgeBaseFilingPrompt {
                     "kind": "term",
                     "message": "Confirm spelling of 'ExampleTerm'.",
                     "knownWord": "ExampleTerm",
+                    "wordKind": "term",
                     "heardForm": "example term"
                   }
                 ],
@@ -535,13 +541,11 @@ enum KnowledgeBaseFilingReply {
 
         let fallbackPath = defaultRelativePath(for: context, requestMode: requestMode)
         let rawProposedPath = (jsonDict?["relativePath"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let validatedPath = rawProposedPath.flatMap(validatedMarkdownRelativePath) ?? fallbackPath
+        let validatedPath = rawProposedPath.flatMap(LocalMarkdownKnowledgeBase.writableRelativePath) ?? fallbackPath
 
         let parsedMode: KnowledgeBasePageDraft.Mode
         if let modeStr = (jsonDict?["mode"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-            if modeStr == "update", case .update(let existing, _) = requestMode {
-                parsedMode = .update(existingID: existing.id)
-            } else if modeStr == "create" {
+            if modeStr == "create" {
                 parsedMode = .create
             } else {
                 parsedMode = requestMode.draftMode
@@ -570,25 +574,11 @@ enum KnowledgeBaseFilingReply {
         )
     }
 
-    /// Validates that a user- or AI-supplied target path is a safe relative path inside the vault root.
-    /// Rejects empty strings, leading `/` or `~`, `.` or `..` segments, NUL bytes, and trailing slashes.
-    static func validatedMarkdownRelativePath(_ raw: String) -> String? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              !trimmed.utf8.contains(0),
-              !trimmed.hasSuffix("/"),
-              !trimmed.contains("\\"),
-              let normalized = LocalMarkdownKnowledgeBase.normalizedRelativePath(trimmed) else {
-            return nil
-        }
-        return normalized
-    }
-
     /// Builds a deterministic safe fallback relative path when the model omits or corrupts `relativePath`.
     static func defaultRelativePath(for context: KnowledgeBaseFilingContext,
                                     requestMode: KnowledgeBaseFilingRequestMode) -> String {
         if case .update(let existing, _) = requestMode,
-           let normalized = validatedMarkdownRelativePath(existing.relativePath) {
+           let normalized = LocalMarkdownKnowledgeBase.writableRelativePath(existing.relativePath) {
             return normalized
         }
         let slug = slugify(context.meetingTitle)
@@ -674,7 +664,8 @@ enum KnowledgeBaseFilingReply {
                 kind: kind,
                 message: message,
                 suggestedKnownWord: (knownWord?.isEmpty == false) ? knownWord : nil,
-                heardForm: (heardForm?.isEmpty == false) ? heardForm : nil
+                heardForm: (heardForm?.isEmpty == false) ? heardForm : nil,
+                wordKind: (item["wordKind"] as? String).flatMap { WordKind(rawValue: $0.lowercased()) } ?? .other
             )
         }
     }
@@ -741,15 +732,18 @@ struct KnowledgeBaseFiler: KnowledgeBaseFiling {
     private let keys: any APIKeyStoring
     private let transport: any HTTPTransport
     private let shellPaths: ShellToolPaths
+    private let isOrdinary: @MainActor @Sendable (String) -> Bool?
     private let home: URL
     private let isExecutable: @Sendable (String) -> Bool
     private let timeout: Duration
 
     /// `keys`, `transport`, and `shellPaths` have no default values so provider isolation stays explicit.
+    /// `isOrdinary` is the dictionary check of `OrdinaryWords`, as for the word review.
     init(runner: any CommandRunning & Sendable = ProcessCommandRunner(),
          keys: any APIKeyStoring,
          transport: any HTTPTransport,
          shellPaths: ShellToolPaths,
+         isOrdinary: @escaping @MainActor @Sendable (String) -> Bool?,
          home: URL = FileManager.default.homeDirectoryForCurrentUser,
          isExecutable: @escaping @Sendable (String) -> Bool = { SummaryCLI.isExecutable($0) },
          timeout: Duration = .seconds(180)) {
@@ -757,6 +751,7 @@ struct KnowledgeBaseFiler: KnowledgeBaseFiling {
         self.keys = keys
         self.transport = transport
         self.shellPaths = shellPaths
+        self.isOrdinary = isOrdinary
         self.home = home
         self.isExecutable = isExecutable
         self.timeout = timeout
@@ -792,6 +787,11 @@ struct KnowledgeBaseFiler: KnowledgeBaseFiling {
         if let unsupported = engines.unsupportedOnDeviceFailure(for: .knowledgeBaseDraft) {
             return .failed(unsupported)
         }
+        // The reply replaces the whole page, so a page that the prompt would cut must not get here.
+        if let existing = mode.existingPage,
+           existing.markdown.utf8.count > KnowledgeBaseFilingCollector.maximumExistingPageBytes {
+            return .failed([])
+        }
         let context = await KnowledgeBaseFilingCollector.collect(
             meeting: meeting,
             title: title,
@@ -812,12 +812,28 @@ struct KnowledgeBaseFiler: KnowledgeBaseFiling {
                                                feature: .knowledgeBaseDraft, parse: { raw in
             KnowledgeBaseFilingReply.parse(raw, context: context, requestMode: mode)
         }) {
-        case .answered(let draft):
+        case .answered(var draft):
+            draft.flags = await checked(draft.flags, in: meeting)
             return .drafted(draft)
         case .failed(let failures):
             return .failed(failures)
         case .cancelled:
             return .cancelled
         }
+    }
+
+    /// The known-words list corrects the heard copy, so the heard forms are looked up there. A
+    /// meeting from before that copy existed has only `transcript.md`.
+    private func checked(_ flags: [KnowledgeBaseFilingFlag], in meeting: MeetingFolder) async -> [KnowledgeBaseFilingFlag] {
+        guard flags.contains(where: { $0.suggestedKnownWord != nil }) else { return flags }
+        let saved = (try? meeting.read(.heardTranscript)) ?? (try? meeting.read(.transcript)) ?? ""
+        let transcript = Transcript.contentForSummary(Transcript.withoutCorrectionNote(saved))
+        var checked = flags
+        for index in checked.indices {
+            checked[index].knownWordAddition = await checked[index].checkedAddition(transcript: transcript) { heard, kind in
+                OrdinaryWords.areOrdinary(heard, kind: kind, in: meeting, check: isOrdinary)
+            }
+        }
+        return checked
     }
 }

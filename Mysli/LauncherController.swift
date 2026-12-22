@@ -104,6 +104,29 @@ final class LauncherController {
         return "No matching apps, settings, or actions"
     }
 
+    var footerHints: LauncherFooterHints {
+        let note = mode == .menu && !rows.isEmpty && menuSession.wasCut ? "Not all menus were read" : nil
+        let escapeTitle = escapeReturnsToAll ? "Back" : "Close"
+        if isCalculationSelected {
+            return LauncherFooterHints(note: note, returnTitle: "Copy", escapeTitle: escapeTitle)
+        }
+        guard let item = selectedItem else {
+            return LauncherFooterHints(note: note, escapeTitle: escapeTitle)
+        }
+        let returnTitle = switch item.primaryAction {
+        case .runMysliAction(.openPermissions): "Open Permissions"
+        case .runMysliAction, .runMenuItem: "Run"
+        case .openApp, .openSystemSetting, .openMeeting, .switchMode, .openFile: "Open"
+        }
+        return LauncherFooterHints(
+            note: note,
+            returnTitle: returnTitle,
+            commandReturnTitle: item.secondaryActions.first?.title,
+            canPreview: canToggleQuickLook,
+            escapeTitle: escapeTitle
+        )
+    }
+
     var onStateChanged: (() -> Void)?
     var onSelectionChanged: (() -> Void)?
     var onPreviewChanged: (() -> Void)?
@@ -484,12 +507,14 @@ final class LauncherController {
             onStateChanged?()
             return
         }
-        if mode != .all && mode != presentationMode {
+        if escapeReturnsToAll {
             setMode(.all, query: "")
             return
         }
         onPanelShouldClose?()
     }
+
+    private var escapeReturnsToAll: Bool { mode != .all && mode != presentationMode }
 
     func toggleActionMenu() {
         if actionMenu != nil {

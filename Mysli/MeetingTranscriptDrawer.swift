@@ -436,12 +436,12 @@ final class MeetingTranscriptDrawer: NSView {
         rebuildTranslationMenu(selectedTag: nil, supportedTags: [])
 
         hideButton.isBordered = false
-        hideButton.attributedTitle = NSAttributedString(string: MeetingPanelCopy.hideButton.title ?? "", attributes: [
+        hideButton.attributedTitle = NSAttributedString(string: MeetingPanelCopy.hideTranscriptButton.title ?? "", attributes: [
             .font: NSFont.systemFont(ofSize: 11.5, weight: .medium),
             .foregroundColor: NSColor.secondaryLabelColor,
         ])
-        hideButton.setAccessibilityLabel(MeetingPanelCopy.hideButton.label)
-        hideButton.toolTip = MeetingPanelCopy.hideButton.tooltip
+        hideButton.setAccessibilityLabel(MeetingPanelCopy.hideTranscriptButton.label)
+        hideButton.toolTip = MeetingPanelCopy.hideTranscriptButton.tooltip
         hideButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         header.setViews([title, draftLabel], in: .leading)

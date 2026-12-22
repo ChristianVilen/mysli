@@ -4,39 +4,55 @@ import XCTest
 final class DrawingViewTests: XCTestCase {
     // Regression: compositing via NSImage.lockFocus re-rendered at the
     // screen's backing scale, saving annotated screenshots at 2x resolution.
-    func testCompositeImageKeepsSourcePixelDimensions() {
+    func testCompositeImageKeepsSourcePixelDimensions() throws {
         let cg = MockScreenCapture.makeImage(width: 100, height: 80)
         let image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
         let view = DrawingView(image: image)
         view.frame = NSRect(x: 0, y: 0, width: 50, height: 40)
 
-        let composited = view.compositeImage().cgImage(forProposedRect: nil, context: nil, hints: nil)
+        let composited = try view.compositeImage().cgImage(forProposedRect: nil, context: nil, hints: nil)
 
         XCTAssertEqual(composited?.width, 100)
         XCTAssertEqual(composited?.height, 80)
     }
 
-    func testCropReturnsTheBoxInSourcePixels() {
+    func testCompositeImageThrowsWhenItCannotDrawTheEdits() {
+        // A view without a size stands for each case where no bitmap can be made.
+        let cg = MockScreenCapture.makeImage(width: 100, height: 80)
+        let view = DrawingView(image: NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)))
+
+        XCTAssertThrowsError(try view.compositeImage())
+    }
+
+    func testCompositeImageThrowsWhenTheCropCannotBeCut() {
+        let cg = MockScreenCapture.makeImage(width: 100, height: 80)
+        let view = DrawingView(image: NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)))
+        view.frame = NSRect(x: 0, y: 0, width: 50, height: 40)
+
+        XCTAssertThrowsError(try view.compositeImage(croppedTo: CGRect(x: 60, y: 60, width: 10, height: 10)))
+    }
+
+    func testCropReturnsTheBoxInSourcePixels() throws {
         // 100x80 px shown at 50x40 pt — 2 px per point. A 20x10 pt box must
         // come back as 40x20 px, cut from the full-resolution composite.
         let cg = MockScreenCapture.makeImage(width: 100, height: 80)
         let view = DrawingView(image: NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)))
         view.frame = NSRect(x: 0, y: 0, width: 50, height: 40)
 
-        let cropped = view.compositeImage(croppedTo: CGRect(x: 10, y: 10, width: 20, height: 10))
+        let cropped = try view.compositeImage(croppedTo: CGRect(x: 10, y: 10, width: 20, height: 10))
             .cgImage(forProposedRect: nil, context: nil, hints: nil)
 
         XCTAssertEqual(cropped?.width, 40)
         XCTAssertEqual(cropped?.height, 20)
     }
 
-    func testCropKeepsTheSelectedRegionNotItsMirror() {
+    func testCropKeepsTheSelectedRegionNotItsMirror() throws {
         let cg = makeTwoToneImage()
         let view = DrawingView(image: NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)))
         view.frame = NSRect(x: 0, y: 0, width: 50, height: 40)
 
         // The top 10 points of the view: the red half
-        let cropped = view.compositeImage(croppedTo: CGRect(x: 0, y: 30, width: 50, height: 10))
+        let cropped = try view.compositeImage(croppedTo: CGRect(x: 0, y: 30, width: 50, height: 10))
             .cgImage(forProposedRect: nil, context: nil, hints: nil)!
 
         let color = NSBitmapImageRep(cgImage: cropped).colorAt(x: 10, y: 10)!.usingColorSpace(.deviceRGB)!
@@ -130,7 +146,7 @@ final class DrawingViewTests: XCTestCase {
         view.drag(to: CGPoint(x: 40, y: 35))
         view.endDrag()
 
-        let composited = try XCTUnwrap(view.compositeImage().cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let composited = try XCTUnwrap(try view.compositeImage().cgImage(forProposedRect: nil, context: nil, hints: nil))
         let rep = NSBitmapImageRep(cgImage: composited)
 
         // Midpoint of arrow shaft: view (20, 10) -> pixel top-down (40, 60)
@@ -163,7 +179,7 @@ final class DrawingViewTests: XCTestCase {
         view.drag(to: CGPoint(x: 46, y: 38))
         view.endDrag()
 
-        let composited = try XCTUnwrap(view.compositeImage().cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let composited = try XCTUnwrap(try view.compositeImage().cgImage(forProposedRect: nil, context: nil, hints: nil))
         let rep = NSBitmapImageRep(cgImage: composited)
 
         // Inside the blurred top region (top-down y=18), alternating red/green stripes blend to olive/brown.
@@ -200,7 +216,7 @@ final class DrawingViewTests: XCTestCase {
 
         view.undo()
 
-        let composited = try XCTUnwrap(view.compositeImage().cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let composited = try XCTUnwrap(try view.compositeImage().cgImage(forProposedRect: nil, context: nil, hints: nil))
         let rep = NSBitmapImageRep(cgImage: composited)
 
         // First rectangle (red) remains at view (25, 40) -> top-down (25, 40)

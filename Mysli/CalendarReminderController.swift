@@ -56,6 +56,7 @@ final class CalendarReminderController {
     private let driver: CalendarReminderDriving
     private let settings: Settings
     private let store: CalendarReminderStore
+    private let notifier: Notifying
     private let now: () -> Date
     private let calendar: Calendar
     private struct Offer {
@@ -101,8 +102,23 @@ final class CalendarReminderController {
     private var dirty = false
     private var unshownEvents: Set<CalendarOccurrence.ID> = []
     private var lastEvents: [CalendarOccurrence] = []
-    /// Tracks occurrences opted into per-meeting auto-record along with their last-known end date for pruning.
-    private var autoRecord: [CalendarOccurrence.ID: Date?] = [:]
+    private struct AutoRecord {
+        /// Last known, to drop it after the event.
+        var end: Date?
+        /// The event started while another recording ran, and the user got a notification about it.
+        /// It starts when the recorder is free, however late that is.
+        var waitsForRecorder = false
+    }
+    private enum AutoRecordSkip: String {
+        case notEligible, tooLate, ended, recorderBusy, oneRecordingForBoth
+    }
+    /// The occurrences that the user opted into auto-record.
+    private var autoRecord: [CalendarOccurrence.ID: AutoRecord] = [:]
+    /// Its recording is starting, so it is not a second meeting that waits for the recorder.
+    private var startingEventID: CalendarOccurrence.ID?
+    private var loggedReadFailure = false
+    /// A start without an event links an event that starts this soon.
+    private static let manualStartLead: TimeInterval = 300
 
     private var scheduleActive: Bool {
         !isShutDown && settings.meetingsEnabled && source.authorization == .full
@@ -114,7 +130,7 @@ final class CalendarReminderController {
 
     init(source: CalendarEventSource, notifications: CalendarReminderNotifying,
          recorder: CalendarReminderRecording, driver: CalendarReminderDriving,
-         settings: Settings, store: CalendarReminderStore,
+         settings: Settings, store: CalendarReminderStore, notifier: Notifying,
          now: @escaping () -> Date = Date.init,
          calendar: Calendar = .autoupdatingCurrent) {
         self.source = source
@@ -123,6 +139,7 @@ final class CalendarReminderController {
         self.driver = driver
         self.settings = settings
         self.store = store
+        self.notifier = notifier
         self.now = now
         self.calendar = calendar
     }
@@ -229,13 +246,14 @@ final class CalendarReminderController {
         if enabled {
             changed = autoRecord[id] == nil
             if changed {
-                let end = lastEvents.first(where: { $0.id == id })?.end
-                autoRecord[id] = .some(end)
+                autoRecord[id] = AutoRecord(end: lastEvents.first(where: { $0.id == id })?.end)
+                notifier.requestPermission()
             }
         } else {
             changed = autoRecord.removeValue(forKey: id) != nil
         }
         guard changed else { return }
+        Log.meeting.notice("Auto-record turned \(enabled ? "on" : "off", privacy: .public) for one event.")
         if enabled, scheduleActive, !isWatching {
             watch()
         }
@@ -243,14 +261,29 @@ final class CalendarReminderController {
         onUpcomingChange?()
     }
 
-    func startRecording(for event: CalendarOccurrence, initialNotes: String? = nil) async -> UUID? {
+    /// For a start that names no event. Returns false, and starts nothing, unless exactly one event
+    /// runs now or starts soon. It uses the events of the last refresh, so a start never waits for the
+    /// calendar, and it never asks for access.
+    func startRecordingForRunningEvent(source: RecordingCommandSource) async -> Bool {
+        guard scheduleActive, recorder.activeSessionID == nil else { return false }
+        let current = now()
+        let running = lastEvents.filter {
+            $0.eligible && $0.start <= current.addingTimeInterval(Self.manualStartLead) && $0.end > current
+        }
+        guard running.count == 1 else { return false }
+        _ = await startRecording(for: running[0], source: source)
+        return true
+    }
+
+    func startRecording(for event: CalendarOccurrence, initialNotes: String? = nil,
+                        source: RecordingCommandSource = .home) async -> UUID? {
         guard recorder.activeSessionID == nil else { return nil }
         let stamp = generation
         let session = await beginRecording(
             for: event,
             initialNotes: initialNotes,
-            showControls: false,
             consumeReminder: remindersEnabled,
+            source: source,
             stamp: stamp
         )
         if let session, case .associated(let link) = recordingLink, link.session == session {
@@ -282,6 +315,7 @@ final class CalendarReminderController {
                                              requireNotifications: canPostReminders) else { return }
             }
 
+            loggedReadFailure = false
             let current = now()
             updateSchedule(from: events, at: current)
             reconcileRecorder()
@@ -297,15 +331,14 @@ final class CalendarReminderController {
                 }
             }
 
-            if recorder.activeSessionID == nil,
-               let autoEvent = dueAutoRecordEvent(in: events, at: current) {
+            if let autoEvent = dueAutoRecordEvent(in: events, at: current) {
                 clearAutoRecord(autoEvent.id)
                 invalidate { $0.session == nil }
                 _ = await beginRecording(
                     for: autoEvent,
                     initialNotes: nil,
-                    showControls: true,
                     consumeReminder: false,
+                    source: .autoRecord,
                     stamp: activeStamp
                 )
                 guard !isShutDown, generation == activeStamp else { return }
@@ -364,6 +397,7 @@ final class CalendarReminderController {
             setStatus(allShown ? .ready : .notificationFailed)
         } catch {
             guard !isShutDown, generation == activeStamp, revision == refreshRevision else { return }
+            logReadFailure(error)
             if case .validating = recordingLink { recordingLink = nil }
             if canPostReminders {
                 invalidate { _ in true }
@@ -373,6 +407,13 @@ final class CalendarReminderController {
                 driver.schedule(at: nil)
             }
         }
+    }
+
+    /// Once until a read works again, because each refresh tries again.
+    private func logReadFailure(_ error: any Error) {
+        guard !loggedReadFailure else { return }
+        loggedReadFailure = true
+        Log.meeting.error("Could not read the calendar: \(ErrorTag(error))")
     }
 
     private func resolveAccess(stamp: UUID, allowScheduleWithoutNotifications: Bool) async -> AccessMode {
@@ -430,18 +471,20 @@ final class CalendarReminderController {
     /// the recorder accepts the session, and validates/links the occurrence for end-of-meeting reminders.
     private func beginRecording(for event: CalendarOccurrence,
                                 initialNotes: String?,
-                                showControls: Bool,
                                 consumeReminder: Bool,
+                                source commandSource: RecordingCommandSource,
                                 stamp: UUID) async -> UUID? {
         let notes = initialNotes ?? prepNotesForEvent?(event.id)
+        startingEventID = event.id
         let session = await recorder.startRecording(title: event.displayTitle,
                                                     seriesID: event.seriesID,
-                                                    initialNotes: notes)
+                                                    initialNotes: notes,
+                                                    source: commandSource)
+        startingEventID = nil
         guard let session else { return nil }
         clearPrepNotes?(event.id)
         clearAutoRecord(event.id)
         guard recorder.activeSessionID == session else { return nil }
-        if showControls { recorder.showControls() }
         reconcileRecorder()
         guard !isShutDown, generation == stamp, settings.meetingsEnabled,
               source.authorization == .full else { return session }
@@ -457,6 +500,11 @@ final class CalendarReminderController {
         onUpcomingChange?()
     }
 
+    private func skipAutoRecord(_ id: CalendarOccurrence.ID, because reason: AutoRecordSkip) {
+        Log.meeting.notice("Auto-record skipped an event: \(reason.rawValue, privacy: .public)")
+        clearAutoRecord(id)
+    }
+
     private func upcomingCutoff(for date: Date) -> Date {
         let startOfToday = calendar.startOfDay(for: date)
         return calendar.date(byAdding: .day, value: 1, to: startOfToday) ?? date.addingTimeInterval(86_400)
@@ -465,35 +513,46 @@ final class CalendarReminderController {
     private func updateSchedule(from events: [CalendarOccurrence], at current: Date) {
         lastEvents = events
         for event in events where autoRecord[event.id] != nil {
-            autoRecord[event.id] = .some(event.end)
+            autoRecord[event.id]?.end = event.end
         }
         let cutoff = upcomingCutoff(for: current)
         let nextUpcoming = events
             .filter { $0.eligible && $0.end > current && $0.start < cutoff }
             .sorted { $0.start == $1.start ? $0.id < $1.id : $0.start < $1.start }
-        var autoChanged = false
-        for (id, end) in autoRecord {
-            if let end, end <= current {
-                autoRecord.removeValue(forKey: id)
-                autoChanged = true
-            }
-        }
-        let changed = upcomingDiffers(upcomingOccurrences, nextUpcoming) || autoChanged
+        let changed = upcomingDiffers(upcomingOccurrences, nextUpcoming)
         upcomingOccurrences = nextUpcoming
         if changed { onUpcomingChange?() }
+        for (id, entry) in autoRecord {
+            if let end = entry.end, end <= current {
+                skipAutoRecord(id, because: entry.waitsForRecorder ? .recorderBusy : .ended)
+            }
+        }
     }
 
+    /// The event to record now. Never stops a recording that runs: a due event waits for its end,
+    /// and the user gets one notification about that.
     private func dueAutoRecordEvent(in events: [CalendarOccurrence], at current: Date) -> CalendarOccurrence? {
-        events
-            .filter { event in
-                autoRecord[event.id] != nil
-                    && event.eligible
-                    && event.start <= current
-                    && event.start >= current.addingTimeInterval(-StartOfferRule.grace)
-                    && event.end > current
-            }
+        let running = events
+            .filter { autoRecord[$0.id] != nil && $0.start <= current && $0.end > current && $0.id != startingEventID }
             .sorted { $0.start == $1.start ? $0.id < $1.id : $0.start < $1.start }
-            .first
+        for event in running {
+            let waits = autoRecord[event.id]?.waitsForRecorder == true
+            if !event.eligible {
+                skipAutoRecord(event.id, because: .notEligible)
+            } else if !waits, event.start < current.addingTimeInterval(-StartOfferRule.grace) {
+                skipAutoRecord(event.id, because: .tooLate)
+            } else if recorder.activeSessionID == nil {
+                return event
+            } else if !waits {
+                autoRecord[event.id]?.waitsForRecorder = true
+                Log.meeting.notice("Auto-record waits: another recording runs.")
+                let app = Bundle.main.appName
+                notifier.post(title: event.displayTitle,
+                              body: "This meeting has started. \(app) still records the other one. When that recording stops, \(app) records this meeting.",
+                              onClick: nil)
+            }
+        }
+        return nil
     }
 
     private func associateRecording(event: CalendarOccurrence, session: UUID, stamp: UUID) async {
@@ -663,6 +722,10 @@ final class CalendarReminderController {
                 case .continueRecording:
                     link.endReminder = .continued
                     recordingLink = .associated(link)
+                    // The user keeps one recording for this meeting and the next one.
+                    for (id, entry) in autoRecord where entry.waitsForRecorder {
+                        skipAutoRecord(id, because: .oneRecordingForBoth)
+                    }
                 case .showControls: recorder.showControls()
                 default: break
                 }
@@ -675,8 +738,8 @@ final class CalendarReminderController {
                 guard let session = await beginRecording(
                     for: item.event,
                     initialNotes: nil,
-                    showControls: false,
                     consumeReminder: false,
+                    source: .reminder,
                     stamp: stamp
                 ) else { return }
                 guard await resolveAccess(stamp: stamp, allowScheduleWithoutNotifications: false) == .remindersAndSchedule,
@@ -685,6 +748,7 @@ final class CalendarReminderController {
             }
         } catch {
             guard valid(stamp) else { return }
+            logReadFailure(error)
             invalidate { _ in true }
             setStatus(.readFailed)
         }

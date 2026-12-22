@@ -25,8 +25,13 @@ struct TranscriptText {
         let keptLength = rowLengths.prefix(keptRows).reduce(0, +)
         let rendered = Self.render(Array(newRows.dropFirst(keptRows)))
         let old = shown as NSString
-        var location = keptLength + zip(old.substring(from: keptLength).utf16, rendered.text.string.utf16)
+        let sameCharacters = zip(old.substring(from: keptLength).utf16, rendered.text.string.utf16)
             .prefix { $0 == $1 }.count
+        // The kept text also keeps its old colours, so it ends before the first row with another look.
+        let sameLook = zip(rows, newRows).dropFirst(keptRows).prefix { $0.hasSameLook(as: $1) }.count
+        let sameLookLength = sameLook < min(rows.count, newRows.count) - keptRows
+            ? rendered.lengths.prefix(sameLook).reduce(0, +) : .max
+        var location = keptLength + min(sameCharacters, sameLookLength)
         if location > 0, UTF16.isLeadSurrogate(old.character(at: location - 1)) { location -= 1 }
         var nextSelection = Self.selection(selection, keptBefore: location)
         if selection.length > 0, nextSelection != selection, selection.location >= keptLength {
@@ -137,5 +142,16 @@ struct TranscriptText {
             lengths.append(text.length - start)
         }
         return (text, lengths)
+    }
+}
+
+private extension LiveRow {
+    func hasSameLook(as other: LiveRow) -> Bool {
+        switch (content, other.content) {
+        case (.speech(let speaker, _, let isFinal), .speech(let otherSpeaker, _, let otherIsFinal)):
+            speaker.track == otherSpeaker.track && isFinal == otherIsFinal
+        case (.pause, .pause): true
+        case (.speech, .pause), (.pause, .speech): false
+        }
     }
 }

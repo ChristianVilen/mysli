@@ -222,7 +222,13 @@ enum DictationPolishFailure: Equatable, Sendable, PublicLogValue {
     }
 }
 
-enum DictationKeyEvent: Equatable { case pressed, released, cancelled, unavailable }
+enum DictationKeyEvent: Equatable {
+    case pressed, released, cancelled
+    /// The input ended. The owner must start it again.
+    case unavailable
+    /// The keys do not work now. The input stays started and sends `resumed` when they work again.
+    case paused, resumed
+}
 
 @MainActor
 protocol DictationKeyInput: AnyObject {
@@ -234,11 +240,16 @@ protocol DictationKeyInput: AnyObject {
 
 @MainActor
 protocol DictationCapturing: AnyObject {
-    func begin(level: @escaping @MainActor (Float) -> Void,
+    /// `started` runs once, at the first sound buffer. A Bluetooth microphone can need more than a second for it.
+    func begin(started: @escaping @MainActor () -> Void,
+               level: @escaping @MainActor (Float) -> Void,
                failed: @escaping @MainActor (DictationCaptureFailure) -> Void) throws -> any DictationCapture
 }
 
-enum DictationCaptureFailure: Error { case permission, device, conversion }
+enum DictationCaptureFailure: String, Error, PublicLogValue {
+    case permission, device, conversion
+    var description: String { rawValue }
+}
 
 @MainActor
 protocol DictationCapture: AnyObject {
@@ -299,11 +310,52 @@ enum DictationPresentation: Equatable {
     /// The key is held while the speech model downloads or loads. Nothing records.
     case downloadingModel, preparingModel
     case disabled, idle
+    /// The key is held, but the microphone gives no sound yet.
+    case startingMicrophone
     case listening(level: Float, warning: Bool, microphone: String?)
     case noSpeech(microphone: String?, canSwitchMicrophone: Bool = false)
     case microphoneSwitched(String)
-    case transcribing, polishing, pasted, unpolished, error
+    case transcribing, polishing, pasted, unpolished
+    /// The key went down again while the last dictation is still in work, so nothing records.
+    case stillWorking
+    case error(DictationProblem)
     case keyRejected(LLMProvider)
     /// The app or the field that had focus at key release lost it, so nothing was pasted.
     case focusChanged
+}
+
+/// Why a dictation failed. A log can show the case name.
+enum DictationProblem: String, CaseIterable, PublicLogValue {
+    case microphonePermission, microphone, shortcut, speechModel, transcription, paste
+    /// The old clipboard has content that Mysli cannot read, so a paste would lose it.
+    case clipboardNotSaved
+    /// The text was pasted, but the old clipboard did not come back.
+    case clipboardNotRestored
+
+    init(_ failure: DictationCaptureFailure) {
+        self = failure == .permission ? .microphonePermission : .microphone
+    }
+
+    init(pasting error: Error) {
+        switch error as? DictationPasteError {
+        case .snapshot: self = .clipboardNotSaved
+        case .restore: self = .clipboardNotRestored
+        case .changed, .write, nil: self = .paste
+        }
+    }
+
+    var description: String { rawValue }
+
+    var message: String {
+        switch self {
+        case .microphonePermission: "\(Bundle.main.appName) has no access to the microphone"
+        case .microphone: "The microphone does not work"
+        case .shortcut: "The dictation key is not available"
+        case .speechModel: "The speech model did not load. Hold the key to try again"
+        case .transcription: "The speech could not be turned into text"
+        case .paste: "Not pasted. Use “Paste last dictation again” in the menu"
+        case .clipboardNotSaved: "Not pasted: the clipboard cannot be saved. Copy some text first"
+        case .clipboardNotRestored: "Pasted, but the old clipboard is lost"
+        }
+    }
 }

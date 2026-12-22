@@ -34,6 +34,26 @@ final class MeetingViewerPictureTests: XCTestCase {
                 detail.view.layoutSubtreeIfNeeded()
                 try writePictures(of: detail.view, named: "done-executive-expanded", in: folder)
             }
+            if state == .failedSummary {
+                detail.failureDetailsButton.performClick(nil)
+                try writePictures(of: detail.view, named: "failed-details", in: folder)
+            }
+            detail.leave()
+        }
+
+        let jobs: [(name: String, state: MeetingViewerSample.State, status: MeetingJobStatus)] = [
+            ("job-running", .done, .running("Updating summary")),
+            ("job-failed", .done, .failed("The summary could not be updated. The previous summary is unchanged. Try again.")),
+            ("job-waiting-first", .waitingForSummary, .waiting),
+            ("job-failed-first", .waitingForSummary, .failed("Summary Failed. The disk is full. Use Retry Failed Meeting in the \(Bundle.main.appName) menu.")),
+        ]
+        for (name, state, status) in jobs {
+            var services = MeetingViewerSample.services(root: root, recording: nil, notesView: MeetingViewerSample.notesView(for:))
+            services.jobStatus = { _ in status }
+            let detail = MeetingViewerDetailController(services: services)
+            detail.view.frame = NSRect(x: 0, y: 0, width: 1100, height: 648)
+            await detail.show(try MeetingViewerSample.meeting(state, in: root), pane: .transcript)?.value
+            try writePictures(of: detail.view, named: name, in: folder)
             detail.leave()
         }
 
@@ -78,10 +98,20 @@ final class MeetingViewerPictureTests: XCTestCase {
             content.view.frame = NSRect(x: 0, y: 0, width: 1100, height: 648)
             if let sample { content.show(sample.selected, pane: .transcript) }
             await content.reload().value
+            await content.searchCacheTask?.value
             content.sidebar.filter(by: filter)
+            await content.sidebar.searchTask?.value
             try writePictures(of: content.view, named: name, in: folder)
+            if name == "library-no-matches" {
+                content.sidebar.setReadingText(true)
+                try writePictures(of: content.view, named: "library-reading-text", in: folder)
+            }
             content.leave()
         }
+        let unreadable = MeetingViewerSample.libraryContent(root: try makeUnreadableDirectory(), recording: nil)
+        unreadable.view.frame = NSRect(x: 0, y: 0, width: 1100, height: 648)
+        await unreadable.reload().value
+        try writePictures(of: unreadable.view, named: "library-unreadable-folder", in: folder)
     }
 }
 #endif

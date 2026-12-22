@@ -44,17 +44,25 @@ struct KnownWordsFile {
     /// A missing file is an empty list. A file that cannot be read or is not UTF-8 is logged and
     /// read as empty, so a problem with the list never stops a summary.
     func read() -> KnownWordsList {
+        (try? load()) ?? .empty
+    }
+
+    /// As `read()`, but throws for a file that cannot be read or is not UTF-8. For Update Notes, which
+    /// would undo every correction of the transcript with an empty list.
+    func load() throws -> KnownWordsList {
         let url = url()
+        let markdown: String?
         do {
-            guard let markdown = try Self.text(at: url) else {
-                Log.meeting.error("The known-words list \(url.path) is not UTF-8 text, so Mysli does not use it.")
-                return .empty
-            }
-            return KnownWordsList(markdown: markdown)
+            markdown = try Self.text(at: url)
         } catch {
-            Log.meeting.error("Could not read the known-words list \(url.path) (code \((error as NSError).code)): \(error.localizedDescription)")
-            return .empty
+            Log.meeting.error("Could not read the known-words list \(url.path): \(ErrorTag(error))")
+            throw error
         }
+        guard let markdown else {
+            Log.meeting.error("The known-words list \(url.path) is not UTF-8 text, so Mysli does not use it.")
+            throw KnownWordsFileError.notText(path: url.path)
+        }
+        return KnownWordsList(markdown: markdown)
     }
 
     /// Inserts the line for `addition`, creating the folder and the file when they are missing, and

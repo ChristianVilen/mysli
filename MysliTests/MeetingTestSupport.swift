@@ -74,7 +74,7 @@ func makeMeetingProcessor(transcribers: [Transcribing] = [FakeTranscriber()],
                           isExecutable: @escaping (String) -> Bool = { _ in true },
                           keys: APIKeyStoring = InMemoryAPIKeyStore(),
                           transport: HTTPTransport = FakeHTTPTransport(),
-                          knownWords: @escaping () -> KnownWordsList = { .empty },
+                          knownWords: @escaping () throws -> KnownWordsList = { .empty },
                           knowledgeBases: @escaping @MainActor () -> [KnowledgeBaseProfile] = { [] },
                           knowledgeBaseContextProvider: KnowledgeBaseContextProvider = KnowledgeBaseContextProvider(),
                           isOrdinary: @escaping @MainActor (String) -> Bool? = { _ in nil },
@@ -84,7 +84,8 @@ func makeMeetingProcessor(transcribers: [Transcribing] = [FakeTranscriber()],
         transcribers: transcribers,
         roomLabeller: roomLabeller,
         summarizer: Summarizer(runner: runner, keys: keys, transport: transport, shellPaths: .inert,
-                               home: URL(fileURLWithPath: "/Users/test"), isExecutable: isExecutable),
+                               home: URL(fileURLWithPath: "/Users/test"), isExecutable: isExecutable,
+                               waitToRetry: {}),
         knownWords: knownWords,
         knowledgeBases: knowledgeBases,
         knowledgeBaseContextProvider: knowledgeBaseContextProvider,
@@ -198,6 +199,8 @@ class MeetingNotesTestCase: XCTestCase {
     var permissionWindows = 0
     var stateChanges = 0
     var controlsRequests: [MeetingControlsRequest] = []
+    /// The one of the jobs, not of the recorder.
+    let jobSleepPreventer = FakeSleepPreventer()
     var recorder: MeetingRecorder!
     var sut: MeetingNotesController!
     var menu: NSMenu!
@@ -270,6 +273,7 @@ class MeetingNotesTestCase: XCTestCase {
             listMeetings: listMeetings ?? MeetingListing.atOnce(knownWords: { [unowned self] in knownWords }),
             summaryEngines: { .automatic },
             notifier: notifier,
+            sleepPreventer: jobSleepPreventer,
             openURL: { [unowned self] in opened.append($0) },
             meterInterval: meterInterval)
         controller.onStateChange = { [unowned self] in stateChanges += 1 }

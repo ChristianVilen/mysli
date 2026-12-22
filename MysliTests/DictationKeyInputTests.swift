@@ -4,7 +4,7 @@ import XCTest
 
 @MainActor
 final class DictationKeyInputTests: XCTestCase {
-    func testCarbonConflictSurvivesCleanupAndClearsOnRetryModeChangeAndDisable() throws {
+    func testAConflictAtStartIsReportedUntilItClearsAndThenTheKeyWorks() throws {
         let system = FakeHotkeySystem()
         let manager = HotkeyManager(registrar: CarbonHotkeyRegistrar(api: system.api))
         manager.screenshotsEnabled = false
@@ -12,28 +12,23 @@ final class DictationKeyInputTests: XCTestCase {
         manager.start()
         defer { manager.stop() }
         let keys = SystemDictationKeyInput(manager: manager, source: FakeFnSource(), mode: .carbon)
-        system.failures[.dictation] = -50
-        XCTAssertThrowsError(try keys.start { _ in XCTFail("Failed input delivered an event") })
-        XCTAssertEqual(keys.registrationIssues(enabled: true), [.init(shortcut: .dictation, failure: .registrationFailed(-50))])
-        keys.stop()
-        XCTAssertEqual(keys.registrationIssues(enabled: true), [.init(shortcut: .dictation, failure: .registrationFailed(-50))])
-        XCTAssertTrue(system.reservedShortcuts.isEmpty)
-        XCTAssertNil(manager.onDictation)
-        XCTAssertNil(manager.onDictationAvailabilityChange)
-        system.failures = [:]
-        try keys.start { _ in }
-        XCTAssertEqual(keys.registrationIssues(enabled: true), [])
-        XCTAssertEqual(system.reservedShortcuts, [.dictation])
-        keys.stop()
-        system.conflicts.insert(.dictation)
-        XCTAssertThrowsError(try keys.start { _ in })
-        XCTAssertEqual(keys.registrationIssues(enabled: true), [.init(shortcut: .dictation, failure: .systemConflict)])
-        keys.configure(mode: .fn)
-        XCTAssertEqual(keys.registrationIssues(enabled: true), [])
-        keys.configure(mode: .carbon)
-        XCTAssertThrowsError(try keys.start { _ in })
-        keys.stop()
-        XCTAssertEqual(keys.registrationIssues(enabled: false), [])
+        for failure in [HotkeyRegistrationFailure.registrationFailed(-50), .systemConflict] {
+            var events: [DictationKeyEvent] = []
+            if failure == .systemConflict { system.conflicts.insert(.dictation) } else { system.failures[.dictation] = -50 }
+            try keys.start { events.append($0) }
+            XCTAssertEqual(manager.issues, [.init(shortcut: .dictation, failure: failure)])
+            XCTAssertFalse(keys.isAvailable)
+            system.failures = [:]
+            system.conflicts = []
+            manager.refresh()
+            XCTAssertEqual(manager.issues, [])
+            system.press(.dictation)
+            XCTAssertEqual(events, [.paused, .resumed, .pressed])
+            keys.stop()
+            XCTAssertTrue(system.reservedShortcuts.isEmpty)
+            XCTAssertNil(manager.onDictation)
+            XCTAssertNil(manager.onDictationAvailabilityChange)
+        }
     }
 
     func testCarbonEscapeLifecycleFailureAndModeChange() throws {
@@ -82,6 +77,56 @@ final class DictationKeyInputTests: XCTestCase {
         XCTAssertEqual(events, [.unavailable])
         XCTAssertFalse(system.reservedShortcuts.contains(.dictationEscape))
     }
+
+    func testShortcutRecordingCancelsAHeldKeyAndKeepsTheInput() throws {
+        let system = FakeHotkeySystem()
+        let manager = HotkeyManager(registrar: CarbonHotkeyRegistrar(api: system.api))
+        manager.start()
+        defer { manager.stop() }
+        let keys = SystemDictationKeyInput(manager: manager, source: FakeFnSource(), mode: .carbon)
+        var events: [DictationKeyEvent] = []
+        try keys.start { events.append($0) }
+        system.press(.dictation)
+        manager.isSuspended = true
+        XCTAssertTrue(system.reservedShortcuts.isEmpty)
+        manager.isSuspended = false
+        system.press(.dictation)
+        XCTAssertEqual(events, [.pressed, .cancelled, .pressed])
+    }
+
+    func testAShortRegistrationFailureAfterWakeRecoversWithoutANewStart() throws {
+        let system = FakeHotkeySystem()
+        let notifications = NotificationCenter()
+        let manager = HotkeyManager(registrar: CarbonHotkeyRegistrar(api: system.api), workspaceNotifications: notifications)
+        manager.start()
+        defer { manager.stop() }
+        let keys = SystemDictationKeyInput(manager: manager, source: FakeFnSource(), mode: .carbon)
+        var events: [DictationKeyEvent] = []
+        try keys.start { events.append($0) }
+        system.failures[.dictation] = -50
+        notifications.post(name: NSWorkspace.didWakeNotification, object: nil)
+        XCTAssertFalse(keys.isAvailable)
+        system.failures = [:]
+        manager.refresh()
+        XCTAssertTrue(keys.isAvailable)
+        system.press(.dictation)
+        XCTAssertEqual(events.last, .pressed)
+    }
+
+    func testAFailedConflictCheckKeepsARegisteredKeyWorking() throws {
+        let system = FakeHotkeySystem()
+        let manager = HotkeyManager(registrar: CarbonHotkeyRegistrar(api: system.api))
+        manager.start()
+        defer { manager.stop() }
+        let keys = SystemDictationKeyInput(manager: manager, source: FakeFnSource(), mode: .carbon)
+        var events: [DictationKeyEvent] = []
+        try keys.start { events.append($0) }
+        system.lookupFailure = -108
+        manager.refresh()
+        system.press(.dictation)
+        XCTAssertEqual(events, [.pressed])
+    }
+
     func testFnRequiresPhysicalPressAndCancelsChordsUntilRelease() throws {
         let source = FakeFnSource()
         let keys = SystemDictationKeyInput(manager: HotkeyManager(), source: source)

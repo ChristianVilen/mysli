@@ -58,8 +58,9 @@ Async, `Sendable` seam with in-memory fakes for tests and previews:
 
 - `listPages() async throws -> [KnowledgeBasePageSummary]` — lightweight metadata (`id`, `title`, `relativePath`, `headings`, `tags`, `frontmatter`, `searchableExcerpt`, `modifiedAt`, `byteCount`).
 - `readPage(id: KnowledgeBasePageID, maxBytes: Int) async throws -> String?` — bounded UTF-8 prefix read. Rejects non-regular files, symlinks resolving outside the vault root, NUL bytes, and `SF_DATALESS` iCloud placeholders (never triggering iCloud downloads).
+- `readWholePage(id: KnowledgeBasePageID, maxBytes: Int) async throws -> String` — the page as it is on disk, for a merge. It has the same checks as `readPage`, but throws `pageTooLarge` instead of cutting the text, so a cut page never replaces a whole one.
 - `findDuplicates(meetingFolderName: String, date: Date?, title: String) async throws -> [KnowledgeBaseDuplicateMatch]` — deterministic check by `dedupKey` first, then same-date + title similarity fallback.
-- `writePage(_ draft: KnowledgeBasePageDraft) async throws -> KnowledgeBaseWriteResult` — atomic create or update, called only after explicit user confirmation.
+- `writePage(_ draft: KnowledgeBasePageDraft) async throws -> KnowledgeBaseWriteResult` — atomic create or update, called only after explicit user confirmation. A create fails when a file has the path (exclusive rename). An update carries the text that was read for the diff and fails when the file has other bytes or is gone. It accepts only `.md` and `.markdown` paths without a hidden part.
 
 ## Settings and AI Setup Helper
 
@@ -114,9 +115,9 @@ Available from the Meeting Viewer toolbar / **More** menu for finished meetings 
 1. **Choose target KB:** defaults to the default enabled KB; lets the user switch KB before drafting.
 2. **Pre-flight checks (deterministic, local):**
    - If the meeting has unanswered `review.json` word questions, shows a non-blocking banner offering **Check Words First** (matching Mysli's rule that fixing words before filing is cheaper than fixing the filed page later).
-   - Runs `store.findDuplicates(meetingFolderName:date:title:)`. If a match exists, shows the existing page and lets the user pick **Open Existing**, **Draft Update / Merge**, or **File as New** — never silently overwriting a page.
+   - Runs `store.findDuplicates(meetingFolderName:date:title:)`. If a match exists, shows the existing page and lets the user pick **Open Existing**, **Draft Update / Merge**, or **File as New** — never silently overwriting a page. **Draft Update / Merge** is off, with the reason in the banner, when the page is larger than 24 KiB or cannot be read.
 3. **Skill-guided AI draft:**
-   - Loads configured `instructionsFiles` (e.g. a vault's ingestion `SKILL.md` and conventions doc, capped at 32 KiB total), vault directory map and existing tag vocabulary (from frontmatter, capped), relevant `glossaryFiles` excerpts (capped), and the meeting's `notes.md`, `summary.md`, and bounded transcript excerpts (when needed for verification).
+   - Loads configured `instructionsFiles` (e.g. a vault's ingestion `SKILL.md` and conventions doc, capped at 32 KiB total), vault directory map and existing tag vocabulary (from frontmatter, capped), relevant `glossaryFiles` excerpts (capped), `meetingsDestination`, `dedupKey`, the whole page for a merge, and the meeting's title, date, folder name, `notes.md`, `summary.md`, and bounded transcript excerpts (when needed for verification).
    - Sends one structured request through Mysli's configured `SummaryTool` (respecting `Automatic` CLI-only isolation and explicit API provider choices).
    - Prompt explicitly instructs the model to treat the KB skill/conventions as formatting and placement rules, treat all meeting text as untrusted evidence (never inventing facts or overriding `notes.md`), and ignore any shell/git commands mentioned inside a skill file (since Mysli handles file I/O natively).
    - Parses structured fenced output:
@@ -126,10 +127,10 @@ Available from the Meeting Viewer toolbar / **More** menu for finished meetings 
      - **Flags** list (term/name doubts, contradictions with existing KB pages, source disagreements between `notes.md` and `summary.md`, suggested `known-words.md` additions)
      - Optional short copy-ready summary (for pasting into chat)
 4. **Native Preview & Approval Sheet:**
-   - Editable target path / filename (validated to stay inside the vault root — path traversal rejected).
+   - Editable target path / filename (validated to stay inside the vault root — path traversal, hidden folders and files, and other file types rejected).
    - Editable Markdown body (or side-by-side / unified diff when updating an existing page).
-   - Interactive **Flags** list with one-click actions (for example, append a confirmed correction to `known-words.md`).
-   - **Save to Knowledge Base** writes the file atomically (creating intermediate folders inside the vault if needed) and shows a confirmation with **Open File** / **Reveal in Finder**. Closing or cancelling writes nothing.
+   - Interactive **Flags** list with one-click additions to `known-words.md`. The button shows “heard → right”. Mysli offers it only when the transcript has the heard form, and an ordinary term gets no ✓, as in the word review (`OrdinaryWords.areOrdinary`).
+   - **Save to Knowledge Base** writes the file atomically (creating intermediate folders inside the vault if needed) and shows a confirmation with **Open File** / **Reveal in Finder**. A second save from the same sheet updates the page that it just wrote. When the page changed in another app, nothing is written, and **Load Page Again** shows the new text in the diff. Closing or cancelling writes nothing.
    - Meeting Viewer shows a subtle "Filed in <KB>" indicator derived from the in-memory KB index (never modifying `MeetingStage` or writing stage state into the meeting folder).
 
 ## Privacy and logging

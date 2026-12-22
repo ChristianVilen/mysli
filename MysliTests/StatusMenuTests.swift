@@ -34,7 +34,8 @@ final class StatusMenuTests: XCTestCase {
             wordsToCheck: { WordReview.openQuestionCount(of: $0, knownWords: .empty) },
             listMeetings: MeetingListing.atOnce(),
             summaryEngines: { .automatic },
-            notifier: FakeNotifier())
+            notifier: FakeNotifier(),
+            sleepPreventer: FakeSleepPreventer())
         let keepAwake = KeepAwakeController(wakeManager: WakeManager(preventer: FakeSleepPreventer()),
                                              keepDisplayAwake: true, notifier: FakeNotifier())
         sut = StatusMenu(sections: [keepAwake, meetingNotes])
@@ -64,7 +65,6 @@ final class StatusMenuTests: XCTestCase {
         let issues = [HotkeyRegistrationIssue(shortcut: .captureArea, failure: .systemConflict)]
         sut.updateHotkeyHealth(.init(accessibilityMissing: true, issues: issues))
         sut.updateHotkeyHealth(.init(issues: issues))
-        XCTAssertNil(item(titled: "⚠️ Window tiling and paste need Accessibility permission"))
         XCTAssertNotNil(item(titled: "⚠️ ⇧⌘4 (selected area) is used by macOS"))
         sut.updateHotkeyHealth(.healthy)
         XCTAssertFalse(menuItems.contains { $0.title.hasPrefix("⚠️") })
@@ -77,7 +77,6 @@ final class StatusMenuTests: XCTestCase {
         ])
         sut.updateHotkeyHealth(health)
         XCTAssertNotNil(item(titled: "⚠️ ⇧⌘4 (selected area) is used by macOS"))
-        XCTAssertNotNil(item(titled: "⚠️ Window tiling and paste need Accessibility permission"))
         XCTAssertNotNil(item(titled: "⚠️ ⌃⌥← (tile left) could not be registered"))
         XCTAssertNotNil(item(titled: "In Screenshots, turn off the matching macOS shortcut"))
         var opened = false
@@ -85,6 +84,32 @@ final class StatusMenuTests: XCTestCase {
         click(item(titled: "Open Keyboard Settings…")!)
         XCTAssertTrue(opened)
         XCTAssertFalse(menuItems.contains { $0.title.contains("blocked by") || $0.title.contains("unlock") })
+    }
+
+    func testEachMissingPermissionHasOneLineThatAsksForItAndGoesAwayWhenAllowed() throws {
+        let quiet = menuItems.map(\.title)
+        var asked: [MysliPermission] = []
+        sut.onAllowPermission = { asked.append($0) }
+        func lines() -> [NSMenuItem] { menuItems.filter { $0.representedObject is MysliPermission } }
+
+        sut.updateHotkeyHealth(HotkeyHealth(issues: [.init(shortcut: .tileLeft, failure: .releaseFailed(-50))]))
+        sut.showMissingPermissions([.accessibility, .microphone])
+        let first = lines()
+        XCTAssertEqual(first.map { $0.representedObject as? MysliPermission }, [.accessibility, .microphone])
+        XCTAssertTrue(menuItems[0].isSectionHeader)
+        XCTAssertTrue(first.allSatisfy { $0.keyEquivalent.isEmpty })
+        first.forEach(click)
+        XCTAssertEqual(asked, [.accessibility, .microphone])
+
+        sut.showMissingPermissions([.accessibility, .microphone])
+        XCTAssertTrue(zip(lines(), first).allSatisfy { $0 === $1 }, "an open menu keeps its items")
+
+        sut.showMissingPermissions([.microphone])
+        XCTAssertEqual(lines().count, 1)
+        sut.updateHotkeyHealth(.healthy)
+        XCTAssertEqual(lines().count, 1)
+        sut.showMissingPermissions([])
+        XCTAssertEqual(menuItems.map(\.title), quiet)
     }
 
     func testMenuEndsWithOpenHomeSettingsLogAndQuitAfterTheTools() throws {

@@ -89,6 +89,38 @@ final class SettingsPermissionsTests: XCTestCase {
         XCTAssertEqual(defaults.persistentDomain(forName: "SettingsPermissionsTests")! as NSDictionary, before)
     }
 
+    func testTeamsNamesAskForAccessibilityOnlyWhileTheyAreOnAndItIsMissing() {
+        func render(accessibility: Bool) {
+            controller.renderPermissions(.init(accessibility: accessibility, screenRecording: true, microphone: .granted,
+                                               calendar: .notDetermined, notifications: .notDetermined))
+        }
+        settings.dictationEnabled = false
+        settings.meetingsEnabled = true
+        settings.teamsSpeakerNamesEnabled = true
+        controller.show(.meetings)
+        let button = controller.allowTeamsNames
+        XCTAssertTrue(button.isHiddenOrHasHiddenAncestor, "the permission was not read yet")
+        let before = defaults.persistentDomain(forName: "SettingsPermissionsTests")! as NSDictionary
+        render(accessibility: false)
+        XCTAssertFalse(button.isHiddenOrHasHiddenAncestor)
+        XCTAssertTrue(controller.teamsSpeakerNames.nextKeyView === button)
+        button.performClick(nil)
+        XCTAssertEqual(actions, ["accessibility"])
+        XCTAssertEqual(defaults.persistentDomain(forName: "SettingsPermissionsTests")! as NSDictionary, before)
+
+        controller.teamsSpeakerNames.performClick(nil)
+        XCTAssertTrue(button.isHiddenOrHasHiddenAncestor)
+        XCTAssertFalse(controller.teamsSpeakerNames.nextKeyView === button)
+        controller.teamsSpeakerNames.performClick(nil)
+        XCTAssertFalse(button.isHiddenOrHasHiddenAncestor)
+        render(accessibility: true)
+        XCTAssertTrue(button.isHiddenOrHasHiddenAncestor)
+        render(accessibility: false)
+        settings.meetingsEnabled = false
+        controller.refresh()
+        XCTAssertTrue(button.isHiddenOrHasHiddenAncestor)
+    }
+
     func testPermissionRefreshRemovesHiddenRowsFromTheKeyboardOrder() throws {
         settings.screenshotShortcutsEnabled = true
         settings.dictationEnabled = false

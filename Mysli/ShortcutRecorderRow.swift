@@ -9,6 +9,7 @@ final class ShortcutRecorderButton: NSButton {
     private var rowTitle = ""
     private var hasRendered = false
     private var monitor: Any?
+    private var resignObserver: NSObjectProtocol?
     var onRecordingChanged: ((Bool) -> Void)?
     var onRecord: ((KeyCombination) -> Bool)?
 
@@ -23,7 +24,7 @@ final class ShortcutRecorderButton: NSButton {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    isolated deinit { removeMonitor() }
+    isolated deinit { stopMonitoring() }
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -39,7 +40,7 @@ final class ShortcutRecorderButton: NSButton {
         guard !isRecording else { return }
         isRecording = true
         window?.makeFirstResponder(self)
-        installMonitor()
+        startMonitoring()
         updateAppearance()
         onRecordingChanged?(true)
     }
@@ -51,7 +52,7 @@ final class ShortcutRecorderButton: NSButton {
 
     func endRecording() {
         guard isRecording else { return }
-        removeMonitor()
+        stopMonitoring()
         isRecording = false
         updateAppearance()
         onRecordingChanged?(false)
@@ -98,8 +99,16 @@ final class ShortcutRecorderButton: NSButton {
         }
     }
 
-    private func installMonitor() {
+    private func startMonitoring() {
         guard monitor == nil else { return }
+        // A recording keeps every shortcut off, so it must not stay open while the user works in another app.
+        if let window {
+            resignObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification, object: window, queue: nil
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.cancelRecording() }
+            }
+        }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let consumed = MainActor.assumeIsolated {
                 guard let self, self.isRecording else { return false }
@@ -109,10 +118,14 @@ final class ShortcutRecorderButton: NSButton {
         }
     }
 
-    private func removeMonitor() {
+    private func stopMonitoring() {
         if let monitor {
             NSEvent.removeMonitor(monitor)
             self.monitor = nil
+        }
+        if let resignObserver {
+            NotificationCenter.default.removeObserver(resignObserver)
+            self.resignObserver = nil
         }
     }
 

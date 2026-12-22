@@ -63,12 +63,27 @@ extension SparkleUpdater: SPUUpdaterDelegate {
         return true
     }
 
+    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        Log.updates.notice("Update check found version \(item.displayVersionString, privacy: .public)")
+    }
+
+    /// Sparkle also calls this when a check finds no update.
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
         showsScheduledUpdateInFocus = false
         activation.close(self)
         let nsError = error as NSError
-        guard !(nsError.domain == SUSparkleErrorDomain && nsError.code == Int(SUError.noUpdateError.rawValue)) else { return }
-        Log.updates.error("Update stopped: \(ErrorTag(error), privacy: .public)")
+        guard nsError.domain == SUSparkleErrorDomain, nsError.code == Int(SUError.noUpdateError.rawValue) else {
+            return Log.updates.error("Update check or update failed: \(ErrorTag(error))")
+        }
+        let reason = (nsError.userInfo[SPUNoUpdateFoundReasonKey] as? NSNumber).flatMap {
+            SPUNoUpdateFoundReason(rawValue: $0.int32Value)
+        }
+        switch reason {
+        case .systemIsTooOld, .systemIsTooNew:
+            Log.updates.notice("Update check: the newest version does not support this macOS")
+        default:
+            Log.updates.notice("Update check: up to date")
+        }
     }
 }
 

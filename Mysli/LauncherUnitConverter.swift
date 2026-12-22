@@ -117,11 +117,11 @@ enum LauncherUnitConverter {
     /// Sorted longest-first so suffix matching (e.g. `100km/h` -> `km/h` before `h`) picks the full unit.
     private static let unitKeysLongestFirst: [String] = unitTable.keys.sorted { $0.count > $1.count }
 
-    static func evaluate(raw: String, lower: String) -> LauncherCalculationResult? {
+    static func evaluate(raw: String, lower: String, locale: Locale) -> LauncherCalculationResult? {
         // Try every whitespace-delimited "in" / "to" split (needed for queries like "10 in in cm").
         for (lhs, rhs) in LauncherCalculator.allConversionSplits(lower) {
             guard let dstUnit = unitTable[rhs] else { continue }
-            guard let (value, srcUnit) = parseQuantity(lhs) else { continue }
+            guard let (value, srcUnit, note) = parseQuantity(lhs, locale: locale) else { continue }
             guard let converted = srcUnit.convert(value, to: dstUnit), converted.isFinite else {
                 continue
             }
@@ -132,13 +132,14 @@ enum LauncherUnitConverter {
                 kind: .unitConversion,
                 expression: raw,
                 formattedValue: "\(numberString) \(dstUnit.display)",
-                copyValue: numberString
+                copyValue: numberString,
+                note: note
             )
         }
         return nil
     }
 
-    private static func parseQuantity(_ text: String) -> (Double, UnitSpec)? {
+    private static func parseQuantity(_ text: String, locale: Locale) -> (Double, UnitSpec, note: String?)? {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
 
@@ -155,10 +156,10 @@ enum LauncherUnitConverter {
 
             let exprText = before.trimmingCharacters(in: .whitespaces)
             guard !exprText.isEmpty else { continue }
-            guard let parsed = LauncherExpressionParser.evaluate(exprText, requireOperation: false) else { continue }
+            guard let parsed = LauncherExpressionParser.evaluate(exprText, requireOperation: false, locale: locale) else { continue }
             guard !parsed.usedPercentage else { continue }
             guard let spec = unitTable[key] else { continue }
-            return (parsed.value, spec)
+            return (parsed.value, spec, parsed.note)
         }
         return nil
     }

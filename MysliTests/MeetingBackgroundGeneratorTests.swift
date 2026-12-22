@@ -303,7 +303,8 @@ final class MeetingBackgroundGeneratorTests: XCTestCase {
         XCTAssertEqual(autoOutcome, .generated(markdown: "## Systems\n- Konvio"))
         XCTAssertEqual(autoRunner.calls.map(\.executableName), ["agy", "agy", "claude"])
         XCTAssertEqual(autoRunner.calls[2].arguments,
-                       ["-p", "--model", "opus", "--effort", "high", "--tools", "", "--no-session-persistence", "--strict-mcp-config"])
+                       ["-p", "--model", "opus", "--effort", "high", "--tools", "", "--no-session-persistence", "--strict-mcp-config",
+                        "--setting-sources", "", "--disable-slash-commands"])
         XCTAssertNotNil(autoRunner.calls[2].input)
         XCTAssertTrue(spyKeys.reads.isEmpty, "Automatic must never read API keys")
         XCTAssertTrue(transport.requests.isEmpty, "Automatic must never make HTTP calls")

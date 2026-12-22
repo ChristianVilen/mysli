@@ -182,7 +182,7 @@ final class ImageStoreTests: XCTestCase {
         XCTAssertNotNil(board.data(forType: .tiff))
         XCTAssertEqual(clipboard.pngData, mockFileManager.writtenFiles.last?.data)
 
-        store.delete(at: result.fileURL)
+        try store.delete(at: result.fileURL)
         XCTAssertNil(board.data(forType: .png))
     }
 
@@ -270,7 +270,7 @@ final class ImageStoreTests: XCTestCase {
 
         var reportedHash: String?
         sut.onDeletedHash = { reportedHash = $0 }
-        sut.delete(at: result!.fileURL)
+        try sut.delete(at: result!.fileURL)
         XCTAssertEqual(reportedHash, ContentHash.of(pngData))
     }
 
@@ -297,15 +297,40 @@ final class ImageStoreTests: XCTestCase {
 
     // MARK: - delete()
 
-    func testDeleteRemovesFile() {
+    func testDeleteMovesFileToTheTrash() throws {
         let url = URL(fileURLWithPath: "/tmp/mysli-test/Screenshots/test.png")
-        sut.delete(at: url)
-        XCTAssertEqual(mockFileManager.removedItems, [url])
+        try sut.delete(at: url)
+        XCTAssertEqual(mockFileManager.trashedItems, [url])
+    }
+
+    func testFailedDeleteThrowsAndKeepsClipboardAndHistoryUntilARetryWorks() throws {
+        let result = try sut.store(cgImage: MockScreenCapture.make1x1Image())
+        var reportedHashes = 0
+        sut.onDeletedHash = { _ in reportedHashes += 1 }
+
+        mockFileManager.trashError = CocoaError(.fileWriteNoPermission)
+        XCTAssertThrowsError(try sut.delete(at: result.fileURL))
+        XCTAssertEqual(mockClipboard.clearedCount, 0)
+        XCTAssertEqual(reportedHashes, 0)
+
+        mockFileManager.trashError = nil
+        try sut.delete(at: result.fileURL)
+        XCTAssertEqual(mockClipboard.clearedCount, 1)
+        XCTAssertEqual(reportedHashes, 1)
+    }
+
+    func testDeleteOfAFileThatIsAlreadyGoneStillCleansUp() throws {
+        let result = try sut.store(cgImage: MockScreenCapture.make1x1Image())
+        mockFileManager.trashError = CocoaError(.fileNoSuchFile)
+
+        try sut.delete(at: result.fileURL)
+
+        XCTAssertEqual(mockClipboard.clearedCount, 1)
     }
 
     func testDeleteOfLastCopiedCaptureClearsClipboard() throws {
         let result = try sut.store(cgImage: MockScreenCapture.make1x1Image())
-        sut.delete(at: result.fileURL)
+        try sut.delete(at: result.fileURL)
         XCTAssertEqual(mockClipboard.clearedCount, 1)
     }
 
@@ -314,7 +339,7 @@ final class ImageStoreTests: XCTestCase {
         mockClipboard.changeCount += 1
         mockClipboard.pngData = nil
 
-        sut.delete(at: result.fileURL)
+        try sut.delete(at: result.fileURL)
 
         XCTAssertEqual(mockClipboard.clearedCount, 0)
     }
@@ -323,7 +348,7 @@ final class ImageStoreTests: XCTestCase {
         // The clipboard holds the most recent capture; deleting an older
         // screenshot must not wipe it.
         _ = try sut.store(cgImage: MockScreenCapture.make1x1Image())
-        sut.delete(at: URL(fileURLWithPath: "/tmp/mysli-test/Screenshots/older.png"))
+        try sut.delete(at: URL(fileURLWithPath: "/tmp/mysli-test/Screenshots/older.png"))
         XCTAssertEqual(mockClipboard.clearedCount, 0)
     }
 
@@ -332,7 +357,7 @@ final class ImageStoreTests: XCTestCase {
         // the one the clipboard tracks.
         let url = URL(fileURLWithPath: "/tmp/mysli-test/Screenshots/annotated.png")
         try sut.saveAnnotated(image: makeCaptureImage(width: 4, height: 4), to: url)
-        sut.delete(at: url)
+        try sut.delete(at: url)
         XCTAssertEqual(mockClipboard.clearedCount, 1)
     }
 
@@ -349,8 +374,8 @@ final class ImageStoreTests: XCTestCase {
 
         // Delete out of order so this can't pass by coincidentally reporting
         // whichever hash was stored last.
-        sut.delete(at: second.fileURL)
-        sut.delete(at: first.fileURL)
+        try sut.delete(at: second.fileURL)
+        try sut.delete(at: first.fileURL)
 
         XCTAssertEqual(reportedHashes, [
             ContentHash.of(secondPngData),
@@ -366,7 +391,7 @@ final class ImageStoreTests: XCTestCase {
         var callCount = 0
         sut.onDeletedHash = { _ in callCount += 1 }
 
-        sut.delete(at: URL(fileURLWithPath: "/tmp/mysli-test/Screenshots/unknown.png"))
+        try sut.delete(at: URL(fileURLWithPath: "/tmp/mysli-test/Screenshots/unknown.png"))
 
         XCTAssertEqual(callCount, 0)
     }
@@ -387,7 +412,7 @@ final class ImageStoreTests: XCTestCase {
         var reportedHashes: Set<String> = []
         sut.onDeletedHash = { reportedHashes.insert($0) }
 
-        sut.delete(at: captured.fileURL)
+        try sut.delete(at: captured.fileURL)
 
         XCTAssertEqual(reportedHashes, [
             ContentHash.of(capturedPngData),

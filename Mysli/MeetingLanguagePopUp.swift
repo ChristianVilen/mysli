@@ -88,7 +88,7 @@ final class MeetingLanguagePopUp: NSPopUpButton {
     static func liveTranscriptNote(for language: MeetingLanguage, appleSupported: [Locale]?) -> String? {
         switch language {
         case .automatic:
-            return "Automatic live transcript uses Whisper in rolling drafts (updates every ~2 s, finalizes on pauses) when the Whisper model is downloaded."
+            return "Automatic live transcript uses Whisper in rolling drafts (updates about every 2 seconds, finalizes on pauses) when the Whisper model is downloaded."
         case .locale(let locale):
             guard language.whisperCode != nil, let appleSupported else { return nil }
             guard SpeechTranscriberAdapter.resolvedLocale(for: locale, supported: appleSupported) == nil else {

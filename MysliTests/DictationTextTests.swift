@@ -306,6 +306,74 @@ final class DictationTextTests: XCTestCase {
         }
     }
 
+    func testCommandNamesThatAreEnglishWordsNeedASecondSign() {
+        for prose in [
+            "Make sure we ship it Friday.", "Go ahead and merge it.", "Find the budget file and send it to me.",
+            "Go get some coffee.", "Make test cases.", "Find notes.pdf.", "Cat pictures.", "Node is down.",
+            "Swift is a nice language.", "Echo the team on that.", "Export the report as PDF.",
+            "Find the draft in ~/Documents and send it.", "Python is slow.", "Go.", "Make it 2 = 2."
+        ] {
+            let prepared = DictationText.local(prose, knownWords: .empty)
+            XCTAssertEqual(prepared?.text.value, prose)
+            if case .prose = prepared {} else { XCTFail("Expected prose for: \(prose)") }
+        }
+        for command in [
+            "go build", "go test ./...", "go run main.go", "go mod tidy", "go get github.com/x/y", "make test", "make clean build",
+            "make -j8", "make CC=clang", "find . -name x", "find /tmp", "cat notes.txt", "cat a | wc", "node server.js",
+            "node --version", "swift build", "swift test --filter X", "echo hello", "echo \"hello, the world.\"",
+            "export PATH=/bin", "env FOO=1", "env | sort", "python3 -m http.server", "python run.py", "brew install ripgrep"
+        ] {
+            let prepared = DictationText.local(command, knownWords: .empty)
+            XCTAssertEqual(prepared?.text.value, command)
+            if case .final = prepared {} else { XCTFail("Expected a command for: \(command)") }
+        }
+    }
+
+    func testOnlyAStutterLosesARepeatedWord() {
+        for (heard, isEnglish, expected) in [
+            ("Call 555 555 1234", true, "Call 555 555 1234."),
+            ("The code is five five two", true, "The code is five five two."),
+            ("He had had enough", true, "He had had enough."),
+            ("I know that that works", true, "I know that that works."),
+            ("We we will go", true, "We will go."),
+            ("Est-ce que vous vous levez", false, "Est-ce que vous vous levez."),
+        ] {
+            XCTAssertEqual(DictationText.local(heard, knownWords: .empty, spokenFormatting: isEnglish)?.text.value, expected)
+        }
+    }
+
+    func testGuardRejectsALostNegationOrNumberAndAcceptsOtherFormsOfThem() {
+        for (baseline, result, isEnglish) in [
+            ("I do not want this.", "I do want this.", true),
+            ("I can't come on Friday.", "I can come on Friday.", true),
+            ("We have no budget left.", "We have budget left.", true),
+            ("Call 555 555 1234.", "Call 555 1234.", true),
+            ("Send 15 files today.", "Send files today.", true),
+            ("Send fifteen files today.", "Send files today.", true),
+            ("Das ist nicht gut.", "Das ist gut.", false),
+            ("Se ei ole valmis.", "Se ole valmis.", false),
+        ] {
+            XCTAssertNil(DictationText.accept(result, baseline: PasteText(baseline)!, isEnglish: isEnglish), result)
+        }
+        for (baseline, result) in [
+            ("I do not want this change in the next release.", "I don't want this change in the next release."),
+            ("I cannot come to the meeting today, so please go ahead.", "I can't come to the meeting today, so please go ahead."),
+            ("I don't I don't want this change in the release.", "I don't want this change in the release."),
+            ("Call 555 555 1234.", "Call 555-555-1234."),
+            ("The new laptop for Anna costs 1000 euros.", "The new laptop for Anna costs 1,000 euros."),
+            ("Meet at 3.30 pm today.", "Meet at 3:30 PM today."),
+            ("Bring 2 apples and 6 pears.", "Bring two apples and 6 pears."),
+            ("Please meet me in the lobby at two thirty pm today.", "Please meet me in the lobby at 2:30 PM today."),
+            ("Bring twenty five chairs to the big room.", "Bring 25 chairs to the big room."),
+            ("It cost two thousand three hundred and five euros in total last year.", "It cost 2,305 euros in total last year."),
+            ("Use this one for the demo.", "Use this for the demo."),
+            ("Meet at 3, no, 4 today.", "Meet at 4 today."),
+            ("I will come Friday, I mean, Monday the 5.", "I will come Monday the 5."),
+        ] {
+            XCTAssertEqual(DictationText.accept(result, baseline: PasteText(baseline)!)?.value, result)
+        }
+    }
+
     func testCleanProseDoesNotAppendPeriodAfterQuotedOrBracketedTerminalPunctuationOrEllipsis() {
         let alreadyTerminated = [
             "She asked, \"Are you free?\"",

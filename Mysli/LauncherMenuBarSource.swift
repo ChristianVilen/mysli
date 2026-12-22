@@ -366,8 +366,16 @@ struct LauncherMenuBarSource: Sendable {
         var state = WalkState()
         walkMenuBar(root: root, deadline: deadline, state: &state)
         guard !Task.isCancelled else { return .unavailable }
+
+        var items: [LauncherMenuBarItem] = []
+        var nodesByID: [String: any LauncherAXMenuNode] = [:]
+        for leaf in state.leaves.sorted(by: { $0.order.lexicographicallyPrecedes($1.order) }) {
+            let id = "menu.\(items.count)"
+            items.append(LauncherMenuBarItem(id: id, title: leaf.title, path: leaf.path, shortcutHint: leaf.shortcutHint))
+            nodesByID[id] = leaf.node
+        }
         return .loaded(LauncherMenuBarSnapshot(
-            frontApp: frontApp, items: state.items, truncated: state.truncated, nodesByID: state.nodesByID
+            frontApp: frontApp, items: items, truncated: state.truncated, nodesByID: nodesByID
         ))
     }
 
@@ -378,9 +386,28 @@ struct LauncherMenuBarSource: Sendable {
 
     // MARK: - Private Tree Walk
 
+    /// `order` holds the child index at each level, because the walk does not find the items in menu order.
+    private struct Leaf {
+        let node: any LauncherAXMenuNode
+        let title: String
+        let path: [String]
+        let shortcutHint: String?
+        let order: [Int]
+    }
+
+    /// Children that the walk still has to read. `owner` is the menu item that they belong to.
+    /// It is itself a leaf when none of its children is a menu or a menu item.
+    private struct PendingChildren {
+        let nodes: [any LauncherAXMenuNode]
+        let path: [String]
+        let depth: Int
+        let order: [Int]
+        var owner: Leaf?
+    }
+
     private struct WalkState {
-        var items: [LauncherMenuBarItem] = []
-        var nodesByID: [String: any LauncherAXMenuNode] = [:]
+        var leaves: [Leaf] = []
+        var pending: [PendingChildren] = []
         var visitedNodes = 0
         var truncated = false
         var stopWalk = false
@@ -418,102 +445,82 @@ struct LauncherMenuBarSource: Sendable {
             guard let topAttrs = readNode(topNode, deadline: deadline, state: &state) else { continue }
             let topTitle = (topAttrs.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard topAttrs.isEnabled, !topTitle.isEmpty else { continue }
-            walkMenuChildren(topAttrs.children, path: [topTitle], depth: 1, deadline: deadline, state: &state)
+            state.pending.append(PendingChildren(nodes: topAttrs.children, path: [topTitle], depth: 1, order: [index]))
+        }
+        // First in, first out: a large submenu, such as a font list, must not use up the limits
+        // before the other menus are read.
+        var next = 0
+        while next < state.pending.count, !state.stopWalk {
+            walkChildren(state.pending[next], deadline: deadline, state: &state)
+            next += 1
         }
     }
 
-    private func walkMenuChildren(
-        _ children: [any LauncherAXMenuNode], path: [String], depth: Int,
-        deadline: ContinuousClock.Instant, state: inout WalkState
-    ) {
-        if depth > maxDepth {
+    private func walkChildren(_ batch: PendingChildren, deadline: ContinuousClock.Instant, state: inout WalkState) {
+        if batch.depth > maxDepth {
             state.truncated = true
             return
         }
-        for child in children {
-            if state.stopWalk { return }
-            guard let attrs = readNode(child, deadline: deadline, state: &state) else { continue }
-            processMenuNode(child, attrs: attrs, path: path, depth: depth, deadline: deadline, state: &state)
-        }
-    }
-
-    private func processMenuNode(
-        _ node: any LauncherAXMenuNode, attrs: LauncherAXMenuAttributes, path: [String], depth: Int,
-        deadline: ContinuousClock.Instant, state: inout WalkState
-    ) {
-        guard attrs.isEnabled else { return }
-        if attrs.role == kAXMenuRole {
-            walkMenuChildren(attrs.children, path: path, depth: depth + 1, deadline: deadline, state: &state)
-            return
-        }
-        guard attrs.role == kAXMenuItemRole else { return }
-
-        let title = (attrs.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
-        if attrs.children.isEmpty {
-            appendLeaf(node: node, title: title, path: path, attrs: attrs, state: &state)
-            return
-        }
-
-        guard depth < maxDepth else {
-            state.truncated = true
-            return
-        }
-
-        var nestedMenus: [[any LauncherAXMenuNode]] = []
-        var directItems: [(any LauncherAXMenuNode, LauncherAXMenuAttributes)] = []
         var foundSubmenu = false
         var childReadFailed = false
-        for subNode in attrs.children {
+        for (index, node) in batch.nodes.enumerated() {
+            let attrs = readNode(node, deadline: deadline, state: &state)
             if state.stopWalk { return }
-            guard let subAttrs = readNode(subNode, deadline: deadline, state: &state) else {
+            guard let attrs else {
                 childReadFailed = true
                 continue
             }
-            if subAttrs.role == kAXMenuRole {
+            let order = batch.order + [index]
+            if attrs.role == kAXMenuRole {
                 foundSubmenu = true
-                if subAttrs.isEnabled { nestedMenus.append(subAttrs.children) }
-            } else if subAttrs.role == kAXMenuItemRole {
+                guard attrs.isEnabled else { continue }
+                state.pending.append(PendingChildren(
+                    nodes: attrs.children,
+                    path: batch.path,
+                    depth: batch.owner == nil ? batch.depth + 1 : batch.depth,
+                    order: order
+                ))
+            } else if attrs.role == kAXMenuItemRole {
                 foundSubmenu = true
-                directItems.append((subNode, subAttrs))
+                addItem(node, attrs: attrs, path: batch.path, depth: batch.depth, order: order, state: &state)
+                if state.stopWalk { return }
             }
         }
-        if state.stopWalk { return }
-
-        if foundSubmenu {
-            let nextPath = path + [title]
-            for submenuItems in nestedMenus {
-                if state.stopWalk { return }
-                walkMenuChildren(submenuItems, path: nextPath, depth: depth + 1, deadline: deadline, state: &state)
-            }
-            for (directNode, directAttrs) in directItems {
-                if state.stopWalk { return }
-                processMenuNode(
-                    directNode, attrs: directAttrs, path: nextPath, depth: depth + 1, deadline: deadline, state: &state
-                )
-            }
-        } else if !childReadFailed {
-            appendLeaf(node: node, title: title, path: path, attrs: attrs, state: &state)
+        if let owner = batch.owner, !foundSubmenu, !childReadFailed {
+            appendLeaf(owner, state: &state)
         }
     }
 
-    private func appendLeaf(
-        node: any LauncherAXMenuNode, title: String, path: [String],
-        attrs: LauncherAXMenuAttributes, state: inout WalkState
+    private func addItem(
+        _ node: any LauncherAXMenuNode, attrs: LauncherAXMenuAttributes, path: [String], depth: Int,
+        order: [Int], state: inout WalkState
     ) {
-        if state.items.count >= maxCollectedItems {
-            state.truncated = true
-            state.stopWalk = true
-            return
-        }
-        let id = "menu.\(state.items.count)"
+        let title = (attrs.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard attrs.isEnabled, !title.isEmpty else { return }
         let shortcut = LauncherMenuShortcutFormatter.format(
             commandChar: attrs.commandChar,
             modifiers: attrs.commandModifiers,
             virtualKey: attrs.commandVirtualKey,
             glyph: attrs.commandGlyph
         )
-        state.items.append(LauncherMenuBarItem(id: id, title: title, path: path, shortcutHint: shortcut))
-        state.nodesByID[id] = node
+        let item = Leaf(node: node, title: title, path: path, shortcutHint: shortcut, order: order)
+        if attrs.children.isEmpty {
+            appendLeaf(item, state: &state)
+        } else if depth < maxDepth {
+            state.pending.append(PendingChildren(
+                nodes: attrs.children, path: path + [title], depth: depth + 1, order: order, owner: item
+            ))
+        } else {
+            state.truncated = true
+        }
+    }
+
+    private func appendLeaf(_ leaf: Leaf, state: inout WalkState) {
+        if state.leaves.count >= maxCollectedItems {
+            state.truncated = true
+            state.stopWalk = true
+            return
+        }
+        state.leaves.append(leaf)
     }
 }

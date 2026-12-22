@@ -11,6 +11,7 @@ Subcommands:
   next-version <bump>    Compute the next version (patch|minor|major), matching release.yml
   has <version>          Exit 0 if <version> already exists in changelog.json, else 1
   render <version>       Render clean Markdown release notes for <version>
+  keep-released <tags>   Remove the entries without a public release (used by deploy-site.yml)
   draft [version]        Draft a plain-English entry from git commits using local claude/agy CLI
 """
 
@@ -155,6 +156,14 @@ def find_release(data: dict[str, Any], version: str) -> dict[str, Any] | None:
         if release["version"] == target:
             return release
     return None
+
+
+def keep_released(data: dict[str, Any], released_tags: list[str]) -> dict[str, Any]:
+    """Return the changelog without the versions that nobody can download yet."""
+    kept = [r for r in data["releases"] if r["tag"] in released_tags]
+    if not kept:
+        raise ChangelogError("None of the changelog versions has a public release.")
+    return {**data, "releases": kept}
 
 
 def render_markdown(release: dict[str, Any]) -> str:
@@ -447,6 +456,17 @@ def cmd_render(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_keep_released(args: argparse.Namespace) -> int:
+    path = Path(args.file)
+    data = load_changelog(path)
+    kept = keep_released(data, args.tags)
+    for release in data["releases"]:
+        if release not in kept["releases"]:
+            print(f"Left out {release['tag']}: it has no public release.")
+    save_changelog(kept, path)
+    return 0
+
+
 def cmd_draft(args: argparse.Namespace) -> int:
     changelog_path = Path(args.file)
     data = load_changelog(changelog_path)
@@ -530,6 +550,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_render.add_argument("version")
     p_render.add_argument("--file", default=str(DEFAULT_CHANGELOG))
     p_render.set_defaults(func=cmd_render)
+
+    p_keep = sub.add_parser("keep-released", help="Remove the entries without a public release (the site deploy only)")
+    p_keep.add_argument("tags", nargs="*", help="Tags of the public releases, e.g. V1.5.0 V1.4.0")
+    p_keep.add_argument("--file", default=str(DEFAULT_CHANGELOG))
+    p_keep.set_defaults(func=cmd_keep_released)
 
     p_draft = sub.add_parser("draft", help="Draft plain-English changelog entry using local claude/agy CLI")
     p_draft.add_argument("version", nargs="?", help="Explicit version (e.g. 1.3.1); defaults to next-version")

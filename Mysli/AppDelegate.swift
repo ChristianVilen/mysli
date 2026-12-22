@@ -12,6 +12,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         reader: LogFileReader(folder: logFolder), launchDate: launchDate,
         deleteLogs: { [logFiles] in try await logFiles.deleteAll() }
     )
+    private lazy var stateLog = AppStateLog(setup: { [unowned self] in
+        AppStateLog.Setup(tools: settings.enabledTools, summaryTool: settings.summaryTool, polishTool: dictationPolishLauncher.tool,
+                          meetingLanguage: settings.meetingLanguage, dictationLanguage: settings.dictationLanguage,
+                          keys: Dictionary(uniqueKeysWithValues: LLMProvider.allCases.map { ($0, .init(of: $0, in: apiKeys)) }),
+                          speechModels: speechModels.state)
+    })
     private var statusItem: NSStatusItem!
     private let appName = Bundle.main.appName
     private lazy var hotkeyManager = HotkeyManager(combinations: { [settings] in settings.shortcutCombinations })
@@ -149,7 +155,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                         keys: apiKeys.store, transport: httpTransport, shellPaths: .shared,
                                         context: MeetingContextFile(url: { [settings] in settings.meetingContextFile }),
                                         onDeviceModel: onDevicePolisher),
-                                    knownWords: { [knownWords] in knownWords.read() },
+                                    knownWords: { [knownWords] in try knownWords.load() },
                                     knowledgeBases: { [settings] in settings.summaryContextKnowledgeBases },
                                     isOrdinary: OrdinaryWords.dictionaryCheck(language: { [settings] in settings.meetingLanguage }),
                                     language: { [settings] in settings.meetingLanguage }),
@@ -157,7 +163,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         listMeetings: MeetingListing.backgroundRunner(knownWords: { [knownWords] in knownWords.read() }),
         summaryEngines: { [settings] in settings.summaryTool.engines(model: settings.summaryModel(for:)) },
         summaryStyle: { [settings] in settings.summaryStyle },
-        summaryLanguage: { [settings] in settings.summaryLanguage }
+        summaryLanguage: { [settings] in settings.summaryLanguage },
+        sleepPreventer: IOKitSleepPreventer(log: .meeting)
     )
     private lazy var meetingControlsPanel = MeetingControlsPanel(
         recorder: meetingRecorder, settings: settings,
@@ -166,13 +173,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                                         notes: meetingNotes,
                                                         showInViewer: { [weak self] in self?.viewMeeting($0, pane: .notes) })
     private lazy var screenShareObserver: any ScreenShareObserving = ScreenShareObserver(
-        isCapturing: { [unowned self] in meetingRecorder.phase.isCapturing },
+        isRecorderBusy: { [unowned self] in meetingRecorder.phase != .idle },
         isEnabled: { [settings] in settings.autoHidePillWhenSharing },
         onSharingChanged: { [weak self] in self?.meetingRecorder.setScreenSharing($0) }
     )
     private lazy var backgroundGenerator = MeetingBackgroundGenerator(keys: apiKeys.store, transport: httpTransport, shellPaths: .shared)
     private lazy var meetingAsker = MeetingAsker(keys: apiKeys.store, transport: httpTransport, shellPaths: .shared)
-    private lazy var knowledgeBaseFiler = KnowledgeBaseFiler(keys: apiKeys.store, transport: httpTransport, shellPaths: .shared)
+    private lazy var knowledgeBaseFiler = KnowledgeBaseFiler(
+        keys: apiKeys.store, transport: httpTransport, shellPaths: .shared,
+        isOrdinary: OrdinaryWords.dictionaryCheck(language: { [settings] in settings.meetingLanguage })
+    )
     private lazy var homeCoordinator = HomeCoordinator(
         settings: settings,
         apiKeys: apiKeys,
@@ -218,10 +228,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     self.keepAwake.select(.timed(60 * 60))
                 }
             },
-            startAdHocRecording: { [weak self] in Task { _ = await self?.meetingRecorder.startRecording() } },
+            startAdHocRecording: { [weak self] in Task { await self?.meetingRecorder.startManually(from: .home) } },
             togglePauseRecording: { [weak self] in self?.meetingRecorder.togglePause() },
             showRecordingControls: { [weak self] in self?.meetingRecorder.showControls() },
-            stopRecording: { [weak self] in self?.meetingRecorder.stopRecording() },
+            stopRecording: { [weak self] in self?.meetingRecorder.stopRecording(source: .home) },
             recordOccurrence: { [weak self] occurrence in
                 Task { _ = await self?.calendarReminders?.startRecording(for: occurrence) }
             },
@@ -302,7 +312,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         calendar: { [weak self] in Task { await self?.permissions.requestCalendar() } },
         notifications: { [weak self] in Task { await self?.permissions.requestNotifications() } },
         keyboardSettings: { [weak self] in self?.permissions.openSettings(.keyboardShortcuts) },
-        inputMonitoring: { [weak self] in self?.requestDictationAccess() },
+        inputMonitoring: { [weak self] in self?.permissions.requestInputMonitoring() },
         filesAndFolders: { [weak self] in
             Task { @MainActor in
                 await self?.permissions.requestFilesAndFolders()
@@ -317,7 +327,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         knownWordsFile: knownWords,
         onboarding: onboarding, permissionActions: permissionActions, microphones: microphones,
         meetingLanguages: AppleLiveTranscriber(), speechModels: speechModels,
-        onDeviceAvailable: { [onDevicePolisher] in onDevicePolisher.isAvailable }, updates: updates)
+        onDeviceAvailable: { [onDevicePolisher] in onDevicePolisher.isAvailable }, updates: updates,
+        moveToApplications: MoveToApplications().updatesCanFail(updaterIsOn: SparkleUpdater.hasFeed())
+            ? { [weak self] in self?.moveToApplications() } : nil)
     private lazy var permissionGuide = PermissionGuideController(
         permissions: permissions, actions: permissionActions,
         required: { [unowned self] in onboarding.currentRequiredPermissions },
@@ -386,6 +398,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func finishTermination() -> NSApplication.TerminateReply {
+        guard EditorWindow.mayQuit(with: editorWindows) else { return .terminateCancel }
         dictationPermissionTask?.cancel()
         dictation.shutDownForTermination()
         guard dictationPasteboard.isBusy else { return .terminateNow }
@@ -421,6 +434,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             screenShareObserver.stop()
             meetingNotes.shutDown()
         }
+        stateLog.quit()
         if !logFiles.flush(timeout: 2) {
             LogOutput.shared.reportFileFailure(POSIXError(.ETIMEDOUT))
         }
@@ -429,6 +443,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         LogOutput.shared.enableFiles(logFiles)
         Log.app.notice("Mysli launched: version \(Bundle.main.shortVersion, privacy: .public), macOS \(ProcessInfo.processInfo.operatingSystemVersionString, privacy: .public)")
+        stateLog.logPreviousRun(from: LogFileReader(folder: logFolder))
         // Before the status item and the setup guide, so that a move quits before anything starts.
         if MoveToApplications().askToMove(updaterIsOn: SparkleUpdater.hasFeed()) {
             NSApp.terminate(nil)
@@ -446,10 +461,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         SystemNotifier.shared.onViewMeeting = { [weak self] in self?.viewMeeting($0) }
         setupCalendarReminders()
         setupHotkey()
+        apiKeys.addObserver { [weak self] in self?.stateLog.setupMayHaveChanged() }
         Task { [apiKeys] in await apiKeys.load() }
         Task { await ShellToolPaths.shared.lookUp() }
         setupDictation()
         onboarding.onApplyChoices = { [weak self] in
+            self?.stateLog.onboardingChose($0.tools)
             self?.tools.apply($0)
             self?.speechModels.update()
         }
@@ -463,13 +480,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             enableLauncher()
         }
         if settings.meetingsEnabled { meetingNotes.resumeUnfinished() }
+        stateLog.start()
     }
 
     private func setupCalendarReminders() {
         let notifications = CalendarReminderNotifications()
         let controller = CalendarReminderController(source: calendarSource, notifications: notifications,
             recorder: meetingRecorder, driver: CalendarReminderDriver(), settings: settings,
-            store: CalendarReminderStore(defaults: .standard))
+            store: CalendarReminderStore(defaults: .standard), notifier: SystemNotifier.shared)
         SystemNotifier.shared.onCalendarReminder = { [weak controller] action, token in
             await controller?.handle(action, token: token)
         }
@@ -512,6 +530,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Task {
             await permissions.refreshAndWait()
+            stateLog.permissionsAtLaunch(permissions.snapshot)
             permissionsChanged()
             let destination = onboarding.launchDestination(for: permissions.snapshot)
             switch destination {
@@ -563,6 +582,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupSpeechModels() {
+        speechModels.addObserver { [weak self] in self?.stateLog.setupMayHaveChanged() }
         speechModels.addObserver { [weak self] in
             // Dictation that stopped after a failed download starts again when Try Again brings the model.
             guard let self, speechModels.state == .ready, settings.dictationEnabled, permissionHandlingEnabled else { return }
@@ -573,6 +593,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func permissionsChanged() {
+        stateLog.permissionsChanged(permissions.snapshot)
         let protectedAllowed = permissions.filesAndFolders == .granted
         let protectedChanged = protectedFoldersAllowed.withLock { current -> Bool in
             guard current != protectedAllowed else { return false }
@@ -732,9 +753,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         statusMenu.onShowLog = { [weak self] in self?.logWindow.show() }
+        statusMenu.onAllowPermission = { [weak self] in self?.permissionActions.allow($0) }
         statusMenu.onOpenKeyboardSettings = { [weak self] in self?.permissions.openSettings(.keyboardShortcuts) }
         statusMenu.onShowScreenshotShortcuts = { [weak self] in self?.settingsWindow.show(.screenshots) }
         statusMenu.onShowLauncherShortcuts = { [weak self] in self?.settingsWindow.show(.launcher) }
+    }
+
+    private func moveToApplications() {
+        let mover = MoveToApplications()
+        guard mover.confirmMoveWhileRunning() else { return }
+        let move = { if mover.moveNow() { NSApp.terminate(nil) } }
+        if !updateRelaunch.shouldPostpone(relaunch: move) { move() }
     }
 
     private func checkForUpdates() {
@@ -765,7 +794,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             switch action {
             case .captureArea: self.startCapture(.interactive)
             case .captureFullScreen: self.startCapture(.fullScreen)
-            case .tile(let tilingAction): self.windowTiling.tile(tilingAction)
+            case .tile(let tilingAction): self.tile(tilingAction)
             case .showClipboardHistory: self.toggleClipboardPanel()
             case .toggleLauncher: self.toggleLauncherPanel()
             case .toggleEmojiPicker: self.toggleEmojiPickerPanel()
@@ -879,13 +908,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func runLauncherMysliAction(_ actionID: LauncherMysliActionID) {
         switch actionID {
         case .startMeetingRecording:
-            Task { _ = await meetingRecorder.startRecording() }
+            Task { await meetingRecorder.startManually(from: .launcher) }
         case .pauseMeetingRecording:
             meetingRecorder.pause()
         case .resumeMeetingRecording:
             meetingRecorder.resume()
         case .stopMeetingRecording:
-            meetingRecorder.stopRecording()
+            meetingRecorder.stopRecording(source: .launcher)
         case .writeMeetingNotes:
             meetingNotes.openCurrentTypedNotes()
         case .hideMeetingControls:
@@ -899,7 +928,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         case .keepAwakeOff:
             keepAwake.deactivate()
         case .tileLeft, .tileRight, .tileTop, .tileBottom, .tileMaximize, .tileCenter:
-            if let tiling = actionID.tilingAction { windowTiling.tile(tiling) }
+            if let tiling = actionID.tilingAction { tile(tiling) }
         case .captureArea:
             startCapture(.interactive)
         case .captureFullScreen:
@@ -927,12 +956,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func tile(_ action: TilingAction) {
+        permissions.refresh()
+        // Mysli moves its own windows without Accessibility.
+        guard permissions.accessibility || NSApp.isActive else {
+            Log.tiling.notice("Tiling ignored: Accessibility is not allowed")
+            settingsWindow.show(.permissions)
+            return
+        }
+        windowTiling.tile(action)
+    }
+
     private func startCapture(_ mode: CaptureFlow.Mode, onCaptured: ((CaptureResult) -> Void)? = nil) {
-        guard NSApp.modalWindow == nil, !CaptureFlow.isShowingSaveFailureAlert else { return }
+        guard NSApp.modalWindow == nil, !CaptureFlow.isShowingSaveFailureAlert else {
+            Log.capture.notice("Capture ignored: a message is open")
+            return
+        }
         // Screen Recording can be revoked at any time, so re-check at press
         // time so a missing grant opens Permissions instead of capturing a black frame.
         permissions.refresh()
         guard permissions.screenRecording else {
+            Log.capture.notice("Capture ignored: Screen Recording is not allowed")
             settingsWindow.show(.permissions)
             return
         }
@@ -982,9 +1026,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 editor.canAttachToMeeting = canAttach
             }
             self?.screenShareObserver.reconcile()
+            // The end notice says whether the typed notes are saved.
+            if self?.meetingRecorder.phase == .idle { self?.meetingControlsPanel.reload() }
             self?.homeCoordinator.refresh(reloadMeetings: self?.homeCoordinator.isHomeVisible == true)
         }
         meetingRecorder.onShowPermissions = { [weak self] in self?.settingsWindow.show(.permissions) }
+        meetingRecorder.hasUnsavedNotes = { [weak self] in self?.meetingNotes.unsavedNotesMeetings.contains($0) == true }
+        meetingRecorder.startForRunningEvent = { [weak self] in
+            await self?.calendarReminders?.startRecordingForRunningEvent(source: $0) ?? false
+        }
         meetingNotes.onCheckWords = { [weak self] in self?.wordReviewWindow.show($0) }
         meetingNotes.onOpenTypedNotes = { [weak self] in self?.openTypedNotes($0) }
         meetingNotes.onMeetingsChanged = { [weak self] in
@@ -995,6 +1045,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         notesHosting.onPanelReleasedNotes = { [weak self] in self?.workspaceWindow.refreshMeetings() }
         meetingControlsPanel.onWriteNotes = { [weak self] in self?.meetingNotes.openCurrentTypedNotes() }
         meetingControlsPanel.onSnapScreenshot = { [weak self] in self?.snapScreenshotToActiveMeeting() }
+        meetingControlsPanel.onOpenUnsavedNotes = { [weak self] in self?.openTypedNotes($0) }
         meetingControlsPanel.bindRecorder()
         wordReviewWindow.bindController()
         screenShareObserver.reconcile()
@@ -1025,6 +1076,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             retry: { [weak self] in self?.meetingNotes.retry($0) },
             notesView: { [weak self] in try self?.notesHosting.notesView(for: $0) },
             leftNotes: { [weak self] in self?.notesHosting.viewerLeft($0) },
+            jobStatus: { [weak self] in self?.meetingNotes.jobStatus(for: $0) },
+            canRecord: { [settings] in settings.meetingsEnabled },
+            startRecording: { [weak self] in Task { await self?.meetingRecorder.startManually(from: .home) } },
+            showMeetingControls: { [weak self] in self?.meetingRecorder.showControls() },
             actionItemsEnabled: { [settings] in settings.actionItemsViewEnabled },
             summaryEngines: { [weak self] in await self?.makeSummaryEngines() ?? [] },
             summaryTool: { [settings] in settings.summaryTool },
@@ -1117,6 +1172,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                            issues: issues)
             : .healthy
         statusMenu.updateHotkeyHealth(health)
+        statusMenu.showMissingPermissions(
+            permissionHandlingEnabled ? settings.requiredPermissions.missing(in: permissions.snapshot) : [])
         settingsWindow.showScreenshotConflicts(
             hotkeyManager.issues.filter { $0.shortcut.isScreenshot && $0.isDefaultSystemConflict }.map(\.shortcut))
         settingsWindow.showLauncherConflicts(

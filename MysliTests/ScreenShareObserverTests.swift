@@ -45,7 +45,7 @@ final class ScreenShareObserverTests: XCTestCase {
         timerIntervals = []
         timerStops = 0
         sut = ScreenShareObserver(
-            isCapturing: { [unowned self] in isCapturing },
+            isRecorderBusy: { [unowned self] in isCapturing },
             isEnabled: { [unowned self] in isEnabled },
             onSharingChanged: { [unowned self] in transitions.append($0) },
             screens: screens,
@@ -203,6 +203,26 @@ final class ScreenShareObserverTests: XCTestCase {
         ]
 
         XCTAssertFalse(ScreenShareDetector.isSharing(windows: negatives, screens: layout, ownPID: ownPID))
+    }
+
+    func testTheWatchGoesOnAfterTheRecordingUntilTheShareEnds() {
+        windows = [ScreenShareWindow(ownerPID: externalPID, ownerName: "zoom.us", title: "zoom share toolbar",
+                                     layer: 20, frame: CGRect(x: 500, y: 830, width: 440, height: 44))]
+        isCapturing = true
+        sut.reconcile()
+        XCTAssertEqual(transitions, [true])
+
+        isCapturing = false
+        sut.reconcile()
+        activeTick?()
+        XCTAssertEqual(transitions, [true])
+
+        windows = []
+        activeTick?()
+        activeTick?()
+        XCTAssertEqual(transitions, [true, false])
+        XCTAssertEqual(timerStops, 1)
+        XCTAssertNil(activeTick)
     }
 
     func testPollsOnlyWhileCapturingAndEnabledAndRequiresTwoConsecutiveNegativePollsToRestore() {

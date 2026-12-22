@@ -13,13 +13,27 @@ protocol WindowListProvider {
 
 class CGWindowListProvider: WindowListProvider {
     func windowsOnScreen() -> [WindowInfo] {
-        let myPID = ProcessInfo.processInfo.processIdentifier
         guard let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[CFString: Any]] else { return [] }
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        let ordinaryWindowIDs = MainActor.assumeIsolated {
+            Set(NSApp.windows.filter(Self.isOrdinary).compactMap { CGWindowID(exactly: $0.windowNumber) })
+        }
+        return Self.windows(in: list, ownPID: ProcessInfo.processInfo.processIdentifier,
+                            ownOrdinaryWindowIDs: ordinaryWindowIDs,
+                            primaryHeight: NSScreen.screens.first?.frame.height ?? 0)
+    }
 
-        return list.compactMap { dict -> WindowInfo? in
-            guard let pid = dict[kCGWindowOwnerPID] as? Int32, pid != myPID,
+    /// False for Mysli's panels and overlays, which are never a target to capture or tile.
+    @MainActor
+    static func isOrdinary(_ window: NSWindow) -> Bool {
+        window.styleMask.contains(.titled) && !(window is NSPanel)
+    }
+
+    static func windows(in list: [[CFString: Any]], ownPID: pid_t, ownOrdinaryWindowIDs: Set<CGWindowID>,
+                        primaryHeight: CGFloat) -> [WindowInfo] {
+        list.compactMap { dict -> WindowInfo? in
+            guard let pid = dict[kCGWindowOwnerPID] as? Int32,
                   let id = dict[kCGWindowNumber] as? CGWindowID,
+                  pid != ownPID || ownOrdinaryWindowIDs.contains(id),
                   let layer = dict[kCGWindowLayer] as? Int, layer == 0,
                   let bounds = dict[kCGWindowBounds] as? [String: CGFloat],
                   let x = bounds["X"], let y = bounds["Y"],

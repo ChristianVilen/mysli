@@ -1,5 +1,14 @@
 import Cocoa
 
+enum MeetingJobStatus: Equatable {
+    /// The job waits for the jobs before it.
+    case waiting
+    /// The text says what the job does now, for example "Transcribing" or "Updating summary".
+    case running(String)
+    /// The text is one or more whole sentences for the user: what failed, and what to do.
+    case failed(String)
+}
+
 /// Owns the Meeting Notes menu and serial processing queue.
 @MainActor
 final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection {
@@ -23,6 +32,15 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
             default: return false
             }
         }
+
+        /// For a log.
+        var kind: String {
+            switch self {
+            case .process: return "process"
+            case .updateNotes: return "update notes"
+            case .updateSummary: return "update summary"
+            }
+        }
     }
 
     private let recorder: MeetingRecorder
@@ -35,6 +53,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     private let wordsToCheck: (MeetingFolder) -> Int
     private let listMeetings: MeetingListingRunner
     private let notifier: Notifying
+    private let sleepPreventer: SleepPreventing
     private let openURL: (URL) -> Void
     private let meterInterval: TimeInterval
 
@@ -46,6 +65,9 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     private var notesSessions: [MeetingFolder: MeetingTypedNotesSession] = [:]
     private var summaryResults: [MeetingFolder: TypedNotesSummaryResult] = [:]
     private var awaitingNotes: [RecordedMeeting] = []
+    /// Meetings that failed in this run of the app, but whose `error.md` could not be written, for
+    /// example on a full disk. Their files say that they only wait.
+    private var unwrittenFailures: Set<MeetingFolder> = []
     /// The last listing that arrived. The menu shows it at once when it opens.
     private var listing = MeetingListing()
     private var listingRequest = 0
@@ -72,11 +94,12 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     /// Nil selects the oldest unfinished review.
     var onCheckWords: (@MainActor (MeetingFolder?) -> Void)?
     var onOpenTypedNotes: ((MeetingFolder) -> Void)?
-    /// Fires when the queue changes and when a job starts or ends.
+    /// Fires when the queue changes, and when a job starts, goes to its next step, or ends.
     var onMeetingsChanged: (() -> Void)?
     var onShowMeetings: (() -> Void)?
 
-    /// Claims the recorder's `onChange` and `onEnded`.
+    /// Claims the recorder's `onChange` and `onEnded`. `sleepPreventer` is only for the jobs. The
+    /// recorder has its own, because each one holds a single assertion.
     init(recorder: MeetingRecorder,
          root: @escaping () -> URL,
          processor: MeetingProcessor,
@@ -86,6 +109,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
          summaryStyle: @escaping () -> SummaryStyle = { .automatic },
          summaryLanguage: @escaping () -> SummaryLanguage = { .matchTranscript },
          notifier: Notifying = SystemNotifier.shared,
+         sleepPreventer: SleepPreventing,
          openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
          meterInterval: TimeInterval = 0.1) {
         self.recorder = recorder
@@ -97,6 +121,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         self.wordsToCheck = wordsToCheck
         self.listMeetings = listMeetings
         self.notifier = notifier
+        self.sleepPreventer = sleepPreventer
         self.openURL = openURL
         self.meterInterval = meterInterval
         statusLineItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -221,8 +246,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
 
     func retryFailed() {
         for (meeting, stage) in MeetingFolder.all(in: root()) {
-            guard case .failed = stage else { continue }
-            enqueueRetry(meeting)
+            if case .failed = stage { enqueueRetry(meeting) } else if unwrittenFailures.contains(meeting) { retry(meeting) }
         }
         reloadFromDisk()
     }
@@ -271,6 +295,15 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     /// A job for `meeting` waits in the queue or runs.
     func hasJob(for meeting: MeetingFolder) -> Bool {
         current?.job.meeting == meeting || queue.contains { $0.meeting == meeting }
+    }
+
+    /// What to show for `meeting`: its job that waits or runs, or why its last job in this run of the
+    /// app failed. Nil when there is nothing to show. `onMeetingsChanged` fires after each change.
+    func jobStatus(for meeting: MeetingFolder) -> MeetingJobStatus? {
+        if let current, current.job.meeting == meeting { return .running(current.activity) }
+        if queue.contains(where: { $0.meeting == meeting }) { return .waiting }
+        if case .failed(let message) = summaryResults[meeting] { return .failed(message) }
+        return nil
     }
 
     var activeJobMeetings: Set<MeetingFolder> {
@@ -399,11 +432,14 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     }
 
     /// Only a listing that just arrived may decide. The last listing can be older than the folder
-    /// of a meeting whose result was set since, and would drop that result.
+    /// of a meeting whose result was set since, and would drop that result. A failure stays for every
+    /// meeting until its next job, because `jobStatus(for:)` is the only place that tells it.
     private func pruneSummaryResults() {
         let retained = Set(recentNotesMeetings + Array(notesSessions.keys) + queue.map(\.meeting)
             + awaitingNotes.map(\.folder) + [current?.job.meeting].compactMap { $0 })
-        summaryResults = summaryResults.filter { retained.contains($0.key) }
+        summaryResults = summaryResults.filter { meeting, result in
+            if case .failed = result { true } else { retained.contains(meeting) }
+        }
     }
 
     @objc private func checkWordsClicked() {
@@ -431,11 +467,20 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     }
 
     private func processQueue() async {
+        _ = sleepPreventer.begin(reason: "\(Bundle.main.appName) is processing a meeting", keepDisplayAwake: false)
+        defer { sleepPreventer.end() }
         while !queue.isEmpty, !Task.isCancelled {
             let job = queue.removeFirst()
             let engines = summaryEngines()
             let defaultStyle = summaryStyle()
             let language = summaryLanguage()
+            let jobID = String(UUID().uuidString.prefix(6))
+            let started = ContinuousClock.now
+            let outcomeName: String
+            var style = defaultStyle
+            if case .updateSummary(_, let override?) = job { style = override }
+            Log.meeting.notice("Job \(jobID, privacy: .public) started: \(job.kind, privacy: .public), style \(style.rawValue, privacy: .public), tools \(engines.map(\.logLabel).joined(separator: ", "), privacy: .public)")
+            unwrittenFailures.remove(job.meeting)
             current = (job, "Processing", nil)
             refreshNotesSessions()
             onMeetingsChanged?()
@@ -447,22 +492,32 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
             case .process(let recording):
                 let meeting = recording.folder
                 let outcome = await processor.process(meeting, speakers: recording.speakers, engines: engines,
-                                                       style: defaultStyle, summaryLanguage: language,
+                                                       style: style, summaryLanguage: language,
                                                        summaryInput: summaryInput) { [weak self] progress in
                     self?.current?.activity = progress.title
                     self?.updateMenu()
+                    self?.onMeetingsChanged?()
                 }
                 let snapshot = current?.snapshot
                 current = nil
+                outcomeName = outcome.logName
+                switch outcome {
+                case .failed, .summaryToolFailed:
+                    if case .pending = meeting.stage() { unwrittenFailures.insert(meeting) }
+                case .done, .noSpeech, .cancelled, .busy, .gone: break
+                }
                 switch outcome {
                 case .done: setSummaryResult(snapshot.map { .updated(snapshot: $0) }, for: meeting)
                 case .noSpeech: setSummaryResult(.updated(snapshot: ""), for: meeting)
-                case .failed: setSummaryResult(.failed("Processing failed. Use Retry Failed Meeting in the Mysli menu."), for: meeting)
+                case .failed(let step, let message) where unwrittenFailures.contains(meeting):
+                    // Nothing else shows the reason, because there is no error.md.
+                    setSummaryResult(.failed("\(step.failureHeading). \(message) Use Retry Failed Meeting in the \(Bundle.main.appName) menu."), for: meeting)
+                case .failed: setSummaryResult(.failed("Processing failed. Use Retry Failed Meeting in the \(Bundle.main.appName) menu."), for: meeting)
                 case .summaryToolFailed(let failures):
                     let next = switch failures.nextStep {
-                    case .installTool: "Install one, then use Retry Failed Meeting in the Mysli menu."
-                    case .fixKey(let action): "\(action), then use Retry Failed Meeting in the Mysli menu."
-                    case .retry: "Use Retry Failed Meeting in the Mysli menu."
+                    case .installTool: "Install one, then use Retry Failed Meeting in the \(Bundle.main.appName) menu."
+                    case .doFirst(let action): "\(action), then use Retry Failed Meeting in the \(Bundle.main.appName) menu."
+                    case .retry: "Use Retry Failed Meeting in the \(Bundle.main.appName) menu."
                     }
                     setSummaryResult(.failed("\(failures.shortReason). \(next)"), for: meeting)
                 case .busy, .gone: setSummaryResult(.failed("The meeting folder is unavailable or in use."), for: meeting)
@@ -472,22 +527,25 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
             case .updateNotes(let meeting):
                 current?.activity = "Updating notes"
                 updateMenu()
-                let outcome = await processor.updateNotes(meeting, engines: engines, style: defaultStyle,
+                let outcome = await processor.updateNotes(meeting, engines: engines, style: style,
                                                           summaryLanguage: language, summaryInput: summaryInput)
                 let snapshot = current?.snapshot
                 current = nil
+                outcomeName = outcome.logName
                 finishSummaryUpdate(outcome, for: meeting, snapshot: snapshot)
                 report(outcome, for: meeting)
-            case .updateSummary(let meeting, let overrideStyle):
+            case .updateSummary(let meeting, _):
                 current?.activity = "Updating summary"
                 updateMenu()
-                let outcome = await processor.updateSummary(meeting, engines: engines,
-                                                            style: overrideStyle ?? defaultStyle,
+                let outcome = await processor.updateSummary(meeting, engines: engines, style: style,
                                                             summaryLanguage: language, summaryInput: summaryInput)
                 let snapshot = current?.snapshot
                 current = nil
+                outcomeName = outcome.logName
                 finishSummaryUpdate(outcome, for: meeting, snapshot: snapshot)
+                reportSummaryUpdate(outcome, for: meeting)
             }
+            Log.meeting.notice("Job \(jobID, privacy: .public) ended: \(outcomeName, privacy: .public) after \(started.duration(to: .now).components.seconds) s")
             onMeetingsChanged?()
         }
         processingTask = nil
@@ -501,12 +559,14 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         case .cancelled: setSummaryResult(nil, for: meeting)
         case .busy: setSummaryResult(.failed("The meeting folder is in use. Try Update summary again."), for: meeting)
         case .notReady: setSummaryResult(.failed("The meeting is not ready, or its folder was moved or deleted."), for: meeting)
+        case .knownWordsUnreadable:
+            setSummaryResult(.failed("\(Bundle.main.appName) could not read your known-words list, so it did not change the notes. Check the file, then try again."), for: meeting)
         case .failed:
             setSummaryResult(.failed("The summary could not be updated. The previous summary is unchanged. Try again."), for: meeting)
         case .summaryToolFailed(let failures):
             let next = switch failures.nextStep {
             case .installTool: ""
-            case .fixKey(let action): " \(action), then try again."
+            case .doFirst(let action): " \(action), then try again."
             case .retry: " Try again."
             }
             setSummaryResult(.failed("\(failures.shortReason). The previous summary is unchanged.\(next)"), for: meeting)
@@ -528,17 +588,17 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
             }
         case .failed(.transcribe, _):
             notifier.post(title: MeetingStep.transcribe.failureHeading,
-                          body: "\(meeting.title). Choose Retry Failed Meeting in the Mysli menu to try again. Click to see what went wrong.",
+                          body: "\(meeting.title). Choose Retry Failed Meeting in the \(Bundle.main.appName) menu to try again. Click to see what went wrong.",
                           onClick: .viewMeeting(meeting))
         case .failed(.summarize, _):
             notifier.post(title: MeetingStep.summarize.failureHeading,
-                          body: "The transcript of \(meeting.title) is ready. Choose Retry Failed Meeting in the Mysli menu to try the summary again. Click to see what went wrong.",
+                          body: "The transcript of \(meeting.title) is ready. Choose Retry Failed Meeting in the \(Bundle.main.appName) menu to try the summary again. Click to see what went wrong.",
                           onClick: .viewMeeting(meeting))
         case .summaryToolFailed(let failures):
             let next = switch failures.nextStep {
-            case .installTool: "Click to see how to install one. Then choose Retry Failed Meeting in the Mysli menu."
-            case .fixKey(let action): "\(action), then choose Retry Failed Meeting in the Mysli menu."
-            case .retry: "Choose Retry Failed Meeting in the Mysli menu to try the summary again. Click to see what went wrong."
+            case .installTool: "Click to see how to install one. Then choose Retry Failed Meeting in the \(Bundle.main.appName) menu."
+            case .doFirst(let action): "\(action), then choose Retry Failed Meeting in the \(Bundle.main.appName) menu."
+            case .retry: "Choose Retry Failed Meeting in the \(Bundle.main.appName) menu to try the summary again. Click to see what went wrong."
             }
             notifier.post(title: MeetingStep.summarize.failureHeading,
                           body: "The transcript of \(meeting.title) is ready. \(failures.shortReason). \(next)",
@@ -559,17 +619,18 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
             notifier.post(title: "Notes Updated", body: "\(meeting.title). Click to open the summary.",
                           onClick: .viewMeeting(meeting))
         case .summaryToolFailed(let failures):
-            let next = switch failures.nextStep {
-            case .installTool, .retry: ""
-            case .fixKey(let action): " \(action)."
-            }
+            // The offer of Update Notes goes away, because the transcript is new. Only the summary is old.
             notifier.post(title: "Notes Not Updated",
-                          body: "\(meeting.title). \(failures.shortReason), so the summary did not change. The transcript has your answers.\(next)",
+                          body: "\(meeting.title). \(failures.shortReason), so the summary did not change. The transcript has your answers. \(Self.updateSummaryHint(failures.nextStep))",
                           onClick: .viewMeeting(meeting))
-        case .failed(let message):
-            Log.meeting.error("Could not update the notes of \(meeting.name): \(message)")
+        case .failed:
+            // Update Notes, not Update Summary: here the transcript can still be the old one.
             notifier.post(title: "Notes Not Updated",
-                          body: "\(meeting.title). Mysli could not update the notes, so the summary did not change.",
+                          body: "\(meeting.title). Mysli could not update the notes, so the summary did not change. Choose Update Notes in the More menu to try again.",
+                          onClick: .viewMeeting(meeting))
+        case .knownWordsUnreadable:
+            notifier.post(title: "Notes Not Updated",
+                          body: "\(meeting.title). \(Bundle.main.appName) could not read your known-words list, so it did not change the notes. Check the file, then choose Update Notes in the More menu.",
                           onClick: .viewMeeting(meeting))
         case .busy:
             notifier.post(title: "Notes Not Updated",
@@ -581,6 +642,33 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
                           onClick: nil)
         case .cancelled:
             break
+        }
+    }
+
+    /// Only a failure posts one: after a success, the user already looks at the new summary.
+    private func reportSummaryUpdate(_ outcome: NotesUpdateOutcome, for meeting: MeetingFolder) {
+        let reason: String
+        var click: NotificationClick? = .viewMeeting(meeting)
+        switch outcome {
+        case .updated, .cancelled: return
+        case .summaryToolFailed(let failures):
+            reason = "\(failures.shortReason), so the summary did not change. \(Self.updateSummaryHint(failures.nextStep))"
+        case .failed, .knownWordsUnreadable:
+            reason = "\(Bundle.main.appName) could not update the summary, so it did not change. \(Self.updateSummaryHint(.retry))"
+        case .busy:
+            reason = "The meeting folder was in use, for example by another \(Bundle.main.appName), so the summary did not change. \(Self.updateSummaryHint(.retry))"
+        case .notReady:
+            reason = "The meeting is not finished, or its folder was moved or deleted, so the summary did not change."
+            click = nil
+        }
+        notifier.post(title: "Summary Not Updated", body: "\(meeting.title). \(reason)", onClick: click)
+    }
+
+    private static func updateSummaryHint(_ step: SummaryNextStep) -> String {
+        switch step {
+        case .installTool: "Install one, then choose Update Summary in the More menu."
+        case .doFirst(let action): "\(action), then choose Update Summary in the More menu."
+        case .retry: "Choose Update Summary in the More menu to try again."
         }
     }
 
@@ -658,8 +746,9 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         self.listing = listing
         pruneSummaryResults()
         rebuildRecentNotesMenu()
-        retryItem.isHidden = listing.failedCount == 0
-        retryItem.title = listing.failedCount == 1 ? "Retry Failed Meeting" : "Retry \(listing.failedCount) Failed Meetings"
+        let failedCount = listing.failedCount + unwrittenFailures.count(where: canRetry)
+        retryItem.isHidden = failedCount == 0
+        retryItem.title = failedCount == 1 ? "Retry Failed Meeting" : "Retry \(failedCount) Failed Meetings"
         checkWordsItem.isHidden = listing.openQuestionCount == 0
         checkWordsItem.title = "Check Words (\(listing.openQuestionCount))…"
     }

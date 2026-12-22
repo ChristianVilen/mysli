@@ -23,7 +23,14 @@ final class HotkeyManager {
     private(set) var issues: [HotkeyRegistrationIssue] = []
     var onChange: (() -> Void)?
     /// Temporarily releases registered hotkeys while the user records a new shortcut in Settings.
-    var isSuspended = false { didSet { guard isSuspended != oldValue else { return }; refresh() } }
+    var isSuspended = false {
+        didSet {
+            guard isSuspended != oldValue else { return }
+            if isSuspended { Log.hotkeys.notice("Shortcuts suspended while the user records a shortcut") }
+            else { Log.hotkeys.notice("Shortcuts resumed") }
+            refresh()
+        }
+    }
     var screenshotsEnabled = true { didSet { refresh() } }
     var tilingEnabled = true { didSet { refresh() } }
     var clipboardHistoryEnabled = false { didSet { refresh() } }
@@ -75,6 +82,8 @@ final class HotkeyManager {
     func hasBinding(for shortcut: HotkeyShortcut) -> Bool {
         combinations()[shortcut] != nil
     }
+
+    func isRegistered(_ shortcut: HotkeyShortcut) -> Bool { registrar.isRegistered(shortcut) }
 
     func refresh() {
         guard isRunning else { return }
@@ -131,6 +140,9 @@ final class HotkeyManager {
         guard issues != newIssues else { return }
         for issue in newIssues where !issues.contains(issue) {
             Log.hotkeys.error("Shortcut unavailable: \(issue.label, privacy: .public), \(String(describing: issue.failure), privacy: .public)")
+        }
+        for issue in issues where !newIssues.contains(where: { $0.shortcut == issue.shortcut }) {
+            Log.hotkeys.notice("Shortcut problem cleared: \(issue.label, privacy: .public)")
         }
         issues = newIssues
         onChange?()

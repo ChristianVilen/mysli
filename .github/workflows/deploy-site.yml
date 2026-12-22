@@ -5,6 +5,11 @@ on:
     branches: [main]
     paths:
       - 'site/**'
+  # After a release, so that the site shows the new version. Not only after a success: the Homebrew
+  # job can fail when the release is already public.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -29,6 +34,14 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: site/pnpm-lock.yaml
+      # `just release` pushes the changelog before the release exists. If GitHub does not answer,
+      # this step fails and the public site stays as it is.
+      - name: Leave out versions that nobody can download yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAGS=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName --jq '.[].tagName')
+          python3 scripts/changelog.py keep-released $TAGS
       - run: pnpm install --frozen-lockfile
         working-directory: site
       - run: pnpm run build

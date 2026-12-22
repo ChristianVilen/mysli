@@ -6,7 +6,8 @@ class MockFileManager: FileManaging {
     var homeDirectoryForCurrentUser: URL = URL(fileURLWithPath: "/tmp/mysli-test")
     var createdDirectories: [URL] = []
     var writtenFiles: [(data: Data, url: URL)] = []
-    var removedItems: [URL] = []
+    var trashedItems: [URL] = []
+    var trashError: Error?
     var writeError: Error?
     /// The next new-file writes find their name taken, as when another
     /// capture in the same second wrote that name first.
@@ -29,12 +30,13 @@ class MockFileManager: FileManaging {
         try writeImageData(data, to: url)
     }
 
-    func removeItem(at url: URL) throws {
-        removedItems.append(url)
+    func moveToTrash(_ url: URL) throws {
+        if let trashError { throw trashError }
+        trashedItems.append(url)
     }
 
     private func fileExists(at url: URL) -> Bool {
-        writtenFiles.contains { $0.url == url } && !removedItems.contains(url)
+        writtenFiles.contains { $0.url == url } && !trashedItems.contains(url)
     }
 }
 
@@ -235,6 +237,7 @@ class FakeImageStore: ImageStoring {
     private(set) var deletedURLs: [URL] = []
     var combinedResultToReturn: CaptureResult?
     var annotatedSaveError: Error?
+    var deleteError: Error?
 
     func store(cgImage: CGImage) -> CaptureResult {
         store(cgImage: cgImage, pointScale: 1)
@@ -260,7 +263,8 @@ class FakeImageStore: ImageStoring {
         if let annotatedSaveError { throw annotatedSaveError }
     }
 
-    func delete(at url: URL) {
+    func delete(at url: URL) throws {
+        if let deleteError { throw deleteError }
         deletedURLs.append(url)
     }
 }
@@ -378,6 +382,8 @@ class FakeNotifier: Notifying {
 class FakeActiveRecording: ActiveRecording {
     var endReason: String?
     var levels = RecordingAudioLevels.silent
+    /// By default a microphone that always sends sound, so only a test about it sees the warning.
+    var activity = MicrophoneActivity(lastBuffer: HostTime(seconds: .infinity), lastSound: HostTime(seconds: .infinity))
     private(set) var stopCount = 0
     private(set) var appliedClocks: [RecordingClock] = []
     /// Real feeds: a test offers audio to them, and `stop()` finishes them.
@@ -387,6 +393,9 @@ class FakeActiveRecording: ActiveRecording {
 
     @MainActor
     func audioLevels() -> RecordingAudioLevels { levels }
+
+    @MainActor
+    func microphoneActivity() -> MicrophoneActivity { activity }
 
     @MainActor
     func apply(_ clock: RecordingClock) {

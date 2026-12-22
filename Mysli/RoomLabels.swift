@@ -128,6 +128,18 @@ enum RoomLabelFailure: Equatable, Sendable, CustomStringConvertible {
     /// SpeakerKit holds the whole track in memory as 16 kHz samples, about 230 MB an hour.
     static let longestTrack: TimeInterval = 3 * 60 * 60
 
+    /// Without the error text, for a log.
+    var logName: String {
+        switch self {
+        case .download: "download"
+        case .load: "load"
+        case .diarize: "diarize"
+        case .noVoices: "no voices"
+        case .tooLong: "too long"
+        case .earlierAttemptStopped: "earlier attempt stopped"
+        }
+    }
+
     var description: String {
         switch self {
         case .download(let message): return "SpeakerKit could not download its model: \(message)"

@@ -162,8 +162,10 @@ struct KnowledgeBaseDuplicateMatch: Equatable, Sendable {
 
 struct KnowledgeBasePageDraft: Equatable, Sendable {
     enum Mode: Equatable, Sendable {
+        /// Fails when a file already has the path.
         case create
-        case update(existingID: KnowledgeBasePageID)
+        /// Fails when the file no longer has `readMarkdown`, the whole text that the user saw in the diff.
+        case update(existingID: KnowledgeBasePageID, readMarkdown: String)
     }
 
     let relativePath: String
@@ -180,14 +182,40 @@ enum KnowledgeBaseStoreError: LocalizedError, Equatable, Sendable {
     case unavailable(String)
     case invalidPath(String)
     case containsNUL
-    case writeFailed(String)
+    case pageExists
+    case pageChanged
+    case pageMissing
+    case pageTooLarge(maxBytes: Int)
+    case pageUnreadable
+    case writeFailed(String, cause: ErrorTag)
 
     var errorDescription: String? {
+        let app = Bundle.main.appName
         switch self {
         case .unavailable(let reason): return reason
         case .invalidPath(let path): return "Invalid knowledge base path: \(path)."
         case .containsNUL: return "The page content cannot contain a NUL byte."
-        case .writeFailed(let reason): return "Could not write to the knowledge base: \(reason)."
+        case .pageExists: return "A page already exists at this path. Choose another path."
+        case .pageChanged: return "This page changed after \(app) read it, so \(app) did not save."
+        case .pageMissing: return "This page is no longer in the knowledge base."
+        case .pageTooLarge(let maxBytes): return "This page is larger than \(maxBytes / 1024) KB."
+        case .pageUnreadable: return "\(app) could not read this page."
+        case .writeFailed(let reason, _): return "Could not write to the knowledge base: \(reason)."
+        }
+    }
+
+    /// The case without its values, which can hold a path.
+    var logReason: LogMessage {
+        switch self {
+        case .unavailable: "the folder is unavailable"
+        case .invalidPath: "the path is not allowed"
+        case .containsNUL: "the text has a NUL byte"
+        case .pageExists: "a page already exists"
+        case .pageChanged: "the page changed after it was read"
+        case .pageMissing: "the page is missing"
+        case .pageTooLarge(let maxBytes): "the page is larger than \(maxBytes) bytes"
+        case .pageUnreadable: "the page cannot be read"
+        case .writeFailed(_, let cause): "the write failed, \(cause)"
         }
     }
 }
@@ -196,7 +224,10 @@ enum KnowledgeBaseStoreError: LocalizedError, Equatable, Sendable {
 protocol KnowledgeBaseStore: Sendable {
     var profile: KnowledgeBaseProfile { get }
     func listPages() async throws -> [KnowledgeBasePageSummary]
+    /// The start of the page, with "…" when it is longer than `maxBytes`. Never write this text back.
     func readPage(id: KnowledgeBasePageID, maxBytes: Int) async throws -> String?
+    /// The page as it is on disk, for a merge. Throws `pageTooLarge` instead of cutting it.
+    func readWholePage(id: KnowledgeBasePageID, maxBytes: Int) async throws -> String
     func findDuplicates(meetingFolderName: String, date: Date?, title: String) async throws -> [KnowledgeBaseDuplicateMatch]
     func writePage(_ draft: KnowledgeBasePageDraft) async throws -> KnowledgeBaseWriteResult
 }

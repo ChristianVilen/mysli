@@ -32,7 +32,7 @@ final class OnboardingKnowledgeBaseStep: NSStackView {
         for view in [
             SettingsLayout.page(
                 title: "Connect a knowledge base",
-                subtitle: "Optional. Connect a local Markdown folder such as an Obsidian vault so meeting summaries use your docs and Ask searches both. You can also set this up later on the Knowledge Bases page in Settings."
+                subtitle: "Optional. Connect a local Markdown folder, such as your Obsidian notes, so meeting summaries use your docs and Ask searches both. You can also set this up later on the Knowledge Bases page in Settings."
             ),
             knowledgeBasesView
         ] {

@@ -11,8 +11,7 @@ final class CalendarReminderTimePopUp: NSPopUpButton {
         get { selectedItem?.representedObject as? Int ?? 0 }
         set {
             if !itemArray.contains(where: { $0.representedObject as? Int == newValue }) {
-                addItem(withTitle: "\(newValue) minutes before")
-                lastItem?.representedObject = newValue
+                add(newValue)
             }
             select(itemArray.first { $0.representedObject as? Int == newValue })
         }
@@ -20,16 +19,18 @@ final class CalendarReminderTimePopUp: NSPopUpButton {
 
     init() {
         super.init(frame: .zero, pullsDown: false)
-        for minutes in [0, 1, 2, 5] {
-            addItem(withTitle: minutes == 0 ? "At start" : "\(minutes) \(minutes == 1 ? "minute" : "minutes") before")
-            lastItem?.representedObject = minutes
-        }
+        for minutes in [0, 1, 2, 5] { add(minutes) }
         target = self
         action = #selector(chosen)
         setAccessibilityLabel("Remind me")
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    private func add(_ minutes: Int) {
+        addItem(withTitle: minutes == 0 ? "At start" : "\(Duration.seconds(minutes * 60).inWords()) before")
+        lastItem?.representedObject = minutes
+    }
 
     @objc private func chosen() { onChoose?(minutes) }
 }

@@ -10,6 +10,8 @@ final class EditorWindowTests: XCTestCase {
     private var closeCount = 0
     private var shownSaveFailures: [String] = []
     private var savedConfirmationFrames: [NSRect] = []
+    private var shownDeleteFailures: [String] = []
+    private var editQuestions: [@MainActor (UnsavedEditsAnswer) -> Void] = []
 
     /// 1000x800 visible: the 80% cap (800x640) stays above the editor's
     /// minimum content width, so the cap test and the minimum-width test
@@ -28,12 +30,18 @@ final class EditorWindowTests: XCTestCase {
         closeCount = 0
         shownSaveFailures = []
         savedConfirmationFrames = []
-        editor = EditorWindow(image: NSImage(size: NSSize(width: 20, height: 20)), fileURL: fileURL, store: store, screens: screens,
+        shownDeleteFailures = []
+        editQuestions = []
+        editor = EditorWindow(image: bitmapImage(side: 20), fileURL: fileURL, store: store, screens: screens,
                               liveText: liveText,
                               activation: .fake(),
                               showSaveFailure: { [unowned self] _, error in
                                   self.shownSaveFailures.append(error.localizedDescription)
                               },
+                              showDeleteFailure: { [unowned self] _, error in
+                                  self.shownDeleteFailures.append(error.localizedDescription)
+                              },
+                              askAboutEdits: { [unowned self] _, answered in self.editQuestions.append(answered) },
                               showSavedConfirmation: { [unowned self] frame, _ in
                                   self.savedConfirmationFrames.append(frame)
                               })
@@ -44,6 +52,10 @@ final class EditorWindowTests: XCTestCase {
         editor?.close()
         editor = nil
         super.tearDown()
+    }
+
+    private func bitmapImage(side: Int) -> NSImage {
+        NSImage(cgImage: MockScreenCapture.makeImage(width: side, height: side), size: NSSize(width: side, height: side))
     }
 
     func testDoneSavesAnnotatedImageToItsOwnURL() {
@@ -73,6 +85,109 @@ final class EditorWindowTests: XCTestCase {
         XCTAssertEqual(store.deletedURLs, [fileURL])
         XCTAssertTrue(store.annotatedCalls.isEmpty)
         XCTAssertTrue(savedConfirmationFrames.isEmpty)
+        XCTAssertEqual(closeCount, 1)
+    }
+
+    func testFailedDeleteKeepsTheEditorOpenAndShowsTheReason() {
+        store.deleteError = NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "The volume has no Trash."])
+
+        editor.deleteTapped()
+
+        XCTAssertEqual(closeCount, 0)
+        XCTAssertEqual(shownDeleteFailures, ["The volume has no Trash."])
+    }
+
+    // MARK: - Closing with edits
+
+    private func drawAnArrow(in editor: EditorWindow) {
+        editor.activeTool = .arrow
+        editor.drawingView.beginDrag(at: CGPoint(x: 2, y: 2))
+        editor.drawingView.drag(to: CGPoint(x: 18, y: 18))
+        editor.drawingView.endDrag()
+    }
+
+    func testEscapeWithoutEditsClosesAtOnce() {
+        editor.activeTool = .text
+
+        editor.cancelOperation(nil)
+
+        XCTAssertTrue(editQuestions.isEmpty)
+        XCTAssertEqual(closeCount, 1)
+    }
+
+    func testEscapeAndTheCloseButtonAskOnceWhenThereAreEdits() {
+        editor.cropRect = CGRect(x: 0, y: 0, width: 10, height: 10)
+
+        editor.cancelOperation(nil)
+        XCTAssertFalse(editor.windowShouldClose(editor))
+
+        XCTAssertEqual(editQuestions.count, 1)
+        XCTAssertEqual(closeCount, 0)
+    }
+
+    func testCancelKeepsTheEditsAndTheNextCloseAsksAgain() {
+        drawAnArrow(in: editor)
+        editor.cancelOperation(nil)
+
+        editQuestions[0](.cancel)
+        XCTAssertEqual(closeCount, 0)
+        XCTAssertTrue(editor.canUndo)
+
+        editor.cancelOperation(nil)
+        XCTAssertEqual(editQuestions.count, 2)
+    }
+
+    func testDiscardClosesWithoutSaving() {
+        drawAnArrow(in: editor)
+        editor.cancelOperation(nil)
+
+        editQuestions[0](.discard)
+
+        XCTAssertEqual(closeCount, 1)
+        XCTAssertTrue(store.annotatedCalls.isEmpty)
+    }
+
+    func testSaveSavesAndClosesLikeDone() {
+        drawAnArrow(in: editor)
+        editor.cancelOperation(nil)
+
+        editQuestions[0](.save)
+
+        XCTAssertEqual(store.annotatedCalls.map(\.url), [fileURL])
+        XCTAssertEqual(closeCount, 1)
+        XCTAssertEqual(savedConfirmationFrames.count, 1)
+    }
+
+    func testQuitAsksOneTimeForAllEditorsWithEdits() {
+        let second = EditorWindow(image: bitmapImage(side: 20), fileURL: fileURL, store: store, screens: screens,
+                                  liveText: FakeEditorLiveText(), activation: .fake())
+        defer { second.close() }
+        var askedCounts: [Int] = []
+
+        XCTAssertTrue(EditorWindow.mayQuit(with: [editor, second], ask: { askedCounts.append($0); return .cancel }))
+        XCTAssertEqual(askedCounts, [])
+
+        drawAnArrow(in: editor)
+        XCTAssertFalse(EditorWindow.mayQuit(with: [editor, second], ask: { askedCounts.append($0); return .cancel }))
+        XCTAssertTrue(editor.isVisible)
+        XCTAssertFalse(second.isVisible)
+
+        drawAnArrow(in: second)
+        XCTAssertTrue(EditorWindow.mayQuit(with: [editor, second], ask: { askedCounts.append($0); return .discard }))
+        XCTAssertTrue(store.annotatedCalls.isEmpty)
+
+        XCTAssertTrue(EditorWindow.mayQuit(with: [editor, second], ask: { askedCounts.append($0); return .save }))
+        XCTAssertEqual(store.annotatedCalls.count, 2)
+        XCTAssertEqual(askedCounts, [1, 2, 2])
+    }
+
+    func testQuitStopsWhenAnEditCannotBeSaved() {
+        drawAnArrow(in: editor)
+        store.annotatedSaveError = NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "The disk is full."])
+
+        XCTAssertFalse(EditorWindow.mayQuit(with: [editor], ask: { _ in .save }))
+        XCTAssertEqual(shownSaveFailures, ["The disk is full."])
+        XCTAssertEqual(closeCount, 0)
     }
 
     func testWindowSizeIsCappedByInjectedScreenVisibleFrame() {
@@ -93,7 +208,7 @@ final class EditorWindowTests: XCTestCase {
                                   activation: .fake())
         defer { narrow.close() }
 
-        XCTAssertEqual(narrow.contentView?.frame.size, NSSize(width: 490, height: 144))
+        XCTAssertEqual(narrow.contentView?.frame.size, NSSize(width: EditorWindow.minimumContentWidth, height: 144))
     }
 
     func testDoneSavesTheCroppedImage() {
@@ -212,7 +327,7 @@ final class EditorWindowTests: XCTestCase {
         editor.canAttachToMeeting = true
         XCTAssertFalse(editor.attachButton.isHidden)
         XCTAssertGreaterThanOrEqual(editor.contentView?.frame.width ?? 0, EditorWindow.minimumContentWidthWithAttach)
-        XCTAssertGreaterThan(editor.attachButton.frame.minX, 386, "Attach to Meeting must stay clear of Delete")
+        XCTAssertGreaterThan(editor.attachButton.frame.minX, EditorWindow.deleteMaxX, "Attach to Meeting must stay clear of Delete")
 
         editor.canAttachToMeeting = false
         XCTAssertTrue(editor.attachButton.isHidden)
@@ -270,7 +385,7 @@ final class EditorWindowTests: XCTestCase {
         var attachedCount = 0
         var closed = 0
         let window = EditorWindow(
-            image: NSImage(size: NSSize(width: 100, height: 100)),
+            image: bitmapImage(side: 100),
             fileURL: fileURL,
             store: store,
             screens: screens,
@@ -321,7 +436,7 @@ final class EditorWindowTests: XCTestCase {
         var shownFailures: [String] = []
         var closed = 0
         let window = EditorWindow(
-            image: NSImage(size: NSSize(width: 100, height: 100)),
+            image: bitmapImage(side: 100),
             fileURL: fileURL,
             store: store,
             screens: screens,

@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Cocoa
 
 // MARK: - Protocols
@@ -125,7 +126,7 @@ final class SystemPasteboard: PasteboardReading, PasteboardWriting {
         let bitmap: NSBitmapImageRep
 
         if let pngData = pasteboard.data(forType: .png) {
-            guard pngData.count <= ClipboardHistory.maxItemBytes,
+            guard isWithin(ClipboardHistory.maxItemBytes, bytes: pngData.count),
                   let rep = NSBitmapImageRep(data: pngData),
                   withinPixelLimit(rep) else {
                 return nil
@@ -135,7 +136,7 @@ final class SystemPasteboard: PasteboardReading, PasteboardWriting {
         } else if let tiffData = pasteboard.data(forType: .tiff) {
             // Check raw TIFF bytes and pixel count before allocating a full
             // image-sized PNG transcode buffer on the main thread.
-            guard tiffData.count <= maxRawTIFFBytes,
+            guard isWithin(maxRawTIFFBytes, bytes: tiffData.count),
                   let rep = NSBitmapImageRep(data: tiffData),
                   withinPixelLimit(rep),
                   let reencoded = autoreleasepool(invoking: { rep.representation(using: .png, properties: [:]) }) else {
@@ -147,7 +148,7 @@ final class SystemPasteboard: PasteboardReading, PasteboardWriting {
             return nil
         }
 
-        guard png.count <= ClipboardHistory.maxItemBytes else { return nil }
+        guard isWithin(ClipboardHistory.maxItemBytes, bytes: png.count) else { return nil }
 
         let pixelSize = CGSize(width: bitmap.pixelsWide, height: bitmap.pixelsHigh)
         return ClipboardItem.image(png: png, pixelSize: pixelSize, copiedAt: now)
@@ -156,7 +157,17 @@ final class SystemPasteboard: PasteboardReading, PasteboardWriting {
     private func withinPixelLimit(_ bitmap: NSBitmapImageRep) -> Bool {
         guard bitmap.pixelsWide > 0, bitmap.pixelsHigh > 0 else { return false }
         let (pixels, overflow) = bitmap.pixelsWide.multipliedReportingOverflow(by: bitmap.pixelsHigh)
-        return !overflow && pixels <= maxImagePixels
+        guard !overflow, pixels <= maxImagePixels else {
+            Log.clipboard.notice("Copy not kept: \(bitmap.pixelsWide) x \(bitmap.pixelsHigh) pixels, the limit is \(maxImagePixels)")
+            return false
+        }
+        return true
+    }
+
+    private func isWithin(_ limit: Int, bytes: Int) -> Bool {
+        guard bytes > limit else { return true }
+        Log.clipboard.notice("Copy not kept: \(bytes) bytes, the limit is \(limit)")
+        return false
     }
 
     /// No image flavor: reads plain text plus whichever rich flavors are
@@ -169,7 +180,7 @@ final class SystemPasteboard: PasteboardReading, PasteboardWriting {
         let rtf = pasteboard.data(forType: .rtf)
         let html = pasteboard.data(forType: .html)
         let totalBytes = plain.utf8.count + (rtf?.count ?? 0) + (html?.count ?? 0)
-        guard totalBytes <= ClipboardHistory.maxItemBytes else { return nil }
+        guard isWithin(ClipboardHistory.maxItemBytes, bytes: totalBytes) else { return nil }
 
         return ClipboardItem.text(plain: plain, rtf: rtf, html: html, copiedAt: now)
     }
@@ -207,12 +218,38 @@ final class SystemPasteboard: PasteboardReading, PasteboardWriting {
 /// permission covers this; the app already requires it elsewhere.
 final class CGEventKeystrokeSender: KeystrokeSending {
     enum Failure: Error { case eventCreation }
-    /// kVK_ANSI_V.
-    private static let vKeyCode: CGKeyCode = 0x09
+
+    /// An app finds Paste by the character that the key gives with Command, not by the key code. On Dvorak, the
+    /// key code of the US "v" key gives Cmd+K. `character` gives the lowercase character of a key with Command down.
+    static func pasteKeyCode(character: (CGKeyCode) -> String?) -> CGKeyCode {
+        let ansiV = CGKeyCode(kVK_ANSI_V)
+        if character(ansiV) == "v" { return ansiV }
+        return (0..<128).first { character($0) == "v" } ?? ansiV
+    }
+
+    private static func pasteKeyCodeInCurrentLayout() -> CGKeyCode {
+        let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue()
+        let property = source.flatMap { TISGetInputSourceProperty($0, kTISPropertyUnicodeKeyLayoutData) }
+        guard let property else { return pasteKeyCode { _ in nil } }
+        let layoutData = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
+        return layoutData.withUnsafeBytes { bytes in
+            guard let layout = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return pasteKeyCode { _ in nil } }
+            return pasteKeyCode { keyCode in
+                var deadKeys: UInt32 = 0
+                var length = 0
+                var characters = [UniChar](repeating: 0, count: 4)
+                let status = UCKeyTranslate(layout, keyCode, UInt16(kUCKeyActionDown), UInt32(cmdKey >> 8),
+                                            UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysMask),
+                                            &deadKeys, characters.count, &length, &characters)
+                return status == noErr ? String(utf16CodeUnits: characters, count: length).lowercased() : nil
+            }
+        }
+    }
 
     func sendPasteKeystroke() throws {
-        guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: Self.vKeyCode, keyDown: true),
-              let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: Self.vKeyCode, keyDown: false) else { throw Failure.eventCreation }
+        let keyCode = Self.pasteKeyCodeInCurrentLayout()
+        guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true),
+              let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: false) else { throw Failure.eventCreation }
 
         // Set flags to exactly .maskCommand so modifier keys the user is
         // still physically holding don't leak into the synthesized paste.

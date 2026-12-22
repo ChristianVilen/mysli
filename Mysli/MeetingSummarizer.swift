@@ -75,6 +75,18 @@ enum SummaryStyle: String, CaseIterable, Equatable, Sendable {
         }
     }
 
+    /// The last section of `formatInstructions` that a finished summary always has. The sections after
+    /// it can be left out. Keep in step with `formatInstructions`.
+    var lastRequiredSection: String {
+        switch self {
+        case .automatic: "Summary"
+        case .standard: "Key points"
+        case .brief: "Highlights"
+        case .oneOnOne: "Topics discussed"
+        case .talk: "Key takeaways"
+        }
+    }
+
     var formatInstructions: String {
         switch self {
         case .automatic:
@@ -259,6 +271,15 @@ enum SummaryEngine: Equatable, Sendable {
         }
     }
 
+    /// The tool and its model, for a log.
+    var logLabel: String {
+        switch self {
+        case .cli(let cli, let tier): "\(name) \(cli.tierLabel(tier))"
+        case .api(let model, _): "\(name) \(model.id)"
+        case .appleOnDevice: name
+        }
+    }
+
     var title: String {
         switch self {
         case .cli(let cli, _): cli.title
@@ -333,10 +354,16 @@ enum SummaryCLI: String, CaseIterable {
         return shellPath(self).flatMap { isExecutable($0) ? $0 : nil }
     }
 
-    /// Measured with claude 2.1.327 and an empty CLAUDE_CONFIG_DIR: exit status 1, an empty
-    /// stderr, and "Not logged in · Please run /login" on stdout.
-    func isLoginFailure(stdout: String) -> Bool {
-        self == .claude && stdout.hasPrefix("Not logged in")
+    /// The reason in a login or usage-limit message of claude, or nil for any other text. Measured with
+    /// claude 2.1.327 and an empty CLAUDE_CONFIG_DIR: exit status 1, an empty stderr, and "Not logged
+    /// in · Please run /login" on stdout. The other texts are in the claude 2.1.355 binary. A long text
+    /// is not a message: an answer can quote these words. agy has no known texts.
+    func accountFailure(in output: String) -> SummaryFailure.Reason? {
+        let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard self == .claude, text.count <= 500 else { return nil }
+        if text.hasPrefix("Not logged in") || text.localizedCaseInsensitiveContains("please run /login") { return .notLoggedIn }
+        let usageLimit = /(?:hit|reached) your [^\n]{0,40}limit|(?:usage|spend|hour|session|weekly|opus|sonnet|fable) limit reached|out of extra usage|credit balance is too low/
+        return text.contains(usageLimit.ignoresCase()) ? .usageLimit(text) : nil
     }
 
     /// A GUI app does not get the user's shell PATH. The CLIs are looked for
@@ -348,6 +375,12 @@ enum SummaryCLI: String, CaseIterable {
 
     static let systemDirectories = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
 
+    /// `--tools ""` turns every tool off, and `--strict-mcp-config` without `--mcp-config` loads no MCP
+    /// server. `--setting-sources ""` keeps the user's own CLAUDE.md, hooks, and settings out of the
+    /// prompt. Not `--bare`: it needs an API key and fails with a subscription login.
+    private static let claudeIsolation = ["--tools", "", "--no-session-persistence", "--strict-mcp-config",
+                                          "--setting-sources", "", "--disable-slash-commands"]
+
     /// The whole PATH of a child that runs `executable`. An npm install of a CLI is a script that starts
     /// `node` from the same folder, so a folder outside `userToolDirectories` goes first. The path is not
     /// resolved through its symlink, because the link is beside `node` and its target is not.
@@ -357,15 +390,6 @@ enum SummaryCLI: String, CaseIterable {
         return (fixed.contains(folder) ? [] : [folder]) + fixed + systemDirectories
     }
 
-    /// The arguments, and the text for stdin. Measured with agy: `-p` takes
-    /// the prompt as its value, so agy's flags come first and the prompt stays
-    /// on the command line (agy has no stdin mode for plain text). No agy flag
-    /// turns its tools off; `--sandbox` limits its terminal. ARG_MAX (1 MB, about
-    /// 15 hours of speech) limits that argument; a longer prompt fails to start agy.
-    /// claude reads the prompt on stdin, so it does not show in `ps`.
-    /// `--tools ""` turns every tool off, and `--strict-mcp-config` without
-    /// `--mcp-config` loads no MCP server. Not `--bare`: it needs an API key and
-    /// fails with a subscription login.
     func tierLabel(_ tier: SummaryTier) -> String {
         switch (self, tier) {
         case (.antigravity, .meeting): "default model"
@@ -375,6 +399,12 @@ enum SummaryCLI: String, CaseIterable {
         }
     }
 
+    /// The arguments, and the text for stdin. Measured with agy: `-p` takes
+    /// the prompt as its value, so agy's flags come first and the prompt stays
+    /// on the command line (agy has no stdin mode for plain text). No agy flag
+    /// turns its tools off; `--sandbox` limits its terminal. ARG_MAX (1 MB, about
+    /// 15 hours of speech) limits that argument; a longer prompt fails to start agy.
+    /// claude reads the prompt on stdin, so it does not show in `ps`.
     func invocation(prompt: String, tier: SummaryTier) -> (arguments: [String], input: String?) {
         switch (self, tier) {
         case (.antigravity, .meeting):
@@ -382,9 +412,9 @@ enum SummaryCLI: String, CaseIterable {
         case (.antigravity, .background):
             return (["--sandbox", "--disable-slash-commands", "--model", "gemini-4-carbon", "--effort", "high", "-p", prompt], nil)
         case (.claude, .meeting):
-            return (["-p", "--model", "sonnet", "--effort", "medium", "--tools", "", "--no-session-persistence", "--strict-mcp-config"], prompt)
+            return (["-p", "--model", "sonnet", "--effort", "medium"] + Self.claudeIsolation, prompt)
         case (.claude, .background):
-            return (["-p", "--model", "opus", "--effort", "high", "--tools", "", "--no-session-persistence", "--strict-mcp-config"], prompt)
+            return (["-p", "--model", "opus", "--effort", "high"] + Self.claudeIsolation, prompt)
         }
     }
 }
@@ -407,6 +437,13 @@ enum SummaryFeature: Equatable, Sendable {
         case .prepBrief: "AI Prep Brief"
         }
     }
+
+    fileprivate var log: Log {
+        switch self {
+        case .ask, .backgroundGeneration, .prepBrief: .meeting
+        case .knowledgeBaseDraft, .knowledgeBaseSetup: .knowledgeBase
+        }
+    }
 }
 
 struct SummaryFailure: Equatable, CustomStringConvertible {
@@ -414,13 +451,30 @@ struct SummaryFailure: Equatable, CustomStringConvertible {
         case notInstalled(searched: [String])
         case notLoggedIn
         case couldNotLaunch(String)
+        /// `stderrTail` is the end of stdout when stderr is empty: claude prints its errors there.
         case exited(status: Int32, stderrTail: String)
+        /// The user's plan has no usage left for now. The text is what the CLI printed, which can say
+        /// when the limit resets.
+        case usageLimit(String)
         case timedOut
         case emptyOutput
+        /// A refusal, a question, or a text that stops early. See `SummaryReply.isSummary`.
+        case notASummary
         case noAPIKey
         case api(LLMError)
         case onDevice(OnDeviceModelError)
         case unsupportedByEngine(SummaryFeature)
+
+        /// A new try a moment later can work: no connection, too many requests, or an overloaded
+        /// service. Never a login, a key, or a usage limit.
+        var isTemporary: Bool {
+            switch self {
+            case .api(.network), .api(.rateLimited), .api(.unavailable): true
+            case .exited(_, let output):
+                output.contains(/overloaded|api error: 5\d\d|rate limit|connection error|unable to connect|network error|econnreset|econnrefused|etimedout|enotfound/.ignoresCase())
+            default: false
+            }
+        }
     }
     let engine: SummaryEngine
     let reason: Reason
@@ -434,8 +488,10 @@ struct SummaryFailure: Equatable, CustomStringConvertible {
         switch reason {
         case .notInstalled(let searched):
             return "\(name, privacy: .public) is not installed. Mysli looked for it at \(searched.joined(separator: ", ")) and in the PATH of the login shell."
-        case .notLoggedIn, .timedOut, .emptyOutput, .noAPIKey, .onDevice, .unsupportedByEngine:
+        case .notLoggedIn, .timedOut, .emptyOutput, .notASummary, .noAPIKey, .onDevice, .unsupportedByEngine:
             return "\(description, privacy: .public)"
+        case .usageLimit(let message):
+            return "\(name, privacy: .public) reached a usage limit: \(message)"
         case .couldNotLaunch(let message):
             return "\(name, privacy: .public) could not start: \(message)"
         case .exited(let status, let stderrTail):
@@ -463,15 +519,17 @@ struct SummaryFailure: Equatable, CustomStringConvertible {
         case .couldNotLaunch(let message):
             return "\(name) could not start: \(message)"
         case .exited(let status, let stderrTail):
-            let detail = stderrTail.split(whereSeparator: \.isNewline)
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
-                .joined(separator: " ")
+            let detail = Self.oneLine(stderrTail)
             return detail.isEmpty ? "\(name) exited with status \(status)" : "\(name) exited with status \(status): \(detail)"
+        case .usageLimit(let message):
+            return "\(engine.title) reached its usage limit: “\(Self.oneLine(message))” "
+                + "Wait until the limit resets, or choose another AI tool in \(SettingsPage.ai.settingsPath)."
         case .timedOut:
             return "\(name) took too long and was stopped"
         case .emptyOutput:
             return engine.noSummary
+        case .notASummary:
+            return "\(name) answered, but the answer was not a complete summary"
         case .noAPIKey:
             return "\(name) has no API key. \(engine.setUpHint)"
         case .api(let error):
@@ -481,6 +539,13 @@ struct SummaryFailure: Equatable, CustomStringConvertible {
         case .unsupportedByEngine(let feature):
             return "\(feature.title) is not available with \(engine.title) because the on-device model’s context window is too small. Choose another summary tool in \(SettingsPage.ai.settingsPath)."
         }
+    }
+
+    private static func oneLine(_ text: String) -> String {
+        text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
     }
 
     private static func description(of error: OnDeviceModelError) -> String {
@@ -543,8 +608,9 @@ struct SummaryFailure: Equatable, CustomStringConvertible {
 /// What the user can do after every summary tool of a job failed.
 enum SummaryNextStep: Equatable {
     case installTool
-    /// The start of a sentence that the caller ends, for example with ", then try again.".
-    case fixKey(String)
+    /// What to do before a new try, as the start of a sentence that the caller ends, for example with
+    /// ", then try again.".
+    case doFirst(String)
     case retry
 }
 
@@ -561,17 +627,30 @@ extension [SummaryFailure] {
     var nextStep: SummaryNextStep {
         let page = SettingsPage.ai.settingsPath
         if noToolInstalled { return .installTool }
-        if noAPIKeySaved { return .fixKey("Add a key in \(page)") }
-        if count == 1, first?.reason == .api(.invalidKey) { return .fixKey("Check the key in \(page)") }
-        return .retry
+        if noAPIKeySaved { return .doFirst("Add a key in \(page)") }
+        switch onlyFailureOfAnInstalledTool?.reason {
+        case .api(.invalidKey): return .doFirst("Check the key in \(page)")
+        case .notLoggedIn: return .doFirst("Log in to it in Terminal")
+        case .usageLimit: return .doFirst("Wait until the limit resets, or choose another AI tool in \(page)")
+        default: return .retry
+        }
+    }
+
+    /// With Automatic, most users have only one of the CLIs, and its failure is the one that matters.
+    private var onlyFailureOfAnInstalledTool: SummaryFailure? {
+        let installed = filter { if case .notInstalled = $0.reason { false } else { true } }
+        return installed.count == 1 ? installed[0] : nil
     }
 
     /// One sentence without its full stop, for a notification or the notes panel.
     var shortReason: String {
         if noToolInstalled { return "No summary tool is installed" }
         if noAPIKeySaved { return "No API key is saved" }
-        if count == 1, let failure = first {
+        if let failure = onlyFailureOfAnInstalledTool {
             switch failure.reason {
+            case .notLoggedIn: return "\(failure.engine.title) is not logged in"
+            case .usageLimit: return "\(failure.engine.title) reached its usage limit"
+            case .notASummary: return "\(failure.engine.title) did not send a complete summary"
             case .api(let error): return SummaryFailure.shortReason(of: error, from: failure.engine.title)
             case .onDevice(let error): return SummaryFailure.shortReason(of: error)
             case .unsupportedByEngine(let feature): return "\(feature.title) is not available with \(failure.engine.title)"
@@ -617,8 +696,10 @@ struct Summarizer {
     private let timeout: Duration
     private let context: MeetingContextFile?
     private let onDeviceModel: any OnDeviceLanguageModeling
+    private let waitToRetry: @Sendable () async throws -> Void
 
     /// `shellPaths` has no default: without `.shared`, a CLI that only the login shell finds counts as not installed.
+    /// `waitToRetry` runs before the second try of a tool that failed for a temporary reason.
     init(runner: CommandRunning = ProcessCommandRunner(),
          keys: APIKeyStoring,
          transport: HTTPTransport,
@@ -627,7 +708,8 @@ struct Summarizer {
          isExecutable: @escaping (String) -> Bool = SummaryCLI.isExecutable,
          timeout: Duration = .seconds(600),
          context: MeetingContextFile? = nil,
-         onDeviceModel: any OnDeviceLanguageModeling = UnavailableOnDeviceLanguageModel()) {
+         onDeviceModel: any OnDeviceLanguageModeling = UnavailableOnDeviceLanguageModel(),
+         waitToRetry: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(15)) }) {
         self.runner = runner
         self.keys = keys
         clients = LLMClients(transport: transport)
@@ -637,6 +719,7 @@ struct Summarizer {
         self.timeout = timeout
         self.context = context
         self.onDeviceModel = onDeviceModel
+        self.waitToRetry = waitToRetry
     }
 
     @concurrent
@@ -657,7 +740,7 @@ struct Summarizer {
             return made
         }
 
-        switch await run(engines: engines, execute: { engine in
+        switch await run(engines: engines, feature: nil, execute: { engine in
             switch engine {
             case .cli(let cli, let tier):
                 return await output(of: cli, tier: tier, prompt: fullPrompt())
@@ -676,9 +759,12 @@ struct Summarizer {
                 )
                 return await outputOnDevice(input)
             }
-        }, parse: { text -> SummaryReply? in
+        }, parse: { text, engine -> Parsed<SummaryReply> in
             let reply = SummaryReply.parse(text)
-            return reply.notes.isEmpty ? nil : reply
+            if reply.notes.isEmpty { return .refused(.emptyOutput) }
+            // The on-device prompt asks for no review block, and its model reports a refusal as an error.
+            if engine != .appleOnDevice, !SummaryReply.isSummary(text, style: style) { return .refused(.notASummary) }
+            return .value(reply)
         }) {
         case .written(let reply, let engine, let failures):
             return .written(markdown: reply.notes, suspects: reply.suspects, by: engine, after: failures)
@@ -727,34 +813,64 @@ struct Summarizer {
 
     private func runPrompt<Value>(_ prompt: String, engines: [SummaryEngine], feature: SummaryFeature,
                                   parse: @Sendable (String) -> Value?) async -> RunOutcome<Value> {
-        await run(engines: engines, execute: { engine in
+        await run(engines: engines, feature: feature, execute: { engine in
             switch engine {
             case .cli(let cli, let tier): await output(of: cli, tier: tier, prompt: prompt)
             case .api(let model, let tier): await output(of: model, tier: tier, prompt: prompt)
             case .appleOnDevice: .failed(.unsupportedByEngine(feature))
             }
-        }, parse: parse)
+        }, parse: { text, _ in parse(text).map(Parsed.value) ?? .refused(.emptyOutput) })
     }
 
-    private func run<Value>(engines: [SummaryEngine],
+    private enum Parsed<Value> {
+        case value(Value)
+        case refused(SummaryFailure.Reason)
+    }
+
+    private enum Attempt<Value> {
+        case written(Value)
+        case failed(SummaryFailure.Reason)
+        case cancelled
+    }
+
+    /// `feature` is nil for a meeting summary. Only a summary waits and tries a temporary failure again,
+    /// because nobody waits in front of it. `MeetingProcessor` logs the failures of a summary.
+    private func run<Value>(engines: [SummaryEngine], feature: SummaryFeature?,
                             execute: (SummaryEngine) async -> Output,
-                            parse: @Sendable (String) -> Value?) async -> RunOutcome<Value> {
+                            parse: @Sendable (String, SummaryEngine) -> Parsed<Value>) async -> RunOutcome<Value> {
+        func attempt(_ engine: SummaryEngine) async -> Attempt<Value> {
+            switch await execute(engine) {
+            case .reply(let text):
+                switch parse(text, engine) {
+                case .value(let value): return .written(value)
+                case .refused(let reason):
+                    if case .cli(let cli, _) = engine, let failure = cli.accountFailure(in: text) { return .failed(failure) }
+                    return .failed(reason)
+                }
+            case .failed(let reason): return .failed(reason)
+            case .cancelled: return .cancelled
+            }
+        }
+
         var failures: [SummaryFailure] = []
         for engine in engines {
             if Task.isCancelled { return .cancelled }
-            let reason: SummaryFailure.Reason
-            switch await execute(engine) {
-            case .reply(let text):
-                if let parsed = parse(text) {
-                    return .written(parsed, by: engine, after: failures)
-                }
-                reason = .emptyOutput
-            case .failed(let failure):
-                reason = failure
+            var result = await attempt(engine)
+            if feature == nil, case .failed(let reason) = result, reason.isTemporary {
+                Log.meeting.notice("\(SummaryFailure(engine: engine, reason: reason).logMessage). This can be temporary, so Mysli tries it once more.")
+                do { try await waitToRetry() } catch { return .cancelled }
+                result = await attempt(engine)
+            }
+            switch result {
+            case .written(let value):
+                return .written(value, by: engine, after: failures)
+            case .failed(let reason):
+                let failure = SummaryFailure(engine: engine, reason: reason)
+                if let feature { feature.log.error("\(feature.title, privacy: .public) failed: \(failure.logMessage)") }
+                failures.append(failure)
             case .cancelled:
                 return .cancelled
             }
-            failures.append(SummaryFailure(engine: engine, reason: reason))
         }
         if Task.isCancelled { return .cancelled }
         return .failed(failures)
@@ -791,8 +907,12 @@ struct Summarizer {
                                               searchPath: searchPath, timeout: timeout)
             switch result.termination {
             case .exited(0): return .reply(result.stdout)
-            case .exited where cli.isLoginFailure(stdout: result.stdout): return .failed(.notLoggedIn)
-            case .exited(let status): return .failed(.exited(status: status, stderrTail: String(result.stderr.suffix(300))))
+            case .exited(let status):
+                if let failure = cli.accountFailure(in: result.stdout) ?? cli.accountFailure(in: result.stderr) {
+                    return .failed(failure)
+                }
+                let stderrIsEmpty = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                return .failed(.exited(status: status, stderrTail: String((stderrIsEmpty ? result.stdout : result.stderr).suffix(300))))
             case .timedOut: return .failed(.timedOut)
             }
         } catch is CancellationError {

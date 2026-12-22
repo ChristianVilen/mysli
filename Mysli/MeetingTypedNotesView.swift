@@ -19,6 +19,13 @@ final class MeetingTypedNotesView: NSView {
     }
     /// Fired whenever the number of non-empty notes or screenshots changes.
     var onContentCountChanged: ((Int) -> Void)?
+    /// Fires when a note row comes or goes, so `keyViews` changed.
+    var onRowsChanged: (() -> Void)?
+    /// The controls and the notes in reading order, for Tab.
+    var keyViews: [NSView] {
+        [pinButton, snapButton] + stack.arrangedSubviews.compactMap { $0 as? MeetingNoteRowView }.flatMap(\.keyViews)
+            + [retry, reload, update]
+    }
     private(set) var isDropTargeted = false
     var isFindBarVisible: Bool { scroll.isFindBarVisible }
     let findClient = MultiTextViewFinderClient()
@@ -357,8 +364,10 @@ final class MeetingTypedNotesView: NSView {
 
     private func render() {
         let ids = Set(session.entries.map(\.id))
+        var rowsChanged = false
         for view in stack.arrangedSubviews {
             guard let row = view as? MeetingNoteRowView, !ids.contains(row.editor.entryID) else { continue }
+            rowsChanged = true
             stack.removeArrangedSubview(row)
             row.removeFromSuperview()
         }
@@ -371,6 +380,7 @@ final class MeetingTypedNotesView: NSView {
             }
             row.onTimestampClick = onTimestampClick
             if index >= stack.arrangedSubviews.count || stack.arrangedSubviews[index] !== row {
+                rowsChanged = true
                 stack.insertArrangedSubview(row, at: index)
                 row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
             }
@@ -383,6 +393,7 @@ final class MeetingTypedNotesView: NSView {
         summaryLabel.stringValue = session.summaryMessage
         saveFixes.isHidden = session.saveError == nil
         update.isEnabled = session.canUpdateSummary
+        if rowsChanged { onRowsChanged?() }
     }
 
     private func makeEditor(_ entry: MeetingNoteEntry) -> NoteRowTextView {
@@ -444,6 +455,7 @@ final class MeetingTypedNotesView: NSView {
 private final class MeetingNoteRowView: NSStackView {
     let editor: NoteRowTextView
     var onTimestampClick: ((TimeInterval) -> Void)?
+    var keyViews: [NSView] { [timeButton, editor] }
     private let timeLabel = NSTextField.makeLabel(size: 11, color: .secondaryLabelColor)
     private lazy var timeButton: NSButton = {
         let button = NSButton(title: "", target: self, action: #selector(timestampClicked))

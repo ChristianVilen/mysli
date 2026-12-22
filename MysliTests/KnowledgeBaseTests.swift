@@ -1,4 +1,5 @@
 import AppKit
+import os
 import XCTest
 @testable import Mysli
 
@@ -122,6 +123,35 @@ final class KnowledgeBaseTests: XCTestCase {
         XCTAssertTrue(prefix?.hasSuffix("…") == true)
     }
 
+    func testScanLogsHowManyPagesAndFoldersItCouldNotReadButNoNames() async throws {
+        let vault = tempDir.appendingPathComponent("Anna vault")
+        _ = try writeFile("Good.md", content: "# Good\n", in: vault)
+        _ = try writeFile("Anna salary.md", content: "a\0b", in: vault)
+        let locked = try writeFile("Anna locked.md", content: "# Locked\n", in: vault)
+        _ = try writeFile("Anna folder/Page.md", content: "# Page\n", in: vault)
+        let folder = vault.appendingPathComponent("Anna folder")
+        let manager = FileManager.default
+        try manager.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        try manager.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        let logged = OSAllocatedUnfairLock(initialState: [String]())
+        let log = Log(category: "knowledgeBase", output: LogOutput(unified: { line in logged.withLock { $0.append(line.message) } }))
+        func store(_ url: URL) -> LocalMarkdownKnowledgeBase {
+            LocalMarkdownKnowledgeBase(profile: KnowledgeBaseProfile(name: "Anna", kind: .localFolder(path: url.path)), log: log)
+        }
+
+        let pages = try await store(vault).listPages()
+        XCTAssertEqual(pages.map(\.relativePath), ["Good.md"])
+        let line = try XCTUnwrap(logged.withLock(\.first))
+        XCTAssertTrue(line.contains("2 pages and 1 folders"), line)
+        XCTAssertTrue(line.contains("not text: 1") && line.contains("POSIX 13: 1"), line)
+        XCTAssertFalse(line.contains("Anna"), line)
+
+        _ = try await store(tempDir.appendingPathComponent("Anna gone")).listPages()
+        XCTAssertEqual(logged.withLock(\.count), 2)
+        XCTAssertFalse(logged.withLock(\.last)?.contains("Anna") == true)
+    }
+
     func testLocalStoreFindsDuplicatesByKeyAndDateTitle() async throws {
         let vault = tempDir.appendingPathComponent("vault")
         _ = try writeFile("Meetings/2026-12-10 Platform Sync.md", content: """
@@ -170,6 +200,98 @@ final class KnowledgeBaseTests: XCTestCase {
             _ = try await store.writePage(KnowledgeBasePageDraft(relativePath: "ok.md", markdown: "a\0b", mode: .create))
             XCTFail("Expected containsNUL")
         } catch KnowledgeBaseStoreError.containsNUL {}
+    }
+
+    private func makeStore(vault: URL) throws -> LocalMarkdownKnowledgeBase {
+        try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+        return LocalMarkdownKnowledgeBase(profile: KnowledgeBaseProfile(name: "Vault", kind: .localFolder(path: vault.path)))
+    }
+
+    private func writeError(_ store: LocalMarkdownKnowledgeBase, _ path: String, _ markdown: String = "new",
+                            _ mode: KnowledgeBasePageDraft.Mode = .create) async -> KnowledgeBaseStoreError? {
+        do {
+            _ = try await store.writePage(KnowledgeBasePageDraft(relativePath: path, markdown: markdown, mode: mode))
+            return nil
+        } catch {
+            return error as? KnowledgeBaseStoreError
+        }
+    }
+
+    func testCreateNeverReplacesAFileAndLeavesNoTemporaryFile() async throws {
+        let vault = tempDir.appendingPathComponent("vault")
+        let store = try makeStore(vault: vault)
+        let url = try writeFile("Page.md", content: "old", in: vault)
+        try FileManager.default.createSymbolicLink(at: vault.appendingPathComponent("Link.md"), withDestinationURL: url)
+
+        let overPage = await writeError(store, "Page.md")
+        let overLink = await writeError(store, "Link.md")
+        let free = await writeError(store, "Free.md")
+
+        XCTAssertEqual(overPage, .pageExists)
+        XCTAssertEqual(overLink, .pageExists)
+        XCTAssertNil(free)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "old")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: vault.path).sorted(), ["Free.md", "Link.md", "Page.md"])
+    }
+
+    func testUpdateReplacesOnlyThePageThatWasRead() async throws {
+        let vault = tempDir.appendingPathComponent("vault")
+        let store = try makeStore(vault: vault)
+        let url = try writeFile("Page.md", content: "read", in: vault)
+        let mode = KnowledgeBasePageDraft.Mode.update(existingID: KnowledgeBasePageID("Page.md"), readMarkdown: "read")
+
+        let same = await writeError(store, "Page.md", "new", mode)
+        XCTAssertNil(same)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "new")
+
+        let changed = await writeError(store, "Page.md", "newer", mode)
+        XCTAssertEqual(changed, .pageChanged)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "new")
+
+        try FileManager.default.removeItem(at: url)
+        let missing = await writeError(store, "Page.md", "newer", mode)
+        XCTAssertEqual(missing, .pageMissing)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+
+        let otherPath = await writeError(store, "Other.md", "newer", mode)
+        XCTAssertEqual(otherPath, .invalidPath("Other.md"))
+    }
+
+    func testWriteAcceptsOnlyVisibleMarkdownPaths() async throws {
+        let vault = tempDir.appendingPathComponent("vault")
+        let store = try makeStore(vault: vault)
+        let hidden = vault.appendingPathComponent(".obsidian")
+        try FileManager.default.createDirectory(at: hidden, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: vault.appendingPathComponent("Linked"), withDestinationURL: hidden)
+
+        for path in ["../a.md", "/tmp/a.md", "~/a.md", "A\\b.md", "A/", "A/b", "A/b.txt", ".git/a.md", ".obsidian/a.md",
+                     "A/.hidden.md", "Linked/a.md", "Linked/New/a.md"] {
+            let error = await writeError(store, path)
+            XCTAssertEqual(error, .invalidPath(path))
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: hidden.path), [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: vault.appendingPathComponent("A").path))
+
+        let upperCase = await writeError(store, "A/b.MARKDOWN")
+        XCTAssertNil(upperCase)
+    }
+
+    func testWholePageIsNeverCut() async throws {
+        let vault = tempDir.appendingPathComponent("vault")
+        let store = try makeStore(vault: vault)
+        _ = try writeFile("Page.md", content: "12345678\n", in: vault)
+        let id = KnowledgeBasePageID("Page.md")
+
+        let whole = try await store.readWholePage(id: id, maxBytes: 9)
+        XCTAssertEqual(whole, "12345678\n")
+        do {
+            _ = try await store.readWholePage(id: id, maxBytes: 8)
+            XCTFail("Expected pageTooLarge")
+        } catch KnowledgeBaseStoreError.pageTooLarge(maxBytes: 8) {}
+        do {
+            _ = try await store.readWholePage(id: KnowledgeBasePageID("Gone.md"), maxBytes: 8)
+            XCTFail("Expected pageMissing")
+        } catch KnowledgeBaseStoreError.pageMissing {}
     }
 
     // MARK: - Setup Scanner & Reply Parsing
@@ -481,6 +603,11 @@ final class KnowledgeBaseTests: XCTestCase {
             onSave: { savedProfile = $0 },
             onDismiss: { _ in }
         )
+        for control in [sheet.nameField, sheet.instructionsField, sheet.glossaryField, sheet.meetingsDestinationField,
+                        sheet.dedupKeyField, sheet.excludeFoldersField, sheet.summaryContextSwitch, sheet.askSwitch,
+                        sheet.defaultSwitch, sheet.detectWithAIButton, sheet.cancelDetectButton, sheet.detectProgress] as [NSView] {
+            XCTAssertFalse(control.accessibilityLabel()?.isEmpty ?? true, "\(control) has no VoiceOver label")
+        }
         await sheet.runAIDetection().value
 
         XCTAssertEqual(sheet.nameField.stringValue, "Detected Docs")

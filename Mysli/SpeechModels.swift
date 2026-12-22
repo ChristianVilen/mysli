@@ -129,7 +129,7 @@ final class SpeechModels: SpeechModelDownloading {
                     try await model.remove()
                     Log.meeting.notice("Removed the \(model.label, privacy: .public) model")
                 } catch {
-                    Log.meeting.error("Could not remove the \(model.label, privacy: .public) model: \(error.localizedDescription)")
+                    Log.meeting.error("Could not remove the \(model.label, privacy: .public) model: \(ErrorTag(error))")
                     failure = error.localizedDescription
                 }
             }
@@ -197,7 +197,7 @@ final class SpeechModels: SpeechModelDownloading {
             } catch {
                 guard !Task.isCancelled else { return }
                 downloadNeeds = nil
-                Log.meeting.error("Speech model download failed: \(error.localizedDescription)")
+                Log.meeting.error("Speech model download failed: \(ErrorTag(error))")
                 state = .failed(error.localizedDescription)
             }
         }

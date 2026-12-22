@@ -23,6 +23,34 @@ struct KeyCombination: Equatable, Hashable {
 
     var hasModifier: Bool { modifiers != 0 }
 
+    /// Shift or Option alone with a printing key. Option+Space is not here: it is a usual launcher shortcut,
+    /// and it types only a space.
+    var typesText: Bool {
+        switch Int(modifiers) {
+        case shiftKey: Self.printingKeyCodes.contains(Int(keyCode))
+        case optionKey: Self.printingKeyCodes.contains(Int(keyCode)) && Int(keyCode) != kVK_Space
+        default: false
+        }
+    }
+
+    /// Command alone with the key of Copy, Paste, Cut, Undo, Select All, Quit, Close, or Save.
+    var isEditingCommand: Bool {
+        Int(modifiers) == cmdKey && Self.editingCommandKeyCodes.contains(Int(keyCode))
+    }
+
+    private static let editingCommandKeyCodes: Set<Int> = [
+        kVK_ANSI_C, kVK_ANSI_V, kVK_ANSI_X, kVK_ANSI_Z, kVK_ANSI_A, kVK_ANSI_Q, kVK_ANSI_W, kVK_ANSI_S
+    ]
+
+    /// The virtual key codes from A (0) to Grave (50) all print, except Return and Tab. The rest is on the keypad
+    /// and on Japanese keyboards.
+    private static let printingKeyCodes: Set<Int> = Set(kVK_ANSI_A...kVK_ANSI_Grave)
+        .subtracting([kVK_Return, kVK_Tab])
+        .union(kVK_ANSI_Keypad0...kVK_ANSI_Keypad7)
+        .union([kVK_ANSI_Keypad8, kVK_ANSI_Keypad9, kVK_ANSI_KeypadDecimal, kVK_ANSI_KeypadMultiply, kVK_ANSI_KeypadPlus,
+                kVK_ANSI_KeypadDivide, kVK_ANSI_KeypadMinus, kVK_ANSI_KeypadEquals, kVK_JIS_Yen, kVK_JIS_Underscore,
+                kVK_JIS_KeypadComma])
+
     static func isModifierKeyCode(_ keyCode: UInt32) -> Bool {
         modifierKeyCodes.contains(keyCode)
     }
@@ -188,10 +216,16 @@ struct KeyCombination: Equatable, Hashable {
 enum ShortcutValidationError: Equatable {
     case notCustomizable
     case missingModifier
+    case typesText
+    case editingCommand
     case duplicate(HotkeyShortcut)
 
     var message: String {
         switch self {
+        case .typesText:
+            return "This key types text. Add Control or Command."
+        case .editingCommand:
+            return "Apps use this for a common command, such as Copy or Quit. Add another modifier key."
         case .notCustomizable:
             return "This shortcut cannot be changed."
         case .missingModifier:

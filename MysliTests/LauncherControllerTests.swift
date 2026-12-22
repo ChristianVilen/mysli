@@ -622,6 +622,26 @@ final class LauncherControllerTests: XCTestCase {
         panel.reload()
         try snap("09-menu-search")
 
+        for (query, name) in [("export", "09b-menu-cut"), ("zzz", "09c-menu-cut-no-match")] {
+            controller.seedPreviewState(
+                apps: [],
+                query: query,
+                mode: .menu,
+                frontApp: LauncherMenuFixtures.xcodeApp,
+                menuSnapshot: .preview(
+                    frontApp: LauncherMenuFixtures.xcodeApp,
+                    items: LauncherMenuFixtures.sampleSnapshot().items,
+                    truncated: true
+                )
+            )
+            panel.reload()
+            try snap(name)
+        }
+
+        controller.seedPreviewState(apps: [], query: "zzz", mode: .files)
+        panel.reload()
+        try snap("11b-files-no-match")
+
         controller.seedPreviewState(
             apps: [],
             query: "",
@@ -687,7 +707,7 @@ final class LauncherControllerTests: XCTestCase {
             apps: [],
             query: "launcher",
             mode: .files,
-            fileMatches: [LauncherFileFixtures.sampleMatches()[1], LauncherFileFixtures.sampleMatches()[0]],
+            fileMatches: [LauncherFileFixtures.sampleMatches()[1]],
             expandedFilePreviewVisual: .text(sampleSwift, language: .code(.swift), truncated: false)
         )
         panel.reload()

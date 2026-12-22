@@ -74,9 +74,9 @@ package-local notary_profile="mysli-notary": build-release
 changelog bump="patch":
     python3 scripts/changelog.py draft --bump {{bump}}
 
-# Make a public release: drafts plain-English changelog locally (if missing), pushes it to update
-# getmysli.app/changelog, then starts release.yml on GitHub (signs, notarizes, publishes DMG/zip/appcast,
-# and updates the Homebrew cask).
+# Make a public release: drafts plain-English changelog locally (if missing), pushes it, then starts
+# release.yml on GitHub (signs, notarizes, publishes DMG/zip/appcast, and updates the Homebrew cask).
+# getmysli.app shows the new version when the release is public.
 release bump="patch":
     #!/bin/bash
     set -euo pipefail

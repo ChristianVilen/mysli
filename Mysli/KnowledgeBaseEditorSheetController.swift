@@ -143,6 +143,7 @@ final class KnowledgeBaseEditorSheetController: NSWindowController {
                 let note = proposal.rationale ?? "Detected setup fields from this folder. Review before saving."
                 self.setDetecting(false, message: note, isError: false)
             case .failed(let failures):
+                Log.knowledgeBase.error("Could not detect a knowledge base setup: \(failures.logSummary)")
                 let text = failures.isEmpty
                     ? "Could not detect setup with AI."
                     : failures.map(\.description).joined(separator: "\n")
@@ -262,6 +263,14 @@ final class KnowledgeBaseEditorSheetController: NSWindowController {
             field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             field.setContentHuggingPriority(.defaultLow, for: .horizontal)
             field.setAccessibilityLabel(label)
+        }
+
+        for (view, label) in [
+            (summaryContextSwitch, "Use for summary context"), (askSwitch, "Include in Ask"),
+            (defaultSwitch, "Default knowledge base"),
+            (cancelDetectButton, "Stop detecting the setup"), (detectProgress, "Detecting the setup")
+        ] as [(NSView, String)] {
+            view.setAccessibilityLabel(label)
         }
 
         detectWithAIButton.bezelStyle = .rounded

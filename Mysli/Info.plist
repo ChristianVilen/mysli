@@ -35,6 +35,6 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Mysli records your microphone for meeting notes and while you hold the dictation key. It transcribes the audio on this Mac.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Mysli reads calendar event titles and times, and checks events for a video meeting link, to offer recording reminders. It never changes your calendars or starts or stops recording automatically.</string>
+	<string>Mysli reads calendar event titles and times, and checks events for a video meeting link, to offer recording reminders. It never changes your calendars. It starts a recording by itself only for a meeting where you turn on Auto-record.</string>
 </dict>
 </plist>

@@ -147,14 +147,16 @@ struct LocalMarkdownKnowledgeBase: KnowledgeBaseStore {
     static let markdownExtensions: Set<String> = ["md", "markdown"]
 
     let profile: KnowledgeBaseProfile
+    private let log: Log
 
-    init(profile: KnowledgeBaseProfile) {
+    init(profile: KnowledgeBaseProfile, log: Log = .knowledgeBase) {
         self.profile = profile
+        self.log = log
     }
 
     @concurrent
     func listPages() async throws -> [KnowledgeBasePageSummary] {
-        try Self.scanPages(profile: profile)
+        Self.scanPages(profile: profile, log: log)
     }
 
     @concurrent
@@ -164,6 +166,23 @@ struct LocalMarkdownKnowledgeBase: KnowledgeBaseStore {
             return nil
         }
         return Self.readPrefixUTF8(at: fileURL, maxBytes: maxBytes, appendEllipsis: true)
+    }
+
+    @concurrent
+    func readWholePage(id: KnowledgeBasePageID, maxBytes: Int) async throws -> String {
+        guard let root = Self.canonicalRoot(for: profile) else { throw Self.folderUnavailable }
+        guard let url = Self.validatedFileURL(relativePath: id.rawValue, inside: root) else {
+            throw KnowledgeBaseStoreError.invalidPath(id.rawValue)
+        }
+        guard FileManager.default.fileExists(atPath: url.path) else { throw KnowledgeBaseStoreError.pageMissing }
+        guard let bytes = Self.readPrefixBytes(at: url, maxBytes: maxBytes + 1) else {
+            throw KnowledgeBaseStoreError.pageUnreadable
+        }
+        guard bytes.count <= maxBytes else { throw KnowledgeBaseStoreError.pageTooLarge(maxBytes: maxBytes) }
+        guard !bytes.contains(0), let text = String(validating: bytes, as: UTF8.self) else {
+            throw KnowledgeBaseStoreError.pageUnreadable
+        }
+        return text
     }
 
     @concurrent
@@ -181,31 +200,107 @@ struct LocalMarkdownKnowledgeBase: KnowledgeBaseStore {
         guard !draft.markdown.utf8.contains(0) else {
             throw KnowledgeBaseStoreError.containsNUL
         }
-        guard let root = Self.canonicalRoot(for: profile) else {
-            throw KnowledgeBaseStoreError.unavailable("The knowledge base folder is unavailable.")
-        }
-        guard let normalizedRelative = Self.normalizedRelativePath(draft.relativePath) else {
-            throw KnowledgeBaseStoreError.invalidPath(draft.relativePath)
-        }
-        let target = root.appendingPathComponent(normalizedRelative)
-        let parent = target.deletingLastPathComponent()
-        // Validate every existing ancestor resolves inside the canonical vault root before creating folders.
-        guard Self.isPathInsideRoot(target, canonicalRoot: root) else {
-            throw KnowledgeBaseStoreError.invalidPath(draft.relativePath)
-        }
+        guard let root = Self.canonicalRoot(for: profile) else { throw Self.folderUnavailable }
+        let notAllowed = KnowledgeBaseStoreError.invalidPath(draft.relativePath)
+        guard let relativePath = Self.writableRelativePath(draft.relativePath) else { throw notAllowed }
+        let target = root.appendingPathComponent(relativePath)
+        let data = Data(draft.markdown.utf8)
         do {
-            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-            let resolvedTarget = target.resolvingSymlinksInPath()
-            guard Self.isCanonicalPath(resolvedTarget.path, insideRootPath: root.path) else {
-                throw KnowledgeBaseStoreError.invalidPath(draft.relativePath)
+            let written: URL
+            switch draft.mode {
+            case .create:
+                // Before the new folders, because a link can lead out of the vault or into a hidden folder.
+                guard Self.isVisible(Self.existingAncestor(of: target), inside: root) else { throw notAllowed }
+                let parent = target.deletingLastPathComponent()
+                try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+                // Not the resolved target: a link that has the name counts as a page that exists.
+                written = parent.resolvingSymlinksInPath().appendingPathComponent(target.lastPathComponent)
+                guard Self.isVisible(written, inside: root) else { throw notAllowed }
+                try Self.createFile(data, at: written)
+            case .update(let existingID, let readMarkdown):
+                written = target.resolvingSymlinksInPath()
+                guard existingID.rawValue == relativePath, Self.isVisible(written, inside: root),
+                      Self.hasMarkdownExtension(written.path) else { throw notAllowed }
+                try Self.replaceFile(at: written, having: readMarkdown, with: data)
             }
-            try Data(draft.markdown.utf8).write(to: resolvedTarget, options: .atomic)
-            return KnowledgeBaseWriteResult(id: KnowledgeBasePageID(normalizedRelative), openURL: resolvedTarget)
+            return KnowledgeBaseWriteResult(id: KnowledgeBasePageID(relativePath), openURL: written)
         } catch let error as KnowledgeBaseStoreError {
             throw error
         } catch {
-            throw KnowledgeBaseStoreError.writeFailed(error.localizedDescription)
+            throw KnowledgeBaseStoreError.writeFailed(error.localizedDescription, cause: ErrorTag(error))
         }
+    }
+
+    // MARK: Writing
+
+    private static let folderUnavailable = KnowledgeBaseStoreError.unavailable("The knowledge base folder is unavailable.")
+
+    /// The path that a page may be written to, or nil. It is relative, ends in `.md` or `.markdown`,
+    /// and has no hidden part, so a page never goes into `.git` or `.obsidian`. Reading allows
+    /// hidden parts, because skill files are often in `.claude/skills`.
+    static func writableRelativePath(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.utf8.contains(0), !trimmed.hasSuffix("/"), !trimmed.contains("\\"),
+              let normalized = normalizedRelativePath(trimmed),
+              !hasHiddenPart(normalized), hasMarkdownExtension(normalized) else { return nil }
+        return normalized
+    }
+
+    private static func hasHiddenPart(_ relativePath: some StringProtocol) -> Bool {
+        relativePath.split(separator: "/").contains { $0.hasPrefix(".") }
+    }
+
+    private static func hasMarkdownExtension(_ path: String) -> Bool {
+        markdownExtensions.contains((path as NSString).pathExtension.lowercased())
+    }
+
+    /// `url` must have its links resolved. Only the part below the root counts as hidden, because
+    /// the user can choose a vault inside a hidden folder.
+    private static func isVisible(_ url: URL, inside root: URL) -> Bool {
+        isCanonicalPath(url.path, insideRootPath: root.path) && !hasHiddenPart(url.path.dropFirst(root.path.count))
+    }
+
+    private static func existingAncestor(of url: URL) -> URL {
+        var current = url.deletingLastPathComponent()
+        while !FileManager.default.fileExists(atPath: current.path), current.path != "/" {
+            current = current.deletingLastPathComponent()
+        }
+        return current.resolvingSymlinksInPath()
+    }
+
+    /// Writes the whole text to a temporary file first and gives it the name only when no file has
+    /// it. So a failed write leaves no half page, and a file that another app just made stays.
+    private static func createFile(_ data: Data, at url: URL) throws {
+        let temporary = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).tmp")
+        defer { unlink(temporary.path) }
+        try data.write(to: temporary, options: .withoutOverwriting)
+        if renamex_np(temporary.path, url.path, UInt32(RENAME_EXCL)) == 0 { return }
+        guard errno == ENOTSUP else { throw createError() }
+        // Some network and external volumes have no exclusive rename. An empty file takes the name there.
+        let descriptor = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o644)
+        guard descriptor >= 0 else { throw createError() }
+        close(descriptor)
+        guard rename(temporary.path, url.path) == 0 else {
+            let error = createError()
+            unlink(url.path)
+            throw error
+        }
+    }
+
+    private static func createError() -> any Error {
+        errno == EEXIST ? KnowledgeBaseStoreError.pageExists : POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+
+    /// Compares bytes, not strings, because Swift strings with different bytes can be equal. An edit
+    /// by another app is lost only when it lands between this read and the rename.
+    private static func replaceFile(at url: URL, having readMarkdown: String, with data: Data) throws {
+        guard FileManager.default.fileExists(atPath: url.path) else { throw KnowledgeBaseStoreError.pageMissing }
+        let expected = readMarkdown.utf8
+        guard let current = readPrefixBytes(at: url, maxBytes: expected.count + 1) else {
+            throw KnowledgeBaseStoreError.pageUnreadable
+        }
+        guard current.elementsEqual(expected) else { throw KnowledgeBaseStoreError.pageChanged }
+        try data.write(to: url, options: .atomic)
     }
 
     // MARK: Scanning & Safety Helpers
@@ -219,15 +314,25 @@ struct LocalMarkdownKnowledgeBase: KnowledgeBaseStore {
         return url.resolvingSymlinksInPath().standardizedFileURL
     }
 
-    static func scanPages(profile: KnowledgeBaseProfile) throws -> [KnowledgeBasePageSummary] {
-        guard let root = canonicalRoot(for: profile) else { return [] }
+    private static func scanPages(profile: KnowledgeBaseProfile, log: Log) -> [KnowledgeBasePageSummary] {
+        guard let root = canonicalRoot(for: profile) else {
+            log.error("A knowledge base has no pages: its folder was not found")
+            return []
+        }
         let excludedNames = Set(profile.excludeFolders.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased() }
             .filter { !$0.isEmpty })
         let fm = FileManager.default
         let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey]
+        var unreadableFolders: [String] = []
+        var unreadablePages: [String] = []
+        defer { logUnreadable(pages: unreadablePages, folders: unreadableFolders, log: log) }
         guard let enumerator = fm.enumerator(at: root,
                                              includingPropertiesForKeys: keys,
-                                             options: [.skipsPackageDescendants]) else {
+                                             options: [.skipsPackageDescendants],
+                                             errorHandler: { _, error in
+                                                 unreadableFolders.append("\(ErrorTag(error))")
+                                                 return true
+                                             }) else {
             return []
         }
 
@@ -258,7 +363,10 @@ struct LocalMarkdownKnowledgeBase: KnowledgeBaseStore {
             guard let relPath, !relPath.isEmpty else { continue }
             guard !isExcluded(nameLower: nameLower, relativePath: relPath, excluded: excludedNames) else { continue }
             guard let safeURL = validatedFileURL(relativePath: relPath, inside: root) else { continue }
-            guard let text = readPrefixUTF8(at: safeURL, maxBytes: metadataScanMaxBytes, appendEllipsis: false) else { continue }
+            guard let text = readPrefixUTF8(at: safeURL, maxBytes: metadataScanMaxBytes, appendEllipsis: false) else {
+                unreadablePages.append(unreadableReason(of: safeURL))
+                continue
+            }
 
             let fallbackTitle = itemURL.deletingPathExtension().lastPathComponent
             let parsed = MarkdownFrontmatter.parse(text, fallbackTitle: fallbackTitle)
@@ -291,6 +399,21 @@ struct LocalMarkdownKnowledgeBase: KnowledgeBaseStore {
         return pages
     }
 
+    private static func logUnreadable(pages: [String], folders: [String], log: Log) {
+        guard !pages.isEmpty || !folders.isEmpty else { return }
+        let reasons = Dictionary(grouping: pages + folders, by: \.self).map { "\($0.key): \($0.value.count)" }.sorted()
+        log.error("A knowledge base scan left out \(pages.count) pages and \(folders.count) folders that it could not read (\(reasons.joined(separator: ", "), privacy: .public))")
+    }
+
+    /// Why `readPrefixUTF8` gave no text. The log shows it, so it never holds a name or a path.
+    private static func unreadableReason(of url: URL) -> String {
+        var info = stat()
+        guard stat(url.path, &info) == 0 else { return "POSIX \(errno)" }
+        if info.st_mode & S_IFMT != S_IFREG { return "not a file" }
+        if info.st_flags & UInt32(SF_DATALESS) != 0 { return "only in iCloud" }
+        return access(url.path, R_OK) == 0 ? "not text" : "POSIX \(errno)"
+    }
+
     static func validatedFileURL(relativePath: String, inside canonicalRoot: URL) -> URL? {
         guard let normalized = normalizedRelativePath(relativePath) else { return nil }
         let candidate = canonicalRoot.appendingPathComponent(normalized)
@@ -302,39 +425,10 @@ struct LocalMarkdownKnowledgeBase: KnowledgeBaseStore {
     /// Reads a regular, non-dataless UTF-8 file up to `maxBytes` bytes without failing on larger files.
     /// Truncates cleanly on a UTF-8 scalar boundary and rejects NUL bytes and iCloud placeholders.
     static func readPrefixUTF8(at url: URL, maxBytes: Int, appendEllipsis: Bool) -> String? {
-        guard maxBytes > 0 else { return nil }
-        var preInfo = stat()
-        guard stat(url.path, &preInfo) == 0 else { return nil }
-        guard (preInfo.st_mode & S_IFMT) == S_IFREG else { return nil }
-        // Never materialize an iCloud placeholder.
-        guard (preInfo.st_flags & UInt32(SF_DATALESS)) == 0 else { return nil }
-
-        let descriptor = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
-        guard descriptor >= 0 else { return nil }
-        defer { close(descriptor) }
-
-        var info = stat()
-        guard fstat(descriptor, &info) == 0,
-              (info.st_mode & S_IFMT) == S_IFREG,
-              (info.st_flags & UInt32(SF_DATALESS)) == 0 else {
-            return nil
-        }
-
+        guard maxBytes > 0, let buffer = readPrefixBytes(at: url, maxBytes: maxBytes + 1) else { return nil }
+        let count = buffer.count
         let ellipsis = "\n…"
         let ellipsisBytes = appendEllipsis && maxBytes > ellipsis.utf8.count ? ellipsis.utf8.count : 0
-        var buffer = [UInt8](repeating: 0, count: maxBytes + 1)
-        var count = 0
-        while count < buffer.count {
-            let readCount = buffer.withUnsafeMutableBytes { ptr in
-                Darwin.read(descriptor, ptr.baseAddress!.advanced(by: count), ptr.count - count)
-            }
-            if readCount == 0 { break }
-            if readCount < 0 {
-                if errno == EINTR { continue }
-                return nil
-            }
-            count += readCount
-        }
 
         let truncated = count > maxBytes
         var sliceEnd = truncated ? max(0, maxBytes - ellipsisBytes) : count
@@ -370,6 +464,42 @@ struct LocalMarkdownKnowledgeBase: KnowledgeBaseStore {
         return text
     }
 
+    /// The first `maxBytes` bytes of a regular file, or nil when it is no regular file, is an iCloud
+    /// placeholder, or cannot be read.
+    private static func readPrefixBytes(at url: URL, maxBytes: Int) -> [UInt8]? {
+        var preInfo = stat()
+        guard stat(url.path, &preInfo) == 0 else { return nil }
+        guard (preInfo.st_mode & S_IFMT) == S_IFREG else { return nil }
+        // Never materialize an iCloud placeholder.
+        guard (preInfo.st_flags & UInt32(SF_DATALESS)) == 0 else { return nil }
+
+        let descriptor = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        defer { close(descriptor) }
+
+        var info = stat()
+        guard fstat(descriptor, &info) == 0,
+              (info.st_mode & S_IFMT) == S_IFREG,
+              (info.st_flags & UInt32(SF_DATALESS)) == 0 else {
+            return nil
+        }
+
+        var buffer = [UInt8](repeating: 0, count: maxBytes)
+        var count = 0
+        while count < buffer.count {
+            let readCount = buffer.withUnsafeMutableBytes { ptr in
+                Darwin.read(descriptor, ptr.baseAddress!.advanced(by: count), ptr.count - count)
+            }
+            if readCount == 0 { break }
+            if readCount < 0 {
+                if errno == EINTR { continue }
+                return nil
+            }
+            count += readCount
+        }
+        return Array(buffer.prefix(count))
+    }
+
     static func normalizedRelativePath(_ raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.hasPrefix("/"), !trimmed.hasPrefix("~") else { return nil }
@@ -382,16 +512,6 @@ struct LocalMarkdownKnowledgeBase: KnowledgeBaseStore {
         let normalizedRoot = rootPath.hasSuffix("/") ? String(rootPath.dropLast()) : rootPath
         if path == normalizedRoot { return true }
         return path.hasPrefix(normalizedRoot + "/")
-    }
-
-    private static func isPathInsideRoot(_ url: URL, canonicalRoot: URL) -> Bool {
-        var current = url.deletingLastPathComponent()
-        while !FileManager.default.fileExists(atPath: current.path) {
-            let parent = current.deletingLastPathComponent()
-            if parent.path == current.path { return false }
-            current = parent
-        }
-        return isCanonicalPath(current.resolvingSymlinksInPath().path, insideRootPath: canonicalRoot.path)
     }
 
     private static func relativePath(of url: URL, rootPathWithSlash: String) -> String? {

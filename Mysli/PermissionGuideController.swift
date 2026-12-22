@@ -121,7 +121,7 @@ final class PermissionGuideController {
         return keyWindow is FloatingPanel
     }
 
-    /// A Grant click in the panel opens its pane through the same actions, so it comes back here.
+    /// An Allow click in the panel opens its pane through the same actions, so it comes back here.
     func paneOpened(_ permission: MysliPermission) {
         cancelPendingClose()
         session.move = PermissionGuideMove()

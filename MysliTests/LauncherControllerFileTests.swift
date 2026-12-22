@@ -199,6 +199,34 @@ final class LauncherControllerFileTests: XCTestCase {
         XCTAssertEqual(controller.selectedFileMetadata, LauncherFileFixtures.launcherDoc)
     }
 
+    func testSearchMadeWhileIndexingRunsAgainWhenTheIndexIsReady() async {
+        fileIndex.indexState = .indexing
+        let controller = makeController()
+        controller.prepareForPresentation(initialMode: .files)
+        controller.setQuery("launcher")
+        await settleAsyncTasks { self.fileIndex.hasReadyWaiter }
+        XCTAssertTrue(controller.rows.isEmpty)
+
+        fileIndex.defaultSearchResults = LauncherFileFixtures.sampleMatches()
+        fileIndex.finishIndexing(entryCount: 4)
+        await settleAsyncTasks { !controller.rows.isEmpty }
+
+        XCTAssertEqual(controller.selectedFileMetadata, LauncherFileFixtures.launcherDoc)
+    }
+
+    func testRecentFilesAskedForWhileIndexingLoadAgainWhenTheIndexIsReady() async {
+        fileIndex.indexState = .indexing
+        let controller = makeController()
+        controller.prepareForPresentation(initialMode: .files)
+        await settleAsyncTasks { self.fileIndex.hasReadyWaiter }
+
+        fileIndex.recentResults = [LauncherFileFixtures.launcherDoc]
+        fileIndex.finishIndexing(entryCount: 4)
+        await settleAsyncTasks { !controller.rows.isEmpty }
+
+        XCTAssertEqual(controller.selectedFileMetadata, LauncherFileFixtures.launcherDoc)
+    }
+
     func testOpenFileRecordsItemFrecencyWithoutShortPrefixLearning() async {
         var openedURLs: [URL] = []
         let controller = makeController(actions: LauncherActionExecutor(

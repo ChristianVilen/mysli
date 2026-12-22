@@ -14,7 +14,7 @@ Mysli needs macOS 26 (Tahoe) or later.
 
 Mysli is signed with a Developer ID certificate and notarized by Apple.
 
-If you open Mysli from another folder, for example from the disk image or from Downloads, Mysli asks to move itself to the Applications folder. Click **Move**. Mysli copies itself to `/Applications`, opens the copy, and moves the old copy to the Trash. A copy on the disk image stays there, because the disk image is read-only. To keep Mysli where it is, click **Don't Move**. Mysli asks again at the next launch, unless you select **Don't ask again**.
+If you open Mysli from another folder, for example from the disk image or from Downloads, Mysli asks to move itself to the Applications folder. Click **Move**. Mysli copies itself to `/Applications`, opens the copy, and moves the old copy to the Trash. A copy on the disk image stays there, because the disk image is read-only. To keep Mysli where it is, click **Don't Move**. Mysli asks again at the next launch, unless you select **Don't ask again**. While Mysli runs from another folder, updates can fail, and the updates part of the General page in Settings shows a warning with a **Move…** button. That move restarts Mysli when it is idle and clears the clipboard history.
 
 ### Install with Homebrew
 
@@ -36,7 +36,7 @@ The first launch shows these steps. Mysli shows only the steps for the tools tha
 3. **Connect a knowledge base**, when you select Meetings. Optional step to add a local Markdown folder (such as an Obsidian vault) so summaries use your docs and Ask searches both. You can also skip this and configure knowledge bases later on the **Knowledge Bases** page in Settings.
 4. **Choose your AI tools**, when you select Meetings or Dictation. Pick the AI tool you want to use (Claude API, Gemini API, Claude Code, Antigravity, or Apple on-device when available on this Mac for Meetings; Claude API, Gemini API, Claude Code, Apple on-device when available on this Mac, or Local only for Dictation). Mysli shows only the API key, model, or CLI setup that your choice needs. You can also continue and set this up later on the **AI** page in Settings.
 5. **Screenshot shortcuts**, when you select Screenshots and macOS uses `Shift+Command+3` or `Shift+Command+4`. It shows how to turn off those macOS shortcuts, and each row changes to **Ready** when you turn its shortcut off. You can continue and do this later on the **Screenshots** page in Settings.
-6. **Allow access.** Grant the permissions for your tools. **Finish** works even when some permissions are missing.
+6. **Allow access.** Allow the permissions for your tools. **Finish** works even when some permissions are missing.
 
 The tools that you choose apply when you click **Continue** on **Choose your tools**. The dictation key and the choices on the later steps save immediately, as in Settings. **Back** does not undo them.
 
@@ -68,8 +68,8 @@ Clicking **Prep** on any upcoming meeting opens the **Meeting Prep** sheet. It s
 - An **Auto-record when this meeting starts** switch for that single occurrence.
 - **From Last Time** for recurring series: the previous meeting's summary excerpt, interactive checkboxes for open action items (saved locally to `action-items.json`), and carried-over items.
 - **Related in Knowledge Base**: matching local Markdown pages from your enabled knowledge bases that open directly in your default editor.
-- **Your Prep Notes**: saved locally in `~/Library/Application Support/Mysli/meeting-prep.json` only when you type, and automatically copied into `notes.md` when recording starts.
-- **AI Prep Brief**: an optional **Draft Brief** button that runs only when you click it.
+- **Your Prep Notes**: saved locally in `~/Library/Application Support/Mysli/meeting-prep.json` only when you type, and automatically copied into `notes.md` when recording starts. Mysli keeps notes that you did not use for 7 days after the meeting.
+- **AI Prep Brief**: an optional **Write Brief** button that runs only when you click it.
 
 After an upgrade, opening **Home** or **Settings** may occasionally show a single **What’s New** highlight overlay for a newly added feature that you have not configured yet (never during an active recording, dictation, or screen share, and never on top of **Meetings** or **Ask**). You can enable or open its settings directly, click **Remind me later**, press **Escape**, or click **Don’t show again**. While unseen highlights exist, **What’s New…** appears in the menu bar; **Settings → General → What’s new → Show Highlights** stays available whenever at least one spotlight applies to your current tools and configuration.
 
@@ -81,7 +81,7 @@ Mysli records a call, transcribes it on your Mac, and asks an AI tool for a summ
 
 - Give Mysli a summary tool in one of these ways:
   - Install Antigravity (`agy`), Claude Code (`claude`), or both in `/opt/homebrew/bin`, `/usr/local/bin`, or `~/.local/bin`, or in any folder on the PATH of your login shell. Log in to each tool once in Terminal.
-  - [Save an API key](#use-an-api-key) for the Claude API or the Gemini API, and select that API under **AI solution** on the AI page of Settings.
+  - [Save an API key](#use-an-api-key) for the Claude API or the Gemini API, and select that API under **Summary tool** on the AI page of Settings.
   - Choose **Apple on-device** on the AI page of Settings (shown only when Apple Intelligence is available and turned on) to summarize meetings on your Mac so nothing leaves your Mac.
 
   If the selected tool is not installed, has no key, or is no longer available, Settings and the setup window show a warning.
@@ -90,19 +90,22 @@ Mysli records a call, transcribes it on your Mac, and asks an AI tool for a summ
 
 ### Record a meeting
 
-Choose **Start Recording Meeting** in the menu. Mysli records your microphone and the sound that your Mac plays, so any call app works. While a meeting is recording, Mysli prevents your Mac from idle sleep without changing your display sleep schedule or Keep Awake; normal idle sleep resumes when you pause or stop. If the recording cannot start, an alert gives the reason.
+Choose **Start Recording Meeting** in the menu. Mysli records your microphone and the sound that your Mac plays, so any call app works. While a meeting is recording, Mysli prevents your Mac from idle sleep without changing your display sleep schedule or Keep Awake; normal idle sleep resumes when you pause or stop. If the recording cannot start, or macOS does not start it within 15 seconds, an alert gives the reason.
+
+When Mysli has Calendar access and exactly one calendar meeting runs now or starts within 5 minutes, the recording gets the title, series, and prep notes of that meeting, also when you start it from the menu, **Home**, or the Launcher. With no such meeting, or with more than one, the recording starts without a title.
 
 A small panel floats near the top-right corner of the screen. It has the recorded time and buttons for Pause, Stop, notes, the live transcript, and Hide. Pause and Stop leave the keyboard with your call app.
 
 - Drag the panel to move it. **Restore Default Position** in the menu puts it back.
-- **Hide panel** on the compact pill or in the transcript drawer, or **Hide Meeting Controls** in the menu or Launcher, hides the panel while the recording continues. **Show Meeting Controls** in the menu or Launcher shows it again.
-- **Hide controls while sharing screen** on **Settings → Meetings** starts on. While a meeting is recording or paused, Mysli checks on-screen presenter windows once a second (Teams, Zoom, Slack, browsers sharing a screen, and macOS Screen Sharing) and hides the panel when sharing starts, then restores it after sharing stops. Choosing **Show Meeting Controls** during a presentation keeps the panel visible for the rest of that share. Hiding the panel yourself keeps it hidden after sharing stops.
+- **Hide panel** in the panel, or **Hide Meeting Controls** in the menu or Launcher, hides the panel while the recording continues. **Show Meeting Controls** in the menu or Launcher shows it again.
+- **Hide controls while sharing screen** on **Settings → Meetings** starts on. While a meeting starts, records, or is paused, Mysli checks on-screen presenter windows once a second (Teams, Zoom, Slack, browsers sharing a screen, and macOS Screen Sharing) and hides the panel when sharing starts, then restores it after sharing stops. Choosing **Show Meeting Controls** during a presentation keeps the panel visible for the rest of that share. Opening the meeting notes does the same. Hiding the panel yourself keeps it hidden after sharing stops. If the recording ends while you still share, the panel and your notes stay hidden until sharing stops. Only a small notice shows if the recording stopped by itself.
+- **No sound from the microphone** shows in the panel when the microphone sends nothing for 10 seconds, or only digital silence for 30 seconds. A quiet room does not cause it. Check that the microphone is on and that macOS uses the correct input. The recording continues, and the warning goes away when the sound returns.
 - The menu bar icon shows a red dot while Mysli records and two white bars while the recording is paused.
 - The menu shows **Microphone** and **Mac audio** level meters while it is open. An empty meter means silence, no incoming audio, or a paused recording.
 
 **Pause** leaves part of a call out. Mysli saves no audio until you resume. The macOS microphone indicator stays on, because Mysli keeps the capture running so that Resume always works. Each time you resume, Mysli adds 3 seconds of silence to the audio files and the transcript. The timer excludes those gaps.
 
-**Stop** ends the recording. Mysli starts the transcript and summary once your notes are saved. A notification tells you when the notes are ready. Click it to [read the meeting in Mysli](#read-a-meeting), or to open the review window when there are words to check. If the recording stops by itself, for example because its display went away, the panel gives the reason and stays until you close it.
+**Stop** ends the recording. Mysli starts the transcript and summary once your notes are saved. A notification tells you when the notes are ready. Click it to [read the meeting in Mysli](#read-a-meeting), or to open the review window when there are words to check. If the recording stops by itself, for example because its display went away, the panel gives the reason and stays until you close it. **Record the Rest** in that notice starts a new recording with the same title.
 
 ### Write your own notes
 
@@ -115,9 +118,9 @@ While recording or paused, opening the notes also shows the live transcript abov
 - **Recent Meeting Notes** in the menu reopens the last five meetings and any unsaved drafts. The meeting that records now opens in the panel. Every other meeting opens in the [meeting window](#read-a-meeting), with **Notes** selected.
 - When you start a new recording, the notes of the meeting before leave the panel. No window opens for them. Open them again from **Recent Meeting Notes**.
 
-The first summary uses the transcript and your saved notes. Later edits do not change the summary until you choose **Update summary**, which rewrites only `summary.md`. If the update fails, the previous summary stays.
+The first summary uses the transcript and your saved notes. Later edits do not change the summary until you choose **Update summary**, which rewrites `summary.md`. If the update fails, the previous summary stays and a notification gives the reason. Each update keeps one copy of the summary that it replaced, in the hidden file `.summary-previous.md` in the meeting folder.
 
-If a save fails, Mysli keeps your draft and offers **Retry save**. After Stop, a successful save lets the transcript and summary start. If `notes.md` changed in another editor, copy the draft text that you need before you choose **Reload saved notes**. Quit asks before it discards unsaved text.
+If a save fails, Mysli keeps your draft and offers **Retry save**. After Stop, a successful save lets the transcript and summary start. Until then, the panel says that your notes are not saved, and **Open Notes** opens them. If `notes.md` changed in another editor, copy the draft text that you need before you choose **Reload saved notes**. Quit asks before it discards unsaved text.
 
 ### Read a meeting
 
@@ -141,24 +144,28 @@ Type in **Search** to find a meeting by its title, date, or content (`summary.md
 
 Inside an open meeting, press **Command-F** (or choose **Edit → Find…**) to open the find bar in the focused pane (**Summary**, **Transcript**, or **Notes**). In **Notes**, click a recording timestamp to switch to **Transcript** and jump to the nearest line at or before that time.
 
-You can also turn on **Action Items view** (experimental, off by default) on **Settings → Meetings** to add a **Meetings / Action Items** switcher to the sidebar. It parses checklist items locally from recent `summary.md` files, groups them by meeting and date, and lets you filter by owner, timeframe, status, or text. Clicking an item jumps straight to its source meeting and highlights it in the summary. Checking off an item stores a lightweight local override in `action-items.json` inside that meeting folder so **Update Summary** can rewrite `summary.md` without losing your checkmarks.
+You can also turn on **Action Items view** (experimental, off by default) on **Settings → Meetings** to add a **Meetings / Action Items** switcher to the sidebar. It parses checklist items locally from recent `summary.md` files, groups them by meeting and date, and lets you filter by owner, timeframe, status, or text. Clicking an item jumps straight to its source meeting and highlights it in the summary. Checking off an item stores a lightweight local override in `action-items.json` inside that meeting folder so **Update Summary** can rewrite `summary.md` without changing your checkmarks. A checkmark also follows a task of the same owner when the new summary only adds or leaves out a few words. When the new summary words the task in a different way, the checkmark is lost, and you check off the task again.
 
 Inside **Meetings**, the meeting header bar shows contextual actions (including a toggle for the meetings list and transcript/notes pane), while the persistent left sidebar switches between **Home**, **Meetings**, **Ask**, and **Settings** (which swaps the sidebar into Settings categories with a **Back** button):
 
-- **Ask** is its own top-level section in the workspace sidebar to ask questions across past meeting summaries and connected Markdown knowledge bases. Press Return or click **Ask** to send the question (or click a starter prompt); nothing is sent while you type. Cited sources appear in a side-by-side Sources inspector where clicking a citation opens the meeting summary or knowledge base page inline — with a one-click **Open in Meetings** or **Open in Editor** button to go deeper. Questions, answers, and session history stay in memory and clear when you close the window or click **Clear**.
-- **Retry** shows when a step of the meeting failed. The window shows the reason in place of the summary, and **Retry** tries that meeting again. It also shows for a waiting meeting that Mysli does not process, for example a meeting folder that you renamed.
+- **Ask** is its own top-level section in the workspace sidebar to ask questions across past meeting summaries and connected Markdown knowledge bases. Press Return or click **Ask** to send the question (or click a starter prompt); nothing is sent while you type. Cited sources appear in a side-by-side Sources inspector where clicking a citation opens the meeting summary or knowledge base page inline — with a one-click **Open in Meetings** or **Open in Editor** button to go deeper. Each question is answered on its own: the tool does not get your earlier questions or answers. Questions and answers stay in memory until you quit Mysli or click **Clear**. Closing the window keeps them, but stops a question that has no answer yet.
+- **Retry** shows when a step of the meeting failed. The window says what failed and what to do in place of the summary, and **Show Details** shows the reason from the tool. **Retry** tries that meeting again. It also shows for a waiting meeting that Mysli does not process, for example a meeting folder that you renamed.
 - **Copy Summary** puts the text of `summary.md` on the clipboard.
 - **Send to Knowledge Base** shows for finished meetings when at least one knowledge base is enabled.
 - **Check Words** shows when the meeting has words to check, with their number. It opens the review window.
 - The **More** menu has **Show in Finder**, **Open in Default App**, **Send to Knowledge Base…**, **Update Summary**, **Update Summary As**, **Update Notes**, and **Meeting Settings…**. **Update Summary As** regenerates `summary.md` with a specific style (**Automatic**, **Standard**, **Brief / Slack**, **1:1**, or **Talk / Notes**) without changing your default style. **Open in Default App** gives `summary.md` to the app that macOS uses for Markdown files.
 
-For a meeting that records now, the window says that its notes are in the panel. It never shows the live transcript.
+While **Retry**, **Update Summary**, or **Update Notes** waits, runs, or fails, the open meeting shows it.
+
+For a meeting that records now, the window says that its notes are in the panel, and **Show Meeting Controls** shows the panel. The window never shows the live transcript.
+
+If Mysli cannot read the meetings folder, **Home** and **Meetings** say so. Your meetings are not deleted. Check the permissions of the folder in Finder, or choose another folder in Settings.
 
 ### Read the live transcript
 
 Click the transcript button in the panel to open a drawer with a rough live draft. It marks each message "Me" or "Them" with a time. Mysli never saves the draft. The full transcript replaces it after Stop.
 
-- Other people see the panel when you share your screen, so the drawer starts closed in every meeting.
+- Other people see the panel when you share your screen, so the drawer starts closed in every meeting. **Hide** at the top of the drawer closes only the drawer.
 - Scrolling back or selecting text stops the automatic scroll. **Return to live** starts it again.
 - The drawer tells you when the draft is 4 seconds or more behind the call.
 - Choose a target language in **Translate** at the top of the drawer to show on-device translations inline below remote speech in other languages. Mysli uses Apple's installed translation packs on your Mac (plus rolling on-device Whisper language detection on the remote track when the Whisper model is already installed, falling back to Whisper's English translation if an Apple pack is missing). A Whisper line replaces the live text of the meeting language only when Whisper is sure that the speech is in another language and the words it heard are in that language too. Otherwise the live text stays as it is. Mysli never downloads packs or models or makes cloud calls during a recording, and never saves live translations to disk.
@@ -173,9 +180,11 @@ While you record, Whisper already transcribes the finished parts of the call int
 
 The **Summary tool** setting on the AI page selects the AI tool. **Automatic**, the default, tries `agy` first and uses `claude` if `agy` fails. Automatic never uses an API key. Mysli reads the tool and the model when each queued job starts, and a running job keeps its choice. Claude Code summaries use Sonnet with medium effort.
 
-With **Claude API** or **Gemini API**, Mysli sends one request to that provider with your key. **Summary model** selects the model: Sonnet 5.5 is the default for Claude, and Gemini 4 Hydrogen is the default for Gemini. If the request fails, the meeting shows the reason and you can retry. Mysli does not try a different tool.
+With **Claude API** or **Gemini API**, Mysli sends the request to that provider with your key. **Summary model** selects the model: Sonnet 5.5 is the default for Claude, and Gemini 4 Hydrogen is the default for Gemini. If the request fails, the meeting shows the reason and you can retry. Mysli does not try a different tool.
 
-With **Apple on-device** (shown only when Apple Intelligence is available and turned on), Mysli summarizes the meeting on your Mac using Apple's on-device Foundation Models. Long transcripts that exceed the on-device context window are split into chronological parts, summarized in separate fresh sessions, and combined into `summary.md` in your chosen style and language. **Automatic** never picks Apple on-device, and if Apple on-device fails or Apple Intelligence is turned off later, the preference stays stored, the meeting shows the failure with **Retry**, and Mysli never tries a different tool. Because the on-device context window is small, **Ask**, **AI Prep Brief**, **Background generation**, **Detect Setup with AI**, and **Send to Knowledge Base** drafts are not available when **Apple on-device** is selected.
+When a summary tool fails because of the network, a rate limit, or a busy provider, Mysli waits 15 seconds and tries the same tool one more time. An answer that is not a summary, for example a question or a refusal, counts as a failure and never replaces a summary. While a meeting waits for its transcript or summary, Mysli prevents your Mac from idle sleep.
+
+With **Apple on-device** (shown only when Apple Intelligence is available and turned on), Mysli summarizes the meeting on your Mac using Apple's on-device Foundation Models. Long transcripts that exceed the on-device context window are split into chronological parts, summarized in separate fresh sessions, and combined into `summary.md` in your chosen style and language. **Automatic** never picks Apple on-device, and if Apple on-device fails or Apple Intelligence is turned off later, the preference stays stored, the meeting shows the failure with **Retry**, and Mysli never tries a different tool. Because the on-device context window is small, **Ask**, **AI Prep Brief**, **Background generation**, **Detect Setup with AI**, and **Send to Knowledge Base** drafts are not available when **Apple on-device** is selected. The **Ask** page then says why, and **Open AI Settings** goes to the page where you choose another tool.
 
 The **Summary style** setting on the Meetings page chooses the default format for `summary.md`. **Automatic** (the default) adapts the section structure to the type of call and omits sections that do not apply. Built-in templates (**Standard**, **Brief / Slack**, **1:1**, and **Talk / Notes**) give a fixed structure. All styles keep the same evidence, action-owner, and word-review rules. **Summary language** chooses whether notes match the transcript or are always written in a fixed language (noting when parts were spoken in another language and translated).
 
@@ -220,32 +229,34 @@ When you press Return or click **Ask** in the [meeting window](#read-a-meeting),
 - up to 30 finished `summary.md` files from your meetings folder (capped at 128 KiB total), picked locally by keyword match or newest first when nothing matches, with each meeting's date and title
 - when you have enabled knowledge bases and choose **Knowledge Base** or **Both**, matching Markdown pages from those knowledge bases within the same combined 30-source / 128 KiB cap
 
-Ask never reads or sends transcripts, typed notes, live or early transcripts, the known-words list, the meeting context file, or audio. Mysli keeps questions and answers in memory and never writes them to disk or to its log. The tool that answers can keep them, as the next paragraph describes.
+Ask never reads or sends transcripts, typed notes, live or early transcripts, the known-words list, the meeting context file, or audio. Mysli keeps questions and answers in memory until you quit it or click **Clear**, and never writes them to disk or to its log. It never sends your earlier questions or answers with a new question. The tool that answers can keep them, as the next paragraph describes.
 
 When you click **Detect Setup with AI…** in the [Knowledge Bases](#knowledge-bases) configuration sheet, the summary tool in effect gets a bounded structural snapshot of the chosen folder (directory tree, frontmatter key names, and up to 32 KiB total of candidate guide, skill, and glossary previews). Mysli never saves anything from that check until you review the fields and click **Save**.
 
 When you click **Generate Draft** in **Send to Knowledge Base…** from the [meeting window](#read-a-meeting), the summary tool in effect gets:
 
 - your configured instruction/skill files for that knowledge base (capped at 32 KiB total UTF-8)
-- the vault's bounded file list (up to 120 relative paths) and existing frontmatter tag vocabulary (up to 80 tags)
+- the knowledge base's bounded file list (up to 120 relative paths) and existing frontmatter tag vocabulary (up to 80 tags)
 - bounded excerpts of your configured glossary files (capped at 8 KiB total)
-- when updating or merging an existing page, the bounded existing page content (capped at 24 KiB)
+- your configured meetings folder and duplicate-check key for that knowledge base
+- when updating or merging an existing page, the path and the whole text of that page (Mysli offers no merge for a page larger than 24 KiB)
+- the meeting's title, date, and folder name
 - the meeting's plain typed notes (without image attachments, capped at 16 KiB), `summary.md` (capped at 24 KiB), and bounded transcript body without the known-words note (capped at 24 KiB)
 
-Mysli never writes any file to your knowledge base until you review the preview, path, diff, and flags and click **Save to Knowledge Base**, and Mysli never runs `git` or shell commands inside a vault.
+Mysli never writes any file to your knowledge base until you review the preview, path, diff, and flags and click **Save to Knowledge Base**, and Mysli never runs `git` or shell commands inside it.
 
-Local **Meeting Prep** (the previous meeting's summary and open action items, related local Markdown docs, and your prep note drafts in `~/Library/Application Support/Mysli/meeting-prep.json`) stays on your Mac. When you click **Draft Brief** in the **Meeting Prep** sheet, the selected summary tool gets:
+Local **Meeting Prep** (the previous meeting's summary and open action items, related local Markdown docs, and your prep note drafts in `~/Library/Application Support/Mysli/meeting-prep.json`) stays on your Mac. When you click **Write Brief** in the **Meeting Prep** sheet, the selected summary tool gets:
 
 - the upcoming meeting's title and scheduled time
 - the previous meeting's summary and open action items (for recurring series)
 - excerpts of related Markdown pages only from knowledge bases opted into AI sharing (**Use for summary context** or **Include in Ask**)
 - your prep notes for that meeting
 
-**Draft Brief** never runs automatically and never reads or sends `transcript.md` or audio.
+**Write Brief** never runs automatically and never reads or sends `transcript.md` or audio.
 
-When **AI solution** is **Apple on-device**, meeting summaries run on your Mac with Apple Intelligence and nothing leaves your Mac (Mysli sends no HTTP request, reads no API key, and runs no CLI). **Ask**, **AI Prep Brief**, **Background generation**, **Detect Setup with AI**, and **Send to Knowledge Base** drafts are not available with **Apple on-device** and never fall back to another tool.
+When **Summary tool** is **Apple on-device**, meeting summaries run on your Mac with Apple Intelligence and nothing leaves your Mac (Mysli sends no HTTP request, reads no API key, and runs no CLI). **Ask**, **AI Prep Brief**, **Background generation**, **Detect Setup with AI**, and **Send to Knowledge Base** drafts are not available with **Apple on-device** and never fall back to another tool.
 
-Otherwise, `agy` sends this input to Google and keeps the prompt in its conversation history. `claude` sends it to Anthropic and saves no session. **Claude API** sends it to Anthropic, and **Gemini API** sends it to Google. The API terms of the provider decide how long the provider keeps the input. With **Automatic**, the input can reach both providers through `agy` and `claude`. To use one provider for each summary, choose a tool other than Automatic under **AI solution**. Mysli uses only the selected tool for that job, even if it fails.
+Otherwise, `agy` sends this input to Google and keeps the prompt in its conversation history. `claude` sends it to Anthropic and saves no session. **Claude API** sends it to Anthropic, and **Gemini API** sends it to Google. The API terms of the provider decide how long the provider keeps the input. With **Automatic**, the input can reach both providers through `agy` and `claude`. To use one provider for each summary, choose a tool other than Automatic under **Summary tool**. Mysli uses only the selected tool for that job, even if it fails.
 
 With the Claude API, the models other than Haiku can pass a request that a safety check declines to a different Claude model. The request stays at Anthropic.
 
@@ -281,7 +292,7 @@ The summary tool also reports words that it suspects are wrong. Mysli also finds
 - An answer also closes the same word in other meetings. Those meetings do not update by themselves. When the window would close, it lists the meetings whose word an answer with ✓ replaced, and **Update Notes for These Meetings** updates all of them.
 - The meeting window shows a note and **Update Notes** on a meeting whose transcript the list would change, also after you edit the list by hand. A change that you make to `transcript.md` by hand does not show the note. You can also choose **Update Notes** in its **More** menu.
 
-The update builds `transcript.md` again from the text that speech recognition wrote. It replaces changes that you made to `transcript.md` by hand. To fix a word, add it to the list instead.
+The update builds `transcript.md` again from the text that speech recognition wrote. It replaces changes that you made to `transcript.md` by hand. To fix a word, add it to the list instead. If Mysli cannot read the list, it changes nothing and tells you.
 
 ### Give the summary background
 
@@ -303,13 +314,13 @@ Mysli tells the summary tool to use the file as background and take decisions an
 
 ### Knowledge bases
 
-Open **Settings → Knowledge Bases** to connect one or more local Markdown vaults (such as an Obsidian vault or a documentation folder). Mysli reads and writes Markdown files only and never runs `git` commands inside a vault.
+Open **Settings → Knowledge Bases** to connect one or more local Markdown folders (such as an Obsidian vault or a documentation folder). Mysli reads and writes Markdown files only and never runs `git` commands inside them.
 
 - Click **Add Local Folder…** to pick a folder. Mysli pre-fills obvious conventions, skill files, glossary files, and meeting folders locally, and offers an optional **Detect Setup with AI…** helper to refine those fields for your review before saving.
 - **Use for summary context** starts off for every knowledge base. When turned on, Mysli selects up to 16 KiB of matching pages and glossary entries locally for each summary and passes them to the summary tool as background evidence.
 - **Include in Ask** lets you switch the meeting viewer's **Ask** bar between **Meetings**, **Knowledge Base**, and **Both**, with clickable citations that open the meeting or Markdown file.
 - **Import Terms…** reads your configured glossary or people files locally and lets you review and append canonical spellings to `known-words.md` without editing existing lines.
-- **Send to Knowledge Base…** in the meeting viewer toolbar and **More** menu (available for finished meetings when at least one knowledge base is enabled) checks locally for unanswered Check Words questions and existing duplicate pages, drafts a formatted Markdown page using your vault's configured instruction/skill files through the summary tool in effect, and opens a preview, edit, diff, and review-flags sheet (with one-click additions to `known-words.md` and an optional copy-ready short summary). Nothing is written until you click **Save to Knowledge Base**, which writes the file atomically and updates the subtle **Filed in \<KB\>** indicator in the meeting viewer subtitle.
+- **Send to Knowledge Base…** in the meeting viewer toolbar and **More** menu (available for finished meetings when at least one knowledge base is enabled) checks locally for unanswered Check Words questions and existing duplicate pages, drafts a formatted Markdown page using the instruction/skill files configured for that knowledge base through the summary tool in effect, and opens a preview, edit, diff, and review-flags sheet (with one-click additions to `known-words.md` and an optional copy-ready short summary). Nothing is written until you click **Save to Knowledge Base**, which writes the file atomically and updates the subtle **Filed in \<KB\>** indicator in the meeting viewer subtitle. A new page never replaces a file that exists. A merge saves only while the page still has the text that you saw in the diff; after a change in another app, click **Load Page Again**. Mysli writes only `.md` and `.markdown` files, and never into a hidden folder such as `.git` or `.obsidian`. A button for a known word shows the change, such as “helyos → Helios”, and follows the same rule for ordinary words as Check Words.
 
 ### Get calendar reminders
 
@@ -318,7 +329,7 @@ Open **Settings → Knowledge Bases** to connect one or more local Markdown vaul
 - **Remind me** sets the reminder to the event start, or to 1, 2, or 5 minutes before it.
 - **Remind for** can limit reminders to events with a Teams, Google Meet, or Zoom link.
 - A recording that starts from a reminder uses the event title in the menu and the notes.
-- **Auto-record (per meeting):** once Calendar access is granted, you can explicitly turn on **Auto-record** for a specific upcoming meeting from **Home** or its **Meeting Prep** sheet. Only meetings you opt in start recording automatically at their scheduled time, showing the floating recording controls immediately and seeding `notes.md` with any prep notes you wrote. Auto-record selections stay in memory for that session.
+- **Auto-record (per meeting):** once Calendar access is granted, you can explicitly turn on **Auto-record** for a specific upcoming meeting from **Home** or its **Meeting Prep** sheet. Only meetings you opt in start recording automatically at their scheduled time, showing the floating recording controls immediately (unless they are hidden while you share your screen) and seeding `notes.md` with any prep notes you wrote. Auto-record never stops a recording that runs. If another recording runs when the meeting starts, a notification tells you, and Mysli records the meeting when that recording ends, if the meeting still runs. To keep one recording for both meetings, click **Continue Recording** in the end reminder, or turn off **Auto-record** for the second meeting. Auto-record selections stay in memory for that session.
 
 The first use asks for Calendar and notification access. See the [integration contract and limits](docs/calendar-recording-reminders.md).
 
@@ -367,16 +378,19 @@ If the selected API provider does not accept your key, Mysli pastes the text tha
 ### Dictate
 
 - A hold under 0.3 seconds does nothing. Escape cancels. A hold stops after two minutes.
-- A pill near the bottom of the screen shows the microphone level and the name of the microphone. It shows a triangle during the last ten seconds.
-- After the paste, a triangle means that the text was pasted without polish. A cross means an error.
-- **Didn't hear anything** means that Mysli found no speech, so it pastes nothing. The notice names the microphone that it used. When another microphone is connected, the notice also offers **Switch** so you can pick a different dictation microphone on the spot without changing macOS Sound settings.
+- A pill near the bottom of the screen shows the microphone level and the name of the microphone. During the last ten seconds, it shows a triangle and **10 s left**.
+- A Bluetooth microphone can need a moment to start. The pill shows **Starting microphone…** until it hears the first sound.
+- **Still working…** means that you held the key before the last dictation was finished. Mysli does not record that hold.
+- After the paste, a triangle means that the text was pasted without polish. A cross means an error, and the pill tells the reason.
+- If the speech model does not load, hold the key again to try the load again.
+- **No speech** means that Mysli found no speech, so it pastes nothing. The notice names the microphone that it used. When another microphone is connected, the notice also offers **Switch** so you can pick a different dictation microphone on the spot without changing macOS Sound settings.
 - Mysli pastes only into the app and the field that had focus when you released the key. **Not pasted: the focus changed** means that you moved to another app or field before the paste. The text stays in memory.
 - **Paste last dictation again** in the menu pastes the last text again without a new request, into the field that has focus now.
-- Mysli restores your previous clipboard after the paste, unless you copied something new. Dictation adds nothing to clipboard history.
+- Mysli restores your previous clipboard after an app reads the text, or after about one second if no app reads it. It does not restore it if you copied something new. If Mysli cannot save the clipboard content first, it pastes nothing. Dictation adds nothing to clipboard history.
 
 ### Choose the microphone
 
-Dictation uses the default input of macOS. To use a different microphone, choose it in **Microphone** in the Dictation part of the menu, on the Dictation page of Settings, or from **Switch** on the **Didn't hear anything** notice when another microphone is connected.
+Dictation uses the default input of macOS. To use a different microphone, choose it in **Microphone** in the Dictation part of the menu, on the Dictation page of Settings, or from **Switch** on the **No speech** notice when another microphone is connected.
 
 - The choice applies to dictation only. Meeting recording keeps the macOS default input.
 - Mysli does not change the input in macOS Sound settings.
@@ -397,7 +411,7 @@ When dictating in English (either with **Language** set to English or auto-detec
 | "colon"                                   | `:`            |
 | "semicolon"                               | `;`            |
 
-A phrase inside quotation marks stays as words. A shell command that Mysli recognizes, such as `git push`, keeps its words and does not go to Claude. Mysli never sends the Return key, but a pasted line break can submit input in a terminal.
+A phrase inside quotation marks stays as words. A shell command that Mysli recognizes, such as `git push`, keeps its words and does not go to Claude. A command name that is also a normal word, such as `make` or `go`, counts as a command only with a second sign, such as a flag, a path, or a known subcommand (`make test`). Mysli never sends the Return key, but a pasted line break can submit input in a terminal.
 
 Meetings and dictation share one Whisper model, which stays loaded while dictation is on. You can dictate during a meeting, but the meeting microphone also records those words.
 
@@ -431,12 +445,14 @@ Launcher is an opt-in, offline, keyboard-first search bar for launching apps, fi
 | `Command+K`             | Open or close the action menu (Reveal/Copy Path/Copy File/Quick Look for files, Hide/Quit for apps, skin tones for emoji). |
 | `Escape`                | Close the action menu, collapse the expanded file preview, return from a sub-mode, or dismiss Launcher.    |
 
+A line at the bottom of the list says what `Return`, `Command+Return`, `Command+K`, and `Esc` do for the selected item.
+
 - **10-second query memory:** reopening Launcher within 10 seconds restores and selects your previous query so typing immediately replaces it.
 - **Screen-sharing safety:** recent meeting titles appear only after you type a query, never in empty-query suggestions, and your active meetings folder is excluded from File Search by default.
-- **Local File Search:** indexes your home folder in memory using `getattrlistbulk` and live `FSEvents` updates (never writing a file index to disk, skipping hidden/build directories and your meetings folder). Mysli does not open Desktop, Documents, or Downloads until you click **Allow** on the Files and Folders row or in the Files mode bar, so turning on Launcher shows no macOS folder prompts. Paths that start with `~/` or your home folder also match, and offline rule-based natural-language queries such as `pdf invoice last week`, `screenshots today`, or `folder budget` filter by file kind, modification date (`today`, `yesterday`, `this week`, `last week`, `this month`, `last month`), and name keywords while keeping literal filename matches. Top matching files appear below apps and actions in `All` mode without stealing `Return` from synchronous app hits. Switch to **Files** mode (`Tab` or an optional direct shortcut) for a split drawer with a live right-hand preview pane (syntax-tinted code/text/markdown snippets, folder contents peek, thumbnails with image dimensions, and compact metadata). Press `Command+Y` to expand a full-width preview right inside the Launcher drawer (native viewer for code, text, markdown, and folders; embedded Quick Look for PDFs, images, media, and documents), using `Up`/`Down` to scroll the preview and `Escape`/`Command+Y` to return to the list. iCloud placeholder files (`SF_DATALESS`) skip content reads, thumbnails, and Quick Look so Mysli never triggers silent downloads.
-- **Search Menu Items:** open Launcher and press `Tab` on the mode rail (or bind an optional direct shortcut in **Settings → Launcher**) to search enabled commands in the frontmost app's menu bar by title or breadcrumb path (for example `File → Export As → PDF…`), with menu shortcuts shown inline. Pressing `Return` triggers the picked menu item via Accessibility `AXPress`. When Accessibility is off, Search Menu Items shows an inline row that opens Mysli's **Permissions** page instead of triggering a system prompt. Menu bars are read on demand when you enter the mode and are never cached to disk or logged.
+- **Local File Search:** indexes your home folder in memory using `getattrlistbulk` and live `FSEvents` updates (never writing a file index to disk, skipping hidden/build directories and your meetings folder). Mysli does not open Desktop, Documents, or Downloads until you click **Allow** on the Files and Folders row or in the Files mode bar, so turning on Launcher shows no macOS folder prompts. File Search does not include cloud drives (iCloud Drive, and the drives in `~/Library/CloudStorage`, such as Google Drive, OneDrive, and Dropbox), other files in `~/Library`, or other volumes, because macOS can ask for permission when an app opens them. Paths that start with `~/` or your home folder also match, and offline rule-based natural-language queries such as `pdf invoice last week`, `screenshots today`, or `folder budget` filter by file kind, modification date (`today`, `yesterday`, `this week`, `last week`, `this month`, `last month`), and name keywords while keeping literal filename matches. Top matching files appear below apps and actions in `All` mode without stealing `Return` from synchronous app hits. Switch to **Files** mode (`Tab` or an optional direct shortcut) for a split drawer with a live right-hand preview pane (syntax-tinted code/text/markdown snippets, folder contents peek, thumbnails with image dimensions, and compact metadata). Press `Command+Y` to expand a full-width preview right inside the Launcher drawer (native viewer for code, text, markdown, and folders; embedded Quick Look for PDFs, images, media, and documents), using `Up`/`Down` to scroll the preview and `Escape`/`Command+Y` to return to the list. iCloud placeholder files (`SF_DATALESS`) skip content reads, thumbnails, and Quick Look so Mysli never triggers silent downloads.
+- **Search Menu Items:** open Launcher and press `Tab` on the mode rail (or bind an optional direct shortcut in **Settings → Launcher**) to search enabled commands in the frontmost app's menu bar by title or breadcrumb path (for example `File → Export As → PDF…`), with menu shortcuts shown inline. Pressing `Return` triggers the picked menu item via Accessibility `AXPress`. When Accessibility is off, Search Menu Items shows an inline row that opens Mysli's **Permissions** page instead of triggering a system prompt. Menu bars are read on demand when you enter the mode and are never cached to disk or logged. Mysli reads the top level of every menu before the submenus. When an app has too many menu items to read in time, Launcher shows **Not all menus were read**.
 - **Emoji & Symbols:** press `Control+Command+Space`, or open Launcher and press `Tab` to switch modes. Your Top 10 frequent and recent picks appear above categorized emoji and common symbols. Set your default skin tone in **Settings → Launcher** (or press `Command+K` for a one-off override). `Return` inserts directly into the frontmost app when Accessibility is granted and copies to the clipboard otherwise; `Command+Return` always copies without pasting. `Control+Command+Space` takes over macOS's Edit → Emoji & Symbols shortcut in every app, and Apple's built-in viewer stays available with `Globe+E`.
-- **Offline calculator and conversions:** type expressions such as `15% of 240`, `12,5 * 4`, `0xff to dec`, `100 km/h in mph`, `14:00 Helsinki in NYC`, or `today + 14 days`. Results appear inline in the search pill and pressing Return copies the answer to the clipboard.
+- **Offline calculator and conversions:** type expressions such as `15% of 240`, `100 - 20% of 50`, `12,5 * 4`, `0xff to dec`, `100 km/h in mph`, `14:00 Helsinki in NYC`, or `today + 14 days`. Results appear inline in the search pill and pressing Return copies the answer to the clipboard. A comma is a decimal comma, but in a number such as `1,000` it follows the number format of your Mac, and the pill shows how Mysli read the number when that is not clear. Dates and phone numbers such as `2026-12-22` and `555-1234` start no calculation. Put spaces around the minus to subtract.
 - **Spotlight shortcut conflict:** if macOS uses `Command+Space` for Spotlight, the **Launcher** page in Settings shows live status and step-by-step instructions to turn off **Show Spotlight search** in Keyboard Settings, or you can bind a different shortcut. Mysli never modifies macOS keyboard preferences.
 - **History:** Launcher stores compact local frecency rankings in `~/Library/Application Support/Mysli/launcher-history.json` (short-prefix learning never records meeting titles or file paths). Click **Clear Launcher History** on the Launcher Settings page to erase it.
 
@@ -456,10 +472,13 @@ A thumbnail then appears in the bottom-right corner for 5 seconds. **Show thumbn
 - Pick **Crop** and drag a box. Drag its handles to resize it, or drag inside it to move it.
 - Pick **Select Text** to drag-select text in the screenshot with on-device Live Text and copy it with `Command+C`, or use the Live Text button in the corner to copy all text. Switching back to a drawing or crop tool pauses text selection.
 - **Done** saves the result over the file and updates the clipboard.
+- Escape or the close button closes the editor. If you changed the screenshot, Mysli first asks whether to save, discard, or cancel. Quit asks one time for all open editors.
 - While a meeting is recording or paused, **Attach to Meeting** appears on the thumbnail and in the editor toolbar. Clicking it saves the screenshot (or the current edited and cropped image in the editor) into the active meeting's `attachments` folder and adds a timestamped row to `notes.md`.
-- The trash button, on the thumbnail or in the editor, deletes the file and its clipboard entry.
+- The trash button, on the thumbnail or in the editor, moves the file to the Trash and removes its clipboard entry. If macOS refuses, the thumbnail or the editor stays open and Mysli shows the reason.
 
-Up to five thumbnails stay in a stack. Click **Combine** between two adjacent thumbnails to join those screenshots into one image. Active thumbnails and **Combine** buttons are excluded from new screenshots, so back-to-back captures never include the corner stack.
+If a capture fails, Mysli shows a message. A capture that you cancel shows nothing.
+
+Up to five thumbnails stay in a stack. They become smaller when the stack is taller than the screen. Click **Combine** between two adjacent thumbnails to join those screenshots into one image. Active thumbnails and **Combine** buttons are excluded from new screenshots, so back-to-back captures never include the corner stack.
 
 If macOS already uses the two shortcuts, Mysli lists the conflict in its menu. Click that menu line to open the **Screenshots** page in Settings. While a conflict exists, the page has a **macOS shortcuts** section, with a row for each shortcut that shows **macOS uses this** or **Ready**. After setup, Mysli opens this page one time by itself, unless you already saw the **Screenshot shortcuts** step. Choose **Open Keyboard Settings…**, then **Keyboard Shortcuts… → Screenshots**, and turn off these two macOS shortcuts:
 
@@ -474,7 +493,7 @@ Press `Shift+Command+C` to open a list of recent copies, newest first. Type to f
 
 Mysli records text and images, including its own screenshots. It skips empty copies, text that is only white space, and copies that a password manager marks as concealed or transient.
 
-The history stays in memory and is never written to disk, so a restart empties it. It holds at most 100 items and about 100 MB of images, and it drops the oldest images first. Mysli does not record an item over 50 MB.
+The history stays in memory and is never written to disk, so a restart empties it. It holds at most 100 items and about 100 MB. Over 100 MB, it drops the oldest images first, and then the oldest text. Mysli does not record an item over 50 MB.
 
 Turning **Clipboard history** off in Settings clears the history and releases the shortcut.
 
@@ -491,6 +510,8 @@ Turning **Clipboard history** off in Settings clears the history and releases th
 
 With more than one display, Mysli tiles the window on the screen that it overlaps the most. Repeating a half shortcut steps across the edge onto the near half of the next display along that axis, with wrap-around (so side-by-side monitors step left/right through every half without vertical shortcuts jumping sideways). Screenshots follow the pointer instead.
 
+When an app does not let its window become as small as the target, Mysli moves the window so that it stays on the screen. Without the Accessibility permission, a tiling shortcut opens the **Permissions** page.
+
 Each successful tile or display hop flashes a brief translucent target outline at the destination frame (a quick opacity fade when Reduce Motion is on).
 
 When two windows are tiled side-by-side on a display, dragging their shared middle edge resizes both windows together so their edges stay flush.
@@ -501,7 +522,7 @@ Turn **Window tiling** off in Settings to release the shortcuts.
 
 ### Customize or unbind shortcuts
 
-On any tool's Settings page (**Screenshots**, **Clipboard**, **Windows**, **Dictation**, or **Launcher**), click a shortcut to record a new key combination, or press Escape to cancel. Custom shortcuts require at least one modifier key (Control, Option, Shift, or Command) and cannot duplicate another Mysli shortcut. Use the clear button beside a shortcut to unbind it individually without turning off the tool, or the reset button to restore its default. Mysli never changes macOS keyboard preferences.
+On any tool's Settings page (**Screenshots**, **Clipboard**, **Windows**, **Dictation**, or **Launcher**), click a shortcut to record a new key combination, or press Escape to cancel. Custom shortcuts require at least one modifier key (Control, Option, Shift, or Command) and cannot duplicate another Mysli shortcut. Mysli also refuses Shift alone or Option alone with a key that types text, and Command alone with C, V, X, Z, A, Q, W, or S, because apps need them. A recording ends when you go to another window. Use the clear button beside a shortcut to unbind it individually without turning off the tool, or the reset button to restore its default. Mysli never changes macOS keyboard preferences.
 
 ## Keep Awake
 
@@ -513,7 +534,7 @@ Closing the lid of a laptop still sleeps the Mac, unless the laptop has power an
 
 ## Settings
 
-**Settings…** in the menu, or Command-comma, opens the Mysli window. Its sidebar has General, then **Core** (Meetings, Knowledge Bases, Dictation, and AI), then **Utilities** for any enabled utility tools, a collapsible **More tools** drawer for any tools that are currently off, and **App** with Permissions and Help. General holds **Launch at login**, **Show Setup Again**, and the updates. Each tool page holds the switch of the tool, its settings, its shortcuts, and a guide. The AI page lets you choose your preferred AI solution and adapts to show only the models, API key, or command-line tool status that it needs, with an option to use a different tool for dictation. Any saved API key for an unselected provider stays in a collapsed **Other saved API keys** disclosure so you can remove it anytime. The page also shows the speech models. Changes save immediately. A tool that is off has no menu section; enabled menu tools (Meetings, Dictation, Screenshots, and Keep Awake) appear directly in the menu bar menu.
+**Settings…** in the menu, or Command-comma, opens the Mysli window. Its sidebar has General, then **Core** (Meetings, Knowledge Bases, Dictation, and AI), then **Utilities** for any enabled utility tools, a collapsible **More tools** drawer for any tools that are currently off, and **App** with Permissions and Help. General holds **Launch at login**, **Show Setup Again**, and the updates. Each tool page holds the switch of the tool, its settings, its shortcuts, and a guide. The AI page lets you choose your summary tool and adapts to show only the models, API key, or command-line tool status that it needs, with an option to use a different tool for dictation. Any saved API key for an unselected provider stays in a collapsed **Other saved API keys** disclosure so you can remove it anytime. The page also shows the speech models. Changes save immediately. A tool that is off has no menu section; enabled menu tools (Meetings, Dictation, Screenshots, and Keep Awake) appear directly in the menu bar menu.
 
 **Search Settings**, or Command-F, finds a setting, a shortcut, a permission, or a guide. Search accepts partial words, common names such as "startup", and one typing mistake in a longer word.
 
@@ -521,7 +542,7 @@ Closing the lid of a laptop still sleeps the Mac, unless the laptop has power an
 
 The **AI** page holds one key for the Claude API and one key for the Gemini API. The provider bills you for each request.
 
-1. Select **Claude API** or **Gemini API** under **AI solution** (or under **Polish tool** if using a different tool for dictation) to reveal that provider's key field.
+1. Select **Claude API** or **Gemini API** under **Summary tool** (or under **Polish tool** if using a different tool for dictation) to reveal that provider's key field.
 2. Create a key in the Claude Console or in Google AI Studio.
 3. Paste the key into the field, and click **Save**.
 4. Read the line below the field. Mysli sends one free request to the provider to check the key.
@@ -565,7 +586,7 @@ Once a day, Mysli checks `https://updates.getmysli.app/appcast.xml` for the newe
 | Windows            | Accessibility                    |
 | Keep Awake         | None                             |
 
-The **Permissions** page in Settings shows only the rows that your tools need, and the rows update while the page is open. Click **Allow** or **Grant** on a row.
+The **Permissions** page in Settings shows only the rows that your tools need, and the rows update while the page is open. Click **Allow** on a row. A red X means that you refused the permission or turned it off in System Settings.
 
 - For Microphone, Calendar, Notifications, and Files and Folders, macOS asks you one time. If you refused before, Mysli opens the settings pane. Set the Mysli switch on.
 - For Accessibility, Screen Recording, and Input Monitoring, Mysli opens the settings pane and shows a small panel beside System Settings. Drag the Mysli icon from the panel into the list, or click **+** in the list and select Mysli. macOS asks for Touch ID or your password. If Mysli is already in the list, set its switch on.
@@ -577,11 +598,11 @@ The panel shows the same rows as the Permissions page. It follows the System Set
 - **Screen Recording** allows screenshots and the Mac audio track of a meeting. macOS can ask you to quit and reopen Mysli.
 - **Calendar** lets Mysli read event titles and times. Mysli also looks in the notes, location, and URL of an event for a video link, and keeps only a yes or no. It never changes your calendar.
 - **Notifications** is required only for calendar reminders. Other tools ask when you first start something that notifies.
-- Teams speaker names use Accessibility when granted, without adding a required row.
+- Teams speaker names use Accessibility when it is allowed, without adding a required row. When it is missing, the Meetings page says so below **Teams speaker names**, with a button that opens the permission guide.
 
 A red dot with a white bar at the lower left of the menu bar icon means that Mysli could not register a shortcut. An orange triangle in the same place means that the Accessibility or Screen Recording permission is missing. VoiceOver and the tooltip of the icon name each problem.
 
-The menu lists each shortcut that Mysli could not register. The other shortcuts keep working.
+The menu lists each missing permission that a turned-on tool needs. Click its line to allow it. Files and Folders shows there only after you refuse it. The menu also lists each shortcut that Mysli could not register. The other shortcuts keep working.
 
 ## Logs
 
@@ -590,6 +611,8 @@ The menu lists each shortcut that Mysli could not register. The other shortcuts 
 **Copy All** and **Save…** export the lines that the window shows. **Delete All Logs** removes the daily files of Mysli, but not the macOS unified log.
 
 The daily files are in `~/Library/Logs/Mysli/`, readable only by your account. Mysli removes files older than 14 days, and the oldest files above 20 MB in total.
+
+At launch and after a change, the log also gets the state of Mysli: the permissions, the tools that are on, the AI tools and languages that you chose, whether each API key is saved, the speech model state, the size of the displays, and the type of the default microphone.
 
 Logs replace private values with `<private>`. Participant names, transcript text, known words, meeting context, file paths, meeting folder names, error descriptions, and summary tool output are private. If initial processing fails, the meeting's `error.md` records the reason.
 
@@ -604,11 +627,11 @@ To watch the messages in the macOS log, run:
 - Mysli takes its shortcuts in every app while the tool is on, also in apps that use the same keys. Turn the tool off to give the keys back.
 - With the macOS screenshot shortcuts off, `Shift+Command+3` and `Shift+Command+4` do nothing after you quit Mysli. Turn them on again in System Settings.
 - Password fields and apps that block simulated paste can prevent automatic paste. For clipboard history, the selected item stays on the clipboard, so you can press Command-V. For dictation, Mysli restores the previous clipboard contents. To try the dictation again, choose **Paste last dictation again**.
-- Some windows cannot be tiled: windows of apps that refuse Accessibility moves, and the windows of Mysli. The shortcut then does nothing.
+- Some windows cannot be tiled: windows of apps that refuse Accessibility moves, and the panels of Mysli. The shortcut then does nothing.
 - On speakers, a repeated line of fewer than 3 words can stay in the transcript as yours.
 - A meeting recording is tied to a display. If that display goes away, the recording stops and Mysli makes notes from what it has.
 - While `agy` is not logged in, it waits about 60 seconds before it fails, so the summary comes later.
-- `agy` has no option that turns its tools off. Mysli runs it with `--sandbox` and tells it not to use tools, but only your own `agy` configuration can block them. `claude` runs with every tool off.
+- `agy` has no option that turns its tools off. Mysli runs it with `--sandbox` and tells it not to use tools, but only your own `agy` configuration can block them. `claude` runs with every tool off, and without your own `CLAUDE.md`, settings, hooks, and skills. A Claude Code login that comes only from your `settings.json` therefore does not work for Mysli.
 
 ## Build and test
 
@@ -621,7 +644,7 @@ xcodebuild -project Mysli.xcodeproj -scheme Mysli test
 
 The tests use fakes and temporary folders. They never capture the screen, touch your meetings folder, or download a model. The `Real*Tests` classes and the picture tests run only when you set their environment variables. The comment above each one gives its command.
 
-`just release` makes a release. First it uses your local `claude` (or `agy`) CLI to draft a plain-English entry in `site/src/data/changelog.json` (if you have not already prepared one with `just changelog`), lets you review or edit it, and commits and pushes it to `main` so `getmysli.app/changelog` updates automatically. Then it starts `.github/workflows/release.yml` on GitHub, which raises the patch number of the version, builds, signs, and notarizes the app, publishes `Mysli.dmg`, `Mysli.zip`, and `appcast.xml` with those same plain-English release notes, and updates the Homebrew cask. To raise the minor or the major number, run `just release minor` or `just release major`. A push to `main` makes no release.
+`just release` makes a release. First it uses your local `claude` (or `agy`) CLI to draft a plain-English entry in `site/src/data/changelog.json` (if you have not already prepared one with `just changelog`), lets you review or edit it, and commits and pushes it to `main`. `getmysli.app` shows the new version only when its release is public. Then it starts `.github/workflows/release.yml` on GitHub, which raises the patch number of the version, builds, signs, and notarizes the app, publishes `Mysli.dmg`, `Mysli.zip`, and `appcast.xml` with those same plain-English release notes, and updates the Homebrew cask. To raise the minor or the major number, run `just release minor` or `just release major`. A push to `main` makes no release.
 
 To test a branch without a release, `just install-local` builds the current checkout as a separate app, Mysli RC, and installs it as `/Applications/Mysli RC.app`, next to Mysli. It needs the Developer ID certificate in your keychain. Mysli RC has its own preferences, so a `defaults write` for it uses `io.github.christianvilen.mysli.rc`, and macOS asks again for its permissions. Its log files are in `~/Library/Logs/Mysli RC/`. It shares the downloaded models, the saved API keys, and by default the meetings folder with Mysli. Both apps use the same shortcuts and the Fn key, so run only one of them at a time. A build without a release version, from `just install-local` or from Xcode, shows the newest tag plus `-local`, for example `1.2.0-local`, and never looks for updates.
 

@@ -62,7 +62,7 @@ final class ScreenshotsMenuSectionTests: XCTestCase {
         section.menuWillOpen()
         XCTAssertEqual(defaults.persistentDomain(forName: Self.suite) as NSDictionary?, saved)
         let submenu = try XCTUnwrap(section.thumbnailDuration.submenu)
-        XCTAssertEqual(submenu.items.filter { $0.state == .on }.map(\.title), ["Custom (7.5 seconds)"])
+        XCTAssertEqual(submenu.items.filter { $0.state == .on }.map(\.title), ["Custom (\(Duration.seconds(7.5).inWords()))"])
 
         try click(try XCTUnwrap(submenu.items.first { $0.title == "5 seconds" }))
         XCTAssertEqual(settings.thumbnailDuration, 5.0)

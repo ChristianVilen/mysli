@@ -341,7 +341,7 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
                 folder: lastFolder,
                 title: occurrence.displayTitle,
                 date: previewCalendar.date(byAdding: .day, value: -7, to: previewNow),
-                summaryExcerpt: "Agreed to ship the native Home hub with Meeting Prep first, keeping everything local unless Draft Brief is clicked.",
+                summaryExcerpt: "Agreed to ship the native Home hub with Meeting Prep first, keeping everything local unless Write Brief is clicked.",
                 openActionItems: sampleItems,
                 carriedOverItems: [CarriedOverActionItem(owner: "Mikko", task: "Confirm onboarding copy")]
             ),

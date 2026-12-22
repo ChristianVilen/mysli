@@ -16,15 +16,49 @@ final class DictationPasteTests: XCTestCase {
         fixture.hold()
         await sent.value()
         XCTAssertEqual(board.contents[0][.string], Data("polished".utf8))
-        fixture.clock.advance(to: 1)
+        fixture.clock.advance(to: 2)
         await fixture.waitFor(.pasted)
         fixture.controller.pasteLastAgain()
         await sent.value()
         XCTAssertEqual(board.contents[0][.string], Data("polished".utf8))
-        fixture.clock.advance(to: 2)
+        fixture.clock.advance(to: 4)
         await fixture.waitFor(.pasted)
         XCTAssertEqual(fixture.polisher.requests.count, 1)
         XCTAssertEqual(fixture.controller.lastDictation?.heardText, "as heard")
+    }
+
+    func testTheOldClipboardWaitsForTheFirstReadOfASlowAppAndForOneSecondWhenNothingReads() async throws {
+        for (readAt, restoredAt) in [(0.9, 1.05), (nil, 1)] as [(Double?, Double)] {
+            let board = DictationTestPasteboard()
+            board.contents = [[.string: Data("original".utf8)]]
+            let keys = DictationPasteTestKeys()
+            let clock = DictationTestClock()
+            let sent = DictationTestGate<Void>()
+            keys.sent = { sent.resume(()) }
+            let paster = DictationPasteboard(board: board, keystrokes: keys, schedule: clock.schedule, adoptOwnWrite: { _ in })
+            let paste = Task { try await paster.paste(PasteText("hello")!) }
+            await sent.value()
+            if let readAt {
+                clock.advance(to: readAt)
+                board.read?()
+                board.read?()
+            }
+            // The latest moment that still must not restore.
+            clock.advance(to: restoredAt - 0.01)
+            XCTAssertEqual(clock.callbacks.filter { !$0.cancelled }.map(\.deadline), [restoredAt])
+            XCTAssertEqual(board.writes, 1)
+            clock.advance(to: restoredAt)
+            try await paste.value
+            XCTAssertEqual(board.contents, [[.string: Data("original".utf8)]])
+        }
+    }
+
+    func testThePasteKeyIsTheVOfTheCurrentLayout() {
+        let us: [CGKeyCode: String] = [9: "v", 40: "k", 47: "."]
+        let dvorak: [CGKeyCode: String] = [9: "k", 40: "t", 47: "v"]
+        XCTAssertEqual(CGEventKeystrokeSender.pasteKeyCode { us[$0] }, 9)
+        XCTAssertEqual(CGEventKeystrokeSender.pasteKeyCode { dvorak[$0] }, 47)
+        XCTAssertEqual(CGEventKeystrokeSender.pasteKeyCode { _ in nil }, 9)
     }
 
     func testIncompleteAndRacedSnapshotsRefuseBeforeWrite() async {
@@ -280,6 +314,11 @@ final class DictationTestPasteboard: DictationPasteboardAccess, @MainActor Paste
         contents = snapshot
         afterWrite?()
         return .init(changeCount: count, succeeded: writes != failWrite)
+    }
+    var read: (@MainActor () -> Void)?
+    func offer(_ text: String, onRead: @escaping @MainActor () -> Void) -> DictationPasteWrite {
+        read = onRead
+        return replace(with: [[.string: Data(text.utf8), .init("org.nspasteboard.TransientType"): Data()]])
     }
     func readCurrentItem(now: Date) -> ClipboardItem? {
         reads += 1

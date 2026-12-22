@@ -51,7 +51,7 @@ struct PermissionGuide {
     static func permissionToResume(required: RequiredPermissions, snapshot: PermissionSnapshot,
                                    settingsWindowVisible: Bool) -> MysliPermission? {
         guard settingsWindowVisible else { return nil }
-        return required.permissions.first { snapshot.status(for: $0) == .missing }
+        return required.permissions.first { [.missing, .denied].contains(snapshot.status(for: $0)) }
     }
 
     /// Mysli opens the microphone, calendar, files and folders, and notifications panes only after the user

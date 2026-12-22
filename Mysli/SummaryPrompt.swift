@@ -222,9 +222,37 @@ struct SummaryReply: Equatable {
                             suspects: extracted.blocks.last.map(suspects(in:)) ?? [])
     }
 
+    /// False for a refusal, a question, a limit message, or a reply that stops early. The prompt asks for
+    /// the review block last, so a complete block shows that the reply is whole, and the notes then need
+    /// only one section or list, in any language. A tool can forget the block and still write good notes.
+    /// Such a reply must have the last section that its style always gives. Every style has a "Summary"
+    /// section, so a reply without one has translated headings, and two of them are enough. A block that
+    /// only lacks its closing fence is complete.
+    static func isSummary(_ reply: String, style: SummaryStyle) -> Bool {
+        let extracted = PromptFormatting.extractFencedBlocks(named: infoString, from: reply)
+        let lines = extracted.body.split(whereSeparator: \.isNewline)
+        let sections = lines.compactMap(sectionTitle)
+        guard let block = extracted.blocks.last else {
+            let isTranslated = !sections.contains { $0.localizedCaseInsensitiveContains("Summary") }
+            return sections.contains { $0.localizedCaseInsensitiveContains(style.lastRequiredSection) }
+                || (isTranslated && sections.count >= 2)
+        }
+        if extracted.endsInBlock, items(in: block) == nil { return false }
+        return !sections.isEmpty || lines.contains { $0.prefixMatch(of: /\s*[-*•]\s+\S/) != nil }
+    }
+
+    /// The text of a Markdown heading, or of a line that is only bold text, as in a Slack message.
+    private static func sectionTitle(_ line: Substring) -> String? {
+        if let heading = line.wholeMatch(of: /\s*#{1,6}\s+(\S.*)/) { return String(heading.1) }
+        return line.wholeMatch(of: /\s*\*{1,2}([^*]+)\*{1,2}:?\s*/).map { String($0.1) }
+    }
+
+    private static func items(in json: String) -> [Any]? {
+        (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [Any]
+    }
+
     private static func suspects(in json: String) -> [SuspectWord] {
-        guard let items = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [Any] else { return [] }
-        return Array(items.compactMap(suspect).prefix(maximumSuspects))
+        Array((items(in: json) ?? []).compactMap(suspect).prefix(maximumSuspects))
     }
 
     private static func suspect(_ item: Any) -> SuspectWord? {

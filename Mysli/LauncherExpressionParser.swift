@@ -1,15 +1,108 @@
 import Foundation
 
+/// A number of the calculator. `exact` holds the value while it is a whole number that fits,
+/// because `Double` loses digits above 2^53.
+struct LauncherNumber: Equatable, Sendable {
+    let value: Double
+    let exact: Int128?
+
+    init(_ value: Double) {
+        self.value = value
+        exact = nil
+    }
+
+    init(exact: Int128) {
+        value = Double(exact)
+        self.exact = exact
+    }
+
+    init?(literal: String) {
+        if let exact = Int128(literal) {
+            self.init(exact: exact)
+        } else if let value = Double(literal), value.isFinite {
+            self.init(value)
+        } else {
+            return nil
+        }
+    }
+
+    static func + (lhs: Self, rhs: Self) -> Self {
+        exactly(lhs, rhs) { $0.addingReportingOverflow($1) } ?? Self(lhs.value + rhs.value)
+    }
+
+    static func - (lhs: Self, rhs: Self) -> Self {
+        exactly(lhs, rhs) { $0.subtractingReportingOverflow($1) } ?? Self(lhs.value - rhs.value)
+    }
+
+    static func * (lhs: Self, rhs: Self) -> Self {
+        exactly(lhs, rhs) { $0.multipliedReportingOverflow(by: $1) } ?? Self(lhs.value * rhs.value)
+    }
+
+    static prefix func - (operand: Self) -> Self {
+        exactly(Self(exact: 0), operand) { $0.subtractingReportingOverflow($1) } ?? Self(-operand.value)
+    }
+
+    /// Nil for a zero divisor.
+    func divided(by divisor: Self) -> Self? {
+        guard divisor.value != 0 else { return nil }
+        if let lhs = exact, let rhs = divisor.exact, rhs != 0, lhs != .min, lhs % rhs == 0 {
+            return Self(exact: lhs / rhs)
+        }
+        return Self(value / divisor.value)
+    }
+
+    func remainder(dividingBy divisor: Self) -> Self? {
+        guard divisor.value != 0 else { return nil }
+        if let result = Self.exactly(self, divisor, { $0.remainderReportingOverflow(dividingBy: $1) }) { return result }
+        return Self(value.truncatingRemainder(dividingBy: divisor.value))
+    }
+
+    func power(_ exponent: Self) -> Self {
+        if let base = exact, let times = exponent.exact, (0...127).contains(times) {
+            var result: Int128? = 1
+            for _ in 0..<Int(times) {
+                result = result.flatMap {
+                    let (product, overflow) = $0.multipliedReportingOverflow(by: base)
+                    return overflow ? nil : product
+                }
+            }
+            if let result { return Self(exact: result) }
+        }
+        return Self(pow(value, exponent.value))
+    }
+
+    /// `percent` % of this number.
+    func share(percent: Self) -> Self {
+        if let product = Self.exactly(self, percent, { $0.multipliedReportingOverflow(by: $1) }),
+           let share = product.divided(by: Self(exact: 100)), share.exact != nil {
+            return share
+        }
+        return Self(value * (percent.value / 100))
+    }
+
+    private static func exactly(
+        _ lhs: Self, _ rhs: Self, _ operation: (Int128, Int128) -> (partialValue: Int128, overflow: Bool)
+    ) -> Self? {
+        guard let left = lhs.exact, let right = rhs.exact else { return nil }
+        let (result, overflow) = operation(left, right)
+        return overflow ? nil : Self(exact: result)
+    }
+}
+
 /// Recursive-descent arithmetic and inline-percentage expression parser for `LauncherCalculator`.
 enum LauncherExpressionParser {
     struct Outcome {
-        let value: Double
+        let number: LauncherNumber
         let hasOperation: Bool
         let usedPercentage: Bool
+        /// How a number with an unclear comma was read.
+        let note: String?
+
+        var value: Double { number.value }
     }
 
     private enum Token: Equatable {
-        case number(Double)
+        case number(LauncherNumber)
         case identifier(String)
         case plus
         case minus
@@ -21,26 +114,51 @@ enum LauncherExpressionParser {
         case rparen
     }
 
-    static func evaluate(_ input: String, requireOperation: Bool) -> Outcome? {
-        guard let tokens = tokenize(input), !tokens.isEmpty else { return nil }
+    static func evaluate(_ input: String, requireOperation: Bool, locale: Locale) -> Outcome? {
+        guard let (tokens, notes) = tokenize(input, locale: locale), !tokens.isEmpty else { return nil }
         var parser = Parser(tokens: tokens)
-        guard let value = parser.parseExpression(),
+        guard let number = parser.parseExpression(),
               parser.isAtEnd,
-              value.isFinite else {
+              number.value.isFinite else {
             return nil
         }
         if requireOperation && !parser.hasOperation {
             return nil
         }
         return Outcome(
-            value: value,
+            number: number,
             hasOperation: parser.hasOperation,
-            usedPercentage: parser.usedPercentage
+            usedPercentage: parser.usedPercentage,
+            note: notes.isEmpty ? nil : notes.joined(separator: ", ")
         )
     }
 
-    private static func tokenize(_ input: String) -> [Token]? {
+    /// Reads the separators of a number that has digits, dots, and commas.
+    /// A dot is always a decimal separator. A comma can also group thousands.
+    private static func readSeparators(_ text: String, locale: Locale) -> (digits: String, isUnclear: Bool)? {
+        let commas = text.count { $0 == "," }
+        let dots = text.count { $0 == "." }
+        guard commas > 0 else { return dots <= 1 ? (text, false) : nil }
+
+        let decimal = text.replacingOccurrences(of: ",", with: ".")
+        let grouped = text.replacingOccurrences(of: ",", with: "")
+        let whole = text.prefix { $0 != "." }
+        let groups = whole.split(separator: ",", omittingEmptySubsequences: false)
+        let isGrouped = dots <= 1
+            && (1...3).contains(groups[0].count) && groups[0].first != "0"
+            && groups.dropFirst().allSatisfy { $0.count == 3 }
+            && !text.dropFirst(whole.count).contains(",")
+
+        if commas > 1 || dots > 0 { return isGrouped ? (grouped, false) : nil }
+        guard isGrouped else { return (decimal, false) }
+        if locale.decimalSeparator == "," { return (decimal, false) }
+        if locale.groupingSeparator == "," { return (grouped, false) }
+        return (decimal, true)
+    }
+
+    private static func tokenize(_ input: String, locale: Locale) -> (tokens: [Token], notes: [String])? {
         var tokens: [Token] = []
+        var notes: [String] = []
         let chars = Array(input)
         var i = 0
 
@@ -51,25 +169,16 @@ enum LauncherExpressionParser {
                 continue
             }
 
-            // Number literal (supports '.' and Finnish decimal ',', plus scientific notation e.g. 1e5, 1e−3)
+            // Number literal (supports '.' and ',', plus scientific notation e.g. 1e5, 1e−3)
             if (ch.isASCII && ch.isNumber)
                 || ((ch == "." || ch == ",") && i + 1 < chars.count && chars[i + 1].isASCII && chars[i + 1].isNumber) {
-                var numStr = ""
-                var hasSeparator = false
-                while i < chars.count {
-                    let c = chars[i]
-                    if c.isASCII && c.isNumber {
-                        numStr.append(c)
-                        i += 1
-                    } else if c == "." || c == "," {
-                        if hasSeparator { return nil }
-                        hasSeparator = true
-                        numStr.append(".")
-                        i += 1
-                    } else {
-                        break
-                    }
+                let literalStart = i
+                while i < chars.count, (chars[i].isASCII && chars[i].isNumber) || chars[i] == "." || chars[i] == "," {
+                    i += 1
                 }
+                let literal = String(chars[literalStart..<i])
+                guard let (digits, isUnclear) = readSeparators(literal, locale: locale) else { return nil }
+                var numStr = digits
                 // Trailing dot/comma without fractional digits is invalid (e.g. "12,")
                 if numStr.hasSuffix(".") { return nil }
 
@@ -103,8 +212,11 @@ enum LauncherExpressionParser {
                     return nil
                 }
 
-                guard let value = Double(numStr), value.isFinite else { return nil }
-                tokens.append(.number(value))
+                guard let number = LauncherNumber(literal: numStr) else { return nil }
+                if isUnclear, let read = LauncherCalculator.formatNumber(number.value, maxFractionDigits: 8) {
+                    notes.append("\(literal) read as \(read)")
+                }
+                tokens.append(.number(number))
                 continue
             }
 
@@ -139,7 +251,7 @@ enum LauncherExpressionParser {
             i += 1
         }
 
-        return tokens
+        return (tokens, notes)
     }
 
     private struct Parser {
@@ -167,15 +279,17 @@ enum LauncherExpressionParser {
         }
 
         private struct TermValue {
-            let value: Double
+            let number: LauncherNumber
             let isPostfixPercent: Bool
+
+            var factor: LauncherNumber { isPostfixPercent ? LauncherNumber(exact: 1).share(percent: number) : number }
         }
 
-        mutating func parseExpression() -> Double? {
+        mutating func parseExpression() -> LauncherNumber? {
             guard let term = parseAdditive() else { return nil }
             // Bare postfix percentage (e.g. "20%") without an additive/multiplicative host is not valid
             guard !term.isPostfixPercent else { return nil }
-            return term.value
+            return term.number
         }
 
         private mutating func parseAdditive() -> TermValue? {
@@ -187,17 +301,11 @@ enum LauncherExpressionParser {
                 guard let right = parseMultiplicative() else { return nil }
                 hasOperation = true
 
-                if right.isPostfixPercent {
-                    usedPercentage = true
-                    let delta = left.value * (right.value / 100.0)
-                    let combined = (op == .plus) ? (left.value + delta) : (left.value - delta)
-                    guard combined.isFinite else { return nil }
-                    left = TermValue(value: combined, isPostfixPercent: false)
-                } else {
-                    let combined = (op == .plus) ? (left.value + right.value) : (left.value - right.value)
-                    guard combined.isFinite else { return nil }
-                    left = TermValue(value: combined, isPostfixPercent: false)
-                }
+                if right.isPostfixPercent { usedPercentage = true }
+                let change = right.isPostfixPercent ? left.number.share(percent: right.number) : right.number
+                let combined = (op == .plus) ? (left.number + change) : (left.number - change)
+                guard combined.value.isFinite else { return nil }
+                left = TermValue(number: combined, isPostfixPercent: false)
             }
             return left
         }
@@ -211,44 +319,22 @@ enum LauncherExpressionParser {
                     _ = consume()
                     guard let right = parseUnaryWithOptionalPercent() else { return nil }
                     hasOperation = true
+                    if left.isPostfixPercent || right.isPostfixPercent { usedPercentage = true }
 
-                    let lhsVal: Double
-                    if left.isPostfixPercent {
-                        usedPercentage = true
-                        lhsVal = left.value / 100.0
-                    } else {
-                        lhsVal = left.value
-                    }
-
-                    let rhsVal: Double
-                    if right.isPostfixPercent {
-                        usedPercentage = true
-                        rhsVal = right.value / 100.0
-                    } else {
-                        rhsVal = right.value
-                    }
-
-                    let combined: Double
-                    if op == .star {
-                        combined = lhsVal * rhsVal
-                    } else {
-                        guard rhsVal != 0 else { return nil }
-                        combined = lhsVal / rhsVal
-                    }
-                    guard combined.isFinite else { return nil }
-                    left = TermValue(value: combined, isPostfixPercent: false)
+                    let result = (op == .star) ? left.factor * right.factor : left.factor.divided(by: right.factor)
+                    guard let combined = result, combined.value.isFinite else { return nil }
+                    left = TermValue(number: combined, isPostfixPercent: false)
 
                 case .percent:
                     // Binary modulo only when followed by a primary operand (number, identifier, or '(')
                     guard isBinaryModuloStart(peek(1)) else { return left }
                     if left.isPostfixPercent { return nil }
                     _ = consume()
-                    guard let right = parseUnary() else { return nil }
-                    guard right != 0 else { return nil }
-                    let remainder = left.value.truncatingRemainder(dividingBy: right)
-                    guard remainder.isFinite else { return nil }
+                    guard let right = parseUnary(),
+                          let remainder = left.number.remainder(dividingBy: right),
+                          remainder.value.isFinite else { return nil }
                     hasOperation = true
-                    left = TermValue(value: remainder, isPostfixPercent: false)
+                    left = TermValue(number: remainder, isPostfixPercent: false)
 
                 default:
                     return left
@@ -267,23 +353,36 @@ enum LauncherExpressionParser {
         }
 
         private mutating func parseUnaryWithOptionalPercent() -> TermValue? {
-            guard let val = parseUnary() else { return nil }
-            if peek() == .percent && !isBinaryModuloStart(peek(1)) {
-                _ = consume()
-                return TermValue(value: val, isPostfixPercent: true)
+            guard depth < Self.maxDepth else { return nil }
+            depth += 1
+            defer { depth -= 1 }
+
+            guard let number = parseUnary() else { return nil }
+            guard peek() == .percent else { return TermValue(number: number, isPostfixPercent: false) }
+
+            if peek(1) == .identifier("of") {
+                index += 2
+                guard let base = parseUnaryWithOptionalPercent(), !base.isPostfixPercent else { return nil }
+                hasOperation = true
+                usedPercentage = true
+                return TermValue(number: base.number.share(percent: number), isPostfixPercent: false)
             }
-            return TermValue(value: val, isPostfixPercent: false)
+            if isBinaryModuloStart(peek(1)) {
+                return TermValue(number: number, isPostfixPercent: false)
+            }
+            _ = consume()
+            return TermValue(number: number, isPostfixPercent: true)
         }
 
-        private mutating func parseUnary() -> Double? {
+        private mutating func parseUnary() -> LauncherNumber? {
             guard depth < Self.maxDepth else { return nil }
             depth += 1
             defer { depth -= 1 }
 
             if peek() == .minus {
                 _ = consume()
-                guard let val = parseUnary() else { return nil }
-                return -val
+                guard let number = parseUnary() else { return nil }
+                return -number
             }
             if peek() == .plus {
                 _ = consume()
@@ -292,49 +391,49 @@ enum LauncherExpressionParser {
             return parsePower()
         }
 
-        private mutating func parsePower() -> Double? {
+        private mutating func parsePower() -> LauncherNumber? {
             guard let base = parsePrimary() else { return nil }
             if peek() == .caret {
                 _ = consume()
                 // Right-associative: 2^3^2 == 2^(3^2), and supports 2^-3
                 guard let exponent = parseUnary() else { return nil }
-                let result = pow(base, exponent)
-                guard result.isFinite else { return nil }
+                let result = base.power(exponent)
+                guard result.value.isFinite else { return nil }
                 hasOperation = true
                 return result
             }
             return base
         }
 
-        private mutating func parsePrimary() -> Double? {
+        private mutating func parsePrimary() -> LauncherNumber? {
             guard depth < Self.maxDepth else { return nil }
             depth += 1
             defer { depth -= 1 }
 
             guard let token = consume() else { return nil }
             switch token {
-            case .number(let n):
-                return n
+            case .number(let number):
+                return number
 
             case .lparen:
-                guard let val = parseExpression() else { return nil }
+                guard let number = parseExpression() else { return nil }
                 guard consume() == .rparen else { return nil }
-                return val
+                return number
 
             case .identifier(let name):
                 if peek() == .lparen {
                     _ = consume()
-                    guard let arg = parseExpression() else { return nil }
+                    guard let argument = parseExpression() else { return nil }
                     guard consume() == .rparen else { return nil }
-                    guard let result = applyFunction(name, to: arg), result.isFinite else { return nil }
+                    guard let result = applyFunction(name, to: argument), result.value.isFinite else { return nil }
                     hasOperation = true
                     return result
                 }
                 switch name {
                 case "pi":
-                    return Double.pi
+                    return LauncherNumber(Double.pi)
                 case "e":
-                    return Foundation.exp(1.0)
+                    return LauncherNumber(Foundation.exp(1.0))
                 default:
                     return nil
                 }
@@ -344,19 +443,28 @@ enum LauncherExpressionParser {
             }
         }
 
-        private func applyFunction(_ name: String, to x: Double) -> Double? {
+        private func applyFunction(_ name: String, to number: LauncherNumber) -> LauncherNumber? {
+            switch name {
+            case "abs":
+                return number.value < 0 ? -number : number
+            case "round", "floor", "ceil":
+                guard number.exact == nil else { return number }
+                let rule: FloatingPointRoundingRule = switch name {
+                case "floor": .down
+                case "ceil": .up
+                default: .toNearestOrAwayFromZero
+                }
+                return LauncherNumber(number.value.rounded(rule))
+            default:
+                return applyRealFunction(name, to: number.value).map { LauncherNumber($0) }
+            }
+        }
+
+        private func applyRealFunction(_ name: String, to x: Double) -> Double? {
             switch name {
             case "sqrt":
                 guard x >= 0 else { return nil }
                 return Foundation.sqrt(x)
-            case "abs":
-                return Swift.abs(x)
-            case "round":
-                return x.rounded()
-            case "floor":
-                return Foundation.floor(x)
-            case "ceil":
-                return Foundation.ceil(x)
             case "sin":
                 return snapTrigZero(Foundation.sin(x))
             case "cos":

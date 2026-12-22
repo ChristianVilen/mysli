@@ -1,5 +1,24 @@
+import os
 import XCTest
 @testable import Mysli
+
+/// Gives one answer for each run, in order.
+private final class SequenceCommandRunner: CommandRunning, Sendable {
+    private let state: OSAllocatedUnfairLock<(answers: [Result<CommandResult, Error>], tools: [String])>
+    var tools: [String] { state.withLock { $0.tools } }
+
+    init(_ answers: [Result<CommandResult, Error>]) {
+        state = OSAllocatedUnfairLock(uncheckedState: (answers, []))
+    }
+
+    func run(executable: URL, arguments: [String], input: String?, searchPath: [String],
+             timeout: Duration) async throws -> CommandResult {
+        try state.withLock { state in
+            state.tools.append(executable.lastPathComponent)
+            return state.answers.removeFirst()
+        }.get()
+    }
+}
 
 final class MeetingSummarizerTests: XCTestCase {
     func testTheTypedNotesBlockAppearsOnlyWithNotesAndBeforeTheTranscript() throws {
@@ -61,12 +80,12 @@ final class MeetingSummarizerTests: XCTestCase {
     func testClaudeAPISendsThePromptWithTheSelectedModelOnlyToAnthropic() async throws {
         let runner = FakeCommandRunner()
         let transport = FakeHTTPTransport()
-        transport.reply(status: 200, json: #"{"content": [{"type": "text", "text": "Ship Friday."}], "stop_reason": "end_turn"}"#)
+        transport.reply(status: 200, json: ###"{"content": [{"type": "text", "text": "## Summary\nShip Friday."}], "stop_reason": "end_turn"}"###)
 
         let result = await summarizer(runner, transport: transport, keys: bothKeys)
             .summarize(transcript: transcript, knownWords: knownWords, engines: [.api(.anthropic(.opus))])
 
-        XCTAssertEqual(result, .written(markdown: "Ship Friday.", suspects: [], by: .api(.anthropic(.opus)), after: []))
+        XCTAssertEqual(result, .written(markdown: "## Summary\nShip Friday.", suspects: [], by: .api(.anthropic(.opus)), after: []))
         XCTAssertTrue(runner.calls.isEmpty)
         let request = try XCTUnwrap(transport.requests.first)
         XCTAssertEqual(transport.requests.map { $0.url?.host }, ["api.anthropic.com"])
@@ -79,12 +98,12 @@ final class MeetingSummarizerTests: XCTestCase {
     func testGeminiAPISendsThePromptWithTheSelectedModelOnlyToGoogle() async throws {
         let runner = FakeCommandRunner()
         let transport = FakeHTTPTransport()
-        transport.reply(status: 200, json: #"{"candidates": [{"content": {"parts": [{"text": "Ship Friday."}]}, "finishReason": "STOP"}]}"#)
+        transport.reply(status: 200, json: ###"{"candidates": [{"content": {"parts": [{"text": "## Summary\nShip Friday."}]}, "finishReason": "STOP"}]}"###)
 
         let result = await summarizer(runner, transport: transport, keys: bothKeys)
             .summarize(transcript: transcript, knownWords: knownWords, engines: [.api(.google(.carbon))])
 
-        XCTAssertEqual(result, .written(markdown: "Ship Friday.", suspects: [], by: .api(.google(.carbon)), after: []))
+        XCTAssertEqual(result, .written(markdown: "## Summary\nShip Friday.", suspects: [], by: .api(.google(.carbon)), after: []))
         XCTAssertTrue(runner.calls.isEmpty)
         let request = try XCTUnwrap(transport.requests.first)
         XCTAssertEqual(transport.requests.map { $0.url?.host }, ["generativelanguage.googleapis.com"])
@@ -204,8 +223,13 @@ final class MeetingSummarizerTests: XCTestCase {
         XCTAssertEqual([agyMissing, SummaryFailure(engine: .cli(.claude), reason: .timedOut)].nextStep, .retry)
         let addKey = [SummaryFailure(engine: .api(.google(.hydrogen)), reason: .noAPIKey)].nextStep
         let checkKey = [SummaryFailure(engine: .api(.anthropic(.sonnet)), reason: .api(.invalidKey))].nextStep
-        guard case .fixKey = addKey, case .fixKey = checkKey else { return XCTFail("\(addKey), \(checkKey)") }
+        guard case .doFirst = addKey, case .doFirst = checkKey else { return XCTFail("\(addKey), \(checkKey)") }
         XCTAssertNotEqual(addKey, checkKey)
+        for reason in [SummaryFailure.Reason.usageLimit("limit"), .notLoggedIn] {
+            guard case .doFirst = [agyMissing, SummaryFailure(engine: .cli(.claude), reason: reason)].nextStep else {
+                return XCTFail("with Automatic, a tool that is not installed must not hide \(reason)")
+            }
+        }
     }
 
     func testNoToolIsInstalledOnlyWhenEveryFailureIsNotInstalled() {
@@ -228,9 +252,131 @@ final class MeetingSummarizerTests: XCTestCase {
         let result = await summarizer(runner).summarize(transcript: transcript, knownWords: .none, engines: .automatic)
 
         XCTAssertEqual(result, .failed([
-            SummaryFailure(engine: .cli(.antigravity), reason: .exited(status: 1, stderrTail: "")),
+            SummaryFailure(engine: .cli(.antigravity), reason: .exited(status: 1, stderrTail: measured.stdout)),
             SummaryFailure(engine: .cli(.claude), reason: .notLoggedIn),
         ]))
+    }
+
+    /// The texts are in the claude 2.1.355 binary. Only "Not logged in" was seen in a run.
+    func testClaudeLoginAndUsageMessagesGetTheirOwnReasonOnEitherStreamAndWithAnyStatus() async {
+        let login = ["Login expired · Please run /login", "API Error: 401 OAuth token revoked · Please run /login"]
+        let usage = ["You've hit your limit · resets 3pm (Europe/Helsinki)", "You've hit your monthly spend limit",
+                     "You've reached your Fable limit for this week.", "Usage limit reached · resets 9am",
+                     "You're out of extra usage", "Credit balance is too low"]
+        for (texts, reason) in [(login, { _ in .notLoggedIn }), (usage, { .usageLimit($0) })] as [([String], (String) -> SummaryFailure.Reason)] {
+            for text in texts {
+                for result in [CommandResult(termination: .exited(1), stdout: text + "\n", stderr: ""),
+                               CommandResult(termination: .exited(1), stdout: "", stderr: text),
+                               CommandResult(termination: .exited(0), stdout: text, stderr: "")] {
+                    let runner = FakeCommandRunner()
+                    runner.results["claude"] = .success(result)
+                    let outcome = await summarizer(runner).summarize(transcript: transcript, knownWords: .none, engines: [.cli(.claude)])
+                    XCTAssertEqual(outcome, .failed([SummaryFailure(engine: .cli(.claude), reason: reason(text))]), text)
+                    XCTAssertEqual(runner.calls.count, 1, "never tried again: \(text)")
+                }
+            }
+        }
+    }
+
+    func testASummaryAboutALimitIsStillASummary() async {
+        let runner = FakeCommandRunner()
+        runner.results["claude"] = .reply("## Summary\nYou've hit your limit, said the vendor.\n\n```mysli-review\n[]\n```")
+
+        let result = await summarizer(runner).summarize(transcript: transcript, knownWords: .none, engines: [.cli(.claude)])
+
+        guard case .written = result else { return XCTFail("\(result)") }
+    }
+
+    func testATemporaryFailureIsTriedOnceMoreWithTheSameTool() async {
+        let reply = Result<CommandResult, Error>.reply(defaultNotes)
+        let overloaded = Result<CommandResult, Error>.success(
+            CommandResult(termination: .exited(1), stdout: "API Error: 529 Overloaded", stderr: ""))
+        let denied = Result<CommandResult, Error>.success(CommandResult(termination: .exited(1), stdout: "", stderr: "denied"))
+        let cases: [(answers: [Result<CommandResult, Error>], runs: Int, waits: Int, works: Bool)] = [
+            ([overloaded, reply], 2, 1, true),
+            ([overloaded, overloaded, reply], 2, 1, false),
+            ([denied, reply], 1, 0, false),
+        ]
+        for expected in cases {
+            let runner = SequenceCommandRunner(expected.answers)
+            let waits = OSAllocatedUnfairLock(initialState: 0)
+            let sut = Summarizer(runner: runner, keys: InMemoryAPIKeyStore(), transport: FakeHTTPTransport(), shellPaths: .inert,
+                                 home: URL(fileURLWithPath: "/Users/test"), isExecutable: { _ in true },
+                                 waitToRetry: { waits.withLock { $0 += 1 } })
+
+            let result = await sut.summarize(transcript: transcript, knownWords: .none, engines: [.cli(.claude)])
+
+            if case .written = result { XCTAssertTrue(expected.works) } else { XCTAssertFalse(expected.works, "\(result)") }
+            XCTAssertEqual(runner.tools, Array(repeating: "claude", count: expected.runs))
+            XCTAssertEqual(waits.withLock { $0 }, expected.waits)
+        }
+    }
+
+    func testOnlyATemporaryAPIFailureIsTriedAgain() async {
+        for (status, requests) in [(429, 2), (529, 2), (401, 1), (400, 1)] {
+            let transport = FakeHTTPTransport()
+            transport.reply(status: status, json: "{}")
+            _ = await summarizer(FakeCommandRunner(), transport: transport, keys: bothKeys)
+                .summarize(transcript: transcript, knownWords: .none, engines: [.api(.anthropic(.sonnet))])
+            XCTAssertEqual(transport.requests.count, requests, "\(status)")
+        }
+        let offline = FakeHTTPTransport()
+        offline.fail(with: URLError(.networkConnectionLost))
+        _ = await summarizer(FakeCommandRunner(), transport: offline, keys: bothKeys)
+            .summarize(transcript: transcript, knownWords: .none, engines: [.api(.google(.hydrogen))])
+        XCTAssertEqual(offline.requests.count, 2)
+    }
+
+    func testAnAnswerThatIsNotASummaryIsAFailureAndAutomaticTriesTheNextTool() async {
+        for answer in ["I can't help with that request.", "Could you paste the transcript?", "## Summary\nShip Fri\n\n```mysli-review\n[{\"heard\": \"Con"] {
+            let runner = FakeCommandRunner()
+            runner.results["agy"] = .reply(answer)
+            runner.results["claude"] = .reply(defaultNotes)
+
+            let result = await summarizer(runner).summarize(transcript: transcript, knownWords: .none, engines: .automatic)
+
+            XCTAssertEqual(result, .written(markdown: defaultNotes, suspects: [], by: .cli(.claude), after: [
+                SummaryFailure(engine: .cli(.antigravity), reason: .notASummary),
+            ]), answer)
+        }
+    }
+
+    func testEachStyleAcceptsItsShortestSummaryAlsoWithoutTheReviewBlock() {
+        let shortest: [SummaryStyle: String] = [
+            .automatic: "## Executive summary\n- Ship Friday.\n\n## Summary\nThe team ships Friday.",
+            .standard: "## Executive summary\n- Ship.\n## Summary\nShip.\n## Decisions\nNone recorded.\n## Action items\nNone recorded.\n## Key points\n- Ship.",
+            .brief: "## Summary\nShip Friday.\n\n## Highlights\n- Friday.",
+            .oneOnOne: "## Executive summary\n- Ship.\n## Summary\nShip.\n## Topics discussed\n- Release",
+            .talk: "## Executive summary\n- Ship.\n## Summary\nShip.\n## Key takeaways\n- Ship.",
+        ]
+        XCTAssertEqual(Set(shortest.keys), Set(SummaryStyle.allCases))
+        for (style, notes) in shortest {
+            XCTAssertTrue(style.formatInstructions.contains("## \(style.lastRequiredSection)"), style.rawValue)
+            XCTAssertTrue(SummaryReply.isSummary(notes, style: style), style.rawValue)
+            XCTAssertTrue(SummaryReply.isSummary(notes + "\n\n```mysli-review\n[]\n```", style: style), style.rawValue)
+        }
+    }
+
+    func testAReviewBlockProvesTheEndOfASummaryAndWithoutOneTheLastSectionMustBeThere() {
+        let block = "\n\n```mysli-review\n[]\n```"
+        let accepted = [
+            "## Yhteenveto\nJulkaisu perjantaina." + block,
+            "*Summary*\nShip Friday.\n\n*Highlights*\n- Friday" + block,
+            "Here are the notes:\n\n# Summary\nShip." + block,
+            "## Summary\nShip.\n\n```mysli-review\nNothing looks wrong.\n```",
+            "## Summary\nShip.\n\n```mysli-review\n[]",
+            "**Summary**\nShip.\n\n**Highlights:**\n- Friday",
+            "## Yhteenveto\nJulkaisu perjantaina.\n\n## Kohokohdat\n- Perjantai",
+        ]
+        let refused = [
+            "## Yhteenveto\nJulkaisu perjantaina, ja sitten",
+            "Ship Friday." + block,
+            "## Summary\nShip.\n\n```mysli-review\n[{\"heard\": \"Con",
+            "## Summary\nShip Friday, and then we",
+            "I cannot write highlights for this meeting.",
+        ]
+        for reply in accepted { XCTAssertTrue(SummaryReply.isSummary(reply, style: .brief), reply) }
+        for reply in refused { XCTAssertFalse(SummaryReply.isSummary(reply, style: .brief), reply) }
     }
 
     func testEachFailureReadsAsOneLine() {
@@ -292,7 +438,7 @@ final class MeetingSummarizerTests: XCTestCase {
                             transport: FakeHTTPTransport = FakeHTTPTransport(), keys: [LLMProvider: String] = [:]) -> Summarizer {
         Summarizer(runner: runner, keys: InMemoryAPIKeyStore(keys), transport: transport, shellPaths: .inert,
                    home: URL(fileURLWithPath: "/Users/test", isDirectory: true),
-                   isExecutable: { installed.contains($0) })
+                   isExecutable: { installed.contains($0) }, waitToRetry: {})
     }
 
     func testThePreferredCLIWritesTheSummaryAndItsReviewBlockGivesTheSuspects() async {
@@ -328,7 +474,8 @@ final class MeetingSummarizerTests: XCTestCase {
 
         XCTAssertEqual(runner.calls.map(\.arguments), [
             ["--sandbox", "--disable-slash-commands", "-p", prompt],
-            ["-p", "--model", "sonnet", "--effort", "medium", "--tools", "", "--no-session-persistence", "--strict-mcp-config"],
+            ["-p", "--model", "sonnet", "--effort", "medium", "--tools", "", "--no-session-persistence", "--strict-mcp-config",
+             "--setting-sources", "", "--disable-slash-commands"],
         ])
         XCTAssertEqual(runner.calls.map(\.input), [nil, prompt], "claude reads the prompt on stdin")
         let searchPath = ["/opt/homebrew/bin", "/usr/local/bin", "/Users/test/.local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]

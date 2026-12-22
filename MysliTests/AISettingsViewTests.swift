@@ -201,7 +201,7 @@ final class AISettingsViewTests: XCTestCase {
         XCTAssertTrue(sut.controls.contains { $0 === sut.dictationPolishTool })
         XCTAssertTrue(sut.controls.contains { $0 === sut.dictationModel })
         XCTAssertFalse(sut.controls.contains { $0 === sut.summaryDictationModel })
-        XCTAssertTrue(sut.dictationAPIKeys.isHidden, "Claude API key is already shown under AI solution")
+        XCTAssertTrue(sut.dictationAPIKeys.isHidden, "Claude API key is already shown under Summary tool")
 
         // Choosing Gemini API for dictation reveals Google's key card under Dictation.
         sut.dictationPolishTool.selectItem(withTitle: DictationPolishTool.geminiAPI.title)
@@ -211,7 +211,7 @@ final class AISettingsViewTests: XCTestCase {
         XCTAssertFalse(sut.dictationAPIKeys.isHidden)
         XCTAssertEqual(sut.dictationAPIKeys.visibleProviders, [.google])
 
-        // Switching AI solution to Claude Code keeps the explicit Gemini API dictation choice.
+        // Switching Summary tool to Claude Code keeps the explicit Gemini API dictation choice.
         sut.summaryTool.selectItem(withTitle: SummaryTool.claude.title)
         fire(sut.summaryTool)
         XCTAssertEqual(settings.summaryTool, .claude)
@@ -297,7 +297,7 @@ final class AISettingsViewTests: XCTestCase {
             try XCTUnwrap(sut.searchDestinations.first { $0.item.title == title }, "Missing destination \(title)")
         }
 
-        XCTAssertTrue(try destination("AI solution").isAvailable())
+        XCTAssertTrue(try destination("Summary tool").isAvailable())
         XCTAssertTrue(try destination("Summary model").isAvailable())
         XCTAssertTrue(try destination("Polish model").isAvailable())
         XCTAssertTrue(try destination("Claude API").isAvailable())

@@ -15,7 +15,7 @@ final class UpdateRelaunchGate {
             guard recorder == .idle, !pasteRestoreOwed, !meetingNotesBusy,
                   !hasUnsavedTypedNotes, !editorOpen else { return false }
             switch dictation {
-            case .listening, .transcribing, .polishing: return false
+            case .startingMicrophone, .listening, .transcribing, .polishing, .stillWorking: return false
             case .disabled, .loading, .downloadingModel, .preparingModel, .idle, .pasted, .noSpeech, .microphoneSwitched, .unpolished,
                  .error, .keyRejected, .focusChanged:
                 return true
@@ -55,7 +55,7 @@ final class UpdateRelaunchGate {
         guard let relaunch else { return }
         guard activity().isIdle else { return scheduleCheck() }
         self.relaunch = nil
-        Log.updates.notice("Mysli is idle, so the update restarts it now")
+        Log.updates.notice("Mysli is idle, so the waiting restart happens now")
         relaunch()
     }
 }

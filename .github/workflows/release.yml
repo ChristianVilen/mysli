@@ -18,21 +18,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  version:
     if: github.ref == 'refs/heads/main'
-    # Pinned: the build needs Xcode 26 / the macOS 26 SDK; macos-latest moves to
-    # newer images over time, so pin the known-good one.
-    runs-on: macos-26
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      previous: ${{ steps.version.outputs.previous }}
+      # 'true' when the release of this commit is already public. Then only the Homebrew job runs.
+      complete: ${{ steps.version.outputs.complete }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
-      - name: Check repository rules
-        run: scripts/check-rules.sh
-
-      - name: Test
-        run: xcodebuild -project Mysli.xcodeproj -scheme Mysli -destination 'platform=macOS' test
 
       - name: Get the version
         id: version
@@ -50,17 +48,9 @@ jobs:
               echo "$CURRENT is not the newest release, $HIGHEST is. A run for an old commit would set the Homebrew cask back, so this run stops." >&2
               exit 1
             fi
-            # A run that pushed the tag and then failed leaves no release. Any other error stops, because it could hide a complete release.
-            if ! ASSETS=$(gh release view "$CURRENT" --json assets --jq '.assets[].name' 2> "$RUNNER_TEMP/release-view.log"); then
-              if ! grep -q 'release not found' "$RUNNER_TEMP/release-view.log"; then
-                cat "$RUNNER_TEMP/release-view.log" >&2
-                exit 1
-              fi
-              ASSETS=""
-            fi
-            if grep -qxF Mysli.zip <<< "$ASSETS" && grep -qxF Mysli.dmg <<< "$ASSETS" && grep -qxF appcast.xml <<< "$ASSETS"; then
-              echo "The release $CURRENT is complete. This run stops and does not replace its public files. A new release needs a new commit on main." >&2
-              exit 1
+            COMPLETE=$(scripts/release-is-complete.sh "$CURRENT")
+            if [ "$COMPLETE" = true ]; then
+              echo "::notice::The release $CURRENT is complete. This run only updates the Homebrew cask and does not replace the public files. A new release needs a new commit on main."
             fi
             PREVIOUS=$(awk -v tag="$CURRENT" 'found { print; exit } $0 == tag { found = 1 }' <<< "$TAGS")
             VERSION="${CURRENT#V}"
@@ -75,18 +65,37 @@ jobs:
               *) echo "Unknown bump: $BUMP" >&2; exit 1 ;;
             esac
             VERSION="${MAJOR}.${MINOR}.${PATCH}"
+            COMPLETE=false
             echo "New version V$VERSION from the bump input ($BUMP), after ${PREVIOUS:-no earlier tag}."
           fi
           {
             echo "tag=V$VERSION"
             echo "version=$VERSION"
             echo "previous=$PREVIOUS"
+            echo "complete=$COMPLETE"
           } >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: version
+    if: needs.version.outputs.complete != 'true'
+    # Pinned: the build needs Xcode 26 / the macOS 26 SDK; macos-latest moves to
+    # newer images over time, so pin the known-good one.
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check repository rules
+        run: scripts/check-rules.sh
+
+      - name: Test
+        run: xcodebuild -project Mysli.xcodeproj -scheme Mysli -destination 'platform=macOS' test
 
       - name: Write release notes
         env:
-          PREVIOUS: ${{ steps.version.outputs.previous }}
-          VERSION: ${{ steps.version.outputs.version }}
+          PREVIOUS: ${{ needs.version.outputs.previous }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           if python3 scripts/changelog.py render "$VERSION" > "$RUNNER_TEMP/release-notes.md" 2>/dev/null; then
             echo "Using plain-English release notes for V$VERSION from site/src/data/changelog.json."
@@ -119,7 +128,7 @@ jobs:
           rm "$RUNNER_TEMP/certificate.p12"
 
       - name: Build
-        run: scripts/build-release.sh "${{ steps.version.outputs.version }}"
+        run: scripts/build-release.sh "${{ needs.version.outputs.version }}"
 
       - name: Notarize and package
         env:
@@ -132,8 +141,8 @@ jobs:
           SPARKLE_VERSION: 2.10.1
           SPARKLE_SHA256: 1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-          TAG: ${{ steps.version.outputs.tag }}
-          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
             echo "The SPARKLE_PRIVATE_KEY secret is empty. Add it in the repository settings." >&2
@@ -169,14 +178,19 @@ jobs:
       - name: Create Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
           if ! git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then
             git tag "$TAG"
             git push origin "$TAG"
           fi
-          if gh release view "$TAG" > /dev/null 2>&1; then
+          # Checked again here, because "Re-run failed jobs" keeps the answer of the version job.
+          COMPLETE=$(scripts/release-is-complete.sh "$TAG")
+          if [ "$COMPLETE" = true ]; then
+            echo "The release $TAG is already complete, so its public files stay."
+          elif gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" Mysli.zip Mysli.dmg appcast.xml --clobber
+            gh release edit "$TAG" --draft=false
           else
             gh release create "$TAG" \
               Mysli.zip \
@@ -186,14 +200,36 @@ jobs:
               --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
 
-      - name: Get SHA256
+  # Its own job, so that it can run again without the release job. It only reads the release.
+  homebrew:
+    needs: [version, release]
+    if: >-
+      !cancelled() && needs.version.result == 'success' &&
+      (needs.release.result == 'success' || needs.version.outputs.complete == 'true')
+    runs-on: macos-26
+    permissions:
+      contents: read
+    steps:
+      - name: Get SHA256 of the public zip
         id: sha
-        run: echo "sha256=$(shasum -a 256 Mysli.zip | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          # "Re-run failed jobs" on an old run does not run the version job, which checks this for a new run.
+          LATEST=$(gh release view --json tagName --jq .tagName)
+          if [ "$(printf '%s\n' "$TAG" "$LATEST" | sort -V | tail -1)" != "$TAG" ]; then
+            echo "$LATEST is newer than $TAG. This run would set the Homebrew cask back, so it stops." >&2
+            exit 1
+          fi
+          gh release download "$TAG" --pattern Mysli.zip
+          echo "sha256=$(shasum -a 256 Mysli.zip | awk '{print $1}')" >> "$GITHUB_OUTPUT"
 
       - name: Update Homebrew Tap
         env:
           TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
-          TAG: ${{ steps.version.outputs.tag }}
+          TAG: ${{ needs.version.outputs.tag }}
           SHA256: ${{ steps.sha.outputs.sha256 }}
         run: |
           git clone https://x-access-token:${TAP_GITHUB_TOKEN}@github.com/${{ github.repository_owner }}/homebrew-mysli.git tap

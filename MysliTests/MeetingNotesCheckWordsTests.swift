@@ -145,7 +145,7 @@ final class MeetingNotesCheckWordsTests: MeetingNotesTestCase {
         sut.updateNotes(reviewed)
         await sut.waitUntilIdle()
 
-        XCTAssertEqual(notifications, ["Notes Not Updated: Meeting on 2026-10-23 at 09:00. The summary tool did not answer, so the summary did not change. The transcript has your answers."])
+        XCTAssertEqual(notifications, ["Notes Not Updated: Meeting on 2026-10-23 at 09:00. The summary tool did not answer, so the summary did not change. The transcript has your answers. Choose Update Summary in the More menu to try again."])
         XCTAssertEqual(notifier.posted.last?.click, .viewMeeting(reviewed))
     }
 
@@ -156,7 +156,7 @@ final class MeetingNotesCheckWordsTests: MeetingNotesTestCase {
         sut.updateNotes(reviewed)
         await sut.waitUntilIdle()
 
-        XCTAssertEqual(notifications, ["Notes Not Updated: Meeting on 2026-10-23 at 09:00. Mysli could not update the notes, so the summary did not change."])
+        XCTAssertEqual(notifications, ["Notes Not Updated: Meeting on 2026-10-23 at 09:00. Mysli could not update the notes, so the summary did not change. Choose Update Notes in the More menu to try again."])
         XCTAssertEqual(notifier.posted.last?.click, .viewMeeting(reviewed))
     }
 

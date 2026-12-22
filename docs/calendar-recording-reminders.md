@@ -1,6 +1,6 @@
 # Calendar recording reminders integration
 
-The integration is off by default. Eligible events offer **Start Recording**, then **Stop Recording** or **Continue Recording** at the end. Calendar reminders themselves never auto-start or auto-stop a recording; only a specific upcoming occurrence explicitly opted into per-meeting **Auto-record** (from Home or the Meeting Prep sheet) starts at its scheduled time with the floating controls shown immediately. Calendar edits and permission loss never stop audio.
+The integration is off by default. Eligible events offer **Start Recording**, then **Stop Recording** or **Continue Recording** at the end. Calendar reminders themselves never auto-start or auto-stop a recording; only a specific upcoming occurrence explicitly opted into per-meeting **Auto-record** (from Home or the Meeting Prep sheet) starts at its scheduled time. Calendar edits and permission loss never stop audio.
 
 ## Settings and onboarding
 
@@ -39,6 +39,10 @@ Production `AppDelegate` constructs the integration. `AppLaunchMode` selects sep
 The controller queries from two minutes before now through 24 hours ahead and reads its associated occurrence separately. All-day, cancelled, declined, explicitly free, and nonpositive-duration events are excluded. Tentative events and events without attendees are eligible. Overlapping starts yield one offer.
 
 Two preferences change the start offer. Settings writes them and then calls `refresh()`. `Settings.calendarReminderLeadMinutes` (default 0) moves the offer to that many minutes before the start, and the two-minute grace period after the start stays. An accepted early offer starts the recording immediately. `Settings.calendarRemindersNeedVideoLink` (default false) limits start offers to events with a video meeting link. It does not end the association of a recording that already started. A starting, recording, or paused session consumes due starts without replaying them later.
+
+An auto-record event that is due while another recording starts, runs, or is paused waits for the end of that recording. The user gets one notification about it through `Notifying`. When the recorder is free and the event still runs, it starts, also after the two-minute grace period. The event stops waiting when the user turns off its auto-record, or clicks **Continue Recording** on the end reminder of the running recording after the event started, because that keeps one recording for both meetings. A stopped auto-recorded event never starts again by itself.
+
+A start that names no event (the menu, **Home**, or the Launcher) goes through `startRecordingForRunningEvent(source:)`. With full Calendar access, it links the recording when exactly one eligible event runs now or starts within 5 minutes. With zero or several, the recording starts without an event. It uses the events of the last refresh and never asks for access.
 
 Recurring identities include the original recurrence date, including detached occurrences whose start moved. Nonrecurring identities never use the mutable start date. Exact recurrence reads use fresh predicates around the original date and last observed start. They never accept the first series occurrence merely because its identifier matches.
 

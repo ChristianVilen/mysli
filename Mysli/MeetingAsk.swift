@@ -187,7 +187,13 @@ enum MeetingAskSelector {
         for profile in active {
             if Task.isCancelled { return ([], false) }
             let store = makeStore(profile)
-            guard let pages = try? await store.listPages() else { continue }
+            let pages: [KnowledgeBasePageSummary]
+            do {
+                pages = try await store.listPages()
+            } catch {
+                Log.knowledgeBase.error("Could not list knowledge base pages for Ask: \(ErrorTag(error), privacy: .public)")
+                continue
+            }
             for page in pages {
                 let titleTokens = KnowledgeBaseTextSearch.tokenize(page.title, locale: locale)
                 let pathTokens = KnowledgeBaseTextSearch.tokenize(page.relativePath, locale: locale)
@@ -211,12 +217,19 @@ enum MeetingAskSelector {
         var entries: [MeetingAskDocumentEntry] = []
         var usedBytes = 0
         let perPageCap = min(16_384, maxBytes)
+        var unreadCount = 0
+        defer {
+            if unreadCount > 0 {
+                Log.knowledgeBase.error("Ask left out \(unreadCount) knowledge base pages: they could not be read after the scan found them")
+            }
+        }
         for candidate in chosen {
             if Task.isCancelled { return ([], false) }
             if entries.count >= maxPages { break }
             let remaining = maxBytes - usedBytes
             guard remaining > 256 else { break }
             guard let raw = try? await candidate.store.readPage(id: candidate.page.id, maxBytes: min(perPageCap, remaining)) else {
+                unreadCount += 1
                 continue
             }
             let body = raw.trimmingCharacters(in: .whitespacesAndNewlines)

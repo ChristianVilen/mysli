@@ -56,6 +56,8 @@ enum MeetingDocument: String, CaseIterable {
     case questions = "review.json"
     /// Only `saveSkip` writes this, after `summary.md`.
     case skipped = "review-skipped.json"
+    /// The summary that the last Update Summary or Update Notes replaced.
+    case previousSummary = ".summary-previous.md"
 }
 
 enum MeetingStep: Equatable {
@@ -318,16 +320,27 @@ struct MeetingFolder: Hashable {
     }
 
     /// The resolved root is listed, because `contentsOfDirectory(at:)` fails for a root that is
-    /// itself a symlink. A meeting folder that is a symlink is not a meeting.
-    static func all(in root: URL) -> [(MeetingFolder, MeetingStage)] {
+    /// itself a symlink. A meeting folder that is a symlink is not a meeting. A root that does not
+    /// exist yet has no meetings. A root that exists but cannot be read is an error.
+    static func list(in root: URL) throws -> [(MeetingFolder, MeetingStage)] {
         let root = resolved(root)
-        let urls = (try? FileManager.default.contentsOfDirectory(
-            at: root, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []
+        let urls: [URL]
+        do {
+            urls = try FileManager.default.contentsOfDirectory(
+                at: root, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)
+        } catch CocoaError.fileReadNoSuchFile {
+            return []
+        }
         return urls
             .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
             .map { MeetingFolder(name: $0.lastPathComponent, inResolved: root) }
             .sorted { $0.name < $1.name }
             .compactMap { meeting in meeting.stage().map { (meeting, $0) } }
+    }
+
+    /// `list(in:)` for a caller that has no way to show that the root cannot be read.
+    static func all(in root: URL) -> [(MeetingFolder, MeetingStage)] {
+        (try? list(in: root)) ?? []
     }
 
     func audioURL(_ track: MeetingTrack) -> URL {
@@ -355,6 +368,13 @@ struct MeetingFolder: Hashable {
 
     func read(_ document: MeetingDocument) throws -> String {
         try String(contentsOf: url(for: document), encoding: .utf8)
+    }
+
+    /// Writes `text` as the summary, and keeps the summary that it replaces as the only copy. On a
+    /// throw, `summary.md` is unchanged.
+    func replaceSummary(with text: String) throws {
+        try Data(contentsOf: url(for: .summary)).write(to: url(for: .previousSummary), options: .atomic)
+        try write(text, to: .summary)
     }
 
     /// When the heard copy is missing, saves `transcript.md` without its correction note as the copy.

@@ -14,8 +14,9 @@ final class MeetingPrepSheetController: NSWindowController, NSTextViewDelegate {
     let lastTimeContainer = NSView()
     let relatedDocsContainer = NSView()
     let notesTextView = NSTextView()
-    let draftBriefButton = NSButton(title: "Draft Brief", target: nil, action: nil)
+    let draftBriefButton = NSButton(title: "Write Brief", target: nil, action: nil)
     let briefSpinner = NSProgressIndicator()
+    let actionItemErrorLabel = NSTextField(wrappingLabelWithString: "Could not save this change. Try again.")
     let briefErrorLabel = NSTextField(wrappingLabelWithString: "")
     let briefResultLabel = NSTextField(wrappingLabelWithString: "")
 
@@ -277,7 +278,7 @@ final class MeetingPrepSheetController: NSWindowController, NSTextViewDelegate {
             showBriefError(nil)
             briefResultLabel.stringValue = Self.renderBriefBullets(markdown)
             briefResultLabel.isHidden = false
-            draftBriefButton.title = "Regenerate"
+            draftBriefButton.title = "Write Brief Again"
         case .failed(let failures):
             if !failures.isEmpty {
                 showBriefError(failures.map(\.description).joined(separator: "\n"))
@@ -386,7 +387,7 @@ final class MeetingPrepSheetController: NSWindowController, NSTextViewDelegate {
         let footerSeparator = NSBox()
         footerSeparator.boxType = .separator
 
-        let privacyNote = SettingsLayout.label("Stays local unless you click Draft Brief.", size: 11.5, secondary: true)
+        let privacyNote = SettingsLayout.label("Nothing leaves this Mac until you click Write Brief.", size: 11.5, secondary: true)
         privacyNote.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         privacyNote.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
 
@@ -501,6 +502,7 @@ final class MeetingPrepSheetController: NSWindowController, NSTextViewDelegate {
                     let nextDone = checkbox.state == .on
                     do {
                         try self.toggleActionItem(item, nextDone)
+                        self.actionItemErrorLabel.isHidden = true
                         if nextDone {
                             self.completedActionItemKeys.insert(item.key)
                         } else {
@@ -508,6 +510,12 @@ final class MeetingPrepSheetController: NSWindowController, NSTextViewDelegate {
                         }
                         Self.styleCheckbox(checkbox, text: text, done: nextDone)
                     } catch {
+                        Log.meeting.error("Could not save action item state from Meeting Prep: \(ErrorTag(error))")
+                        self.actionItemErrorLabel.isHidden = false
+                        NSAccessibility.post(element: checkbox, notification: .announcementRequested, userInfo: [
+                            .announcement: self.actionItemErrorLabel.stringValue,
+                            .priority: NSAccessibilityPriorityLevel.high.rawValue,
+                        ])
                         checkbox.state = nextDone ? .off : .on
                         Self.styleCheckbox(checkbox, text: text, done: !nextDone)
                     }
@@ -515,6 +523,11 @@ final class MeetingPrepSheetController: NSWindowController, NSTextViewDelegate {
                 SettingsLayout.add(checkbox, to: stack)
                 actionCheckboxes.append((item: item, button: checkbox))
             }
+
+            actionItemErrorLabel.font = .systemFont(ofSize: 11.5)
+            actionItemErrorLabel.textColor = .systemRed
+            actionItemErrorLabel.isHidden = true
+            SettingsLayout.add(actionItemErrorLabel, to: stack)
 
             for carried in last.carriedOverItems {
                 let text = "• \(Self.formatActionItem(owner: carried.owner, task: carried.task))"

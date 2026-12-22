@@ -25,7 +25,7 @@ struct KeychainAPIKeyStore: APIKeyStoring {
         switch status {
         case errSecSuccess: return (result as? Data).flatMap { trimmedKey(String(decoding: $0, as: UTF8.self)) }
         case errSecItemNotFound: return nil
-        default: throw KeychainError(status: status)
+        default: throw Self.failure("read", provider, status)
         }
     }
 
@@ -39,12 +39,19 @@ struct KeychainAPIKeyStore: APIKeyStoring {
             item[kSecAttrLabel as String] = "Mysli \(provider.title) key"
             status = SecItemAdd(item as CFDictionary, nil)
         }
-        guard status == errSecSuccess else { throw KeychainError(status: status) }
+        guard status == errSecSuccess else { throw Self.failure("save", provider, status) }
+        Log.app.notice("Saved the \(provider.title, privacy: .public) key in the Keychain")
     }
 
     func remove(for provider: LLMProvider) throws {
         let status = SecItemDelete(Self.query(provider) as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError(status: status) }
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw Self.failure("remove", provider, status) }
+        Log.app.notice("Removed the \(provider.title, privacy: .public) key from the Keychain")
+    }
+
+    private static func failure(_ action: String, _ provider: LLMProvider, _ status: OSStatus) -> KeychainError {
+        Log.app.error("Could not \(action, privacy: .public) the \(provider.title, privacy: .public) key in the Keychain (status \(status))")
+        return KeychainError(status: status)
     }
 
     private static func query(_ provider: LLMProvider) -> [String: Any] {

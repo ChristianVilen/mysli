@@ -14,6 +14,8 @@ struct LauncherCalculationResult: Sendable, Equatable {
     let expression: String
     let formattedValue: String
     let copyValue: String
+    /// How a number was read, when neither the text nor the number format of the Mac makes it clear.
+    var note: String?
 }
 
 /// Pure-Swift, 100% offline expression parser and conversion evaluator for Launcher.
@@ -22,16 +24,20 @@ struct LauncherCalculationResult: Sendable, Equatable {
 struct LauncherCalculator: Sendable {
     let now: @Sendable () -> Date
     let calendar: Calendar
-    let localTimeZone: TimeZone
+    /// Read at each calculation, because the user can travel or change the number format while the app runs.
+    private let localTimeZone: @Sendable () -> TimeZone
+    private let locale: @Sendable () -> Locale
 
     init(
         now: @escaping @Sendable () -> Date = { Date() },
         calendar: Calendar = .current,
-        localTimeZone: TimeZone = .current
+        localTimeZone: @escaping @autoclosure @Sendable () -> TimeZone = .autoupdatingCurrent,
+        locale: @escaping @autoclosure @Sendable () -> Locale = .autoupdatingCurrent
     ) {
         self.now = now
         self.calendar = calendar
         self.localTimeZone = localTimeZone
+        self.locale = locale
     }
 
     func evaluate(_ input: String) -> LauncherCalculationResult? {
@@ -40,6 +46,7 @@ struct LauncherCalculator: Sendable {
 
         let normalized = Self.collapseSpaces(trimmed)
         let lower = normalized.lowercased()
+        let localTimeZone = localTimeZone(), locale = locale()
 
         if let result = LauncherDateMath.evaluate(
             raw: normalized,
@@ -61,16 +68,11 @@ struct LauncherCalculator: Sendable {
         if let result = evaluateBaseConversion(raw: normalized, lower: lower) {
             return result
         }
-        if let result = LauncherUnitConverter.evaluate(raw: normalized, lower: lower) {
+        if let result = LauncherUnitConverter.evaluate(raw: normalized, lower: lower, locale: locale) {
             return result
         }
-        if let result = evaluatePercentagePhrase(raw: normalized, lower: lower) {
-            return result
-        }
-        if let result = evaluateArithmetic(raw: normalized) {
-            return result
-        }
-        return nil
+        guard !Self.looksLikeDateOrPhoneNumber(normalized) else { return nil }
+        return evaluateArithmetic(raw: normalized, locale: locale)
     }
 
     // MARK: - Base Conversions
@@ -172,46 +174,39 @@ struct LauncherCalculator: Sendable {
         return (value, isNegative)
     }
 
-    // MARK: - Percentage Phrase ("X% of Y")
-
-    private func evaluatePercentagePhrase(raw: String, lower: String) -> LauncherCalculationResult? {
-        guard let range = lower.range(of: "% of ") else { return nil }
-        let lhsText = String(lower[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
-        let rhsText = String(lower[range.upperBound...]).trimmingCharacters(in: .whitespaces)
-        guard !lhsText.isEmpty, !rhsText.isEmpty else { return nil }
-
-        guard let pct = LauncherExpressionParser.evaluate(lhsText, requireOperation: false),
-              !pct.usedPercentage,
-              let base = LauncherExpressionParser.evaluate(rhsText, requireOperation: false),
-              !base.usedPercentage else {
-            return nil
-        }
-
-        let value = (pct.value / 100.0) * base.value
-        guard let formatted = Self.formatNumber(value, maxFractionDigits: 8) else { return nil }
-        return LauncherCalculationResult(
-            kind: .percentage,
-            expression: raw,
-            formattedValue: formatted,
-            copyValue: formatted
-        )
-    }
-
     // MARK: - Arithmetic & Inline Percentages
 
-    private func evaluateArithmetic(raw: String) -> LauncherCalculationResult? {
-        guard let parsed = LauncherExpressionParser.evaluate(raw, requireOperation: true) else {
-            return nil
-        }
-        guard let formatted = Self.formatNumber(parsed.value, maxFractionDigits: 8) else {
+    private func evaluateArithmetic(raw: String, locale: Locale) -> LauncherCalculationResult? {
+        guard let parsed = LauncherExpressionParser.evaluate(raw, requireOperation: true, locale: locale),
+              let formatted = parsed.number.exact.map({ String($0) })
+                  ?? Self.formatNumber(parsed.value, maxFractionDigits: 8) else {
             return nil
         }
         return LauncherCalculationResult(
             kind: parsed.usedPercentage ? .percentage : .arithmetic,
             expression: raw,
             formattedValue: formatted,
-            copyValue: formatted
+            copyValue: formatted,
+            note: parsed.note
         )
+    }
+
+    /// Digit groups joined by "-" or "/" without spaces, such as `2026-12-22`, `22/12/2026`, or `555-1234`.
+    /// With spaces around the sign, the same text is a calculation.
+    private static func looksLikeDateOrPhoneNumber(_ text: String) -> Bool {
+        let groups = text.trimmingPrefix("+").split(omittingEmptySubsequences: false) { $0 == "-" || $0 == "/" }
+        guard groups.count > 1, groups.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } }) else {
+            return false
+        }
+        let lengths = groups.map(\.count)
+        let isDate = lengths == [4, 2, 2] || lengths == [4, 1, 1] || lengths == [4, 1, 2] || lengths == [4, 2, 1]
+            || (lengths.count == 3 && lengths[2] == 4 && lengths[0] <= 2 && lengths[1] <= 2)
+        if isDate { return true }
+
+        guard !text.contains("/") else { return false }
+        let hasTrunkZero = groups[0].first == "0" && lengths[0] > 1
+        let hasLocalNumber = lengths.last == 4 && lengths[lengths.count - 2] == 3 && lengths.allSatisfy { $0 <= 4 }
+        return hasTrunkZero || hasLocalNumber
     }
 
     // MARK: - Shared Helpers
@@ -253,7 +248,10 @@ struct LauncherCalculator: Sendable {
         guard value.isFinite else { return nil }
         let clean = value == 0 ? 0.0 : value
 
-        if clean != 0 && (abs(clean) >= 1e15 || abs(clean) < 1e-8) {
+        if abs(clean) >= 1e15 {
+            return String(format: "%.15g", clean)
+        }
+        if clean != 0 && abs(clean) < 1e-8 {
             return String(format: "%g", clean)
         }
 

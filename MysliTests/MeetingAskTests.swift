@@ -65,6 +65,19 @@ private final class SpyAskAPIKeyStore: APIKeyStoring, @unchecked Sendable {
 }
 
 @MainActor
+private final class FixedAsker: MeetingAsking {
+    var outcome: MeetingAskOutcome
+    private(set) var asked = 0
+
+    init(_ outcome: MeetingAskOutcome) { self.outcome = outcome }
+
+    func ask(_ question: String, in meetingsFolder: URL, engines: [SummaryEngine]) async -> MeetingAskOutcome {
+        asked += 1
+        return outcome
+    }
+}
+
+@MainActor
 final class MeetingAskTests: XCTestCase {
     private var tempDir: URL!
     private var meetingsFolder: URL!
@@ -339,6 +352,58 @@ final class MeetingAskTests: XCTestCase {
             askKnowledgeBases: askKnowledgeBases,
             asker: asker
         )
+    }
+
+    func testAskAnnouncesTheEndOfEachQuestionWithoutTheAnswer() async {
+        let asker = FixedAsker(.answered(MeetingAskAnswer(markdown: "Seat-based pricing.", sources: [],
+                                                          usedFallback: false, checkedSummaryCount: 1)))
+        var announced: [String] = []
+        let controller = MeetingAskController(
+            services: makeServices(asker: asker),
+            announce: { announced.append($0) },
+            onOpenMeeting: { _ in }
+        )
+        defer { controller.reset() }
+
+        await controller.submit("What price?")?.value
+        XCTAssertEqual(announced.count, 1)
+        XCTAssertFalse(announced.joined().contains("Seat-based"))
+
+        asker.outcome = .failed([])
+        await controller.submit("And now?")?.value
+        XCTAssertEqual(announced.count, 2)
+        XCTAssertEqual(Set(announced).count, 2, "a failure does not sound like an answer")
+
+        asker.outcome = .cancelled
+        await controller.submit("And then?")?.value
+        XCTAssertEqual(announced.count, 2, "the user knows about their own cancel")
+    }
+
+    func testAskIsOffWithTheOnDeviceToolAndNeverAsksAnotherOne() async {
+        var tool = SummaryTool.appleOnDevice
+        let asker = FixedAsker(.noSummaries)
+        var openedSettings = 0
+        var services = makeServices(asker: asker)
+        services.summaryTool = { tool }
+        let controller = MeetingAskController(services: services, announce: { _ in }, onOpenMeeting: { _ in })
+        defer { controller.reset() }
+        controller.onOpenAISettings = { openedSettings += 1 }
+        let view = controller.view
+
+        XCTAssertNotNil(view.unavailableReason)
+        XCTAssertFalse(view.questionField.isEnabled)
+        XCTAssertTrue(view.starterButtons.allSatisfy { !$0.isEnabled })
+        view.openAISettingsButton.performClick(nil)
+        XCTAssertEqual(openedSettings, 1)
+        XCTAssertNil(controller.submit("What price?"))
+        XCTAssertEqual(asker.asked, 0)
+
+        tool = .claude
+        controller.refreshAvailability()
+        XCTAssertNil(view.unavailableReason)
+        XCTAssertTrue(view.questionField.isEnabled)
+        await controller.submit("What price?")?.value
+        XCTAssertEqual(asker.asked, 1)
     }
 
     func testAskControllerStartsOnlyOnSubmitOpensCitedMeetingAndCancelsOnReset() async throws {

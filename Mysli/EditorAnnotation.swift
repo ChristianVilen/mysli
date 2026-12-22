@@ -125,10 +125,12 @@ enum AnnotationRenderer {
     /// Renders `annotation` in view coordinates into `context`. Callers targeting
     /// a full-resolution bitmap context scale `context` by `(scaleX, scaleY)`
     /// beforehand so vector geometry and pixelated patches match on screen and on disk.
-    static func draw(_ annotation: Annotation, in context: CGContext, sourceImage: CGImage?, viewBounds: CGRect) {
+    /// False means that a part the user hid with a blur is still readable.
+    @discardableResult
+    static func draw(_ annotation: Annotation, in context: CGContext, sourceImage: CGImage?, viewBounds: CGRect) -> Bool {
         switch annotation {
         case .stroke(let points, let color):
-            guard let first = points.first else { return }
+            guard let first = points.first else { return true }
             context.saveGState()
             context.setStrokeColor(color.cgColor)
             context.setLineWidth(baseLineWidth)
@@ -147,7 +149,7 @@ enum AnnotationRenderer {
             context.restoreGState()
 
         case .arrow(let from, let to, let color):
-            guard let geom = ArrowGeometry.compute(from: from, to: to, lineWidth: baseLineWidth) else { return }
+            guard let geom = ArrowGeometry.compute(from: from, to: to, lineWidth: baseLineWidth) else { return true }
             context.saveGState()
             context.setStrokeColor(color.cgColor)
             context.setLineWidth(baseLineWidth)
@@ -175,19 +177,21 @@ enum AnnotationRenderer {
             context.restoreGState()
 
         case .blur(let rect):
-            guard let sourceImage, viewBounds.width > 0, viewBounds.height > 0 else { return }
+            guard let sourceImage, viewBounds.width > 0, viewBounds.height > 0 else { return false }
             let pixelSize = CGSize(width: sourceImage.width, height: sourceImage.height)
             let scaleX = pixelSize.width / viewBounds.width
             let cropRect = DrawingView.pixelRect(for: rect, in: viewBounds, imagePixelSize: pixelSize)
+            guard !cropRect.isEmpty else { return true }
             let blockSize = max(4, Int((blurBlockPoints * scaleX).rounded()))
             guard let patch = pixelatedPatch(from: sourceImage, pixelCropRect: cropRect, blockSize: blockSize) else {
-                return
+                return false
             }
             context.saveGState()
             context.interpolationQuality = .none
             context.draw(patch, in: rect)
             context.restoreGState()
         }
+        return true
     }
 
     /// Downscales `pixelCropRect` (top-left origin, in `source`'s pixel space)

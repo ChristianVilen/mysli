@@ -932,7 +932,7 @@ final class HomeViewTests: XCTestCase {
         XCTAssertTrue(sheet.isLoadingContext)
         let briefTask = try XCTUnwrap(sheet.startBriefGeneration())
         await Task.yield()
-        XCTAssertEqual(generator.contexts.count, 0, "Draft Brief must wait for loadTask before calling generator")
+        XCTAssertEqual(generator.contexts.count, 0, "Write Brief must wait for loadTask before calling generator")
 
         resumeLoad?.resume(returning: loadedContext)
         await briefTask.value
@@ -994,6 +994,7 @@ final class HomeViewTests: XCTestCase {
         checkbox.state = .on
         _ = checkbox.sendAction(checkbox.action, to: checkbox.target)
         XCTAssertEqual(checkbox.state, .off, "failed persistence must revert checkbox state")
+        XCTAssertFalse(sheet.actionItemErrorLabel.isHidden, "failed persistence must tell the user")
 
         await sheet.startBriefGeneration()?.value
         XCTAssertEqual(generator.contexts.first?.lastMeeting?.openActionItems.map(\.key), ["a1"])
@@ -1084,6 +1085,96 @@ final class HomeViewTests: XCTestCase {
         await cancelledSheet.startBriefGeneration()?.value
         XCTAssertTrue(cancelledSheet.briefErrorLabel.isHidden)
         XCTAssertTrue(cancelledSheet.briefResultLabel.isHidden)
+    }
+
+    func testRenderKeepsKeyboardFocusOnTheSameControlAndRebuildsNothingForAnEqualSnapshot() throws {
+        let view = HomeView(frame: NSRect(x: 0, y: 0, width: 640, height: 600))
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        let first = makeOccurrence(item: "first", title: "Planning", minutesFromNow: 40, durationMinutes: 30)
+        let second = makeOccurrence(item: "second", title: "Retro", minutesFromNow: 90, durationMinutes: 30)
+        var snapshot = HomeSnapshot(
+            now: baseNow,
+            calendar: calendar,
+            calendarAccess: .full,
+            upcomingMeetings: [first, second].map { HomeUpcomingMeeting(occurrence: $0, isAutoRecordEnabled: false) },
+            quickActions: [HomeQuickAction(kind: .keepAwake(activeRemaining: "2m"))]
+        )
+        func button(_ label: String) throws -> NSButton {
+            try XCTUnwrap(visibleButtons(in: view).first { $0.accessibilityLabel() == label }, label)
+        }
+        view.render(snapshot)
+
+        let prep = try button("Prep for Retro")
+        window.makeFirstResponder(prep)
+        view.render(snapshot)
+        XCTAssertTrue(window.firstResponder === prep, "an equal snapshot rebuilds nothing")
+
+        // The next minute, and the first meeting ended: the same button is now in another row.
+        snapshot.now = baseNow.addingTimeInterval(60)
+        snapshot.upcomingMeetings.removeFirst()
+        view.render(snapshot)
+        XCTAssertTrue(window.firstResponder === (try button("Prep for Retro")))
+
+        // The title of this button changes each minute.
+        window.makeFirstResponder(try button("Keep Awake, 2m remaining. Turn off."))
+        snapshot.quickActions = [HomeQuickAction(kind: .keepAwake(activeRemaining: "1m"))]
+        view.render(snapshot)
+        XCTAssertTrue(window.firstResponder === (try button("Keep Awake, 1m remaining. Turn off.")))
+    }
+
+    func testHomeWaitsForTheFirstReadAndTellsAnUnreadableFolderFromAnEmptyOne() async throws {
+        for (root, expected) in [(tempDir!, HomeRecentMeetingsState.loaded), (try makeUnreadableDirectory(), .unreadable)] {
+            let suite = "HomeCoordinatorFirstRead-\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
+            settings.meetingsFolder = root
+            let controller = WorkspaceWindowController(services: makeViewerServices(), activation: .fake(),
+                                                       present: { _ in }, presentSheet: { _, _ in })
+            defer { controller.close() }
+            let coordinator = HomeCoordinator(
+                settings: settings,
+                apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
+                shellPaths: .inert,
+                workspaceWindow: controller,
+                onOpenSettingsPage: { _ in },
+                prepNotesStore: MeetingPrepNotesStore(url: tempDir.appendingPathComponent("prep.json")),
+                prepBriefGenerator: InertMeetingPrepBriefGenerator(),
+                services: makeCoordinatorServices(),
+                now: { self.baseNow },
+                calendar: { self.calendar },
+                scheduleTimer: { _, _, _ in {} }
+            )
+            defer { coordinator.shutDown() }
+
+            coordinator.refresh(reloadMeetings: true)
+            XCTAssertEqual(controller.homeView.snapshot.recentMeetingsState, .loading)
+            await coordinator.recentLoadTask?.value
+            XCTAssertEqual(controller.homeView.snapshot.recentMeetingsState, expected)
+        }
+    }
+
+    func testRecentMeetingsShowsNothingWhileLoadingAndASettingsButtonForAnUnreadableFolder() throws {
+        let view = HomeView(frame: NSRect(x: 0, y: 0, width: 640, height: 600))
+        var openedMeetingsSettings = 0
+        view.actions.onOpenMeetingsSettings = { openedMeetingsSettings += 1 }
+        func render(_ state: HomeRecentMeetingsState) {
+            view.render(HomeSnapshot(now: baseNow, calendar: calendar, calendarAccess: .full, recentMeetingsState: state))
+        }
+
+        render(.loading)
+        let loadingText = visibleText(in: view)
+        render(.loaded)
+        let emptyText = Set(visibleText(in: view))
+        XCTAssertTrue(emptyText.isStrictSuperset(of: loadingText), "loading shows no card")
+
+        render(.unreadable)
+        XCTAssertNotEqual(Set(visibleText(in: view)), emptyText)
+        try XCTUnwrap(view.controls.last as? NSButton).performClick(nil)
+        XCTAssertEqual(openedMeetingsSettings, 1)
     }
 
     func testHomeCoordinatorMinuteTickerAndPrepNotesFlipGating() throws {
@@ -1413,7 +1504,14 @@ final class HomeViewTests: XCTestCase {
             clipboardEnabled: true,
             launcherEnabled: true
         )
-        try writeHomeWindowSnapshot(attentionSnapshot, named: "home-attention", appearances: [("light", .aqua)], in: folder)
+        try writeHomeWindowSnapshot(attentionSnapshot, named: "home-attention", appearances: [("light", .aqua), ("dark", .darkAqua)], in: folder)
+
+        for (name, state) in [("home-loading", HomeRecentMeetingsState.loading), ("home-unreadable-folder", .unreadable)] {
+            var snapshot = normalSnapshot
+            snapshot.recentMeetings = []
+            snapshot.recentMeetingsState = state
+            try writeHomeWindowSnapshot(snapshot, named: name, appearances: [("light", .aqua), ("dark", .darkAqua)], in: folder)
+        }
 
         var recordingSnapshot = normalSnapshot
         recordingSnapshot.liveRecording = HomeLiveRecording(title: "AA Daily & Backlog refinement", isPaused: false)
@@ -1434,7 +1532,7 @@ final class HomeViewTests: XCTestCase {
                 folder: lastFolder,
                 title: "Weekly Product Sync",
                 date: calendar.date(byAdding: .day, value: -7, to: baseNow),
-                summaryExcerpt: "Agreed to ship the native Home hub with Meeting Prep first, keeping everything local unless Draft Brief is clicked.",
+                summaryExcerpt: "Agreed to ship the native Home hub with Meeting Prep first, keeping everything local unless Write Brief is clicked.",
                 openActionItems: [
                     MeetingActionItem(
                         meeting: lastFolder,
@@ -1482,6 +1580,7 @@ final class HomeViewTests: XCTestCase {
             saveDebounce: .zero,
             onSetAutoRecord: { _ in },
             onSaveNotes: { _ in },
+            toggleActionItem: { _, _ in throw CocoaError(.fileWriteNoPermission) },
             openURL: { _ in },
             onOpenMeeting: { _ in },
             onDismiss: { _ in }
@@ -1492,6 +1591,10 @@ final class HomeViewTests: XCTestCase {
         sheetContent.frame = NSRect(x: 0, y: 0, width: 600, height: 820)
         sheetContent.layoutSubtreeIfNeeded()
         try writePictures(of: sheetContent, named: "prep-sheet", in: folder)
+
+        try XCTUnwrap(sheet.actionCheckboxes.first?.button).performClick(nil)
+        sheetContent.layoutSubtreeIfNeeded()
+        try writePictures(of: sheetContent, named: "prep-sheet-save-failed", in: folder)
     }
 
     private func writeHomeWindowSnapshot(_ snapshot: HomeSnapshot,

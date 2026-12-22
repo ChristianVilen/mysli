@@ -116,6 +116,15 @@ final class LauncherFileSession {
         isSearching = true
         let generation = searchGeneration
         let index = fileIndex
+        let searchAgainWhenIndexIsReady = { [weak self] in
+            guard let self, self.indexState == .indexing, self.searchGeneration == generation else { return }
+            self.searchTask = Task { @MainActor [weak self] in
+                await index.waitUntilReady()
+                guard let self, !Task.isCancelled, self.searchGeneration == generation else { return }
+                self.scheduleSearch(mode: mode, trimmedQuery: trimmedQuery,
+                                    frecencyStore: frecencyStore, onUpdate: onUpdate)
+            }
+        }
         let limit = mode == .files ? Self.maxFilesModeResults : Self.maxRootFileResults
 
         if mode == .files && trimmedQuery.isEmpty {
@@ -132,6 +141,7 @@ final class LauncherFileSession {
                 self.currentMatchesHaveStructuredQuery = false
                 self.recentFiles = loadedRecents.map { self.applyingDiscoveredDataless($0) }
                 onUpdate()
+                searchAgainWhenIndexIsReady()
             }
             return
         }
@@ -156,6 +166,7 @@ final class LauncherFileSession {
                 )
             }
             onUpdate()
+            searchAgainWhenIndexIsReady()
         }
     }
 
@@ -247,7 +258,7 @@ final class LauncherFileSession {
         if trimmedQuery.isEmpty {
             return "Type to search local files and folders"
         }
-        return "No matching files or folders"
+        return "No matching files or folders.\nCloud drives are not searched."
     }
 
     // MARK: - Inline & Expanded Preview

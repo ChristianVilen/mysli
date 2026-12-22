@@ -8,7 +8,7 @@ class ThumbnailPanel: FloatingPanel {
     var showsAttachToMeeting: Bool {
         didSet { attachButton.isHidden = !showsAttachToMeeting }
     }
-    let attachButton: NSButton
+    private(set) var attachButton: NSButton
     private var dismissTimer: Timer?
     private weak var sheenContainerLayer: CALayer?
 
@@ -31,11 +31,12 @@ class ThumbnailPanel: FloatingPanel {
 
     /// Fits the image into a box without enlarging it. A panel that is
     /// smaller than the minimum is padded, and the image is centered in it.
-    static func layout(for imageSize: NSSize, in visibleFrame: CGRect) -> Layout {
+    static func layout(for imageSize: NSSize, in visibleFrame: CGRect,
+                       heightLimit: CGFloat = maxImageHeight) -> Layout {
         guard imageSize.width > 0, imageSize.height > 0 else {
             return Layout(image: .zero, panel: minPanelSize)
         }
-        let maxHeight = max(1, min(maxImageHeight, visibleFrame.height - 2 * padding))
+        let maxHeight = max(1, min(heightLimit, visibleFrame.height - 2 * padding))
         let scale = min(1, thumbWidth / imageSize.width, maxHeight / imageSize.height)
         let fitted = NSSize(width: imageSize.width * scale, height: imageSize.height * scale)
         let panel = NSSize(width: max(fitted.width, minPanelSize.width),
@@ -80,6 +81,14 @@ class ThumbnailPanel: FloatingPanel {
         self.attachButton = Self.makeAttachButton(in: frame.size)
         super.init(contentRect: frame)
         setupPanel(image: image, size: frame.size, imageSize: imageSize)
+    }
+
+    /// Draws the panel again at a new size. The bottom right corner stays in place.
+    func resize(to layout: Layout, image: NSImage) {
+        attachButton = Self.makeAttachButton(in: layout.panel)
+        setFrame(NSRect(x: frame.maxX - layout.panel.width, y: frame.minY,
+                        width: layout.panel.width, height: layout.panel.height), display: false)
+        setupPanel(image: image, size: layout.panel, imageSize: layout.image)
     }
 
     private func setupPanel(image: NSImage, size: NSSize, imageSize: NSSize) {

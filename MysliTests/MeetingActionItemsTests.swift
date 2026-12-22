@@ -385,6 +385,67 @@ final class MeetingActionItemsTests: XCTestCase {
         XCTAssertEqual(actions, [false, true, false])
     }
 
+    /// Ticks `task` of Anna in a summary that also has `others`, then writes a new summary with `new`.
+    private func doneTasks(after task: String, others: [String] = [], new: [String], owner: String = "Anna",
+                           newOwner: String = "Anna") throws -> [String] {
+        let meeting = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 11, 9, 0))
+        func items(_ tasks: [String], _ owner: String) throws -> [MeetingActionItem] {
+            let markdown = "## Action items\n" + tasks.map { "- [ ] \(owner): \($0)" }.joined(separator: "\n")
+            try meeting.write(markdown, to: .summary)
+            return MeetingActionItems.parse(markdown: markdown, meeting: meeting, meetingTitle: "", meetingStart: nil,
+                                            overrides: MeetingActionItemStateStore.readOverrides(for: meeting))
+        }
+        try MeetingActionItemStateStore.setDone(true, for: items([task] + others, owner)[0])
+        return try items(new, newOwner).filter(\.isDone).map(\.task)
+    }
+
+    func testATickFollowsATaskThatTheNewSummaryWordsWithMoreOrFewerWords() throws {
+        for (old, new) in [("Send the release deck to Mira.", "Send the updated release deck to Mira"),
+                           ("Send the updated release deck to Mira", "Send release deck to Mira."),
+                           ("Update the export docs", "Updating export docs")] {
+            XCTAssertEqual(try doneTasks(after: old, new: ["Book the room for Friday", new]), [MeetingActionItems.parse(
+                markdown: "- [ ] Anna: \(new)", meeting: MeetingFolder(url: root), meetingTitle: "", meetingStart: nil)[0].task])
+        }
+    }
+
+    func testATickNeverMovesToADifferentTask() throws {
+        let cases: [(old: String, others: [String], new: [String])] = [
+            ("Send the release deck to Mira", [], ["Send the release deck to Jon"]),
+            ("Send the Q3 release report", [], ["Send the Q4 release report"]),
+            ("Send the release report", [], ["Send the release report 2"]),
+            ("Ship the release on Friday", [], ["Do not ship the release on Friday"]),
+            ("Send the deck", [], ["Send the deck to Mira"]),
+            ("Send the release deck to Mira", [], ["Send the release deck to Mira and book the big room for the demo"]),
+            // Two new tasks fit, so neither is sure.
+            ("Send the release deck to Mira", [], ["Send the final release deck to Mira", "Send the short release deck to Mira"]),
+            // The user saw this one and did not tick it.
+            ("Send the release deck to Mira", ["Send the final release deck to Mira"], ["Send the final release deck to Mira"]),
+        ]
+        for value in cases {
+            XCTAssertEqual(try doneTasks(after: value.old, others: value.others, new: value.new), [], value.old + " / \(value.new)")
+        }
+        XCTAssertEqual(try doneTasks(after: "Send the release deck to Mira", new: ["Send the final release deck to Mira"], newOwner: "Jon"), [])
+    }
+
+    func testAMovedTickCanBeRemovedAndSurvivesTheNextTick() throws {
+        let meeting = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 11, 10, 0))
+        func items(_ tasks: [String]) throws -> [MeetingActionItem] {
+            let markdown = tasks.map { "- [ ] Anna: \($0)" }.joined(separator: "\n")
+            try meeting.write(markdown, to: .summary)
+            return MeetingActionItems.parse(markdown: markdown, meeting: meeting, meetingTitle: "", meetingStart: nil,
+                                            overrides: MeetingActionItemStateStore.readOverrides(for: meeting))
+        }
+        let reworded = ["Send the final release deck to Mira", "Book the big room"]
+        try MeetingActionItemStateStore.setDone(true, for: items(["Send the release deck to Mira"])[0])
+
+        try MeetingActionItemStateStore.setDone(true, for: items(reworded)[1])
+        XCTAssertEqual(try items(reworded).map(\.isDone), [true, true])
+
+        for index in reworded.indices { try MeetingActionItemStateStore.setDone(false, for: items(reworded)[index]) }
+        XCTAssertEqual(try items(reworded).map(\.isDone), [false, false])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: MeetingActionItemStateStore.fileURL(for: meeting).path))
+    }
+
     func testMissingActionItemStateFileReturnsEmptyWithoutLoggingError() throws {
         let meeting = try MeetingFolder.create(in: root, startingAt: localDate(2026, 12, 10, 15, 0))
         let logged = OSAllocatedUnfairLock(initialState: [LogLine]())

@@ -45,13 +45,28 @@ final class MeetingDetailHeaderBar: NSView {
     var onToggleList: (() -> Void)?
     var onToggleInspector: (() -> Void)?
 
+    /// The buttons in reading order, for Tab.
+    var keyViews: [NSView] {
+        [listToggleButton, retryButton, checkWordsButton, sendToKBButton, copySummaryButton, moreButton, inspectorToggleButton]
+    }
+
+    private static let rowHeight: CGFloat = 30
+    private static let secondRowHeight: CGFloat = 26
+    private static let pillMinimumWidth: CGFloat = 110
+    private let leftStack = NSStackView()
+    private let infoStack = NSStackView()
+    private let rightStack = NSStackView()
+    private var hasSecondRow = false
+    private lazy var height = heightAnchor.constraint(equalToConstant: Self.rowHeight)
+
     override init(frame: NSRect) {
         super.init(frame: frame)
 
         metadataLabel.font = .systemFont(ofSize: 12, weight: .medium)
         metadataLabel.textColor = .secondaryLabelColor
         metadataLabel.lineBreakMode = .byTruncatingTail
-        metadataLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // Above the filed pill, which gets shorter first, and below the 500 that resizes the window.
+        metadataLabel.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(489), for: .horizontal)
         metadataLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         retryButton.target = self
@@ -80,21 +95,24 @@ final class MeetingDetailHeaderBar: NSView {
         inspectorToggleButton.target = self
         inspectorToggleButton.action = #selector(inspectorToggleClicked)
 
-        let leftStack = NSStackView(views: [listToggleButton, metadataLabel, filedPill])
-        leftStack.orientation = .horizontal
-        leftStack.alignment = .centerY
-        leftStack.spacing = 8
-        leftStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        leftStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        for view in [metadataLabel, filedPill] { infoStack.addArrangedSubview(view) }
+        for view in [listToggleButton, infoStack] { leftStack.addArrangedSubview(view) }
+        for stack in [infoStack, leftStack] {
+            stack.orientation = .horizontal
+            stack.alignment = .centerY
+            stack.spacing = 8
+            stack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            stack.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        }
 
-        let rightStack = NSStackView(views: [
+        for view in [
             retryButton,
             checkWordsButton,
             sendToKBButton,
             copySummaryButton,
             moreButton,
             inspectorToggleButton,
-        ])
+        ] as [NSView] { rightStack.addArrangedSubview(view) }
         rightStack.orientation = .horizontal
         rightStack.alignment = .centerY
         rightStack.spacing = 4
@@ -110,14 +128,45 @@ final class MeetingDetailHeaderBar: NSView {
         filedMaxWidth.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 30),
+            height,
             leftStack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            leftStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            leftStack.centerYAnchor.constraint(equalTo: topAnchor, constant: Self.rowHeight / 2),
             leftStack.trailingAnchor.constraint(lessThanOrEqualTo: rightStack.leadingAnchor, constant: -8),
             rightStack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            rightStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            rightStack.centerYAnchor.constraint(equalTo: topAnchor, constant: Self.rowHeight / 2),
             filedMaxWidth,
         ])
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        updateRows()
+    }
+
+    /// Moves the date and the filed pill to a second row when the buttons leave no room for them.
+    private func updateRows() {
+        guard bounds.width > 0 else { return }
+        let pill = filedPill.isHidden ? 0 : min(filedPill.fittingSize.width, Self.pillMinimumWidth) + 8
+        let info = metadataLabel.isHidden && filedPill.isHidden ? 0 : metadataLabel.intrinsicContentSize.width + pill + 8
+        let toggle = listToggleButton.isHidden ? 0 : listToggleButton.intrinsicContentSize.width + 8
+        let needsSecondRow = info > 0 && toggle + info + rightStack.fittingSize.width > bounds.width
+        guard needsSecondRow != hasSecondRow else { return }
+        hasSecondRow = needsSecondRow
+        if needsSecondRow {
+            leftStack.removeArrangedSubview(infoStack)
+            infoStack.removeFromSuperview()
+            infoStack.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(infoStack)
+            NSLayoutConstraint.activate([
+                infoStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+                infoStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+                infoStack.centerYAnchor.constraint(equalTo: topAnchor, constant: Self.rowHeight + Self.secondRowHeight / 2),
+            ])
+        } else {
+            infoStack.removeFromSuperview()
+            leftStack.addArrangedSubview(infoStack)
+        }
+        height.constant = Self.rowHeight + (needsSecondRow ? Self.secondRowHeight : 0)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -168,6 +217,7 @@ final class MeetingDetailHeaderBar: NSView {
         inspectorToggleButton.isActive = isInspectorVisible
         inspectorToggleButton.toolTip = isInspectorVisible ? "Hide Transcript & Notes" : "Show Transcript & Notes"
         inspectorToggleButton.setAccessibilityLabel(isInspectorVisible ? "Hide Transcript and Notes" : "Show Transcript and Notes")
+        updateRows()
     }
 
     func applyDisplayOptions(_ options: SettingsDisplayOptions) {

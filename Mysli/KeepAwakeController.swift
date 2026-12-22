@@ -105,12 +105,18 @@ final class KeepAwakeController: NSObject {
 
     /// Releases the power assertion. Call on app termination.
     func deactivate() {
+        if wakeManager.isActive { Log.keepAwake.info("Keep Awake ended") }
         wakeManager.deactivate()
     }
 
     /// Does not ask for notification permission; `select(_:)` does.
     func activate(_ duration: WakeDuration) {
         wakeManager.activate(duration)
+        guard wakeManager.isActive else { return }
+        switch duration {
+        case .indefinite: Log.keepAwake.info("Keep Awake started: no time limit")
+        case .timed(let seconds): Log.keepAwake.info("Keep Awake started: \(Int(seconds / 60)) min")
+        }
     }
 
     func buildMenuSection(into menu: NSMenu) {
@@ -224,6 +230,7 @@ final class KeepAwakeController: NSObject {
     }
 
     private func notifyEnded() {
+        Log.keepAwake.info("Keep Awake expired")
         // The notification center silently drops this if permission was denied or not asked.
         notifier.post(title: appName, body: "Keep-awake ended — your Mac can sleep again.", onClick: nil)
     }

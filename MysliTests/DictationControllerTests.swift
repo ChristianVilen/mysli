@@ -68,21 +68,20 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertFalse(section.replay.isEnabled)
         XCTAssertFalse(f.controller.canPasteLast)
         await f.enable()
-        f.paste.fails = true
+        f.paste.failure = DictationPasteError.write
         f.hold()
-        await f.waitFor(.error)
+        await f.waitFor(.error(.paste))
         XCTAssertTrue(f.controller.canPasteLast)
         menu.update()
         XCTAssertTrue(section.replay.isEnabled)
         f.controller.setEnabled(false)
         f.keys.fails = true
         f.controller.setEnabled(true)
-        await f.waitFor(.error)
-        XCTAssertEqual(f.controller.presentation, .error)
+        await f.waitFor(.error(.shortcut))
         XCTAssertFalse(f.controller.canPasteLast)
         f.controller.setEnabled(false)
         f.keys.fails = false
-        f.paste.fails = false
+        f.paste.failure = nil
         await f.enable()
         let gate = DictationTestGate<Void>()
         f.paste.gate = gate
@@ -105,7 +104,7 @@ final class DictationControllerTests: XCTestCase {
         f.speech.session.result = .text("um.")
         let completed = DictationTestGate<Void>()
         f.controller.onChange = {
-            if [.idle, .error, .noSpeech(microphone: nil)].contains(f.controller.presentation) { completed.resume(()) }
+            if [.idle, .error(.transcription), .noSpeech(microphone: nil)].contains(f.controller.presentation) { completed.resume(()) }
         }
         f.hold()
         await completed.value()
@@ -125,7 +124,7 @@ final class DictationControllerTests: XCTestCase {
         f.controller.receive(.pressed)
         let oldFailure = f.recorder.failed
         oldFailure?(.device)
-        XCTAssertEqual(f.controller.presentation, .error)
+        XCTAssertEqual(f.controller.presentation, .error(.microphone))
         XCTAssertEqual(f.recorder.captures.map(\.cancelled), [true])
         f.clock.advance(to: 2)
         f.controller.receive(.pressed)
@@ -145,7 +144,7 @@ final class DictationControllerTests: XCTestCase {
             f.controller.setEnabled(false)
         }
         f.controller.receive(.unavailable)
-        XCTAssertEqual(failurePresentations, [.error])
+        XCTAssertEqual(failurePresentations, [.error(.shortcut)])
         XCTAssertEqual(f.controller.presentation, .disabled)
         XCTAssertTrue(f.speech.session.released)
         XCTAssertNil(f.keys.receive)
@@ -160,13 +159,13 @@ final class DictationControllerTests: XCTestCase {
         await f.waitFor(.idle)
         f.keys.cancellationFails = true
         f.controller.receive(.pressed)
-        XCTAssertEqual(f.controller.presentation, .error)
+        XCTAssertEqual(f.controller.presentation, .error(.shortcut))
         XCTAssertTrue(f.recorder.captures.isEmpty)
         f.keys.cancellationFails = false
         f.clock.advance(to: 2)
         f.controller.receive(.pressed)
         f.controller.receive(.unavailable)
-        XCTAssertEqual(f.controller.presentation, .error)
+        XCTAssertEqual(f.controller.presentation, .error(.shortcut))
         XCTAssertEqual(f.recorder.captures.map(\.cancelled), [true])
         f.controller.shutdown()
     }
@@ -222,6 +221,7 @@ final class DictationControllerTests: XCTestCase {
         f.clock.advance(to: 120)
         f.controller.receive(.released)
         f.controller.receive(.pressed)
+        f.clock.advance(to: 121)
         await f.waitFor(.pasted)
         XCTAssertEqual(f.recorder.captures.count, 1)
         XCTAssertEqual(f.paste.texts.map(\.value), ["polished"])
@@ -271,7 +271,7 @@ final class DictationControllerTests: XCTestCase {
         f.controller.receive(.pressed)
         XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false, microphone: "Desk Mic"))
         f.clock.now += 0.3
-        f.controller.receive(.released)
+        f.release()
         await f.waitFor(.noSpeech(microphone: "Desk Mic"))
         XCTAssertEqual(f.preparedHeard, [])
         XCTAssertTrue(f.polisher.requests.isEmpty)
@@ -493,15 +493,15 @@ final class DictationControllerTests: XCTestCase {
 
     func testPasteFailureRetainsWordsForReplayAcrossDisable() async {
         let f = DictationFixture()
-        f.paste.fails = true
+        f.paste.failure = DictationTestError.failed
         await f.enable()
         f.hold()
-        await f.waitFor(.error)
+        await f.waitFor(.error(.paste))
         XCTAssertEqual(f.controller.lastDictation, LastDictation(heardText: "as heard", selectedText: PasteText("polished")!))
         f.controller.setEnabled(false)
         XCTAssertNotNil(f.controller.lastDictation)
         await f.enable()
-        f.paste.fails = false
+        f.paste.failure = nil
         f.controller.pasteLastAgain()
         await f.waitFor(.pasted)
         XCTAssertEqual(f.paste.texts.map(\.value), ["polished", "polished"])
@@ -540,7 +540,7 @@ final class DictationControllerTests: XCTestCase {
         let f = DictationFixture()
         f.keys.fails = true
         f.controller.setEnabled(true)
-        await f.waitFor(.error)
+        await f.waitFor(.error(.shortcut))
         f.controller.receive(.pressed)
         XCTAssertTrue(f.recorder.captures.isEmpty)
         f.clock.advance(to: 2)
@@ -551,6 +551,142 @@ final class DictationControllerTests: XCTestCase {
         f.keys.receive?(.pressed)
         XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false, microphone: nil))
         f.controller.shutdown()
+    }
+
+    func testTheRecordingGoesOnForAMomentAfterReleaseAndACancelInThatTimeDiscardsIt() async {
+        let f = DictationFixture()
+        await f.enable()
+        f.controller.receive(.pressed)
+        f.clock.advance(to: 1)
+        f.controller.receive(.released)
+        XCTAssertEqual(f.controller.presentation, .transcribing)
+        f.clock.advance(to: 1.14)
+        XCTAssertFalse(f.recorder.captures[0].sealed)
+        f.clock.advance(to: 1.15)
+        XCTAssertTrue(f.recorder.captures[0].sealed)
+        await f.waitFor(.pasted)
+
+        f.controller.receive(.pressed)
+        f.clock.advance(to: 5)
+        f.controller.receive(.released)
+        f.controller.receive(.cancelled)
+        f.clock.advance(to: 6)
+        XCTAssertEqual(f.controller.presentation, .idle)
+        XCTAssertFalse(f.recorder.captures[1].sealed)
+        XCTAssertTrue(f.recorder.captures[1].cancelled)
+        f.controller.shutdown()
+    }
+
+    func testThePillWaitsForTheFirstSoundOfTheMicrophone() async {
+        let f = DictationFixture()
+        f.recorder.startsAtOnce = false
+        await f.enable()
+        f.controller.receive(.pressed)
+        XCTAssertEqual(f.controller.presentation, .startingMicrophone)
+        f.recorder.started?()
+        XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false, microphone: nil))
+        f.controller.shutdown()
+    }
+
+    func testAPressDuringWorkOrARestoreShowsStillWorkingForAMomentAndRecordsNothing() async {
+        let f = DictationFixture()
+        let speechGate = DictationTestGate<DictationSpeechResult>()
+        let pasteGate = DictationTestGate<Void>()
+        f.speech.session.gate = speechGate
+        f.paste.gate = pasteGate
+        await f.enable()
+        f.hold()
+        await speechGate.waitUntilEntered()
+        f.controller.receive(.pressed)
+        XCTAssertEqual(f.controller.presentation, .stillWorking)
+        f.clock.advance(to: f.clock.now + 1.5)
+        XCTAssertEqual(f.controller.presentation, .transcribing)
+
+        speechGate.resume(.text("as heard"))
+        await pasteGate.waitUntilEntered()
+        f.controller.cancel()
+        XCTAssertEqual(f.controller.presentation, .idle)
+        f.controller.receive(.pressed)
+        XCTAssertEqual(f.controller.presentation, .stillWorking)
+        f.clock.advance(to: f.clock.now + 1.5)
+        XCTAssertEqual(f.controller.presentation, .idle)
+        XCTAssertEqual(f.recorder.captures.count, 1)
+        pasteGate.resume(())
+        await f.paste.whenIdle()
+        f.controller.shutdown()
+    }
+
+    func testAFailedModelLoadTriesAgainAtTheNextHoldAndARefreshDoesNotRepeatIt() async {
+        let f = DictationFixture()
+        f.speech.fails = true
+        f.controller.setEnabled(true)
+        await f.waitFor(.error(.speechModel))
+        f.controller.setEnabled(true)
+        f.clock.advance(to: 4)
+        XCTAssertEqual(f.controller.presentation, .disabled)
+        f.controller.setEnabled(true)
+        XCTAssertEqual(f.speech.loads, 1)
+
+        f.speech.fails = false
+        f.keys.receive?(.pressed)
+        XCTAssertEqual(f.controller.presentation, .preparingModel)
+        await f.waitFor(.idle)
+        f.keys.receive?(.released)
+        XCTAssertEqual(f.speech.loads, 2)
+        XCTAssertTrue(f.recorder.captures.isEmpty)
+        f.hold()
+        await f.waitFor(.pasted)
+        f.controller.shutdown()
+    }
+
+    func testARefreshRepeatsAFailedDownload() async {
+        let f = DictationFixture()
+        f.speech.fails = true
+        f.speech.failsWhileDownloading = true
+        f.controller.setEnabled(true)
+        await f.waitFor(.error(.speechModel))
+        f.clock.advance(to: 4)
+        f.speech.fails = false
+        await f.enable()
+        XCTAssertEqual(f.speech.loads, 2)
+        f.controller.shutdown()
+    }
+
+    func testDisableAfterAFailedModelLoadStopsTheKeys() async {
+        let f = DictationFixture()
+        f.speech.fails = true
+        f.controller.setEnabled(true)
+        await f.waitFor(.error(.speechModel))
+        XCTAssertNotNil(f.keys.receive)
+        f.controller.setEnabled(false)
+        XCTAssertNil(f.keys.receive)
+        XCTAssertEqual(f.controller.presentation, .disabled)
+    }
+
+    func testALostShortcutShowsWhyAndKeepsTheInputForItsReturn() async {
+        let f = DictationFixture()
+        await f.enable()
+        f.keys.receive?(.paused)
+        XCTAssertEqual(f.controller.presentation, .error(.shortcut))
+        f.clock.advance(to: 2)
+        f.keys.receive?(.resumed)
+        f.keys.receive?(.pressed)
+        XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false, microphone: nil))
+        f.controller.shutdown()
+    }
+
+    func testAPasteThatFailsTellsWhatHappenedToTheText() async {
+        for (error, problem) in [(DictationPasteError.snapshot, DictationProblem.clipboardNotSaved),
+                                 (.restore, .clipboardNotRestored), (.changed, .paste)] {
+            let f = DictationFixture()
+            f.paste.failure = error
+            await f.enable()
+            f.hold()
+            await f.waitUntilDone()
+            XCTAssertEqual(f.controller.presentation, .error(problem))
+            XCTAssertTrue(f.controller.canPasteLast)
+            f.controller.shutdown()
+        }
     }
 
     func testNoSpeechOffersQuickSwitchOnlyWhenAnotherMicrophoneIsConnected() async {
@@ -656,7 +792,7 @@ final class DictationControllerTests: XCTestCase {
         f.controller.receive(.pressed)
         XCTAssertTrue(f.keys.cancellable)
         f.clock.now += 0.3
-        f.controller.receive(.released)
+        f.release()
         await polishGate.waitUntilEntered()
         XCTAssertTrue(f.keys.cancellable)
 

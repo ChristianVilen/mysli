@@ -76,6 +76,16 @@ class ChangelogTests(unittest.TestCase):
         second = changelog.upsert_release(first, entry)
         self.assertEqual(len(second["releases"]), len(first["releases"]))
 
+    def test_keep_released_drops_only_versions_without_a_public_release(self) -> None:
+        base = changelog.load_changelog()
+        tags = [r["tag"] for r in base["releases"]]
+        kept = changelog.keep_released(base, ["V0.0.1", *tags[1:]])
+        self.assertEqual([r["tag"] for r in kept["releases"]], tags[1:])
+        self.assertEqual(kept["earlierHighlights"], base["earlierHighlights"])
+        # An empty answer from GitHub must stop the deploy, not publish an empty page.
+        with self.assertRaises(changelog.ChangelogError):
+            changelog.keep_released(base, [])
+
     def test_validate_rejects_bad_heading_and_duplicates(self) -> None:
         bad = {
             "releases": [

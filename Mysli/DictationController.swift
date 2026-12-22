@@ -7,6 +7,8 @@ final class DictationController {
         var task: Task<Void, Never>?
         var timers: [() -> Void] = []
         var pasting = false
+        /// Hides "Still working…" again. Nil while the pill does not show it.
+        var hideStillWorking: (() -> Void)?
 
         init(capture: (any DictationCapture)? = nil) { self.capture = capture }
         func cancel() {
@@ -14,12 +16,19 @@ final class DictationController {
             capture?.cancel()
             cancelTimers()
         }
-        func cancelTimers() { timers.forEach { $0() }; timers = [] }
+        func cancelTimers() {
+            timers.forEach { $0() }
+            timers = []
+            hideStillWorking?()
+            hideStillWorking = nil
+        }
     }
 
     private final class Hold {
         let work: Work
         let startedAt: Double
+        /// The microphone gave its first sound.
+        var started = false
         var level: Float = 0
         var warning = false
         init(work: Work, startedAt: Double) { self.work = work; self.startedAt = startedAt }
@@ -36,6 +45,19 @@ final class DictationController {
         var downloading = false
         /// The key is down. The pill tells why nothing records.
         var held = false
+        /// The input runs, but macOS does not give the key now.
+        var keysPaused = false
+    }
+
+    /// The speech model did not load. The key input goes on, and its next press loads the model again.
+    private final class LoadFailure {
+        let preparation: Preparation
+        /// Nil after the pill showed it.
+        var notice: Notice?
+        init(preparation: Preparation, notice: Notice) {
+            self.preparation = preparation
+            self.notice = notice
+        }
     }
 
     private final class Ready {
@@ -69,8 +91,19 @@ final class DictationController {
         case disabled
         case loading(Preparation)
         case ready(Ready, Phase)
-        case failed(Notice)
+        case failed(LoadFailure)
     }
+
+    private enum IgnoredPress: String, PublicLogValue {
+        case modelLoading = "the speech model loads"
+        case working = "the last dictation is not finished"
+        case clipboard = "the old clipboard is not back yet"
+        var description: String { rawValue }
+    }
+
+    /// A person often releases the key during the last sound.
+    private static let releaseTail: Double = 0.15
+    private static let stillWorkingDuration: Double = 1.5
 
     private let keys: any DictationKeyInput
     private let recorder: any DictationCapturing
@@ -130,14 +163,15 @@ final class DictationController {
         case .loading(let preparation):
             guard preparation.held else { return .loading }
             return preparation.downloading ? .downloadingModel : .preparingModel
-        case .failed(let notice): return notice.presentation
+        case .failed(let failure): return failure.notice?.presentation ?? .disabled
         case .ready(_, let phase):
             switch phase {
             case .idle: return .idle
             case .listening(let hold):
+                guard hold.started else { return .startingMicrophone }
                 return .listening(level: hold.level, warning: hold.warning, microphone: hold.work.capture?.microphoneName)
-            case .transcribing: return .transcribing
-            case .polishing: return .polishing
+            case .transcribing(let work): return work.hideStillWorking == nil ? .transcribing : .stillWorking
+            case .polishing(let work): return work.hideStillWorking == nil ? .polishing : .stillWorking
             case .notice(let notice): return notice.presentation
             }
         }
@@ -145,8 +179,17 @@ final class DictationController {
 
     func setEnabled(_ enabled: Bool) {
         if !enabled || terminating { disable(); return }
-        guard case .disabled = state else { return }
-        let preparation = Preparation()
+        switch state {
+        case .disabled: load(Preparation())
+        // A refresh follows every change of the speech models, also a failed load. So only a failed download, which
+        // the user can start again in Settings, loads here. Any other failure waits for the next press.
+        case .failed(let failure) where failure.notice == nil && failure.preparation.downloading: load(failure.preparation)
+        case .loading, .ready, .failed: return
+        }
+    }
+
+    private func load(_ preparation: Preparation) {
+        preparation.downloading = false
         state = .loading(preparation)
         try? startInput(preparation)
         preparation.task = Task { [weak self, speech] in
@@ -163,14 +206,15 @@ final class DictationController {
                 preparation.held = false
                 let ready = Ready(speech: session, preparation: preparation)
                 self.state = .ready(ready, .idle)
-                if self.hasAccess, preparation.input == nil {
-                    self.showNotice(.error, ready: ready)
+                if self.hasAccess, preparation.input == nil || preparation.keysPaused {
+                    self.showNotice(.error(.shortcut), ready: ready)
                 } else { self.publish() }
             } catch {
                 guard let self, case .loading(let current) = self.state,
                       current === preparation else { return }
-                self.stopInput(preparation)
-                self.showStartupError()
+                Log.dictation.error("The speech model did not load (\(ErrorTag(error)), downloading=\(preparation.downloading)): \(error.localizedDescription)")
+                preparation.held = false
+                self.showLoadFailure(preparation)
             }
         }
         publish()
@@ -206,7 +250,8 @@ final class DictationController {
         switch state {
         case .loading(let preparation): return preparation
         case .ready(let ready, _): return ready.preparation
-        case .disabled, .failed: return nil
+        case .failed(let failure): return failure.preparation
+        case .disabled: return nil
         }
     }
 
@@ -234,6 +279,7 @@ final class DictationController {
         preparation.input?.polishTask?.cancel()
         preparation.input = nil
         preparation.held = false
+        preparation.keysPaused = false
         polisher.stop()
         keys.stop()
     }
@@ -244,7 +290,15 @@ final class DictationController {
         guard case .ready(let ready, let phase) = state else { return }
         // A paste in progress still restores the clipboard, so it ends quietly.
         if paster.isBusy { cancel() }
-        else { showNotice(.error, ready: ready, cancelling: phase.work) }
+        else { showNotice(.error(.shortcut), ready: ready, cancelling: phase.work) }
+    }
+
+    private func setKeysPaused(_ paused: Bool) {
+        guard let preparation else { return }
+        preparation.keysPaused = paused
+        guard paused, case .ready(let ready, let phase) = state, phase.work == nil, !paster.isBusy else { return }
+        if case .notice(let notice) = phase { notice.cancelExpiry?() }
+        showNotice(.error(.shortcut), ready: ready)
     }
 
     func receive(_ event: DictationKeyEvent) {
@@ -253,22 +307,56 @@ final class DictationController {
         case .released: releaseHold()
         case .cancelled: cancel()
         case .unavailable: inputLost()
+        case .paused: setKeysPaused(true)
+        case .resumed: setKeysPaused(false)
         }
     }
 
     private func press() {
-        if case .loading(let preparation) = state {
-            guard hasAccess, preparation.input != nil, !preparation.held else { return }
+        guard hasAccess, let preparation, preparation.input != nil, !preparation.held else { return }
+        switch state {
+        case .disabled: return
+        case .loading:
+            logIgnored(.modelLoading)
             preparation.held = true
             publish()
-            return
+        case .failed(let failure):
+            Log.dictation.notice("Loading the speech model again after a failure")
+            failure.notice?.cancelExpiry?()
+            preparation.held = true
+            load(preparation)
+        case .ready(let ready, let phase):
+            switch phase {
+            case .listening: return
+            case .transcribing(let work), .polishing(let work): showStillWorking(work)
+            case .idle: begin(ready)
+            case .notice(let notice):
+                notice.cancelExpiry?()
+                begin(ready)
+            }
         }
-        guard hasAccess, !paster.isBusy, case .ready(let ready, let phase) = state,
-              ready.preparation.input != nil else { return }
-        switch phase {
-        case .idle: break
-        case .notice(let notice): notice.cancelExpiry?()
-        default: return
+    }
+
+    private func logIgnored(_ reason: IgnoredPress) {
+        Log.dictation.notice("Dictation press ignored: \(reason)")
+    }
+
+    private func showStillWorking(_ work: Work) {
+        logIgnored(.working)
+        work.hideStillWorking?()
+        work.hideStillWorking = schedule(Self.stillWorkingDuration) { [weak self, weak work] in
+            guard let self, let work, self.owns(work) else { return }
+            work.hideStillWorking = nil
+            self.publish()
+        }
+        publish()
+    }
+
+    private func begin(_ ready: Ready) {
+        guard !paster.isBusy else {
+            logIgnored(.clipboard)
+            showNotice(.stillWorking, ready: ready, duration: Self.stillWorkingDuration)
+            return
         }
         let startedAt = now()
         let work = Work()
@@ -277,14 +365,18 @@ final class DictationController {
             try keys.setCancellable(true)
             guard case .ready(let current, let currentPhase) = state,
                   current === ready, currentPhase.work == nil else { return }
-            let capture = try recorder.begin(level: { [weak self, weak hold] level in
+            let capture = try recorder.begin(started: { [weak self, weak hold] in
+                guard let self, let hold else { return }
+                hold.started = true
+                if self.owns(hold.work) { self.publish() }
+            }, level: { [weak self, weak hold] level in
                 guard let self, let hold, case .ready(_, .listening(let current)) = self.state,
                       current === hold else { return }
                 hold.level = level
                 self.publish()
-            }, failed: { [weak self, weak work] _ in
+            }, failed: { [weak self, weak work] failure in
                 guard let self, let work, self.owns(work) else { return }
-                self.showNotice(.error, ready: ready, cancelling: work)
+                self.showNotice(.error(DictationProblem(failure)), ready: ready, cancelling: work)
             })
             work.capture = capture
             state = .ready(ready, .listening(hold))
@@ -298,7 +390,9 @@ final class DictationController {
                 self.releaseHold()
             })
             publish()
-        } catch { showNotice(.error, ready: ready) }
+        } catch let failure as DictationCaptureFailure {
+            showNotice(.error(DictationProblem(failure)), ready: ready)
+        } catch { showNotice(.error(.shortcut), ready: ready) }
     }
 
     /// A key that went down during the load records nothing, so its release only hides the pill.
@@ -320,10 +414,13 @@ final class DictationController {
             publish()
             return
         }
-        work.capture?.seal()
         let target = readTarget()
         state = .ready(ready, .transcribing(work))
-        work.task = Task { [weak self] in await self?.process(work, ready: ready, target: target) }
+        work.timers.append(schedule(Self.releaseTail) { [weak self, weak work] in
+            guard let self, let work, self.owns(work) else { return }
+            work.capture?.seal()
+            work.task = Task { [weak self] in await self?.process(work, ready: ready, target: target) }
+        })
         publish()
     }
 
@@ -392,7 +489,8 @@ final class DictationController {
         } catch {
             guard owns(work) else { return }
             Log.dictation.error("Failed before the paste (\(ErrorTag(error))): \(error.localizedDescription)")
-            showNotice(.error, ready: ready)
+            let problem = (error as? DictationCaptureFailure).map(DictationProblem.init) ?? .transcription
+            showNotice(.error(problem), ready: ready)
         }
     }
 
@@ -428,7 +526,7 @@ final class DictationController {
             guard owns(work) else { return }
             let step = (error as? DictationPasteError).map { String(describing: $0) } ?? String(describing: type(of: error))
             Log.dictation.error("Paste failed (\(step, privacy: .public))")
-            showNotice(.error, ready: ready)
+            showNotice(.error(DictationProblem(pasting: error)), ready: ready, duration: NoticeDuration.instruction)
         }
     }
 
@@ -451,6 +549,8 @@ final class DictationController {
     private enum NoticeDuration {
         static let pasted: Double = 0.75
         static let brief: Double = 2
+        /// A text that tells the user what to do.
+        static let instruction: Double = 4
         static let switchable: Double = 6
     }
 
@@ -503,7 +603,9 @@ final class DictationController {
             phase.work?.cancel()
             if case .notice(let notice) = phase { notice.cancelExpiry?() }
             ready.speech.release()
-        case .failed(let notice): notice.cancelExpiry?()
+        case .failed(let failure):
+            stopInput(failure.preparation)
+            failure.notice?.cancelExpiry?()
         case .disabled: break
         }
         publish()
@@ -514,13 +616,14 @@ final class DictationController {
         return phase.work === work
     }
 
-    private func showStartupError() {
-        let notice = Notice(.error)
-        state = .failed(notice)
-        notice.cancelExpiry = schedule(NoticeDuration.brief) { [weak self, weak notice] in
-            guard let self, let notice, case .failed(let current) = self.state,
-                  current === notice else { return }
-            self.state = .disabled
+    private func showLoadFailure(_ preparation: Preparation) {
+        let notice = Notice(.error(.speechModel))
+        let failure = LoadFailure(preparation: preparation, notice: notice)
+        state = .failed(failure)
+        notice.cancelExpiry = schedule(NoticeDuration.instruction) { [weak self, weak failure] in
+            guard let self, let failure, case .failed(let current) = self.state,
+                  current === failure else { return }
+            failure.notice = nil
             self.publish()
         }
         publish()

@@ -85,7 +85,9 @@ struct AppleLiveTranscriber: LiveTranscribing, MeetingLanguageListing {
                 Task { for analysis in analyses { await analysis.analyzer.cancelAndFinishNow() } }
             }
         } catch {
-            if !Task.isCancelled { updates.yield(.failed(error.localizedDescription)) }
+            guard !Task.isCancelled else { return }
+            Log.meeting.error("The Apple live transcript stopped: \(ErrorTag(error))")
+            updates.yield(.failed(error.localizedDescription))
         }
     }
 

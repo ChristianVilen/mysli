@@ -275,19 +275,29 @@ final class MeetingTypedNotesSession {
     }
 
     func save() {
+        // For the log: most errors here are a `MeetingStepError`, whose tag does not tell them apart.
+        var step = "closed"
         do {
             guard lock != nil else { throw MeetingStepError("Reopen the notes before editing this meeting.") }
+            step = "validate"
             try MeetingTypedNotesFile.validate(text)
+            step = "read"
             // Finds an outside edit, but is no lock: an edit by a text editor between this read
             // and the atomic rename is lost.
             guard try MeetingTypedNotesFile.read(in: meeting) == savedText else {
+                step = "changedOutside"
                 throw MeetingStepError("notes.md changed outside this window. Copy your draft, then choose Reload saved notes.")
             }
+            step = "write"
             if hasUnsavedChanges { try meeting.write(text, to: .notes) }
             savedText = text
             saveError = nil
             onSaved?()
         } catch {
+            // Each keystroke saves, so only the first failure is logged.
+            if saveError == nil {
+                Log.meeting.error("Could not save the typed notes: step=\(step, privacy: .public), \(ErrorTag(error))")
+            }
             saveError = error.localizedDescription
         }
         onChange?()

@@ -38,8 +38,9 @@ struct ClipboardHistory {
     /// An item whose `byteCost` exceeds `maxItemBytes`
     /// is refused outright and the history is left unchanged. After
     /// inserting, the oldest item is evicted if the count now exceeds the
-    /// item cap, and the oldest items with positive `byteCost` are evicted,
-    /// one at a time, while the total byte budget is still exceeded.
+    /// item cap. While the total byte budget is still exceeded, the oldest
+    /// images are evicted, one at a time, and then the oldest text. The new
+    /// item itself always stays.
     mutating func add(_ item: ClipboardItem) {
         if case .text(let plain, _, _) = item.kind,
            plain.rangeOfCharacter(from: .whitespacesAndNewlines.inverted) == nil {
@@ -56,10 +57,10 @@ struct ClipboardHistory {
             items.removeLast()
         }
 
-        while totalImageBytes > maxImageBytes {
-            // items is newest-first, so the last index with byteCost > 0 is the oldest budgeted item.
-            guard let oldestImageIndex = items.lastIndex(where: { $0.byteCost > 0 }) else { break }
-            items.remove(at: oldestImageIndex)
+        while totalBytes > maxImageBytes, items.count > 1 {
+            // Newest first. The item at 0 is the new copy, and it fits the budget alone.
+            let older = items.indices.dropFirst()
+            items.remove(at: older.last(where: { items[$0].isImage }) ?? items.count - 1)
         }
     }
 
@@ -79,7 +80,7 @@ struct ClipboardHistory {
         return items.filter { $0.previewLabel.range(of: query, options: .caseInsensitive) != nil }
     }
 
-    private var totalImageBytes: Int {
+    private var totalBytes: Int {
         items.reduce(0) { $0 + $1.byteCost }
     }
 }

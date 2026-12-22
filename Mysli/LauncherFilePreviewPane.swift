@@ -44,9 +44,6 @@ struct LauncherFilePreviewModel: Equatable, Sendable {
 /// Never accepts first responder so typing, arrows, Return, and Escape stay on the search field.
 @MainActor
 final class LauncherFilePreviewPane: NSView {
-    static let standardHintText = "↵ Open · ⌘↵ Reveal · ⌘Y Expand · ⌘K"
-    static let datalessHintText = "↵ Open · ⌘↵ Reveal · ⌘K"
-
     private let reduceMotion: () -> Bool
     private let increaseContrast: () -> Bool
     private(set) var model: LauncherFilePreviewModel?
@@ -82,8 +79,6 @@ final class LauncherFilePreviewPane: NSView {
     // Compact metadata & footer
     private let modifiedRow = MetadataRow(title: "Modified", maxLines: 1, lineBreakMode: .byTruncatingTail)
     private let whereRow = MetadataRow(title: "Where", maxLines: 2, lineBreakMode: .byCharWrapping)
-    private let hintDivider = NSView()
-    private let hintLabel = NSTextField(labelWithString: "")
 
     init(
         reduceMotion: @escaping () -> Bool = { Motion.isReduced },
@@ -171,13 +166,6 @@ final class LauncherFilePreviewPane: NSView {
             applyVisual(model.visual, model: model)
         }
 
-        hintLabel.stringValue = model.isDataless ? Self.datalessHintText : Self.standardHintText
-        hintLabel.setAccessibilityLabel(
-            model.isDataless
-                ? "Return to open, Command Return to reveal in Finder, Command K for actions"
-                : "Return to open, Command Return to reveal in Finder, Command Y to expand preview, Command K for actions"
-        )
-
         if let outgoing {
             animateTransition(outgoing: outgoing)
         }
@@ -190,9 +178,6 @@ final class LauncherFilePreviewPane: NSView {
             leadingDivider.layer?.backgroundColor = (highContrast
                 ? NSColor.labelColor.withAlphaComponent(0.45)
                 : NSColor.separatorColor.withAlphaComponent(0.35)).cgColor
-            hintDivider.layer?.backgroundColor = (highContrast
-                ? NSColor.labelColor.withAlphaComponent(0.35)
-                : NSColor.separatorColor.withAlphaComponent(0.28)).cgColor
 
             previewContainer.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(isDark ? 0.06 : 0.04).cgColor
             previewContainer.layer?.borderWidth = highContrast ? 1.25 : 0.5
@@ -383,7 +368,7 @@ final class LauncherFilePreviewPane: NSView {
 
         configureHeader()
         configurePreviewContainer()
-        configureMetadataAndHints()
+        configureMetadata()
         for child in [leadingDivider, emptyContainer, contentContainer] { addSubview(child) }
 
         NSLayoutConstraint.activate([
@@ -551,21 +536,13 @@ final class LauncherFilePreviewPane: NSView {
         ])
     }
 
-    private func configureMetadataAndHints() {
+    private func configureMetadata() {
         let rows = [modifiedRow, whereRow]
         let metadataStack = Self.makeVerticalStack(rows, alignment: .leading, spacing: 3)
         metadataStack.detachesHiddenViews = true
         for row in rows { row.widthAnchor.constraint(equalTo: metadataStack.widthAnchor).isActive = true }
 
-        hintDivider.wantsLayer = true
-        hintLabel.font = .systemFont(ofSize: 10)
-        hintLabel.textColor = .secondaryLabelColor
-        hintLabel.alignment = .center
-        hintLabel.lineBreakMode = .byTruncatingTail
-        hintLabel.maximumNumberOfLines = 1
-        hintLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        for child in [headerIconView, nameLabel, summaryLabel, previewContainer, metadataStack, hintDivider, hintLabel] {
+        for child in [headerIconView, nameLabel, summaryLabel, previewContainer, metadataStack] {
             child.translatesAutoresizingMaskIntoConstraints = false
             contentContainer.addSubview(child)
         }
@@ -591,16 +568,7 @@ final class LauncherFilePreviewPane: NSView {
             metadataStack.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
             metadataStack.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
             metadataStack.topAnchor.constraint(equalTo: previewContainer.bottomAnchor, constant: 8),
-
-            hintDivider.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
-            hintDivider.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
-            hintDivider.topAnchor.constraint(equalTo: metadataStack.bottomAnchor, constant: 7),
-            hintDivider.heightAnchor.constraint(equalToConstant: 1),
-
-            hintLabel.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
-            hintLabel.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
-            hintLabel.topAnchor.constraint(equalTo: hintDivider.bottomAnchor, constant: 5),
-            hintLabel.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
+            metadataStack.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
         ])
     }
 

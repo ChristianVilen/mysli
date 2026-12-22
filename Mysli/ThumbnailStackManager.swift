@@ -10,6 +10,7 @@ class ThumbnailStackManager {
     private let store: ImageStoring
     private let screens: Screens
     private let alertSaveFailure: @MainActor (Error) -> Void
+    private let alertDeleteFailure: @MainActor (Error) -> Void
     private let reduceMotion: () -> Bool
     private var combineButtons: [CombineButton] = []
     private var mergingPanels: [ThumbnailPanel] = []
@@ -19,10 +20,12 @@ class ThumbnailStackManager {
 
     init(store: ImageStoring, screens: Screens = SystemScreens(),
          alertSaveFailure: @escaping @MainActor (Error) -> Void = CaptureFlow.showSaveFailureAlert,
+         alertDeleteFailure: @escaping @MainActor (Error) -> Void = CaptureFlow.showDeleteFailureAlert,
          reduceMotion: @escaping () -> Bool = { Motion.isReduced }) {
         self.store = store
         self.screens = screens
         self.alertSaveFailure = alertSaveFailure
+        self.alertDeleteFailure = alertDeleteFailure
         self.reduceMotion = reduceMotion
     }
 
@@ -93,10 +96,7 @@ class ThumbnailStackManager {
         panel.close()
         entries.removeAll(where: { $0.panel === panel })
 
-        // If back to 1, restart timer
-        if entries.count == 1, currentDuration > 0 {
-            entries[0].panel.startDismissTimer(duration: currentDuration)
-        }
+        startDismissTimerIfAlone()
 
         if entries.isEmpty {
             // The stack holds the full-resolution captures; once the last
@@ -122,11 +122,14 @@ class ThumbnailStackManager {
         do {
             stored = try store.storeCombined(top: olderEntry.result.image, bottom: newerEntry.result.image)
         } catch {
-            Log.capture.error("Combined screenshot not saved (code \((error as NSError).code)): \(error.localizedDescription)")
+            Log.capture.error("Combined screenshot not saved: \(ErrorTag(error))")
             alertSaveFailure(error)
             return
         }
-        guard let combinedResult = stored else { return }
+        guard let combinedResult = stored else {
+            Log.capture.error("Screenshots not combined: no picture was made")
+            return
+        }
 
         let upperFrame = newerEntry.panel.frame
         let lowerFrame = olderEntry.panel.frame
@@ -141,9 +144,7 @@ class ThumbnailStackManager {
         let safeIndex = min(min(upperIndex, lowerIndex), entries.count)
         entries.insert((panel: panel, result: combinedResult), at: safeIndex)
 
-        if entries.count == 1, currentDuration > 0 {
-            panel.startDismissTimer(duration: currentDuration)
-        }
+        startDismissTimerIfAlone()
 
         let reduced = reduceMotion()
         let frames = repositionAll(animated: !reduced, excluding: panel)
@@ -186,6 +187,12 @@ class ThumbnailStackManager {
     }
 
     // MARK: - Private
+
+    /// Only the last thumbnail goes away by itself.
+    private func startDismissTimerIfAlone() {
+        guard entries.count == 1, currentDuration > 0 else { return }
+        entries[0].panel.startDismissTimer(duration: currentDuration)
+    }
 
     private func animateSourcePanelsMerging(_ panels: [ThumbnailPanel], upper: NSRect, lower: NSRect, in visibleFrame: CGRect) {
         for p in panels {
@@ -234,10 +241,17 @@ class ThumbnailStackManager {
         }
 
         panel.onDelete = { [weak self, weak panel] in
-            guard let self, let panel else { return }
-            let result = self.entries.first(where: { $0.panel === panel })?.result
-            self.remove(panel: panel)
-            if let result { self.store.delete(at: result.fileURL) }
+            guard let self, let panel,
+                  let result = self.entries.first(where: { $0.panel === panel })?.result else { return }
+            do {
+                try self.store.delete(at: result.fileURL)
+                self.remove(panel: panel)
+            } catch {
+                Log.capture.error("Screenshot not moved to the Trash: \(ErrorTag(error))")
+                panel.cancelDismissTimer()
+                self.alertDeleteFailure(error)
+                self.startDismissTimerIfAlone()
+            }
         }
 
         panel.onAttachToMeeting = { [weak self, weak panel] in
@@ -251,6 +265,29 @@ class ThumbnailStackManager {
         return panel
     }
 
+    /// Makes the tallest thumbnails lower until the stack fits the screen, and larger again when there is room.
+    private func fitStackHeight(in visible: CGRect) {
+        let naturalHeights = entries
+            .map { ThumbnailPanel.layout(for: $0.result.image.size, in: visible).panel.height }
+            .sorted()
+        var limit = ThumbnailPanel.maxImageHeight
+        var room = visible.height - 2 * ThumbnailPanel.padding - CGFloat(entries.count - 1) * ThumbnailPanel.gap
+        for (index, height) in naturalHeights.enumerated() {
+            let share = room / CGFloat(naturalHeights.count - index)
+            if height > share {
+                limit = floor(share)
+                break
+            }
+            room -= height
+        }
+        for entry in entries {
+            let layout = ThumbnailPanel.layout(for: entry.result.image.size, in: visible, heightLimit: limit)
+            if entry.panel.frame.size != layout.panel {
+                entry.panel.resize(to: layout, image: entry.result.image)
+            }
+        }
+    }
+
     @discardableResult
     private func repositionAll(animated: Bool, excluding excludedPanel: ThumbnailPanel? = nil) -> [NSRect] {
         guard let visible = currentVisibleFrame else { return [] }
@@ -258,6 +295,8 @@ class ThumbnailStackManager {
         // Remove old combine buttons
         for btn in combineButtons { btn.close() }
         combineButtons.removeAll()
+
+        fitStackHeight(in: visible)
 
         let rightEdge = visible.maxX - ThumbnailPanel.padding
         var y = visible.minY + ThumbnailPanel.padding

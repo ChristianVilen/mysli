@@ -48,7 +48,11 @@ final class ToolController {
         requestedReminders = selection.calendarReminders
         let toSave = persistAll ? MysliTool.allCases : changed
         for tool in toSave { settings.setEnabled(tool, enabled: selection.tools.contains(tool)) }
-        for tool in changed { applyEffect(tool, selection.tools.contains(tool)) }
+        for tool in changed {
+            let isOn = selection.tools.contains(tool)
+            Log.app.notice("Tool turned \(isOn ? "on" : "off", privacy: .public): \(tool.rawValue, privacy: .public)")
+            applyEffect(tool, isOn)
+        }
         if !changed.isEmpty { onChange?() }
         return Task { [weak self] in
             guard let self, requestedReminders == selection.calendarReminders,

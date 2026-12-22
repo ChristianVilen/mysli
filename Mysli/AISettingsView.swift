@@ -1,7 +1,7 @@
 import Cocoa
 
-/// Adaptive AI settings: choose a preferred AI solution and see only the models, API key, or
-/// command-line tool setup that it needs. Dictation follows the solution when compatible, or can
+/// Adaptive AI settings: choose a summary tool and see only the models, API key, or
+/// command-line tool setup that it needs. Dictation follows the summary tool when compatible, or can
 /// use a separate tool. Any saved API key for an unselected provider stays tucked in a collapsed
 /// `OtherSavedAPIKeysView` disclosure so it can still be removed without cluttering the page.
 ///
@@ -205,7 +205,7 @@ final class AISettingsView: NSStackView {
         self.shellPaths = shellPaths
         self.onDeviceAvailable = onDeviceAvailable
 
-        summarySolutionRow = SettingsLayout.row("AI solution", secondLine: summarySolutionDetail, control: summaryTool)
+        summarySolutionRow = SettingsLayout.row("Summary tool", secondLine: summarySolutionDetail, control: summaryTool)
         summaryModelRow = SettingsLayout.row("Summary model", control: summaryModel)
         summaryDictationModelRow = SettingsLayout.row("Polish model", detail: "Used for dictation polish.",
                                                       control: summaryDictationModel)
@@ -302,7 +302,7 @@ final class AISettingsView: NSStackView {
         summaryTool.autoenablesItems = false
         dictationPolishTool.autoenablesItems = false
         let popUps: [(NSPopUpButton, Selector, String)] = [
-            (summaryTool, #selector(summaryToolChanged), "AI solution"),
+            (summaryTool, #selector(summaryToolChanged), "Summary tool"),
             (summaryModel, #selector(summaryModelChanged), "Summary model"),
             (summaryDictationModel, #selector(dictationModelChanged(_:)), "Polish model"),
             (dictationPolishTool, #selector(dictationPolishToolChanged), "Polish tool"),
@@ -347,7 +347,7 @@ final class AISettingsView: NSStackView {
 
     private func buildSearchDestinations() {
         searchDestinations = [
-            .init(item: .init(page: .ai, title: "AI solution",
+            .init(item: .init(page: .ai, title: "Summary tool",
                               keywords: ["summary tool provider claude antigravity automatic agy gemini apple on-device intelligence meetings ai solution"]),
                   view: summarySolutionRow, control: summaryTool),
             .init(item: .init(page: .ai, title: "Summary model",
@@ -607,8 +607,8 @@ final class AISettingsView: NSStackView {
         if tool == .appleOnDevice {
             guard !onDeviceAvailable else { return nil }
             return unified
-                ? "⚠️ \(tool.title) is not available on this Mac, so meetings get a transcript without a summary and dictated text is pasted without polish. Turn on Apple Intelligence in System Settings, or choose another AI solution."
-                : "⚠️ \(tool.title) is not available on this Mac, so meetings get a transcript but no summary. Turn on Apple Intelligence in System Settings, or choose another AI solution."
+                ? "⚠️ \(tool.title) is not available on this Mac, so meetings get a transcript without a summary and dictated text is pasted without polish. Turn on Apple Intelligence in System Settings, or choose another summary tool."
+                : "⚠️ \(tool.title) is not available on this Mac, so meetings get a transcript but no summary. Turn on Apple Intelligence in System Settings, or choose another summary tool."
         }
         if let provider = tool.provider {
             if keyRejected(provider) {

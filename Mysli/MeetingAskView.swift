@@ -9,10 +9,15 @@ final class MeetingAskController {
     private let services: MeetingViewerServices
     private var root: URL?
 
+    private let announce: @MainActor (String) -> Void
+    var onOpenAISettings: (() -> Void)?
+
     init(services: MeetingViewerServices,
          now: @escaping () -> Date = Date.init,
+         announce: @escaping @MainActor (String) -> Void = { MeetingControlsPanel.postAnnouncement($0, priority: .high) },
          onOpenMeeting: @escaping (MeetingFolder) -> Void) {
         self.services = services
+        self.announce = announce
         view = MeetingAskView(now: now)
         view.onSubmit = { [weak self] question in self?.submit(question) }
         view.onCancel = { [weak self] in self?.cancel() }
@@ -20,12 +25,21 @@ final class MeetingAskController {
         view.onCopyAnswer = { [services] text in services.copy(text) }
         view.onOpenMeeting = onOpenMeeting
         view.onOpenExternalURL = { [services] url in services.openURL(url) }
+        view.onOpenAISettings = { [weak self] in self?.onOpenAISettings?() }
         refreshKnowledgeBases()
     }
 
     func refreshKnowledgeBases() {
         let names = services.askKnowledgeBases().map(\.displayName)
         view.setKnowledgeBasesAvailable(!names.isEmpty, names: names)
+        refreshAvailability()
+    }
+
+    func refreshAvailability() {
+        view.setUnavailable(services.summaryTool() == .appleOnDevice
+            ? "Ask does not work with Apple on-device, because that model cannot read many summaries at once. "
+                + "To use Ask, choose another summary tool in the AI settings."
+            : nil)
     }
 
     func focus() {
@@ -64,6 +78,8 @@ final class MeetingAskController {
         if explicitQuestion != nil {
             view.setQuestion(question)
         }
+        refreshAvailability()
+        guard view.unavailableReason == nil else { return nil }
         task?.cancel()
         let folder = services.meetingsFolder()
         let knowledgeBases = services.askKnowledgeBases()
@@ -92,13 +108,16 @@ final class MeetingAskController {
         case .answered(let answer):
             view.setQuestion("")
             view.showAnswer(answer, for: question)
+            announce("The answer is ready.")
         case .noSummaries:
             view.showState(.noSummaries)
+            announce("There is nothing to search yet.")
         case .failed(let failures):
             let message = failures.isEmpty
                 ? "Could not answer the question."
                 : failures.map(\.description).joined(separator: "\n")
             view.showState(.failed(message))
+            announce("The question could not be answered.")
         case .cancelled:
             if view.isAsking {
                 view.showState(.idle)
@@ -129,6 +148,9 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
     let clearSessionButton = NSButton(title: "Clear", target: nil, action: nil)
     let sourceInspector: AskSourceInspectorView
+    let openAISettingsButton = NSButton(title: "Open AI Settings", target: nil, action: nil)
+    /// Why Ask cannot answer now, or nil.
+    private(set) var unavailableReason: String?
     private(set) var starterButtons: [AskStarterCardButton] = []
     private(set) var turns: [MeetingAskTurn] = []
     private(set) var sourceButtons: [NSButton] = []
@@ -155,6 +177,22 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     var onCopyAnswer: ((String) -> Void)?
     var onOpenMeeting: ((MeetingFolder) -> Void)?
     var onOpenExternalURL: ((URL) -> Void)?
+    var onOpenAISettings: (() -> Void)?
+    /// Fires when `keyViews` can be different.
+    var onKeyViewsChanged: (() -> Void)?
+
+    /// The controls and the answers in reading order, for Tab. AppKit steps over the hidden ones.
+    var keyViews: [NSView] {
+        let settings: [NSView] = unavailableReason == nil ? [] : [openAISettingsButton]
+        var thread: [NSView] = turns.isEmpty ? settings : []
+        if turns.isEmpty, !isAsking { thread += starterButtons }
+        for index in turns.indices {
+            thread += [turnCopyButtons[index], turnAnswerTextViews[index]]
+            thread += turnCompactSourceButtons[index]
+        }
+        if !turns.isEmpty { thread += settings }
+        return [clearSessionButton] + thread + [questionField, scopeControl, cancelButton, askButton] + sourceInspector.keyViews
+    }
 
     private var currentAnswer: MeetingAskAnswer? {
         if case .answered(let answer) = state { return answer }
@@ -170,7 +208,7 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     private let idleContainer = SettingsLayout.stack(spacing: 10)
     private let startersGrid = NSStackView()
     private let scopeHintLabel = NSTextField(labelWithString: "")
-    private var inspectorWidthConstraint: NSLayoutConstraint?
+    private static let inspectorWidth: CGFloat = 340
     private var splitGapConstraint: NSLayoutConstraint?
     private var loadingQuestion: String?
     private var copyHandlers: [ObjectIdentifier: String] = [:]
@@ -267,6 +305,17 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         }
     }
 
+    /// Shows `reason` with a way to the AI settings, and takes no question. The answers so far stay.
+    func setUnavailable(_ reason: String?) {
+        guard reason != unavailableReason else { return }
+        unavailableReason = reason
+        questionField.isEnabled = reason == nil
+        scopeControl.isEnabled = reason == nil
+        updateAskButtonState()
+        rebuildStarterCards()
+        rebuildThread()
+    }
+
     func selectScope(_ scope: MeetingAskScope) {
         guard let index = MeetingAskScope.allCases.firstIndex(of: scope) else { return }
         userSelectedScope = true
@@ -315,6 +364,7 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
                     if let answer {
                         sourceInspector.showSources(answer.sources, knowledgeBaseNames: knowledgeBaseNames)
                         sourceButtons = sourceInspector.sourceCards
+                        onKeyViewsChanged?()
                     }
                     _ = sourceInspector.openReader(for: source)
                 } else {
@@ -332,6 +382,7 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     @objc private func askClicked() { submitIfPossible() }
     @objc private func cancelClicked() { onCancel?() }
     @objc private func clearSessionClicked() { onClearSession?() }
+    @objc private func openAISettingsClicked() { onOpenAISettings?() }
     @objc private func scopeChanged() {
         userSelectedScope = true
         updateScopeCopy()
@@ -382,13 +433,13 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
 
     private func submitIfPossible() {
         let trimmed = questionField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isAsking else { return }
+        guard !trimmed.isEmpty, !isAsking, unavailableReason == nil else { return }
         onSubmit?(trimmed)
     }
 
     private func updateAskButtonState() {
         let hasText = !questionField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        askButton.isEnabled = hasText && !isAsking
+        askButton.isEnabled = hasText && !isAsking && unavailableReason == nil
     }
 
     private func observeDisplayOptions() {
@@ -429,7 +480,7 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         let titleLabel = SettingsLayout.label("Ask", size: 22)
         titleLabel.font = .systemFont(ofSize: 22, weight: .bold)
         let subtitleLabel = SettingsLayout.label(
-            "Query past meeting summaries and connected Markdown vaults — read cited sources side-by-side.",
+            "Ask about your meeting summaries and knowledge bases. Each question is answered on its own.",
             size: 12.5,
             secondary: true
         )
@@ -447,6 +498,11 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         clearSessionButton.setContentHuggingPriority(.required, for: .horizontal)
         clearSessionButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
+        openAISettingsButton.bezelStyle = .rounded
+        openAISettingsButton.keyEquivalent = ""
+        openAISettingsButton.target = self
+        openAISettingsButton.action = #selector(openAISettingsClicked)
+
         let headerRow = NSStackView(views: [headerCopy, clearSessionButton])
         headerRow.orientation = .horizontal
         headerRow.alignment = .top
@@ -455,7 +511,7 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
 
         let startersHeading = NSTextField(labelWithString: "SUGGESTED QUESTIONS")
         startersHeading.font = .systemFont(ofSize: 10.5, weight: .semibold)
-        startersHeading.textColor = .tertiaryLabelColor
+        startersHeading.textColor = ReadableColor.quiet
         startersGrid.orientation = .vertical
         startersGrid.alignment = .leading
         startersGrid.spacing = 10
@@ -601,9 +657,7 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         addSubview(leftColumn)
         addSubview(sourceInspector)
 
-        let widthConstraint = sourceInspector.widthAnchor.constraint(equalToConstant: 340)
         let gapConstraint = sourceInspector.leadingAnchor.constraint(equalTo: leftColumn.trailingAnchor, constant: 20)
-        inspectorWidthConstraint = widthConstraint
         splitGapConstraint = gapConstraint
 
         let safe = safeAreaLayoutGuide
@@ -614,7 +668,7 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
 
             sourceInspector.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
             gapConstraint,
-            widthConstraint,
+            sourceInspector.widthAnchor.constraint(equalToConstant: Self.inspectorWidth),
             sourceInspector.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -24),
             sourceInspector.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -20)
         ])
@@ -628,8 +682,8 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         guard compact != isCompactFullPage else { return false }
         isCompactFullPage = compact
         sourceInspector.isHidden = compact
-        inspectorWidthConstraint?.constant = compact ? 0 : 340
-        splitGapConstraint?.constant = compact ? 0 : 20
+        // The hidden list keeps its width under the left column, because its content cannot fit in 0.
+        splitGapConstraint?.constant = compact ? -Self.inspectorWidth : 20
         rebuildThread()
         return true
     }
@@ -647,6 +701,8 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
                 let button = AskStarterCardButton(starter: starter)
                 button.target = self
                 button.action = #selector(starterClicked(_:))
+                button.isEnabled = unavailableReason == nil
+                button.alphaValue = button.isEnabled ? 1 : 0.5
                 return button
             }
             buttons.append(contentsOf: rowButtons)
@@ -661,6 +717,7 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
             SettingsLayout.add(row, to: startersGrid)
         }
         starterButtons = buttons
+        onKeyViewsChanged?()
     }
 
     private func applyState() {
@@ -697,6 +754,7 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         }
 
         if turns.isEmpty && !isAsking {
+            addUnavailableNotice()
             SettingsLayout.add(idleContainer, to: threadStack)
         }
 
@@ -724,6 +782,8 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
             row.spacing = 8
             SettingsLayout.fill(row, in: loadingGlass.content, inset: 14)
             SettingsLayout.add(loadingGlass, to: threadStack)
+        } else if unavailableReason != nil {
+            if !turns.isEmpty { addUnavailableNotice() }
         } else if case .noSummaries = state {
             let emptyText: String = switch selectedScope {
             case .meetings:
@@ -736,11 +796,18 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
             SettingsLayout.add(makeNoticeCard(symbol: "doc.text.magnifyingglass", color: .secondaryLabelColor, text: emptyText),
                                to: threadStack)
         } else if case .failed(let message) = state {
-            SettingsLayout.add(makeNoticeCard(symbol: "exclamationmark.triangle.fill", color: .systemOrange, text: message),
+            SettingsLayout.add(makeNoticeCard(symbol: "exclamationmark.triangle", color: .systemOrange, text: message),
                                to: threadStack)
         }
 
         sourceButtons = isCompactFullPage ? latestCompactButtons : sourceInspector.sourceCards
+        onKeyViewsChanged?()
+    }
+
+    private func addUnavailableNotice() {
+        guard let unavailableReason else { return }
+        SettingsLayout.add(makeNoticeCard(symbol: "info.circle", color: .controlAccentColor, text: unavailableReason,
+                                          button: openAISettingsButton), to: threadStack)
     }
 
     private func scrollThreadToLatest() {
@@ -860,7 +927,7 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         return wrapper
     }
 
-    private func makeNoticeCard(symbol: String, color: NSColor, text: String) -> NSView {
+    private func makeNoticeCard(symbol: String, color: NSColor, text: String, button: NSButton? = nil) -> NSView {
         let card = SettingsGlass(radius: 14)
         card.apply(displayOptions)
         cardGlasses.append(card)
@@ -874,11 +941,16 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
 
         let label = NSTextField(wrappingLabelWithString: text)
         label.font = .systemFont(ofSize: 13)
-        label.textColor = .secondaryLabelColor
+        label.textColor = .labelColor
         label.isSelectable = true
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let row = NSStackView(views: [icon, label])
+        let copy = SettingsLayout.stack(spacing: 10)
+        copy.setHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        SettingsLayout.add(label, to: copy)
+        if let button { copy.addArrangedSubview(button) }
+
+        let row = NSStackView(views: [icon, copy])
         row.orientation = .horizontal
         row.alignment = .top
         row.spacing = 8

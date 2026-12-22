@@ -183,6 +183,89 @@ final class MeetingCombinedPanelTests: XCTestCase {
         panel.close()
     }
 
+    private func recordingPanelWithNotes(capture: FakeMeetingAudioCapture = FakeMeetingAudioCapture()) async throws
+        -> (recorder: MeetingRecorder, panel: MeetingControlsPanel, notes: MeetingTypedNotesView) {
+        let root = try makeTemporaryDirectory()
+        let recorder = MeetingRecorder(
+            permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+                                            microphoneAccess: { .granted }, requestMicrophoneAccess: { true }),
+            root: { root }, capture: capture, liveTranscriber: FakeLiveTranscriber(),
+            notifier: FakeNotifier(), sleepPreventer: FakeSleepPreventer(),
+            closeSavedNoticeLater: { _ in })
+        let panel = MeetingControlsPanel(recorder: recorder,
+                                         settings: Settings(defaults: UserDefaults(suiteName: UUID().uuidString)!, loginItem: FakeLoginItem()),
+                                         screens: CombinedTestScreens(), liveTranslator: FixedLiveTranslator.sample,
+                                         displayOptions: { (true, true) })
+        panel.bindRecorder()
+        await recorder.toggleRecording()
+        let session = try MeetingTypedNotesSession(meeting: XCTUnwrap(recorder.activeMeeting))
+        let notes = MeetingTypedNotesView(session: session, requestUpdate: {})
+        panel.attachNotes(notes)
+        return (recorder, panel, notes)
+    }
+
+    func testNotesStayHiddenAfterStopUntilTheShareEnds() async throws {
+        let (recorder, panel, notes) = try await recordingPanelWithNotes()
+        defer { panel.close() }
+        recorder.setScreenSharing(true)
+        XCTAssertFalse(panel.isVisible)
+
+        recorder.stopRecording()
+        XCTAssertFalse(panel.isVisible)
+
+        recorder.setScreenSharing(false)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertFalse(notes.isHiddenOrHasHiddenAncestor)
+    }
+
+    func testAnInterruptionDuringAShareShowsOnlyItsNoticeAndKeepsTheNotesForLater() async throws {
+        let capture = FakeMeetingAudioCapture()
+        let (recorder, panel, notes) = try await recordingPanelWithNotes(capture: capture)
+        defer { panel.close() }
+        var closed = 0
+        panel.onCloseNotes = { closed += 1 }
+        recorder.setScreenSharing(true)
+
+        capture.interrupt(reason: "The display was disconnected.")
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertTrue(notes.isHiddenOrHasHiddenAncestor)
+
+        try XCTUnwrap(descendants(XCTUnwrap(panel.contentView)).compactMap { $0 as? NSButton }
+            .first { $0.accessibilityLabel() == "Close" }).performClick(nil)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertEqual(closed, 0)
+
+        recorder.setScreenSharing(false)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertFalse(notes.isHiddenOrHasHiddenAncestor)
+    }
+
+    func testOpeningTheNotesWhileTheControlsAreHiddenShowsTheControls() async throws {
+        let (recorder, panel, notes) = try await recordingPanelWithNotes()
+        defer { panel.close(); recorder.shutDown() }
+        recorder.setScreenSharing(true)
+
+        panel.attachNotes(notes)
+        recorder.onControlsChange?()
+
+        XCTAssertTrue(panel.isVisible, "the next tick does not take the notes away again")
+        XCTAssertFalse(notes.isHiddenOrHasHiddenAncestor)
+    }
+
+    func testClosingNotesThatAreNotSavedLeavesTheNoticeThatOpensThem() async throws {
+        let (recorder, panel, _) = try await recordingPanelWithNotes()
+        defer { panel.close() }
+        recorder.hasUnsavedNotes = { _ in true }
+        panel.onCloseNotes = { panel.detachNotes() }
+        recorder.stopRecording()
+
+        try XCTUnwrap(descendants(XCTUnwrap(panel.contentView)).compactMap { $0 as? NSButton }
+            .first { $0.accessibilityLabel() == "Close" }).performClick(nil)
+
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(recorder.controls?.hasUnsavedNotes, true)
+    }
+
     func testExplicitCloseReleasesNotesOnce() async throws {
         let root = try makeTemporaryDirectory()
         var expire: (() -> Void)?

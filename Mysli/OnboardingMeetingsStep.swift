@@ -45,7 +45,7 @@ final class OnboardingMeetingsStep: NSStackView {
             SettingsLayout.group([
                 SettingsLayout.row("Meetings folder", value: folderPath, control: chooseFolder),
                 languageColumn,
-                SettingsLayout.row("Calendar reminders", detail: "Offers to record when a calendar event starts. Mysli never records by itself. Needs: \(remindersNeed)",
+                SettingsLayout.row("Calendar reminders", detail: "Offers to record when a calendar event starts. A reminder never starts a recording by itself. Needs: \(remindersNeed)",
                                    control: reminders),
                 SettingsLayout.row("Remind me", control: reminderTime)
             ]),

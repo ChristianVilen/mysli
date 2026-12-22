@@ -5,11 +5,15 @@ import XCTest
 final class ThumbnailStackManagerTests: XCTestCase {
     var fakeStore: FakeImageStore!
     var sut: ThumbnailStackManager!
+    private var shownDeleteFailures: [String] = []
 
     override func setUp() {
         super.setUp()
         fakeStore = FakeImageStore()
-        sut = ThumbnailStackManager(store: fakeStore, reduceMotion: { true })
+        shownDeleteFailures = []
+        sut = ThumbnailStackManager(store: fakeStore,
+                                    alertDeleteFailure: { [unowned self] in shownDeleteFailures.append($0.localizedDescription) },
+                                    reduceMotion: { true })
     }
 
     override func tearDown() {
@@ -66,6 +70,41 @@ final class ThumbnailStackManagerTests: XCTestCase {
             XCTAssertTrue(visible.insetBy(dx: padding, dy: padding).contains(frame), "\(frame)")
             XCTAssertEqual(frame.maxX, visible.maxX - padding)
         }
+    }
+
+    func testStackOfTallCapturesFitsTheVisibleFrameAndGrowsBackWhenThereIsRoom() {
+        let cg = MockScreenCapture.makeImage(width: 20, height: 100)
+        let visible = CGRect(x: 0, y: 25, width: 1440, height: 875)
+        for index in 0..<5 {
+            add(CaptureResult(image: NSImage(cgImage: cg, size: NSSize(width: 200, height: 1000)),
+                              fileURL: URL(fileURLWithPath: "/tmp/mysli-test/tall-\(index).png")))
+        }
+
+        let padding = ThumbnailPanel.padding
+        for entry in sut.entries {
+            XCTAssertTrue(visible.insetBy(dx: padding, dy: padding).contains(entry.panel.frame), "\(entry.panel.frame)")
+        }
+        for (upper, lower) in zip(sut.entries, sut.entries.dropFirst()) {
+            XCTAssertEqual(upper.panel.frame.minY - lower.panel.frame.maxY, ThumbnailPanel.gap, accuracy: 0.5)
+        }
+
+        while sut.entries.count > 1 { sut.remove(panel: sut.entries[0].panel) }
+        XCTAssertEqual(sut.entries[0].panel.frame.height, ThumbnailPanel.maxImageHeight)
+    }
+
+    func testFittingATallCaptureKeepsAWideOneAtFullSize() {
+        let tall = MockScreenCapture.makeImage(width: 200, height: 1000)
+        let wide = MockScreenCapture.makeImage(width: 200, height: 100)
+        add(CaptureResult(image: NSImage(cgImage: wide, size: NSSize(width: 200, height: 100)),
+                          fileURL: URL(fileURLWithPath: "/tmp/mysli-test/wide.png")))
+        for index in 0..<4 {
+            add(CaptureResult(image: NSImage(cgImage: tall, size: NSSize(width: 200, height: 1000)),
+                              fileURL: URL(fileURLWithPath: "/tmp/mysli-test/tall-\(index).png")))
+        }
+
+        XCTAssertEqual(sut.entries.last?.panel.frame.size, NSSize(width: 200, height: 100))
+        // (875 - 2 * 16 - 4 * 36 - 100) / 4
+        XCTAssertEqual(sut.entries[0].panel.frame.height, 149, accuracy: 1)
     }
 
     // MARK: - remove()
@@ -137,6 +176,16 @@ final class ThumbnailStackManagerTests: XCTestCase {
 
         XCTAssertEqual(fakeStore.deletedURLs, [result.fileURL])
         XCTAssertTrue(sut.entries.isEmpty)
+    }
+
+    func testFailedDeleteKeepsTheThumbnailAndShowsTheReason() {
+        add(makeResult())
+        fakeStore.deleteError = NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "The volume has no Trash."])
+
+        sut.entries[0].panel.onDelete?()
+
+        XCTAssertEqual(shownDeleteFailures, ["The volume has no Trash."])
+        XCTAssertEqual(sut.entries.count, 1)
     }
 
     func testEditCallbackNotifiesOwnerAndRemovesPanel() {

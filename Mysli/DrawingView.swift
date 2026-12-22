@@ -94,7 +94,7 @@ class DrawingView: NSView {
     /// (view points, origin bottom-left) when one is given. Compositing via
     /// NSImage.lockFocus would re-render at the screen's backing scale,
     /// doubling the pixel size.
-    func compositeImage(croppedTo rect: CGRect? = nil) -> NSImage {
+    func compositeImage(croppedTo rect: CGRect? = nil) throws -> NSImage {
         guard let cgImage = sourceCGImage,
               bounds.width > 0, bounds.height > 0,
               let context = CGContext(
@@ -105,7 +105,7 @@ class DrawingView: NSView {
                 bytesPerRow: 0,
                 space: cgImage.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-              ) else { return image }
+              ) else { throw NoImageData() }
 
         let pixelSize = CGSize(width: cgImage.width, height: cgImage.height)
         context.draw(cgImage, in: CGRect(origin: .zero, size: pixelSize))
@@ -113,14 +113,20 @@ class DrawingView: NSView {
         context.saveGState()
         context.scaleBy(x: pixelSize.width / bounds.width, y: pixelSize.height / bounds.height)
         for annotation in annotations {
-            AnnotationRenderer.draw(annotation, in: context, sourceImage: cgImage, viewBounds: bounds)
+            guard AnnotationRenderer.draw(annotation, in: context, sourceImage: cgImage, viewBounds: bounds) else {
+                throw NoImageData()
+            }
         }
         context.restoreGState()
 
-        guard let composited = context.makeImage() else { return image }
-        let output = rect.flatMap {
-            composited.cropping(to: Self.pixelRect(for: $0, in: bounds, imagePixelSize: pixelSize))
-        } ?? composited
+        guard let composited = context.makeImage() else { throw NoImageData() }
+        var output = composited
+        if let rect {
+            guard let cropped = composited.cropping(
+                to: Self.pixelRect(for: rect, in: bounds, imagePixelSize: pixelSize)
+            ) else { throw NoImageData() }
+            output = cropped
+        }
         return NSImage(cgImage: output, size: NSSize(width: output.width, height: output.height))
     }
 

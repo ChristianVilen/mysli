@@ -358,13 +358,14 @@ final class MeetingProcessingCardView: NSView {
     private let shimmerTiltLayer = CALayer()
     private let shimmerLayer = CAGradientLayer()
     private let titleLabel = NSTextField.makeLabel(size: 15, weight: .semibold)
-    private let subtitleLabel = NSTextField.makeWrappingLabel(size: 13, color: .secondaryLabelColor)
+    private let subtitleLabel = NSTextField.makeWrappingLabel(size: 13, color: ReadableColor.quiet)
     private let transcribePill = StepPill(title: "Transcribing")
     private let summarizePill = StepPill(title: "Summarizing")
     private let readyPill = StepPill(title: "Ready")
     private var reducedMotion = false
     private var activeSweepPeriod: CGFloat = 0
     private(set) var step: Step = .transcribing
+    private(set) var isWaiting = false
     private(set) var sweepPeriod: CGFloat = 0
 
     var isShimmering: Bool {
@@ -434,10 +435,19 @@ final class MeetingProcessingCardView: NSView {
         updateAppearanceColors()
     }
 
-    func show(step: Step, reducedMotion: Bool) {
+    /// `isWaiting`: the step starts after the job of another meeting.
+    func show(step: Step, isWaiting: Bool = false, reducedMotion: Bool) {
         self.step = step
+        self.isWaiting = isWaiting
         self.reducedMotion = reducedMotion
         switch step {
+        case _ where isWaiting:
+            titleLabel.stringValue = "Waiting for another meeting…"
+            subtitleLabel.stringValue = "\(Bundle.main.appName) works on one meeting at a time. This one starts by itself."
+            transcribePill.setState(step == .transcribing ? .pending : .done,
+                                    title: step == .transcribing ? "Transcribing" : "✓ Transcribed")
+            summarizePill.setState(.pending, title: "Summarizing")
+            readyPill.setState(.pending, title: "Ready")
         case .transcribing:
             titleLabel.stringValue = "✦ Transcribing meeting…"
             subtitleLabel.stringValue = "Whisper is transcribing the recording on this Mac. The summary will follow automatically."
@@ -568,7 +578,7 @@ final class MeetingProcessingCardView: NSView {
             effectiveAppearance.performAsCurrentDrawingAppearance {
                 switch state {
                 case .pending:
-                    label.textColor = .secondaryLabelColor
+                    label.textColor = ReadableColor.quiet
                     layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.05).cgColor
                     layer?.borderColor = NSColor.clear.cgColor
                 case .active:
@@ -576,7 +586,7 @@ final class MeetingProcessingCardView: NSView {
                     layer?.backgroundColor = NSColor(srgbRed: 0.39, green: 0.51, blue: 1.0, alpha: 0.22).cgColor
                     layer?.borderColor = NSColor(srgbRed: 0.39, green: 0.51, blue: 1.0, alpha: 0.52).cgColor
                 case .done:
-                    label.textColor = NSColor.systemGreen
+                    label.textColor = ReadableColor.text(.systemGreen, on: .button)
                     layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.14).cgColor
                     layer?.borderColor = NSColor.clear.cgColor
                 }

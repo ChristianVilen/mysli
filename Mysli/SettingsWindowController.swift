@@ -34,6 +34,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     let keepScreenOn = NSSwitch()
     let calendarReminders = NSSwitch()
     let teamsSpeakerNames = NSSwitch()
+    let allowTeamsNames = NSButton(title: "Allow Accessibility…", target: nil, action: nil)
     let autoHidePillWhenSharing = NSSwitch()
     let actionItemsView = NSSwitch()
     let calendarReminderTime = CalendarReminderTimePopUp()
@@ -54,6 +55,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     let changeSummaryTool = NSButton(title: "Open AI Page", target: nil, action: nil)
     let changePolishTool = NSButton(title: "Open AI Page", target: nil, action: nil)
     let openKnowledgeBases = NSButton(title: "Open Knowledge Bases", target: nil, action: nil)
+    private lazy var teamsAccess: NSView = {
+        let row = SettingsLayout.row(
+            "⚠️ Needs Accessibility",
+            detail: "Until you allow it, \(Bundle.main.appName) records the meeting without Teams names.",
+            control: allowTeamsNames)
+        row.isHidden = true
+        return row
+    }()
     let loginError = NSTextField(wrappingLabelWithString: "")
     let calendarStatus = NSTextField(wrappingLabelWithString: "")
     private let summaryToolMissing = SettingsNote()
@@ -204,6 +213,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
          speechModels: any SpeechModelDownloading = FixedSpeechModels(),
          onDeviceAvailable: @escaping @MainActor () -> Bool = { false },
          updates: AppUpdating = UpdatesOff(),
+         moveToApplications: (() -> Void)? = nil,
          openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
          repeatingCheck: @escaping OnboardingView.RepeatingCheck = OnboardingView.everySecond,
          chooseFolder: @escaping Picker = SettingsWindowController.folderPicker,
@@ -219,7 +229,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         self.speechModels = speechModels
         self.openURL = openURL
         self.repeatingCheck = repeatingCheck
-        updatesSection = SettingsUpdatesView(updates: updates)
+        updatesSection = SettingsUpdatesView(updates: updates, moveToApplications: moveToApplications)
         self.apiKeys = apiKeys
         self.shellPaths = shellPaths
         self.onDeviceAvailable = onDeviceAvailable
@@ -330,7 +340,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
 
     func hostedDidBecomeKey() {
         updatesSection.refreshUpdates()
+        refreshLogin()
         refreshVisibility()
+    }
+
+    /// The user can approve Mysli in System Settings, or remove it there, while this window stays open.
+    private func refreshLogin() {
+        let state: NSControl.StateValue = settings.launchAtLogin ? .on : .off
+        guard launchAtLogin.state != state else { return }
+        launchAtLogin.state = state
+        loginError.stringValue = ""
+        loginError.isHidden = true
     }
 
     func hostedVisibilityDidChange(visible: Bool) {
@@ -510,6 +530,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     // Sparkle's own update window can change the automatic install choice.
     func windowDidBecomeKey(_ notification: Notification) {
         updatesSection.refreshUpdates()
+        refreshLogin()
         refreshVisibility()
     }
 
@@ -553,6 +574,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             }
             if selectedPage == .permissions { updateKeyViewLoop() }
         }
+        refreshTeamsAccess()
         refreshConflictSections()
     }
 
@@ -670,6 +692,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         for (control, action) in [
             (launchAtLogin, #selector(loginChanged)), (keepScreenOn, #selector(keepScreenOnChanged)),
             (calendarReminders, #selector(calendarChanged)), (teamsSpeakerNames, #selector(teamsChanged)),
+            (allowTeamsNames, #selector(allowTeamsNamesClicked)),
             (autoHidePillWhenSharing, #selector(autoHidePillChanged)),
             (actionItemsView, #selector(actionItemsViewChanged)),
             (calendarReminderEvents, #selector(calendarReminderEventsChanged)),
@@ -698,6 +721,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             (dictationNearbyText, "Send text near the cursor"), (dictationKeyboard, "Open Keyboard Settings for Fn"),
             (dictationMicrophone, "Dictation microphone"), (keepScreenOn, "Keep screen on"),
             (calendarReminders, "Calendar recording reminders"), (teamsSpeakerNames, "Teams speaker names"),
+            (allowTeamsNames, "Allow Accessibility for Teams speaker names"),
             (autoHidePillWhenSharing, "Hide controls while sharing screen"),
             (actionItemsView, "Action Items view"), (calendarReminderEvents, "Remind for"),
             (summaryStyle, "Summary style"), (summaryLanguage, "Summary language"), (liveTranslation, "Live translation"),
@@ -829,7 +853,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                               control: liveTranslation, keywords: ["translation", "live translation", "live translate", "subtitles", "drawer"])
         destinations += pages.registerToolPage(.meetings) { [unowned self] in [
             SettingsLayout.sectionTitle("Recording"),
-            SettingsLayout.group([meetings.value, folder.value, SettingsLayout.column([language.value, meetingLanguage.noteLabel]), teams.value,
+            SettingsLayout.group([meetings.value, folder.value, SettingsLayout.column([language.value, meetingLanguage.noteLabel]),
+                                  SettingsLayout.column([teams.value, teamsAccess]),
                                   translation.value, hideWhileSharing.value]),
             SettingsLayout.sectionTitle("Calendar reminders"),
             SettingsLayout.group([SettingsLayout.column([reminders.value, calendarStatus]), remindMe.value, remindFor.value]),
@@ -861,7 +886,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                 holdKey.value, dictationLang.value, microphone.value, nearbyText.value
             ]),
             dictationToolMissing,
-            SettingsNote("Fn needs Input Monitoring. Both options need Microphone and Accessibility. Grant them on the Permissions page."),
+            SettingsNote("Fn needs Input Monitoring. Both options need Microphone and Accessibility. Allow them on the Permissions page."),
             SettingsNote(dictationKeyboardHelp),
             SettingsLayout.trailing(dictationKeyboard)
         ] }
@@ -995,8 +1020,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         case .clipboard: [clipboardHistory]
         case .windows: [windowTiling]
         case .keepAwake: [keepAwakeEnabled, keepScreenOn]
-        case .meetings: [meetingsEnabled, chooseMeetingsFolder, meetingLanguage, teamsSpeakerNames, liveTranslation, autoHidePillWhenSharing,
-                         calendarReminders, calendarReminderTime, calendarReminderEvents,
+        case .meetings: [meetingsEnabled, chooseMeetingsFolder, meetingLanguage, teamsSpeakerNames]
+                         + (teamsAccess.isHidden ? [] : [allowTeamsNames])
+                         + [liveTranslation, autoHidePillWhenSharing, calendarReminders, calendarReminderTime, calendarReminderEvents,
                          summaryStyle, summaryLanguage] + activeBackgroundButtons + [openKnowledgeBases, changeSummaryTool, actionItemsView]
         case .dictation: [dictationEnabled, changePolishTool, dictationKey, dictationLanguage, dictationMicrophone, dictationNearbyText, dictationKeyboard]
         case .launcher: launcherPage.controls
@@ -1124,7 +1150,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         calendarStatus.textColor = status == .requestingAccess ? .secondaryLabelColor : .systemRed
     }
 
-    @objc private func teamsChanged() { settings.teamsSpeakerNamesEnabled = teamsSpeakerNames.state == .on }
+    @objc private func teamsChanged() {
+        settings.teamsSpeakerNamesEnabled = teamsSpeakerNames.state == .on
+        refreshTeamsAccess()
+    }
+
+    private func refreshTeamsAccess() {
+        let hidden = !(settings.meetingsEnabled && settings.teamsSpeakerNamesEnabled && permissionSnapshot?.accessibility == false)
+        guard teamsAccess.isHidden != hidden else { return }
+        teamsAccess.isHidden = hidden
+        if selectedPage == .meetings { updateKeyViewLoop() }
+    }
+
+    @objc private func allowTeamsNamesClicked() { permissionActions.accessibility() }
 
     @objc private func autoHidePillChanged() {
         settings.autoHidePillWhenSharing = autoHidePillWhenSharing.state == .on

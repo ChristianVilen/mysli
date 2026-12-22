@@ -1,4 +1,5 @@
 import Cocoa
+import os
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
@@ -123,7 +124,7 @@ class SystemScreenCapture: ScreenCapturing {
         do {
             return try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         } catch {
-            Log.capture.error("Shareable content lookup failed (code \((error as NSError).code)): \(error.localizedDescription)")
+            Log.capture.error("Shareable content lookup failed: \(ErrorTag(error))")
             return nil
         }
     }
@@ -145,7 +146,7 @@ class SystemScreenCapture: ScreenCapturing {
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
             return CapturedImage(cgImage: image, pointScale: scale)
         } catch {
-            Log.capture.error("\(label, privacy: .public) failed (code \((error as NSError).code)): \(error.localizedDescription)")
+            Log.capture.error("\(label, privacy: .public) failed: \(ErrorTag(error))")
             return nil
         }
     }
@@ -158,22 +159,56 @@ struct CaptureResult {
     let fileURL: URL
 }
 
+/// macOS did not answer a capture request within the time limit.
+struct CaptureTimedOut: Error {}
+
 // MARK: - CaptureManager
 
 class CaptureManager {
     let screenCapture: ScreenCapturing
     let store: ImageStoring
+    private let waitForTimeLimit: @Sendable () async -> Void
 
     init(screenCapture: ScreenCapturing = SystemScreenCapture(),
-         store: ImageStoring = ImageStore()) {
+         store: ImageStoring = ImageStore(),
+         waitForTimeLimit: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(8)) }) {
         self.screenCapture = screenCapture
         self.store = store
+        self.waitForTimeLimit = waitForTimeLimit
+    }
+
+    /// Throws `CaptureTimedOut` when the time limit passes first. `request` then
+    /// keeps waiting, because ScreenCaptureKit does not stop for a cancellation,
+    /// and its late answer is dropped.
+    private func answer<T>(to request: @escaping () async -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            let waiting = OSAllocatedUnfairLock<CheckedContinuation<T, Error>?>(uncheckedState: continuation)
+            func finish(_ result: Result<T, Error>) {
+                let first = waiting.withLockUnchecked { waiting in
+                    defer { waiting = nil }
+                    return waiting
+                }
+                first?.resume(with: result)
+            }
+            let limit = Task { [waitForTimeLimit] in
+                await waitForTimeLimit()
+                guard !Task.isCancelled else { return }
+                Log.capture.error("macOS did not answer a capture request in time")
+                finish(.failure(CaptureTimedOut()))
+            }
+            Task {
+                finish(.success(await request()))
+                limit.cancel()
+            }
+        }
     }
 
     func captureFullScreen(screenFrame: CGRect, primaryHeight: CGFloat, excludingWindowIDs: Set<CGWindowID>) async throws -> CaptureResult? {
         let cgRect = ScreenCoordinates.flipVertical(screenFrame, primaryScreenHeight: primaryHeight)
 
-        guard let captured = await screenCapture.captureScreenImage(rect: cgRect, excludingWindowIDs: excludingWindowIDs) else {
+        guard let captured = try await answer(to: { [screenCapture] in
+            await screenCapture.captureScreenImage(rect: cgRect, excludingWindowIDs: excludingWindowIDs)
+        }) else {
             Log.capture.error("Full screen capture returned nil")
             return nil
         }
@@ -182,16 +217,20 @@ class CaptureManager {
     }
 
     func captureWindow(windowID: CGWindowID) async throws -> CaptureResult? {
-        guard let captured = await screenCapture.captureWindowImage(windowID: windowID) else {
+        guard let captured = try await answer(to: { [screenCapture] in
+            await screenCapture.captureWindowImage(windowID: windowID)
+        }) else {
             Log.capture.error("Window capture returned nil")
             return nil
         }
         return try store.store(cgImage: captured.cgImage, pointScale: captured.pointScale)
     }
 
-    func freeze(screenFrames: [CGRect], primaryHeight: CGFloat, excludingWindowIDs: Set<CGWindowID>) async -> [CapturedImage?] {
+    func freeze(screenFrames: [CGRect], primaryHeight: CGFloat, excludingWindowIDs: Set<CGWindowID>) async throws -> [CapturedImage?] {
         let cgRects = screenFrames.map { ScreenCoordinates.flipVertical($0, primaryScreenHeight: primaryHeight) }
-        return await screenCapture.captureScreenImages(rects: cgRects, excludingWindowIDs: excludingWindowIDs)
+        return try await answer(to: { [screenCapture] in
+            await screenCapture.captureScreenImages(rects: cgRects, excludingWindowIDs: excludingWindowIDs)
+        })
     }
 
     @concurrent
@@ -238,7 +277,9 @@ class CaptureManager {
     func capture(rect: CGRect, screenFrame: CGRect, primaryHeight: CGFloat, excludingWindowIDs: Set<CGWindowID>) async throws -> CaptureResult? {
         let cgRect = ScreenCoordinates.cgRect(forSelection: rect, inScreenFrame: screenFrame, primaryHeight: primaryHeight)
 
-        guard let captured = await screenCapture.captureScreenImage(rect: cgRect, excludingWindowIDs: excludingWindowIDs) else {
+        guard let captured = try await answer(to: { [screenCapture] in
+            await screenCapture.captureScreenImage(rect: cgRect, excludingWindowIDs: excludingWindowIDs)
+        }) else {
             Log.capture.error("Screen capture returned nil")
             return nil
         }

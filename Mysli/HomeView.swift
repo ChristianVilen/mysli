@@ -28,7 +28,17 @@ final class HomeView: NSView {
     var askField: NSTextField { ensureQuickAskBar().questionField }
     var askButton: NSButton { ensureQuickAskBar().askButton }
 
+    /// What a button is for. It stays the same when a render makes the button again, also when its
+    /// title or its row changes.
+    private enum ControlID: Hashable {
+        case named(String)
+        case occurrence(CalendarOccurrence.ID, String)
+        case meeting(MeetingFolder, String)
+    }
+
     private var buttonHandlers: [ObjectIdentifier: () -> Void] = [:]
+    private var controlIDs: [ObjectIdentifier: ControlID] = [:]
+    private var hasRendered = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -44,8 +54,12 @@ final class HomeView: NSView {
     }
 
     func render(_ snapshot: HomeSnapshot) {
+        guard !hasRendered || snapshot != self.snapshot else { return }
+        hasRendered = true
         self.snapshot = snapshot
+        let focused = (window?.firstResponder as? NSButton).flatMap { controlIDs[ObjectIdentifier($0)] }
         buttonHandlers.removeAll()
+        controlIDs.removeAll()
         var nextControls: [NSView] = []
 
         dateLabel.stringValue = HomeFormatting.headerDate(snapshot.now, calendar: snapshot.calendar)
@@ -94,9 +108,11 @@ final class HomeView: NSView {
         }
 
         nextControls.append(allMeetingsButton)
-        let (recentCard, recentControls) = buildRecentMeetingsCard(for: snapshot)
-        SettingsLayout.replaceContent(in: recentContainer, with: recentCard)
-        nextControls.append(contentsOf: recentControls)
+        // The first read is short, so its result comes without a loading mark before it.
+        let recent = snapshot.recentMeetingsState == .loading ? nil : buildRecentMeetingsCard(for: snapshot)
+        SettingsLayout.replaceContent(in: recentContainer, with: recent?.0)
+        recentContainer.isHidden = recent == nil
+        nextControls.append(contentsOf: recent?.1 ?? [])
 
         let trimmedDictation = snapshot.lastDictationText?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let rawDictation = trimmedDictation, !rawDictation.isEmpty {
@@ -112,6 +128,9 @@ final class HomeView: NSView {
         SettingsDisplayOptions.apply(displayOptions, to: self)
         controls = nextControls
         onControlsChanged?()
+        if let focused, let control = controls.first(where: { controlIDs[ObjectIdentifier($0)] == focused }) {
+            window?.makeFirstResponder(control)
+        }
     }
 
     private func buildSkeleton() {
@@ -142,7 +161,7 @@ final class HomeView: NSView {
         allMeetingsButton.isBordered = false
         allMeetingsButton.keyEquivalent = ""
         allMeetingsButton.font = .systemFont(ofSize: 12, weight: .medium)
-        allMeetingsButton.contentTintColor = .controlAccentColor
+        allMeetingsButton.contentTintColor = ReadableColor.text(.controlAccentColor, onFillAlpha: 0)
         allMeetingsButton.target = self
         allMeetingsButton.action = #selector(allMeetingsClicked)
         allMeetingsButton.setAccessibilityLabel("All Meetings")
@@ -195,7 +214,13 @@ final class HomeView: NSView {
         }
         let chip = HomeAttentionChipButton(title: item.title, symbolName: item.symbolName, tint: tint)
         chip.setAccessibilityLabel(item.accessibilityLabel)
-        bind(chip) { [weak self] in
+        let id = switch item.kind {
+        case .missingPermissions: "permissions"
+        case .missingAITool: "AI tool"
+        case .wordsToCheck: "words"
+        case .keepAwakeActive: "stay awake"
+        }
+        bind(chip, as: .named(id)) { [weak self] in
             guard let self else { return }
             switch item.kind {
             case .missingPermissions: self.actions.onOpenPermissions()
@@ -209,7 +234,14 @@ final class HomeView: NSView {
 
     private func makeQuickActionChip(for action: HomeQuickAction) -> NSButton {
         let chip = HomeQuickActionChipButton(action: action)
-        bind(chip) { [weak self] in
+        let id = switch action.kind {
+        case .recordMeeting: "quick record"
+        case .keepAwake: "quick keep awake"
+        case .screenshot: "quick screenshot"
+        case .clipboard: "quick clipboard"
+        case .launcher: "quick launcher"
+        }
+        bind(chip, as: .named(id)) { [weak self] in
             guard let self else { return }
             switch action.kind {
             case .recordMeeting: self.actions.onStartAdHocRecording()
@@ -258,10 +290,10 @@ final class HomeView: NSView {
             symbolName: live.isPaused ? "play.fill" : "pause.fill",
             accessibilityLabel: live.isPaused ? "Resume Recording" : "Pause Recording"
         )
-        bind(pauseButton) { [weak self] in self?.actions.onTogglePauseRecording() }
+        bind(pauseButton, as: .named("pause")) { [weak self] in self?.actions.onTogglePauseRecording() }
 
         let showControls = makeActionButton(title: "Show Controls", accessibilityLabel: "Show Meeting Controls")
-        bind(showControls) { [weak self] in self?.actions.onShowRecordingControls() }
+        bind(showControls, as: .named("controls")) { [weak self] in self?.actions.onShowRecordingControls() }
 
         let stop = makeActionButton(
             title: "Stop",
@@ -269,7 +301,7 @@ final class HomeView: NSView {
             prominentColor: .systemRed,
             accessibilityLabel: "Stop Recording"
         )
-        bind(stop) { [weak self] in self?.actions.onStopRecording() }
+        bind(stop, as: .named("stop")) { [weak self] in self?.actions.onStopRecording() }
 
         let buttons = NSStackView(views: [pauseButton, showControls, stop])
         buttons.orientation = .horizontal
@@ -359,13 +391,13 @@ final class HomeView: NSView {
         )
 
         let prep = makeActionButton(title: "Prep", accessibilityLabel: "Prep for \(occurrence.displayTitle)")
-        bind(prep) { [weak self] in self?.actions.onPrepOccurrence(occurrence) }
+        bind(prep, as: .occurrence(occurrence.id, "prep")) { [weak self] in self?.actions.onPrepOccurrence(occurrence) }
 
         var actionButtons: [NSView] = [prep]
         if isRecording {
             if occurrence.start > now {
                 let autoButton = makeAutoRecordButton(for: occurrence, enabled: item.isAutoRecordEnabled)
-                bind(autoButton) { [weak self] in
+                bind(autoButton, as: .occurrence(occurrence.id, "auto-record")) { [weak self] in
                     self?.actions.onToggleAutoRecord(occurrence, !item.isAutoRecordEnabled)
                 }
                 actionButtons.append(autoButton)
@@ -377,11 +409,11 @@ final class HomeView: NSView {
                 prominentColor: .controlAccentColor,
                 accessibilityLabel: "Record \(occurrence.displayTitle)"
             )
-            bind(record) { [weak self] in self?.actions.onRecordOccurrence(occurrence) }
+            bind(record, as: .occurrence(occurrence.id, "record")) { [weak self] in self?.actions.onRecordOccurrence(occurrence) }
             actionButtons.append(record)
         } else {
             let autoButton = makeAutoRecordButton(for: occurrence, enabled: item.isAutoRecordEnabled)
-            bind(autoButton) { [weak self] in
+            bind(autoButton, as: .occurrence(occurrence.id, "auto-record")) { [weak self] in
                 self?.actions.onToggleAutoRecord(occurrence, !item.isAutoRecordEnabled)
             }
             actionButtons.append(autoButton)
@@ -433,7 +465,7 @@ final class HomeView: NSView {
         if !detailParts.isEmpty {
             let detail = NSTextField(labelWithString: detailParts.joined(separator: " · "))
             detail.font = .systemFont(ofSize: 11, weight: item.isAutoRecordEnabled ? .medium : .regular)
-            detail.textColor = item.isAutoRecordEnabled ? .controlAccentColor : .secondaryLabelColor
+            detail.textColor = item.isAutoRecordEnabled ? ReadableColor.text(.controlAccentColor) : .secondaryLabelColor
             detail.lineBreakMode = .byTruncatingTail
             detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             SettingsLayout.add(detail, to: textColumn)
@@ -444,10 +476,10 @@ final class HomeView: NSView {
             controlSize: .small,
             accessibilityLabel: "Prep for \(occurrence.displayTitle)"
         )
-        bind(prep) { [weak self] in self?.actions.onPrepOccurrence(occurrence) }
+        bind(prep, as: .occurrence(occurrence.id, "prep")) { [weak self] in self?.actions.onPrepOccurrence(occurrence) }
 
         let autoButton = makeAutoRecordButton(for: occurrence, enabled: item.isAutoRecordEnabled, controlSize: .small)
-        bind(autoButton) { [weak self] in
+        bind(autoButton, as: .occurrence(occurrence.id, "auto-record")) { [weak self] in
             self?.actions.onToggleAutoRecord(occurrence, !item.isAutoRecordEnabled)
         }
 
@@ -479,7 +511,7 @@ final class HomeView: NSView {
         )
 
         let calendarButton = makeActionButton(title: "Calendar", accessibilityLabel: "Open Calendar settings in Meetings")
-        bind(calendarButton) { [weak self] in self?.actions.onOpenCalendarSettings() }
+        bind(calendarButton, as: .named("calendar")) { [weak self] in self?.actions.onOpenCalendarSettings() }
 
         let recordButton = makeActionButton(
             title: "Record",
@@ -487,7 +519,7 @@ final class HomeView: NSView {
             prominentColor: .controlAccentColor,
             accessibilityLabel: "Start Recording Meeting"
         )
-        bind(recordButton) { [weak self] in self?.actions.onStartAdHocRecording() }
+        bind(recordButton, as: .named("record")) { [weak self] in self?.actions.onStartAdHocRecording() }
 
         let buttons = NSStackView(views: [calendarButton, recordButton])
         buttons.orientation = .horizontal
@@ -516,6 +548,19 @@ final class HomeView: NSView {
     }
 
     private func buildRecentMeetingsCard(for snapshot: HomeSnapshot) -> (SettingsGlass, [NSView]) {
+        if snapshot.recentMeetingsState == .unreadable {
+            return makeMessageCard(
+                title: "The meetings folder cannot be read",
+                subtitle: "Your meetings are not deleted. Check the permissions of the folder in Finder, or choose another folder.",
+                titleSize: 13,
+                titleWeight: .medium,
+                subtitleSize: 11,
+                buttonTitle: "Open Settings",
+                buttonControlSize: .small,
+                buttonAccessibilityLabel: "Open Meetings settings",
+                action: { [weak self] in self?.actions.onOpenMeetingsSettings() }
+            )
+        }
         let visibleRecent = snapshot.liveRecording == nil
             ? snapshot.recentMeetings
             : snapshot.recentMeetings.filter { $0.status != .recording }
@@ -566,7 +611,7 @@ final class HomeView: NSView {
             }
             let heading = NSTextField(labelWithString: bucket.title.uppercased())
             heading.font = .systemFont(ofSize: 10.5, weight: .semibold)
-            heading.textColor = .tertiaryLabelColor
+            heading.textColor = ReadableColor.quiet
             SettingsLayout.add(insetHorizontally(heading), to: stack)
 
             for (rowIndex, meeting) in meetings.enumerated() {
@@ -584,11 +629,11 @@ final class HomeView: NSView {
                     timeText: timeLabel,
                     showSendToKB: showSendToKB
                 )
-                bind(rowButton) { [weak self] in self?.actions.onOpenMeeting(meeting.folder) }
+                bind(rowButton, as: .meeting(meeting.folder, "open")) { [weak self] in self?.actions.onOpenMeeting(meeting.folder) }
                 SettingsLayout.add(rowButton, to: stack)
                 rowControls.append(rowButton)
                 if let sendButton = rowButton.sendToKBButton {
-                    bind(sendButton) { [weak self] in self?.actions.onSendMeetingToKB(meeting.folder) }
+                    bind(sendButton, as: .meeting(meeting.folder, "send")) { [weak self] in self?.actions.onSendMeetingToKB(meeting.folder) }
                     rowControls.append(sendButton)
                 }
             }
@@ -616,7 +661,7 @@ final class HomeView: NSView {
         quote.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
 
         let copyButton = makeActionButton(title: "Copy", controlSize: .small, accessibilityLabel: "Copy last dictation")
-        bind(copyButton) { [weak self] in self?.actions.onCopyLastDictation(text) }
+        bind(copyButton, as: .named("copy dictation")) { [weak self] in self?.actions.onCopyLastDictation(text) }
 
         let row = NSStackView(views: [quote, copyButton])
         row.orientation = .horizontal
@@ -657,7 +702,7 @@ final class HomeView: NSView {
                 controlSize: buttonControlSize,
                 accessibilityLabel: buttonAccessibilityLabel ?? buttonTitle
             )
-            bind(button, handler: action)
+            bind(button, as: .named(title), handler: action)
             let row = NSStackView(views: [copy, button])
             row.orientation = .horizontal
             row.alignment = .centerY
@@ -682,7 +727,7 @@ final class HomeView: NSView {
 
         let label = SettingsLayout.label(text, size: 11.5)
         label.font = .systemFont(ofSize: 11.5, weight: .semibold)
-        label.textColor = color
+        label.textColor = ReadableColor.text(color)
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let row = NSStackView(views: [icon, label])
@@ -731,12 +776,13 @@ final class HomeView: NSView {
         if enabled {
             button.bezelColor = .controlAccentColor
             button.tintProminence = .secondary
-            button.contentTintColor = .controlAccentColor
+            let textColor = ReadableColor.text(.controlAccentColor, on: .button)
+            button.contentTintColor = textColor
             button.attributedTitle = NSAttributedString(
                 string: title,
                 attributes: [
                     .font: NSFont.systemFont(ofSize: NSFont.systemFontSize(for: controlSize), weight: .medium),
-                    .foregroundColor: NSColor.controlAccentColor
+                    .foregroundColor: textColor
                 ]
             )
         }
@@ -747,9 +793,10 @@ final class HomeView: NSView {
         return button
     }
 
-    private func bind(_ button: NSButton, handler: @escaping () -> Void) {
+    private func bind(_ button: NSButton, as id: ControlID, handler: @escaping () -> Void) {
         button.target = self
         button.action = #selector(dynamicButtonClicked(_:))
+        controlIDs[ObjectIdentifier(button)] = id
         buttonHandlers[ObjectIdentifier(button)] = handler
     }
 

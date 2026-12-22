@@ -285,6 +285,12 @@ final class MeetingFolderTests: XCTestCase {
         XCTAssertEqual(MeetingFolder.all(in: root.appendingPathComponent("missing")).map { $0.0.name }, [])
     }
 
+    func testAMissingFolderHasNoMeetingsButAnUnreadableFolderIsAnError() throws {
+        let missing = try makeTemporaryDirectory().appendingPathComponent("missing")
+        XCTAssertTrue(try MeetingFolder.list(in: missing).isEmpty)
+        XCTAssertThrowsError(try MeetingFolder.list(in: makeUnreadableDirectory()))
+    }
+
     func testAllFindsTheMeetingsOfAMeetingsFolderThatIsASymlink() throws {
         let base = try makeTemporaryDirectory()
         let target = base.appendingPathComponent("Cloud Meetings", isDirectory: true)

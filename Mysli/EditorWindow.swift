@@ -1,14 +1,18 @@
 import Cocoa
 
+enum UnsavedEditsAnswer {
+    case save, discard, cancel
+}
+
 final class EditorWindow: NSWindow, NSWindowDelegate {
     /// Smaller images are centered in a window of this width, so the toolbar
-    /// (tools 12-196, colors 206-298, Undo 312-346, trash 352-386, Done 406-478)
-    /// keeps a clear space before Done.
-    static let minimumContentWidth: CGFloat = 490
+    /// (tools 12-196, colors 206-298, Undo 312-346, trash 374-408, Done 428-500)
+    /// keeps a clear space before Done, and between Undo and the trash button.
+    static let minimumContentWidth: CGFloat = 512
     /// Minimum width when Attach to Meeting is visible beside Done.
-    static let minimumContentWidthWithAttach: CGFloat = 640
+    static let minimumContentWidthWithAttach: CGFloat = 660
     private static let toolbarHeight: CGFloat = 44
-    private static let deleteMaxX: CGFloat = 386
+    static let deleteMaxX: CGFloat = 408
     private static let toolbarGap: CGFloat = 20
     private static let buttonGap: CGFloat = 8
     private static let doneWidth: CGFloat = 72
@@ -49,8 +53,11 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
     private let onAttachToMeeting: (@MainActor (NSImage) throws -> Bool)?
     private let showSaveFailure: @MainActor (NSWindow, Error) -> Void
     private let showAttachFailure: @MainActor (NSWindow, Error) -> Void
+    private let showDeleteFailure: @MainActor (NSWindow, Error) -> Void
+    private let askAboutEdits: @MainActor (NSWindow, @escaping @MainActor (UnsavedEditsAnswer) -> Void) -> Void
     private let showSavedConfirmation: @MainActor (NSRect, CGRect?) -> Void
     private var didClose = false
+    private var isAskingAboutEdits = false
 
     static let openScaleKey = "screenshot.editorOpenScale"
 
@@ -102,6 +109,8 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
          onAttachToMeeting: (@MainActor (NSImage) throws -> Bool)? = nil,
          showSaveFailure: @escaping @MainActor (NSWindow, Error) -> Void = EditorWindow.showSaveFailureSheet,
          showAttachFailure: @escaping @MainActor (NSWindow, Error) -> Void = EditorWindow.showAttachFailureSheet,
+         showDeleteFailure: @escaping @MainActor (NSWindow, Error) -> Void = EditorWindow.showDeleteFailureSheet,
+         askAboutEdits: @escaping @MainActor (NSWindow, @escaping @MainActor (UnsavedEditsAnswer) -> Void) -> Void = EditorWindow.showUnsavedEditsSheet,
          showSavedConfirmation: @escaping @MainActor (NSRect, CGRect?) -> Void = { SavedConfirmationBadge.show(centeredIn: $0, visibleFrame: $1) }) {
         let drawingView = DrawingView(image: image)
         self.drawingView = drawingView
@@ -118,6 +127,8 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
         self.onAttachToMeeting = onAttachToMeeting
         self.showSaveFailure = showSaveFailure
         self.showAttachFailure = showAttachFailure
+        self.showDeleteFailure = showDeleteFailure
+        self.askAboutEdits = askAboutEdits
         self.showSavedConfirmation = showSavedConfirmation
 
         // Size to fit image, capped at 80% of screen (uncapped without screens)
@@ -247,10 +258,10 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
         undoButton.action = #selector(undo(_:))
         toolbarView.addSubview(undoButton)
 
-        let deleteButton = NSButton(frame: NSRect(x: 352, y: 8, width: 34, height: 28))
+        let deleteButton = NSButton(frame: NSRect(x: Self.deleteMaxX - 34, y: 8, width: 34, height: 28))
         deleteButton.bezelStyle = .rounded
-        deleteButton.image = NSImage(systemSymbolName: "trash", accessibilityDescription: "Delete")
-        deleteButton.toolTip = "Delete"
+        deleteButton.image = NSImage(systemSymbolName: "trash", accessibilityDescription: "Move to Trash")
+        deleteButton.toolTip = "Move to Trash"
         deleteButton.target = self
         deleteButton.action = #selector(deleteTapped)
         toolbarView.addSubview(deleteButton)
@@ -322,8 +333,8 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
         return ScreenGeometry.under(CGPoint(x: rect.midX, y: rect.midY), in: screens.all)
     }
 
-    private func compositedImage() -> NSImage {
-        let composited = drawingView.compositeImage(croppedTo: cropRect)
+    private func compositedImage() throws -> NSImage {
+        let composited = try drawingView.compositeImage(croppedTo: cropRect)
         guard sourcePointScale.width != 1 || sourcePointScale.height != 1,
               let cgImage = composited.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return composited
@@ -380,14 +391,21 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
         }
     }
 
-    @objc func doneTapped() {
+    /// Shows the reason and returns nil when the edits are not saved.
+    private func saveEdits() -> NSImage? {
         do {
-            try store.saveAnnotated(image: compositedImage(), to: fileURL)
+            let composite = try compositedImage()
+            try store.saveAnnotated(image: composite, to: fileURL)
+            return composite
         } catch {
-            Log.capture.error("Edited screenshot not saved (code \((error as NSError).code)): \(error.localizedDescription)")
+            Log.capture.error("Edited screenshot not saved: \(ErrorTag(error))")
             showSaveFailure(self, error)
-            return
+            return nil
         }
+    }
+
+    @objc func doneTapped() {
+        guard saveEdits() != nil else { return }
         let anchorFrame = frame
         let visibleFrame = screen(for: anchorFrame)?.visibleFrame ?? screen?.visibleFrame
         close()
@@ -396,20 +414,15 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
 
     @objc func attachToMeetingTapped() {
         guard canAttachToMeeting, let onAttachToMeeting else { return }
-        let composite = compositedImage()
-        if drawingView.canUndo || cropOverlay.cropRect != nil {
-            do {
-                try store.saveAnnotated(image: composite, to: fileURL)
-            } catch {
-                Log.capture.error("Edited screenshot not saved (code \((error as NSError).code)): \(error.localizedDescription)")
-                showSaveFailure(self, error)
-                return
-            }
+        var edited: NSImage?
+        if hasUnsavedEdits {
+            edited = saveEdits()
+            if edited == nil { return }
         }
         do {
-            guard try onAttachToMeeting(composite) else { return }
+            guard try onAttachToMeeting(edited ?? compositedImage()) else { return }
         } catch {
-            Log.meeting.error("Edited screenshot not attached to meeting (code \((error as NSError).code)): \(error.localizedDescription)")
+            Log.meeting.error("Edited screenshot not attached to meeting: \(ErrorTag(error))")
             showAttachFailure(self, error)
             return
         }
@@ -433,18 +446,108 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
         alert.beginSheetModal(for: window)
     }
 
+    static func showDeleteFailureSheet(on window: NSWindow, error: Error) {
+        let alert = NSAlert()
+        alert.messageText = "Screenshot Not Deleted"
+        alert.informativeText = error.localizedDescription
+        alert.addButton(withTitle: "OK")
+        alert.beginSheetModal(for: window)
+    }
+
+    static func unsavedEditsAlert(count: Int, quitting: Bool) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = count == 1 ? "Save the Edits to This Screenshot?" : "Save the Edits to \(count) Screenshots?"
+        alert.informativeText = "If you discard the edits, the \(count == 1 ? "screenshot stays" : "screenshots stay") as captured."
+        alert.addButton(withTitle: quitting ? "Save and Quit" : "Save")
+        alert.addButton(withTitle: quitting ? "Discard and Quit" : "Discard").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        return alert
+    }
+
+    private static func answer(for response: NSApplication.ModalResponse) -> UnsavedEditsAnswer {
+        switch response {
+        case .alertFirstButtonReturn: .save
+        case .alertSecondButtonReturn: .discard
+        default: .cancel
+        }
+    }
+
+    static func showUnsavedEditsSheet(on window: NSWindow, answered: @escaping @MainActor (UnsavedEditsAnswer) -> Void) {
+        unsavedEditsAlert(count: 1, quitting: false).beginSheetModal(for: window) { answered(answer(for: $0)) }
+    }
+
+    static func askAboutEditsBeforeQuit(count: Int) -> UnsavedEditsAnswer {
+        NSApp.activate()
+        return answer(for: unsavedEditsAlert(count: count, quitting: true).runModal())
+    }
+
+    /// Asks one time for all `editors`. False keeps the app open.
+    static func mayQuit(with editors: [EditorWindow],
+                        ask: (Int) -> UnsavedEditsAnswer = EditorWindow.askAboutEditsBeforeQuit) -> Bool {
+        let edited = editors.filter(\.hasUnsavedEdits)
+        guard !edited.isEmpty else { return true }
+        switch ask(edited.count) {
+        case .discard:
+            return true
+        case .cancel:
+            edited.forEach { $0.bringForward() }
+            return false
+        case .save:
+            guard let failed = edited.first(where: { $0.saveEdits() == nil }) else { return true }
+            failed.bringForward()
+            return false
+        }
+    }
+
+    private func bringForward() {
+        activation.open(self)
+        makeKeyAndOrderFront(nil)
+    }
+
+    var hasUnsavedEdits: Bool { drawingView.canUndo || cropRect != nil }
+
     @objc func deleteTapped() {
-        store.delete(at: fileURL)
+        do {
+            try store.delete(at: fileURL)
+        } catch {
+            Log.capture.error("Screenshot not moved to the Trash: \(ErrorTag(error))")
+            showDeleteFailure(self, error)
+            return
+        }
         close()
     }
 
     override func cancelOperation(_ sender: Any?) {
-        close()
+        requestClose()
+    }
+
+    private func requestClose() {
+        guard hasUnsavedEdits else {
+            close()
+            return
+        }
+        guard !isAskingAboutEdits else { return }
+        isAskingAboutEdits = true
+        askAboutEdits(self) { [weak self] answer in
+            guard let self else { return }
+            isAskingAboutEdits = false
+            switch answer {
+            case .save: doneTapped()
+            case .discard: close()
+            case .cancel: break
+            }
+        }
     }
 
     override func close() {
         super.close()
         finishClose()
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard hasUnsavedEdits else { return true }
+        requestClose()
+        return false
     }
 
     func windowWillClose(_ notification: Notification) {

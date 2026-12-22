@@ -138,6 +138,7 @@ final class MeetingRecorderTests: XCTestCase {
     private var controlsChanges = 0
     /// Each saved notice's delayed close, in order. A test runs one to end its delay.
     private var noticeCloses: [@MainActor () -> Void] = []
+    private var startLimits: [@MainActor () -> Void] = []
     private var sut: MeetingRecorder!
 
     override func setUpWithError() throws {
@@ -172,6 +173,7 @@ final class MeetingRecorderTests: XCTestCase {
             now: { localDate(2026, 10, 23, 14, 2) },
             hostNow: { [unowned self] in hostTime },
             closeSavedNoticeLater: { [unowned self] in noticeCloses.append($0) },
+            limitStart: { [unowned self] in startLimits.append($0) },
             displayTickInterval: displayTickInterval)
         recorder.onShowPermissions = { [unowned self] in permissionWindows += 1 }
         recorder.onChange = { [unowned self] in stateChanges += 1 }
@@ -779,6 +781,129 @@ final class MeetingRecorderTests: XCTestCase {
         await sut.toggleRecording()
         XCTAssertNotNil(sut.controls)
         XCTAssertFalse(sut.isControlsHidden)
+    }
+
+    func testAShareThatGoesOnAfterTheEndHidesTheSavedNoticeButNotAnInterruption() async {
+        await sut.toggleRecording()
+        sut.setScreenSharing(true)
+        sut.stopRecording()
+        XCTAssertNil(sut.controls)
+
+        sut.setScreenSharing(false)
+        XCTAssertEqual(sut.controls?.status, .saved)
+
+        await sut.toggleRecording()
+        sut.setScreenSharing(true)
+        capture.interrupt(reason: "The display was disconnected.")
+        XCTAssertEqual(sut.controls?.status, .interrupted(reason: "The display was disconnected."))
+    }
+
+    func testControlsThatTheUserShowsDuringAShareStayShownAfterTheEnd() async {
+        await sut.toggleRecording()
+        sut.setScreenSharing(true)
+        sut.showControls()
+        sut.stopRecording()
+        XCTAssertEqual(sut.controls?.status, .saved)
+    }
+
+    func testStartingIsNotShownOnAScreenThatIsAlreadyShared() async {
+        microphone = .notDetermined
+        var prompt: CheckedContinuation<Bool, Never>?
+        answerMicrophonePrompt = { await withCheckedContinuation { prompt = $0 } }
+        sut.onChange = { [unowned self] in if sut.phase == .starting { sut.setScreenSharing(true) } }
+        let start = Task { await sut.toggleRecording() }
+        await waitUntil { prompt != nil }
+        XCTAssertNil(sut.controls)
+
+        microphone = .granted
+        prompt?.resume(returning: true)
+        await start.value
+        XCTAssertNil(sut.controls)
+        sut.setScreenSharing(false)
+        XCTAssertEqual(sut.controls?.status, .recording)
+    }
+
+    func testACaptureThatNeverStartsEndsWithAnAlertAndALateStreamIsStopped() async {
+        var release: CheckedContinuation<Void, Never>?
+        capture.holdAfterFiles = { await withCheckedContinuation { release = $0 } }
+        let start = Task { await sut.toggleRecording() }
+        await waitUntil { release != nil }
+
+        startLimits.last?()
+        await start.value
+        XCTAssertEqual(sut.phase, .idle)
+        XCTAssertEqual(alerts.count, 1)
+        XCTAssertEqual(permissionWindows, 0)
+        XCTAssertTrue(MeetingFolder.all(in: root).isEmpty)
+
+        release?.resume()
+        await waitUntil { capture.recordings.first?.stopCount == 1 }
+        XCTAssertEqual(capture.recordings.first?.stopCount, 1)
+        XCTAssertEqual(sut.phase, .idle)
+    }
+
+    func testAScreenRecordingRefusalAtTheStartOffersPermissions() async {
+        capture.startError = MeetingCaptureError.screenRecordingDeclined
+        await sut.toggleRecording()
+        XCTAssertEqual(permissionWindows, 1)
+    }
+
+    func testRecordTheRestStartsAgainWithTheSameTitleAndSeries() async throws {
+        _ = await sut.startRecording(title: "Weekly sync", seriesID: "series-1")
+        capture.interrupt(reason: "The display was disconnected.")
+
+        await sut.recordRest()
+
+        XCTAssertEqual(sut.phase, .recording)
+        XCTAssertEqual(sut.displayTitle, "Weekly sync")
+        XCTAssertEqual(sut.activeMeeting?.seriesID, "series-1")
+        XCTAssertEqual(MeetingFolder.all(in: root).count, 2)
+    }
+
+    func testTheSavedNoticeStaysWhileTheNotesAreNotSaved() async {
+        var unsaved = true
+        sut.hasUnsavedNotes = { _ in unsaved }
+        await sut.toggleRecording()
+        sut.stopRecording()
+
+        noticeCloses.last?()
+        XCTAssertEqual(sut.controls, MeetingControls(status: .saved, recordedTime: nil, hasUnsavedNotes: true))
+
+        unsaved = false
+        noticeCloses.last?()
+        XCTAssertNil(sut.controls)
+    }
+
+    func testAMicrophoneWithoutBuffersIsReportedAfterTenSecondsAndNotWhilePaused() async throws {
+        await sut.toggleRecording()
+        let recording = try XCTUnwrap(capture.recordings.last)
+        recording.activity = MicrophoneActivity()
+        hostTime = hostTime + 9
+        XCTAssertEqual(sut.controls?.hasSilentMicrophone, false)
+        hostTime = hostTime + 1
+        XCTAssertEqual(sut.controls?.hasSilentMicrophone, true)
+
+        sut.pause()
+        XCTAssertEqual(sut.controls?.hasSilentMicrophone, false)
+        hostTime = hostTime + 60
+        sut.resume()
+        hostTime = hostTime + 9
+        XCTAssertEqual(sut.controls?.hasSilentMicrophone, false, "The time starts again at a resume")
+
+        hostTime = hostTime + 1
+        XCTAssertEqual(sut.controls?.hasSilentMicrophone, true)
+        recording.activity = MicrophoneActivity(lastBuffer: hostTime, lastSound: hostTime)
+        XCTAssertEqual(sut.controls?.hasSilentMicrophone, false)
+    }
+
+    func testAMicrophoneAtDigitalSilenceIsReportedAfterThirtySeconds() async throws {
+        await sut.toggleRecording()
+        let recording = try XCTUnwrap(capture.recordings.last)
+        recording.activity = MicrophoneActivity(lastBuffer: HostTime(seconds: .infinity), lastSound: hostTime + 5)
+        hostTime = hostTime + 34
+        XCTAssertEqual(sut.controls?.hasSilentMicrophone, false)
+        hostTime = hostTime + 1
+        XCTAssertEqual(sut.controls?.hasSilentMicrophone, true)
     }
 
     func testLogsLiveTranscriptReadinessUnavailableAndFailureWithoutLeakingText() async {

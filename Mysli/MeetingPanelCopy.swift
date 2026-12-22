@@ -24,21 +24,36 @@ enum MeetingPanelCopy {
         "Recorded time \(RecordedTime.format(recorded))"
     }
 
-    static func note(for status: MeetingControls.Status) -> String? {
+    static func note(for status: MeetingControls.Status, hasSilentMicrophone: Bool = false,
+                     hasUnsavedNotes: Bool = false) -> String? {
+        let app = Bundle.main.appName
         switch status {
         case .saved:
-            return "Mysli is making the transcript and notes. You get a notification when they are ready."
+            return hasUnsavedNotes ? unsavedNotes
+                : "\(app) is making the transcript and notes. You get a notification when they are ready."
         case .interrupted(let reason):
-            return interruptedNote(reason)
-        case .starting, .recording, .paused:
+            return "\(reason) \(hasUnsavedNotes ? unsavedNotes : "\(app) makes notes from what it recorded.")"
+        case .recording:
+            return hasSilentMicrophone ? silentMicrophone : nil
+        case .starting, .paused:
             return nil
         }
     }
 
-    /// Also the body of the Recording Stopped notification.
-    static func interruptedNote(_ reason: String) -> String {
-        "\(reason) Mysli makes notes from what it recorded. To record the rest, choose Start Recording Meeting."
+    static let silentMicrophone = "No sound from the microphone"
+
+    private static var unsavedNotes: String {
+        "Your notes are not saved, so \(Bundle.main.appName) waits with the transcript. Open the notes to save them."
     }
+
+    static func interruptedNotification(_ reason: String) -> String {
+        "\(reason) \(Bundle.main.appName) makes notes from what it recorded. To record the rest, click Record the Rest in the meeting controls."
+    }
+
+    static let recordRestButton = Button(title: "Record the Rest", label: "Record the rest of the meeting",
+                                         tooltip: "Start a new recording with the same title")
+    static let openNotesButton = Button(title: "Open Notes", label: "Open the notes that are not saved",
+                                        tooltip: "Open the notes that are not saved")
 
     /// Paused shows Resume in text, so the state does not rest on the symbol alone.
     static func pauseButton(isPaused: Bool) -> Button {
@@ -56,17 +71,15 @@ enum MeetingPanelCopy {
         return Button(title: nil, label: label, tooltip: label)
     }
 
-    static let hideButton = Button(
-        title: "Hide", label: "Hide panel",
-        tooltip: "Recording continues. Choose Show Meeting Controls in the Mysli menu to bring the panel back.")
+    static let hideTranscriptButton = Button(title: "Hide", label: "Hide live transcript", tooltip: "Hide live transcript")
 
-    static let pillHideButton = Button(
+    static let hidePanelButton = Button(
         title: nil, label: "Hide panel",
-        tooltip: hideButton.tooltip)
+        tooltip: "Recording continues. Choose Show Meeting Controls in the \(Bundle.main.appName) menu to bring the panel back.")
 
     static let transcriptTitle = "Live transcript"
-    static let draftNote = "Draft until you stop"
-    static let draftTooltip = "Rough text while you record. Mysli writes the full transcript after you stop."
+    static let draftNote = "Draft"
+    static let draftTooltip = "Rough text while you record. \(Bundle.main.appName) writes the full transcript after you stop."
     static let transcriptLabel = "Live transcript draft"
     static let heightGripTooltip = "Drag to change the height"
     static let translateOffTitle = "Translate"
@@ -103,10 +116,10 @@ enum MeetingPanelCopy {
             return nil
         case .unavailable(let reason):
             return ("No live transcript for this meeting",
-                    "\(reason) Mysli still records both sides and writes the full transcript after you stop.")
+                    "\(reason) \(Bundle.main.appName) still records both sides and writes the full transcript after you stop.")
         case .failed(let reason):
             return ("Live transcript stopped",
-                    "\(reason) Recording continues, and Mysli writes the full transcript after you stop.")
+                    "\(reason) Recording continues, and \(Bundle.main.appName) writes the full transcript after you stop.")
         }
     }
 
@@ -130,14 +143,18 @@ enum MeetingPanelCopy {
     /// Only a change of kind is announced, so a time tick or a transcript row never is. Nil
     /// stands for a hidden panel: hiding it and showing it again change nothing, but the end of
     /// a recording is announced even when the panel was hidden.
-    static func announcement(from old: MeetingControls.Status?, to new: MeetingControls.Status?)
+    static func announcement(from old: MeetingControls.Status?, to new: MeetingControls.Status?,
+                             hasUnsavedNotes: Bool = false)
         -> (text: String, priority: NSAccessibilityPriorityLevel)? {
         switch (old, new) {
         case (.starting?, .recording?): return ("Recording started.", .medium)
         case (.recording?, .paused?): return ("Recording paused. Nothing is recorded until you resume.", .medium)
         case (.paused?, .recording?): return ("Recording resumed.", .medium)
         case (.saved?, .saved?), (.interrupted?, .interrupted?): return nil
-        case (_, .saved?): return ("Recording saved. Mysli is making the notes.", .medium)
+        case (_, .saved?):
+            return hasUnsavedNotes
+                ? ("Recording saved. \(unsavedNotes)", .high)
+                : ("Recording saved. \(Bundle.main.appName) is making the notes.", .medium)
         case (_, .interrupted(let reason)?): return ("Recording stopped. \(reason)", .high)
         default: return nil
         }

@@ -253,6 +253,55 @@ final class MeetingProcessorNotesTests: MeetingProcessorTestCase {
         XCTAssertEqual(meeting.stage(), .done)
     }
 
+    func testUpdateNotesWithAnUnreadableListChangesNothingAndRunsNoTool() async throws {
+        knownWords = KnownWordsList(markdown: "- Convio → **Konvio** ✓\n")
+        let meeting = try await makeDoneMeeting()
+        let before = try [MeetingDocument.transcript, .heardTranscript, .summary].map(meeting.read)
+        let callsBefore = runner.calls.count
+        let processor = makeMeetingProcessor(runner: runner, knownWords: { throw CocoaError(.fileReadNoPermission) })
+
+        let outcome = await processor.updateNotes(meeting, engines: .automatic)
+
+        XCTAssertEqual(outcome, .knownWordsUnreadable)
+        XCTAssertEqual(try [MeetingDocument.transcript, .heardTranscript, .summary].map(meeting.read), before)
+        XCTAssertEqual(runner.calls.count, callsBefore)
+    }
+
+    func testAnUnreadableListStopsNeitherAFirstSummaryNorUpdateSummary() async throws {
+        let meeting = try makeMeeting()
+        let processor = makeMeetingProcessor(transcribers: [whisper], runner: runner,
+                                             knownWords: { throw CocoaError(.fileReadNoPermission) })
+
+        let first = await process(meeting, with: processor)
+        let update = await processor.updateSummary(meeting, engines: .automatic)
+
+        XCTAssertEqual(first, .done(summary: meeting.url(for: .summary)))
+        XCTAssertEqual(update, .updated(summary: meeting.url(for: .summary)))
+    }
+
+    func testAnUpdateKeepsTheSummaryThatItReplacesAndAFailedOneKeepsTheOlderCopy() async throws {
+        let meeting = try await makeDoneMeeting()
+        let first = try meeting.read(.summary)
+        XCTAssertFalse(exists(.previousSummary, in: meeting))
+        runner.results["agy"] = .reply("## Summary\nSecond.")
+        _ = await makeProcessor().updateSummary(meeting, engines: .automatic)
+        XCTAssertEqual(try meeting.read(.previousSummary), first)
+
+        let second = try meeting.read(.summary)
+        runner.results["agy"] = .reply("I cannot help with that.")
+        runner.results["claude"] = .reply("I cannot help with that.")
+        _ = await makeProcessor().updateSummary(meeting, engines: .automatic)
+        XCTAssertEqual(try meeting.read(.previousSummary), first)
+        XCTAssertEqual(try meeting.read(.summary), second)
+
+        runner.results["agy"] = .reply("## Summary\nThird.")
+        _ = await makeProcessor().updateNotes(meeting, engines: .automatic)
+        XCTAssertEqual(try meeting.read(.previousSummary), second)
+
+        try FileManager.default.removeItem(at: meeting.url(for: .summary))
+        XCTAssertEqual(meeting.stage(), .pending(.summarize), "the copy never counts as a summary")
+    }
+
     func testAnUpdateThatCannotReadTheTranscriptFailsBeforeTheCLIAndWritesNoErrorFile() async throws {
         let meeting = try await makeDoneMeeting()
         let summary = try meeting.read(.summary)

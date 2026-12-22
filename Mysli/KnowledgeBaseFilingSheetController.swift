@@ -61,6 +61,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     lazy var revealSavedButton = makeButton("Reveal in Finder", small: true, action: #selector(revealSavedClicked))
 
     let statusLabel = NSTextField(wrappingLabelWithString: "")
+    lazy var reloadPageButton = makeButton("Load Page Again", small: true, action: #selector(reloadPageClicked))
     lazy var cancelButton = makeButton("Cancel", action: #selector(cancelClicked))
     lazy var saveButton = makeButton("Save to Knowledge Base", action: #selector(saveClicked))
 
@@ -75,7 +76,11 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     private(set) var selectedProfile: KnowledgeBaseProfile
     private(set) var preflightResult: KnowledgeBaseFilingPreflight?
     private(set) var existingPageMatch: KnowledgeBaseDuplicateMatch?
+    /// The whole text of the matched page, as this sheet last read or wrote it. Nil when Mysli
+    /// cannot merge into the page.
     private(set) var existingPageMarkdown: String?
+    /// The last page that this sheet saved outside the matched page, so that a second save updates it.
+    private var savedPage: (path: String, markdown: String)?
     private(set) var currentDraft: KnowledgeBaseFilingDraft?
     private(set) var savedResult: KnowledgeBaseWriteResult?
     private var flagsByButton: [ObjectIdentifier: KnowledgeBaseFilingFlag] = [:]
@@ -83,10 +88,11 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     private(set) var preflightTask: Task<Void, Never>?
     private(set) var draftTask: Task<Void, Never>?
     private(set) var saveTask: Task<Void, Never>?
+    private var reloadTask: Task<Void, Never>?
 
     var isGenerating: Bool { draftTask != nil }
     var isSaving: Bool { saveTask != nil }
-    var isUpdateMode: Bool { existingPageMatch != nil && duplicateModeControl.selectedSegment == 0 }
+    var isUpdateMode: Bool { existingPageMarkdown != nil && duplicateModeControl.selectedSegment == 0 }
 
     init(meeting: MeetingFolder,
          meetingTitle: String,
@@ -136,6 +142,8 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         draftTask = nil
         saveTask?.cancel()
         saveTask = nil
+        reloadTask?.cancel()
+        reloadTask = nil
     }
 
     override func cancelOperation(_ sender: Any?) {
@@ -147,6 +155,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     func controlTextDidChange(_ obj: Notification) {
         guard (obj.object as? NSTextField) === relativePathField else { return }
         markEditedAfterSave()
+        updateEditorModeAvailability()
         updateControls()
     }
 
@@ -173,6 +182,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         preflightTask?.cancel()
         existingPageMatch = nil
         existingPageMarkdown = nil
+        savedPage = nil
         preflightResult = nil
         duplicateBanner.isHidden = true
         wordReviewBanner.isHidden = true
@@ -190,26 +200,33 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         let task = Task { @MainActor [weak self] in
             let result = await filer.preflight(meeting: meeting, title: title, knownWords: knownWords, store: store)
             guard let self, !Task.isCancelled, self.selectedProfile.id == profile.id else { return }
-            let existingText: String?
+            var existingPage: Result<String, KnowledgeBaseStoreError>?
             if let top = result.duplicates.first {
-                existingText = try? await store.readPage(
-                    id: top.page.id,
-                    maxBytes: KnowledgeBaseFilingCollector.maximumExistingPageBytes
-                )
-            } else {
-                existingText = nil
+                existingPage = await Self.readForMerge(top.page.id, from: store)
             }
             guard !Task.isCancelled, self.selectedProfile.id == profile.id else { return }
             self.preflightResult = result
-            self.existingPageMarkdown = existingText
-            self.applyPreflight(result)
+            self.applyPreflight(result, existingPage: existingPage)
             self.preflightTask = nil
         }
         preflightTask = task
         return task
     }
 
-    private func applyPreflight(_ result: KnowledgeBaseFilingPreflight) {
+    /// The whole page, or why Mysli cannot merge into it.
+    private static func readForMerge(_ id: KnowledgeBasePageID,
+                                     from store: any KnowledgeBaseStore) async -> Result<String, KnowledgeBaseStoreError> {
+        guard LocalMarkdownKnowledgeBase.writableRelativePath(id.rawValue) != nil else {
+            return .failure(.invalidPath(id.rawValue))
+        }
+        do {
+            return .success(try await store.readWholePage(id: id, maxBytes: KnowledgeBaseFilingCollector.maximumExistingPageBytes))
+        } catch {
+            return .failure(error as? KnowledgeBaseStoreError ?? .pageUnreadable)
+        }
+    }
+
+    private func applyPreflight(_ result: KnowledgeBaseFilingPreflight, existingPage: Result<String, KnowledgeBaseStoreError>?) {
         if result.openWordQuestionCount > 0 {
             let count = result.openWordQuestionCount
             let noun = count == 1 ? "word question" : "word questions"
@@ -219,19 +236,13 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
             wordReviewBanner.isHidden = true
         }
 
-        if let top = result.duplicates.first {
+        if let top = result.duplicates.first, let existingPage {
             existingPageMatch = top
-            let reasonText: String
-            switch top.reason {
-            case .exactKey: reasonText = "Matches this meeting’s ID"
-            case .sameDateAndTitle: reasonText = "Matches date and title"
-            }
-            duplicateLabel.stringValue = "Existing page found: \(top.page.relativePath) (\(reasonText)). Mysli will not overwrite it without your approval."
             duplicateBanner.isHidden = false
-            duplicateModeControl.selectedSegment = 0
             openExistingButton.isEnabled = top.page.openURL != nil
-            if relativePathField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                relativePathField.stringValue = top.page.relativePath
+            switch existingPage {
+            case .success(let markdown): allowMerge(into: top, markdown: markdown)
+            case .failure(let problem): refuseMerge(into: top, because: problem)
             }
         } else {
             existingPageMatch = nil
@@ -240,6 +251,42 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         }
         updateEditorModeAvailability()
         updateControls()
+    }
+
+    private func allowMerge(into match: KnowledgeBaseDuplicateMatch, markdown: String) {
+        existingPageMarkdown = markdown
+        duplicateLabel.stringValue = Self.found(match) + " \(Bundle.main.appName) will not overwrite it without your approval."
+        duplicateModeControl.setEnabled(true, forSegment: 0)
+        duplicateModeControl.selectedSegment = 0
+        if relativePathField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            relativePathField.stringValue = match.page.relativePath
+        }
+    }
+
+    private func refuseMerge(into match: KnowledgeBaseDuplicateMatch, because problem: KnowledgeBaseStoreError) {
+        Log.knowledgeBase.notice("Offered no merge into an existing page: \(problem.logReason)")
+        existingPageMarkdown = nil
+        let reason = switch problem {
+        case .pageTooLarge(let maxBytes): "it is larger than \(maxBytes / 1024) KB"
+        case .pageMissing: "it is no longer there"
+        case .invalidPath: "\(Bundle.main.appName) does not write to its path"
+        default: "\(Bundle.main.appName) could not read it"
+        }
+        duplicateLabel.stringValue = Self.found(match) + " You cannot merge into this page, because \(reason)."
+        duplicateModeControl.setEnabled(false, forSegment: 0)
+        duplicateModeControl.selectedSegment = 1
+        // The path of a page that is gone is free again.
+        if problem != .pageMissing, relativePathField.stringValue == match.page.relativePath {
+            relativePathField.stringValue = ""
+        }
+    }
+
+    private static func found(_ match: KnowledgeBaseDuplicateMatch) -> String {
+        let reason = switch match.reason {
+        case .exactKey: "Matches this meeting’s ID"
+        case .sameDateAndTitle: "Matches date and title"
+        }
+        return "Existing page found: \(match.page.relativePath) (\(reason))."
     }
 
     /// Generates an AI draft using the selected KB's conventions/skills. Awaits any in-flight pre-flight
@@ -268,8 +315,16 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
             }
 
             let mode: KnowledgeBaseFilingRequestMode
-            if self.isUpdateMode, let match = self.existingPageMatch {
-                mode = .update(existing: match.page, existingMarkdown: self.existingPageMarkdown ?? "")
+            if self.isUpdateMode, let match = self.existingPageMatch, let markdown = self.existingPageMarkdown {
+                // A save from this sheet can make the page longer than the page that it read.
+                let limit = KnowledgeBaseFilingCollector.maximumExistingPageBytes
+                guard markdown.utf8.count <= limit else {
+                    let problem = KnowledgeBaseStoreError.pageTooLarge(maxBytes: limit)
+                    Log.knowledgeBase.notice("Did not draft a knowledge base page: \(problem.logReason)")
+                    self.setStatus("\(problem.localizedDescription) Edit it here, or choose File as New.", isError: true)
+                    return
+                }
+                mode = .update(existing: match.page, existingMarkdown: markdown)
             } else {
                 mode = .create
             }
@@ -291,6 +346,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
                 self.applyDraft(draft)
                 self.setStatus("Draft ready. Review the path, Markdown, and flags before saving.", isError: false)
             case .failed(let failures):
+                Log.knowledgeBase.error("Could not draft a knowledge base page: \(failures.logSummary)")
                 let text = failures.isEmpty
                     ? "Could not generate a knowledge base draft."
                     : failures.map(\.description).joined(separator: "\n")
@@ -322,28 +378,27 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     /// Validates the path and writes the current editor text atomically to the selected KB.
     @discardableResult
     func saveDraft() -> Task<Void, Never>? {
-        guard draftTask == nil, saveTask == nil else { return nil }
-        guard let validatedPath = KnowledgeBaseFilingReply.validatedMarkdownRelativePath(relativePathField.stringValue) else {
+        guard draftTask == nil, saveTask == nil, reloadTask == nil else { return nil }
+        guard let validatedPath = LocalMarkdownKnowledgeBase.writableRelativePath(relativePathField.stringValue) else {
             updateControls()
-            setStatus("Enter a valid relative path inside the knowledge base folder.", isError: true)
+            refuseSave(Self.pathRule, reason: "the path is not allowed")
             return nil
         }
         let body = markdownTextView.string
         guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            setStatus("The Markdown body cannot be empty.", isError: true)
+            refuseSave("The Markdown body cannot be empty.", reason: "the text is empty")
             return nil
         }
         guard !body.utf8.contains(0) else {
-            setStatus(KnowledgeBaseStoreError.containsNUL.localizedDescription, isError: true)
+            let problem = KnowledgeBaseStoreError.containsNUL
+            refuseSave(problem.localizedDescription, reason: problem.logReason)
             return nil
         }
 
-        // Only emit `.update(existingID:)` when still targeting the matched existing page.
-        let mode: KnowledgeBasePageDraft.Mode
-        if isUpdateMode, let existing = existingPageMatch, validatedPath == existing.page.relativePath {
-            mode = .update(existingID: existing.page.id)
+        let mode: KnowledgeBasePageDraft.Mode = if let replaced = replacedMarkdown(at: validatedPath) {
+            .update(existingID: KnowledgeBasePageID(validatedPath), readMarkdown: replaced)
         } else {
-            mode = .create
+            .create
         }
 
         let pageDraft = KnowledgeBasePageDraft(relativePath: validatedPath, markdown: body, mode: mode)
@@ -359,7 +414,10 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
             }
             do {
                 let result = try await store.writePage(pageDraft)
+                Log.knowledgeBase.notice("Saved a knowledge base page (\(mode == .create ? "new" : "update", privacy: .public), \(body.utf8.count) bytes)")
                 guard !Task.isCancelled else { return }
+                self.setReplacedMarkdown(body, at: validatedPath)
+                self.updateEditorModeAvailability()
                 self.savedResult = result
                 self.savedLabel.stringValue = "Saved to \(profile.displayName): \(result.id.rawValue)"
                 self.openSavedButton.isEnabled = result.openURL != nil
@@ -369,8 +427,9 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
                 self.setStatus("", isError: false)
                 self.callbacks.onSaved(profile, result)
             } catch {
-                guard !Task.isCancelled else { return }
-                self.setStatus(error.localizedDescription, isError: true)
+                let failure = error as? KnowledgeBaseStoreError
+                self.refuseSave(error.localizedDescription, reason: failure?.logReason ?? "\(ErrorTag(error))")
+                self.reloadPageButton.isHidden = ![.pageChanged, .pageMissing, .pageUnreadable].contains(failure)
             }
         }
         saveTask = task
@@ -378,7 +437,68 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         return task
     }
 
+    private func refuseSave(_ message: String, reason: LogMessage) {
+        Log.knowledgeBase.error("Did not save a knowledge base page: \(reason)")
+        setStatus(message, isError: true)
+    }
+
+    /// Reads the page at the target path again, after a save found that it changed. The draft in the
+    /// editor stays, and the diff shows what a save replaces now.
+    @discardableResult
+    func reloadPage() -> Task<Void, Never>? {
+        guard draftTask == nil, saveTask == nil, reloadTask == nil,
+              let path = LocalMarkdownKnowledgeBase.writableRelativePath(relativePathField.stringValue),
+              replacedMarkdown(at: path) != nil else { return nil }
+        let store = callbacks.makeStore(selectedProfile)
+        setStatus("Loading the page…", isError: false)
+
+        let task = Task { @MainActor [weak self] in
+            let page = await Self.readForMerge(KnowledgeBasePageID(path), from: store)
+            guard let self, !Task.isCancelled else { return }
+            self.reloadTask = nil
+            switch page {
+            case .success(let markdown):
+                self.setReplacedMarkdown(markdown, at: path)
+                self.updateEditorModeAvailability()
+                self.editorViewControl.selectedSegment = 1
+                self.showEditorMode(diff: true)
+                self.setStatus("The diff shows what a save replaces now."
+                               + (self.isUpdateMode ? " To merge the new text, generate the draft again." : ""), isError: false)
+            case .failure(let problem):
+                if self.isUpdateMode, let match = self.existingPageMatch {
+                    self.refuseMerge(into: match, because: problem)
+                } else {
+                    self.savedPage = nil
+                }
+                self.updateEditorModeAvailability()
+                self.setStatus(problem.localizedDescription + " Save the draft as a new page.", isError: true)
+            }
+            self.updateControls()
+        }
+        reloadTask = task
+        updateControls()
+        return task
+    }
+
+    /// The text that a save to `path` replaces. Nil means that a save makes a new page.
+    private func replacedMarkdown(at path: String) -> String? {
+        if existingPageMarkdown != nil, path == existingPageMatch?.page.relativePath {
+            return isUpdateMode ? existingPageMarkdown : nil
+        }
+        return savedPage?.path == path ? savedPage?.markdown : nil
+    }
+
+    private func setReplacedMarkdown(_ markdown: String, at path: String) {
+        if existingPageMarkdown != nil, path == existingPageMatch?.page.relativePath {
+            existingPageMarkdown = markdown
+        } else {
+            savedPage = (path, markdown)
+        }
+    }
+
     // MARK: Validation & Rendering
+
+    private static let pathRule = "Use a path inside the knowledge base that ends in .md or .markdown. No part of it can start with a dot."
 
     private func resetDraftState() {
         savedResult = nil
@@ -395,7 +515,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     }
 
     private func updateControls() {
-        let busy = isGenerating || isSaving
+        let busy = isGenerating || isSaving || reloadTask != nil
         knowledgeBasePopUp.isEnabled = !busy && profiles.count > 1
         generateButton.isEnabled = !busy && callbacks.summaryTool() != .appleOnDevice
         stopGenerateButton.isHidden = !isGenerating
@@ -412,11 +532,9 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         }
 
         let rawPath = relativePathField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let validPath = KnowledgeBaseFilingReply.validatedMarkdownRelativePath(rawPath) != nil
+        let validPath = LocalMarkdownKnowledgeBase.writableRelativePath(rawPath) != nil
         let showPathError = !rawPath.isEmpty && !validPath
-        pathValidationLabel.stringValue = showPathError
-            ? "Path must be relative inside the vault (no leading '/', '~', '\\', or '..')."
-            : ""
+        pathValidationLabel.stringValue = showPathError ? Self.pathRule : ""
         pathValidationLabel.isHidden = !showPathError
 
         let nonEmptyBody = !markdownTextView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -424,7 +542,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     }
 
     private func updateEditorModeAvailability() {
-        let canDiff = isUpdateMode && existingPageMarkdown != nil
+        let canDiff = diffBase != nil
         editorViewControl.isHidden = !canDiff
         if !canDiff {
             editorViewControl.selectedSegment = 0
@@ -432,6 +550,12 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         } else if editorViewControl.selectedSegment == 1 {
             refreshDiffView()
         }
+    }
+
+    /// A merge with a changed path still compares with the matched page.
+    private var diffBase: String? {
+        LocalMarkdownKnowledgeBase.writableRelativePath(relativePathField.stringValue).flatMap(replacedMarkdown)
+            ?? (isUpdateMode ? existingPageMarkdown : nil)
     }
 
     private func showEditorMode(diff: Bool) {
@@ -443,7 +567,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     }
 
     private func refreshDiffView() {
-        let rendered = Self.attributedDiff(old: existingPageMarkdown ?? "", new: markdownTextView.string)
+        let rendered = Self.attributedDiff(old: diffBase ?? "", new: markdownTextView.string)
         diffTextView.textStorage?.setAttributedString(rendered)
     }
 
@@ -511,11 +635,14 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
             row.addArrangedSubview(badge)
             row.addArrangedSubview(message)
 
-            if let addition = flag.knownWordAddition(), let canonical = flag.suggestedKnownWord {
+            if let addition = flag.knownWordAddition {
                 let alreadyKnown = existingKnown.says(addition)
-                let buttonTitle = alreadyKnown ? "In Known Words" : "Add “\(canonical)” to Known Words"
+                let buttonTitle = alreadyKnown ? "In Known Words" : "Add “\(Self.text(of: addition))” to Known Words"
                 let button = makeButton(buttonTitle, small: true, action: #selector(addKnownWordFlagClicked(_:)))
                 button.isEnabled = !alreadyKnown
+                button.toolTip = Self.ordinaryNote(for: addition) ?? buttonTitle
+                // Below the priority that keeps the window size, so that long words do not widen the sheet.
+                button.setContentCompressionResistancePriority(.dragThatCannotResizeWindow, for: .horizontal)
                 button.setContentHuggingPriority(.required, for: .horizontal)
                 flagsByButton[ObjectIdentifier(button)] = flag
                 flagAddButtons.append(button)
@@ -525,6 +652,18 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         }
         // Bound flags list height so many flags scroll cleanly instead of crushing the Markdown editor.
         flagsScrollHeightConstraint?.constant = min(CGFloat(flags.count) * 28 + 8, 128)
+    }
+
+    private static func text(of addition: KnownWordAddition) -> String {
+        switch addition.kind {
+        case .replacement(let heard, let right, _): "\(heard.text) → \(right)"
+        case .correctAsHeard(let word): word.text
+        }
+    }
+
+    private static func ordinaryNote(for addition: KnownWordAddition) -> String? {
+        guard case .replacement(let heard, _, confirmed: false) = addition.kind else { return nil }
+        return WordReviewCopy.ordinaryNote(heard.text)
     }
 
     private func renderShortSummary(_ text: String?) {
@@ -542,6 +681,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         statusLabel.textColor = isError ? .systemRed : .secondaryLabelColor
         statusLabel.stringValue = message
         statusLabel.isHidden = message.isEmpty
+        reloadPageButton.isHidden = true
     }
 
     private func populateProfilePopUp() {
@@ -603,12 +743,13 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
 
     @objc private func addKnownWordFlagClicked(_ sender: NSButton) {
         guard let flag = flagsByButton[ObjectIdentifier(sender)],
-              let addition = flag.knownWordAddition() else { return }
+              let addition = flag.knownWordAddition else { return }
         do {
             try callbacks.addKnownWord(addition)
-            sender.title = "Added ✓"
+            sender.title = "Added"
             sender.isEnabled = false
-            setStatus("Added “\(flag.suggestedKnownWord ?? "")” to known-words.md.", isError: false)
+            setStatus(["Added “\(Self.text(of: addition))” to known-words.md.", Self.ordinaryNote(for: addition)]
+                .compactMap(\.self).joined(separator: " "), isError: false)
         } catch {
             setStatus(error.localizedDescription, isError: true)
         }
@@ -635,6 +776,8 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     }
 
     @objc private func saveClicked() { _ = saveDraft() }
+
+    @objc private func reloadPageClicked() { _ = reloadPage() }
 
     // MARK: UI Construction
 
@@ -667,7 +810,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         let tool = callbacks.summaryTool()
         let disclosureText = tool == .appleOnDevice
             ? SummaryFailure.unsupportedOnDevice(.knowledgeBaseDraft).description
-            : "Generate Draft sends this KB’s configured instructions, structure, glossary excerpts, and this meeting’s notes, summary, and transcript excerpt to \(tool.title). Nothing is written until you click Save to Knowledge Base."
+            : "Generate Draft sends this KB’s configured instructions, structure, meetings folder, and glossary excerpts, the page to merge into, and this meeting’s title, date, folder name, notes, summary, and transcript excerpt to \(tool.title). Nothing is written until you click Save to Knowledge Base."
         let disclosure = SettingsLayout.label(disclosureText, size: 11, secondary: true)
         disclosure.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
@@ -772,8 +915,9 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         statusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         statusLabel.isHidden = true
+        reloadPageButton.isHidden = true
 
-        let footer = horizontalRow([statusLabel, flexSpacer(), cancelButton, saveButton])
+        let footer = horizontalRow([statusLabel, reloadPageButton, flexSpacer(), cancelButton, saveButton])
         footer.edgeInsets = NSEdgeInsets(top: 10, left: 20, bottom: 14, right: 20)
 
         let divider = NSBox()

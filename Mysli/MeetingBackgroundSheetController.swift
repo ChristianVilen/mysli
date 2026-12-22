@@ -386,6 +386,7 @@ final class MeetingBackgroundSheetController: NSWindowController, NSTextViewDele
         progressIndicator.controlSize = .small
         progressIndicator.isDisplayedWhenStopped = false
         progressIndicator.isHidden = true
+        progressIndicator.setAccessibilityLabel("Generating the background draft")
 
         let promptActions = NSStackView(views: [generateButton, progressIndicator])
         promptActions.orientation = .horizontal

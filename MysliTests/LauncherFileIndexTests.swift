@@ -602,6 +602,88 @@ final class LauncherFileIndexTests: XCTestCase {
         XCTAssertEqual(hits.map(\.file.name), ["fast.txt"])
     }
 
+    /// An index whose crawls wait until `open` is called, and the number of crawls so far.
+    private func makeGatedIndex(
+        watcher: FakeFileWatcher
+    ) -> (index: LauncherFileIndex, crawlCount: () -> Int, open: () -> Void) {
+        let (gate, continuation) = AsyncStream.makeStream(of: Void.self)
+        let crawls = OSAllocatedUnfairLock(initialState: 0)
+        let index = LauncherFileIndex(
+            roots: [tempDir],
+            excludedFolder: meetingsDir,
+            watcher: watcher,
+            homeDirectory: tempDir,
+            crawl: { roots, excluded in
+                crawls.withLock { $0 += 1 }
+                for await _ in gate {}
+                return await LauncherFileCrawler.crawl(roots: roots, excluded: excluded)
+            }
+        )
+        return (index, { crawls.withLock { $0 } }, { continuation.finish() })
+    }
+
+    func testEventsOfExcludedFoldersDuringACrawlDoNotStartAnotherFullCrawl() async throws {
+        try createFile("keep/alive.txt", content: "ok")
+        let watcher = FakeFileWatcher()
+        let (index, crawlCount, open) = makeGatedIndex(watcher: watcher)
+        index.start()
+        defer { index.stop() }
+
+        let builtFile = LauncherFileEvent(
+            path: tempDir.path + "/work/DerivedData/a.o",
+            flags: FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated)
+        )
+        watcher.emit(Array(repeating: builtFile, count: 4_097))
+        let state = await index.state()
+        XCTAssertEqual(state, .indexing)
+        open()
+        await index.waitForCurrentCrawl()
+
+        XCTAssertEqual(crawlCount(), 1)
+    }
+
+    func testWaitUntilReadyReturnsWhenTheFirstCrawlEnds() async throws {
+        try createFile("keep.txt", content: "ok")
+        let (index, _, open) = makeGatedIndex(watcher: FakeFileWatcher())
+        index.start()
+        defer { index.stop() }
+
+        async let ready: Void = index.waitUntilReady()
+        open()
+        await ready
+
+        let hits = await index.search(query: "keep.txt", limit: 10)
+        XCTAssertEqual(hits.map(\.file.name), ["keep.txt"])
+    }
+
+    func testOnlyTheLibraryAtTheTopOfTheHomeFolderIsSkipped() async throws {
+        try createFile("Library/Preferences/settings.plist", content: "pref")
+        try createFile("work/game/Library/sprite.png", content: "png")
+
+        let (index, watcher) = makeIndex()
+        index.start()
+        await index.waitForCurrentCrawl()
+        defer { index.stop() }
+
+        let deeper = await index.search(query: "sprite.png", limit: 10)
+        XCTAssertEqual(deeper.map(\.file.name), ["sprite.png"])
+        let homeLibrary = await index.search(query: "settings.plist", limit: 10)
+        XCTAssertTrue(homeLibrary.isEmpty)
+
+        let added = try createFile("work/game/Library/tile.png", content: "png")
+        watcher.emit([LauncherFileEvent(path: added.path, flags: FSEventStreamEventFlags(kFSEventStreamEventFlagItemCreated))])
+        let afterEvent = await index.search(query: "tile.png", limit: 10)
+        XCTAssertEqual(afterEvent.map(\.file.name), ["tile.png"])
+    }
+
+    /// `/dev` is the only other volume that every Mac has at a known path.
+    func testCrawlDoesNotEnterAnotherVolume() async throws {
+        let rules = LauncherFileExclusionRules(excludedFolder: meetingsDir)
+        let crawled = await LauncherFileCrawler.crawlSubtree(at: "/dev", baseDepth: 1, excluded: rules)
+        let tree = try XCTUnwrap(crawled)
+        XCTAssertEqual(tree.nodes.count, 1)
+    }
+
     func testHomeAndTildePathQueriesMatchIndexedFiles() async throws {
         let reportURL = try createFile("Documents/report.pdf", content: "pdf")
         let notesURL = try createFile("work/notes.txt", content: "notes")

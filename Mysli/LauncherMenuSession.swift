@@ -172,9 +172,14 @@ enum LauncherMenuSessionState: Sendable {
             return frontApp.map { "No menu items found for \($0.localizedName)" } ?? "No menu items found"
         case .loaded(let snapshot, _):
             if snapshot.items.isEmpty {
-                return "No menu items found for \(snapshot.frontApp.localizedName)"
+                return snapshot.truncated
+                    ? "Not all menus were read"
+                    : "No menu items found for \(snapshot.frontApp.localizedName)"
             }
-            return hasRows ? nil : "No matching menu items"
+            if hasRows { return nil }
+            return snapshot.truncated
+                ? "No matching menu items.\nNot all menus were read."
+                : "No matching menu items"
         }
     }
 
@@ -265,6 +270,7 @@ final class LauncherMenuSession {
     }
 
     var isLoading: Bool { menuLoadState.isLoading }
+    var wasCut: Bool { menuLoadState.loadedSnapshot?.truncated ?? false }
 
     func emptyStateMessage(hasRows: Bool) -> String? {
         menuLoadState.statusMessage(frontApp: capturedFrontApp, hasRows: hasRows)
@@ -371,10 +377,14 @@ final class LauncherMenuSession {
         switch result {
         case .loaded(let snapshot, let index):
             menuLoadState = .loaded(snapshot, index)
+            if snapshot.truncated {
+                Log.launcher.info("Menu search was cut at \(snapshot.items.count) items")
+            }
         case .accessibilityDenied:
             menuLoadState = .accessibilityDenied
         case .unavailable:
             menuLoadState = .unavailable
+            Log.launcher.info("Menu search unavailable: the app gave no menu bar")
         }
         onLoaded()
     }

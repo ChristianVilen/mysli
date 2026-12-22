@@ -3,8 +3,6 @@ import AppKit
 /// The content of the meeting viewer: the list of meetings in a sidebar, beside one meeting.
 @MainActor
 final class MeetingViewerSplitController: NSSplitViewController {
-    static let noMeetingsMessage = "There are no meetings yet. To record one, choose\nStart Recording Meeting in the Mysli menu."
-
     /// False when hosted inside `WorkspaceWindowController` so the window's `.toggleSidebar`
     /// toolbar item toggles the outer app sidebar instead of the nested meetings list.
     var interceptsWindowSidebarToggle = true
@@ -28,9 +26,17 @@ final class MeetingViewerSplitController: NSSplitViewController {
     private var activeFiledCheck: (meeting: MeetingFolder, title: String)?
     private var displayOptions: SettingsDisplayOptions?
 
-    init(services: MeetingViewerServices, now: @escaping () -> Date = Date.init) {
+    /// Tells the user about a problem: what happened, and what to do.
+    typealias ProblemPresenter = @MainActor (_ window: NSWindow?, _ title: String, _ detail: String) -> Void
+
+    var onOpenSettings: ((SettingsPage) -> Void)?
+    private let presentProblem: ProblemPresenter
+
+    init(services: MeetingViewerServices, now: @escaping () -> Date = Date.init,
+         presentProblem: @escaping ProblemPresenter = MeetingViewerSplitController.presentAlert) {
         self.services = services
         self.now = now
+        self.presentProblem = presentProblem
         sidebar = MeetingViewerSidebarController(now: now)
         detail = MeetingViewerDetailController(services: services)
         super.init(nibName: nil, bundle: nil)
@@ -60,6 +66,15 @@ final class MeetingViewerSplitController: NSSplitViewController {
                 self?.toggleMeetingsList()
             }
         )
+    }
+
+    static func presentAlert(window: NSWindow?, title: String, detail: String) {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.beginSheetModal(for: window)
     }
 
     func toggleMeetingsList() {
@@ -124,6 +139,7 @@ final class MeetingViewerSplitController: NSSplitViewController {
         actionItemsRoot = nil
         invalidateFiledStatus()
         filedProfilesSnapshot = []
+        sidebar.setReadingText(false)
         sidebar.updateSearchCache(nil)
         sidebar.actionItemsView.update(groups: [])
         detail.leave()
@@ -224,12 +240,23 @@ final class MeetingViewerSplitController: NSSplitViewController {
             searchCacheTask?.cancel()
             searchCacheTask = nil
             searchCacheRoot = nil
+            sidebar.setReadingText(true)
             sidebar.updateSearchCache(nil)
         }
         let task = Task { [weak self] in
-            let rows = await MeetingLibrary.read(from: root, recording: recording, calendar: .current)
+            var rows: [MeetingLibraryRow]?
+            do {
+                rows = try await MeetingLibrary.read(from: root, recording: recording, calendar: .current)
+            } catch {
+                Log.meeting.error("Could not read the meetings folder: \(ErrorTag(error), privacy: .public)")
+            }
             // The cancel and this check both run on the main actor, so only the latest list gets here.
             guard let self, !Task.isCancelled else { return }
+            guard let rows else {
+                sidebar.setReadingText(false)
+                showUnreadableFolder()
+                return
+            }
             apply(rows)
             rebuildSearchCache(root: root, meetings: rows.filter { $0.state != .recording }.map(\.meeting))
             if services.actionItemsEnabled() {
@@ -259,6 +286,7 @@ final class MeetingViewerSplitController: NSSplitViewController {
             let cache = await MeetingSearchCache.read(root: root, meetings: meetings)
             guard let self, !Task.isCancelled, let cache, self.searchCacheRoot == root else { return }
             self.sidebar.updateSearchCache(cache)
+            self.sidebar.setReadingText(false)
         }
         searchCacheTask = task
     }
@@ -269,10 +297,31 @@ final class MeetingViewerSplitController: NSSplitViewController {
                 detail.show(newest.meeting, pane: detail.pane)
                 sidebar.filter(by: "")
             } else {
-                detail.showNothing(message: Self.noMeetingsMessage)
+                detail.showNothing(message: noMeetingsMessage)
             }
         }
         sidebar.show(rows: rows, selected: detail.meeting)
+    }
+
+    private var noMeetingsMessage: MeetingViewerMessage {
+        guard services.canRecord() else {
+            return MeetingViewerMessage(text: "There are no meetings yet, and Meetings is turned off. Turn it on in Settings to record one.",
+                                        buttons: [("Open Settings", { [weak self] in self?.onOpenSettings?(.meetings) })])
+        }
+        return MeetingViewerMessage(text: "There are no meetings yet. \(Bundle.main.appName) records a call on this Mac and writes a summary.",
+                                    buttons: [("Start Recording", services.startRecording)])
+    }
+
+    /// A meeting that is already open stays open.
+    private func showUnreadableFolder() {
+        if detail.meeting == nil {
+            detail.showNothing(message: MeetingViewerMessage(
+                text: "\(Bundle.main.appName) cannot read the meetings folder. Your meetings are not deleted. "
+                    + "Check the permissions of the folder in Finder, or choose another folder in Settings.",
+                buttons: [("Try Again", { [weak self] in _ = self?.reload() }),
+                          ("Open Settings", { [weak self] in self?.onOpenSettings?(.meetings) })]))
+        }
+        sidebar.show(rows: [], selected: detail.meeting, isFolderUnreadable: true)
     }
 
     /// Selects the row of the meeting that the detail shows, in the list that the sidebar has now.
@@ -316,6 +365,11 @@ final class MeetingViewerSplitController: NSSplitViewController {
             }
         } catch {
             Log.meeting.error("Could not save action item state: \(ErrorTag(error), privacy: .public)")
+            // The click already changed the checkbox, so the list draws the saved state again.
+            sidebar.actionItemsView.applyToggle(meeting: item.meeting, key: item.key, isDone: item.isDone)
+            presentProblem(view.window, "The action item was not saved",
+                           "\(Bundle.main.appName) could not write in the folder of this meeting. "
+                               + "Check that the folder still exists and that the disk is not full, then try again.")
         }
     }
 }

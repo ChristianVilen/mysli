@@ -22,6 +22,7 @@ extension MeetingControlsPanel {
         static let noteLeading: CGFloat = 33
         static let noteTrailing: CGFloat = 14
         static let noteBottom: CGFloat = 12
+        static let noteActionSpacing: CGFloat = 10
 
         static let headerHeight: CGFloat = 30
         static let gripHeight: CGFloat = 12
@@ -128,7 +129,7 @@ final class MeetingPanelButton: NSButton {
 
     func configure(symbol: NSImage?, copy: MeetingPanelCopy.Button) {
         image = symbol
-        imagePosition = copy.title == nil ? .imageOnly : .imageLeading
+        imagePosition = symbol == nil ? .noImage : copy.title == nil ? .imageOnly : .imageLeading
         attributedTitle = NSAttributedString(string: copy.title ?? "", attributes: [
             .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold),
             .foregroundColor: NSColor.labelColor,

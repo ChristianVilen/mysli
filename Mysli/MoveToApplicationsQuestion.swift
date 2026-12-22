@@ -6,8 +6,11 @@ struct MoveToApplicationsQuestion {
     var updaterIsOn: Bool
     var dontAskAgain: Bool
 
-    var shouldAsk: Bool {
-        guard updaterIsOn, !dontAskAgain else { return false }
+    var shouldAsk: Bool { updatesCanFail && !dontAskAgain }
+
+    /// True outside the Applications folders, also after Don't ask again.
+    var updatesCanFail: Bool {
+        guard updaterIsOn else { return false }
         let folders = [URL(fileURLWithPath: "/Applications", isDirectory: true),
                        homeFolder.appendingPathComponent("Applications", isDirectory: true)]
         return !folders.contains { bundle.isInside($0) }

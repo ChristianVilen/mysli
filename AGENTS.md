@@ -84,7 +84,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 
 ## Meeting processing
 
-- The stage of a meeting comes only from the files that exist. Never store it. Write every meeting text file atomically, because an existing file counts as a finished step. `meeting.json`, `notes.md`, `.notes.lock`, `.lock`, `.room-labels-started`, `action-items.json`, attachments, the heard copy, the early transcripts, and the review files never change the stage.
+- The stage of a meeting comes only from the files that exist. Never store it. Write every meeting text file atomically, because an existing file counts as a finished step. `meeting.json`, `notes.md`, `.notes.lock`, `.lock`, `.room-labels-started`, `action-items.json`, `.summary-previous.md`, attachments, the heard copy, the early transcripts, and the review files never change the stage.
 - Each meeting folder has one writer at a time. The recorder holds `MeetingFolder.lock()` while it records or pauses, and the processor holds it for each run. A locked folder is skipped.
 - Processing, Retry, Update Notes, and Update summary run one at a time in the queue of `MeetingNotesController`. A quit is never a failure, and nothing is written after a cancellation.
 - These parameters have no default value, so that no caller can forget them: the summary engines of a job, the key store and the HTTP transport of `Summarizer`, the `shellPaths` of `Summarizer`, the `launch` closure of `DictationPolisher`, `roomLabeller`, `knownWords`, `knowledgeBases`, `wordsToCheck`, `isOrdinary`, and the `teams` argument of `Transcript.markdown`. Forgotten summary engines would send a transcript to a provider that the user turned off.

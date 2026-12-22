@@ -49,9 +49,10 @@ enum MeetingLibrary {
         rows(MeetingFolder.all(in: root), recording: recording, titles: \.title, calendar: calendar)
     }
 
+    /// It throws when the folder exists but cannot be read.
     @concurrent
-    static func read(from root: URL, recording: MeetingFolder?, calendar: Calendar) async -> [MeetingLibraryRow] {
-        load(from: root, recording: recording, calendar: calendar)
+    static func read(from root: URL, recording: MeetingFolder?, calendar: Calendar) async throws -> [MeetingLibraryRow] {
+        rows(try MeetingFolder.list(in: root), recording: recording, titles: \.title, calendar: calendar)
     }
 
     /// The rows that the filter text leaves, in their order.

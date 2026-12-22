@@ -24,6 +24,7 @@ enum LauncherMetrics {
     static let sectionHeaderHeight: CGFloat = 24
     static let itemRowHeight: CGFloat = 44
     static let emptyRowHeight: CGFloat = 48
+    static let footerHeight: CGFloat = 32
     static let maxDrawerHeight: CGFloat = 372
     static let actionMenuMinDrawerHeight: CGFloat = 196
     static let iconSize: CGFloat = 28
@@ -301,9 +302,10 @@ final class LauncherCalcPillButton: LauncherInteractiveView {
         }
         isHidden = false
         isEmphasized = selected
-        valueLabel.stringValue = "= \(result.formattedValue)"
-        toolTip = "Press Return or click to copy \(result.copyValue)"
-        setAccessibilityLabel("Calculation result \(result.formattedValue). Press Return to copy.")
+        let reading = result.note.map { "\($0). " } ?? ""
+        valueLabel.stringValue = (result.note.map { "\($0) · " } ?? "") + "= \(result.formattedValue)"
+        toolTip = "\(reading)Press Return or click to copy \(result.copyValue)"
+        setAccessibilityLabel("\(reading)Calculation result \(result.formattedValue). Press Return to copy.")
         invalidateIntrinsicContentSize()
         applyColors()
     }
@@ -426,15 +428,10 @@ final class LauncherItemCellView: NSTableCellView {
     private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let shortcutHintLabel = NSTextField(labelWithString: "")
-    private let hintsStack = NSStackView()
-    private let secondaryKeycap = LauncherKeycapView(text: "⌘↵")
-    private let actionsKeycap = LauncherKeycapView(text: "⌘K")
-    private let returnKeycap = LauncherKeycapView(text: "↵")
 
     private var currentTitle = ""
     private var currentRanges: [NSRange] = []
     private var currentCategory: LauncherItemCategory = .app
-    private var currentHasSecondaryAction = false
     private var currentIsSymbolBadge = false
     private var currentShortcutHint: String?
 
@@ -488,20 +485,10 @@ final class LauncherItemCellView: NSTableCellView {
         shortcutHintLabel.cell?.setAccessibilityElement(false)
         shortcutHintLabel.isHidden = true
 
-        hintsStack.orientation = .horizontal
-        hintsStack.alignment = .centerY
-        hintsStack.spacing = 4
-        hintsStack.setViews([secondaryKeycap, actionsKeycap, returnKeycap], in: .leading)
-        hintsStack.setHuggingPriority(.required, for: .horizontal)
-        hintsStack.setContentHuggingPriority(.required, for: .horizontal)
-        hintsStack.setContentCompressionResistancePriority(.required, for: .horizontal)
-        hintsStack.setAccessibilityElement(false)
-        hintsStack.isHidden = true
-
         textField = titleLabel
         imageView = iconView
 
-        let rowStack = NSStackView(views: [iconContainer, textStack, shortcutHintLabel, hintsStack])
+        let rowStack = NSStackView(views: [iconContainer, textStack, shortcutHintLabel])
         rowStack.orientation = .horizontal
         rowStack.alignment = .centerY
         rowStack.distribution = .fill
@@ -540,7 +527,6 @@ final class LauncherItemCellView: NSTableCellView {
         currentTitle = item.title
         currentRanges = matched.matchedUTF16Ranges
         currentCategory = item.category
-        currentHasSecondaryAction = !item.secondaryActions.isEmpty
         currentShortcutHint = item.shortcutHint
         shortcutHintLabel.stringValue = item.shortcutHint ?? ""
 
@@ -568,7 +554,6 @@ final class LauncherItemCellView: NSTableCellView {
                 .withSymbolConfiguration(config)
         }
 
-        secondaryKeycap.isHidden = !currentHasSecondaryAction
         let spoken = item.isRunning ? "\(item.title), \(item.subtitle), running" : "\(item.title), \(item.subtitle)"
         titleLabel.cell?.setAccessibilityValue(spoken)
         applyColors()
@@ -576,14 +561,10 @@ final class LauncherItemCellView: NSTableCellView {
 
     private func applyColors() {
         let highlighted = backgroundStyle == .emphasized
-        hintsStack.isHidden = !highlighted
         shortcutHintLabel.isHidden = (currentShortcutHint?.isEmpty ?? true)
         shortcutHintLabel.textColor = highlighted
             ? .alternateSelectedControlTextColor.withAlphaComponent(0.85)
             : .secondaryLabelColor
-        secondaryKeycap.setEmphasized(highlighted)
-        actionsKeycap.setEmphasized(highlighted)
-        returnKeycap.setEmphasized(highlighted)
 
         let baseColor: NSColor = highlighted ? .alternateSelectedControlTextColor : .labelColor
         let matchColor: NSColor = highlighted ? .alternateSelectedControlTextColor : .controlAccentColor
@@ -667,6 +648,7 @@ final class LauncherEmptyCellView: NSTableCellView {
         messageLabel.font = .systemFont(ofSize: 13)
         messageLabel.textColor = .secondaryLabelColor
         messageLabel.alignment = .center
+        messageLabel.maximumNumberOfLines = 2
         messageLabel.translatesAutoresizingMaskIntoConstraints = false
         textField = messageLabel
         addSubview(messageLabel)

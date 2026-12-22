@@ -29,13 +29,9 @@ final class LauncherEmojiGridView: NSView, NSCollectionViewDataSource, NSCollect
     private let selectedGlyphLabel = NSTextField(labelWithString: "")
     private let selectedNameLabel = NSTextField(labelWithString: "")
     private let selectedDetailLabel = NSTextField(labelWithString: "")
-    private let primaryKeycap = LauncherKeycapView(text: "↵")
-    private let primaryHintLabel = NSTextField(labelWithString: "Insert")
-    private var secondaryGroup: NSStackView!
-    private let secondaryKeycap = LauncherKeycapView(text: "⌘↵")
-    private let secondaryHintLabel = NSTextField(labelWithString: "Copy")
-    private let actionsKeycap = LauncherKeycapView(text: "⌘K")
-    private let actionsHintLabel = NSTextField(labelWithString: "Actions")
+    private let returnHint = LauncherKeyHintView(key: "↵", title: "Insert")
+    private let copyHint = LauncherKeyHintView(key: "⌘↵", title: "Copy")
+    private let actionsHint = LauncherKeyHintView(key: "⌘K", title: "Actions")
     private let accessibilityNoteLabel = NSTextField(labelWithString: "Accessibility off")
 
     private var sections: [LauncherEmojiSection] = []
@@ -256,8 +252,8 @@ final class LauncherEmojiGridView: NSView, NSCollectionViewDataSource, NSCollect
             selectedDetailLabel.isHidden = false
         }
 
-        primaryHintLabel.stringValue = canInsertDirectly ? "Insert" : "Copy"
-        secondaryGroup.isHidden = !canInsertDirectly
+        returnHint.title = canInsertDirectly ? "Insert" : "Copy"
+        copyHint.isHidden = !canInsertDirectly
         accessibilityNoteLabel.isHidden = canInsertDirectly
     }
 
@@ -385,14 +381,6 @@ final class LauncherEmojiGridView: NSView, NSCollectionViewDataSource, NSCollect
         leftStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         leftStack.translatesAutoresizingMaskIntoConstraints = false
 
-        for label in [primaryHintLabel, secondaryHintLabel, actionsHintLabel] {
-            label.font = .systemFont(ofSize: 11)
-            label.textColor = .secondaryLabelColor
-            label.setContentHuggingPriority(.required, for: .horizontal)
-            label.setContentCompressionResistancePriority(.required, for: .horizontal)
-            label.setAccessibilityElement(false)
-        }
-
         accessibilityNoteLabel.font = .systemFont(ofSize: 10.5)
         accessibilityNoteLabel.textColor = .tertiaryLabelColor
         accessibilityNoteLabel.toolTip = "Enable Accessibility in Settings for direct insertion. Return copies to clipboard."
@@ -400,11 +388,7 @@ final class LauncherEmojiGridView: NSView, NSCollectionViewDataSource, NSCollect
         accessibilityNoteLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         accessibilityNoteLabel.isHidden = true
 
-        let primaryGroup = makeHintGroup(keycap: primaryKeycap, label: primaryHintLabel)
-        secondaryGroup = makeHintGroup(keycap: secondaryKeycap, label: secondaryHintLabel)
-        let actionsGroup = makeHintGroup(keycap: actionsKeycap, label: actionsHintLabel)
-
-        let rightStack = NSStackView(views: [accessibilityNoteLabel, primaryGroup, secondaryGroup, actionsGroup])
+        let rightStack = NSStackView(views: [accessibilityNoteLabel, returnHint, copyHint, actionsHint])
         rightStack.orientation = .horizontal
         rightStack.alignment = .centerY
         rightStack.spacing = 10
@@ -430,15 +414,6 @@ final class LauncherEmojiGridView: NSView, NSCollectionViewDataSource, NSCollect
             rightStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             rightStack.centerYAnchor.constraint(equalTo: bottomAnchor, constant: -(Self.statusStripHeight / 2)),
         ])
-    }
-
-    private func makeHintGroup(keycap: LauncherKeycapView, label: NSTextField) -> NSStackView {
-        let stack = NSStackView(views: [keycap, label])
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 4
-        stack.setAccessibilityElement(false)
-        return stack
     }
 }
 

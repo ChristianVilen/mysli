@@ -31,7 +31,7 @@ Extensions or plugin store, web search bangs, snippets, floating scratchpad note
 
 ## Settings, onboarding, and shortcuts
 
-- **Opt-in by default:** `Settings.launcherEnabled` defaults to `false`, and **Skip setup** leaves it off (like Dictation) so Mysli never surprises a user with a `Command+Space` conflict.
+- **Opt-in by default:** `Settings.launcherEnabled` defaults to `false`, and **Skip setup** leaves it off so Mysli never surprises a user with a `Command+Space` conflict.
 - **Folder access on request:** turning Launcher on never opens `~/Desktop`, `~/Documents`, or `~/Downloads`, because opening them shows a macOS Files and Folders prompt. The file index skips those three folders until the user clicks **Allow** on the Files and Folders permission row (onboarding, the Permissions page) or in the bar that Files mode shows. Allow sets `Settings.launcherProtectedFoldersRequested`, reads each folder once so macOS asks one time, and resyncs the index. After a refusal, the button opens the Files and Folders pane instead.
 - **Carbon registration only:** all global shortcuts register through `CarbonHotkeyRegistrar` and are individually rebindable or clearable on the **Launcher** Settings page. Mysli never modifies macOS keyboard preferences.
   - **Open / Close Launcher:** `Command+Space` by default. Pressing it while open dismisses the panel; reopening within ~10 seconds restores the last query (highlighted so typing immediately replaces it, unless a completed action or meeting row cleared it). When Spotlight owns `Command+Space` in `CopySymbolicHotKeys`, the **Launcher** Settings page shows a conflict guide pointing to Keyboard Settings (`SystemShortcutConflictGuide` with the Spotlight spec). If registration fails because another app holds `Command+Space` (e.g. during migration from Raycast), the warning stays generic and never blames another app.
@@ -45,7 +45,7 @@ Extensions or plugin store, web search bangs, snippets, floating scratchpad note
 
 - **Detached search capsule + morphing drawer:** the search input sits in a standalone `NSGlassEffectView` capsule centered in the upper third of the screen under the pointer, with a subtle gap above a separate morphing `NSGlassEffectView` results drawer (`.nonactivatingPanel` `FloatingPanel`, keeping Mysli in the background and the previous app frontmost).
 - **Persistent quick-mode rail:** compact mode pills (`All` · `Files` · `Menu` · `Emoji & Symbols`) sit between the capsule and the drawer so modes are always visible and switchable via `Tab` / `Shift+Tab`, click, command name, or direct shortcut.
-- **Minimal footer-free chrome:** no permanent bottom bar; contextual action keycaps appear inline on the selected row, and `Command+K` opens the full action menu for the selected item.
+- **Footer with words (`LauncherFooterView`):** one line at the bottom of the drawer says what `Return`, `Command+Return`, `Command+K`, and `Esc` do for the selected item. Rows show no keycaps of their own. The expanded preview has its own hints in its header.
 
 ### Root mode (`Command+Space`)
 
@@ -94,8 +94,10 @@ Measure key-down to first rendered frame on screen:
 ### Calculator & conversions
 
 - Hand-written pure-Swift recursive-descent parser (no `NSExpression`, no JS runtime, no network).
-- **Strict trigger rules:** bare numbers or app-like tokens (`2048`, `1password`, `2fa`) must **not** trigger a calculator result; require an operator, function, percentage phrase, explicit conversion keyword (`in`/`to`), or recognized date/time phrase.
-- **Locale & tables:** accept both `.` and Finnish decimal `,` in numeric expressions. Own an explicit unit-word table (since `Foundation.Measurement` converts units but does not parse names) with an explicit `KB` (1000) vs `KiB` (1024) convention, plus a curated timezone city/abbreviation table that disambiguates short names like `EST`.
+- **Strict trigger rules:** bare numbers or app-like tokens (`2048`, `1password`, `2fa`) must **not** trigger a calculator result; require an operator, function, percentage phrase, explicit conversion keyword (`in`/`to`), or recognized date/time phrase. Dates and phone numbers without spaces (`2026-12-22`, `22/12/2026`, `555-1234`) do not trigger either; the same digits with spaces around the sign do.
+- **Percentages:** `A% of B` is part of the grammar and binds like multiplication, so `100 - 20% of 50` is 90. A `%` after `+` or `-` without `of` is a share of the left side: `100 + 20%` is 120.
+- **Whole numbers** stay exact up to about 38 digits (`Int128`). Other results use `Double`.
+- **Locale & tables:** accept both `.` and Finnish decimal `,` in numeric expressions. A comma with exactly three digits after it (`1,000`) follows the number format of the Mac. When that format uses the comma for neither purpose, it is a decimal comma and the pill shows how the number was read. The locale and the time zone are read at each calculation. Own an explicit unit-word table (since `Foundation.Measurement` converts units but does not parse names) with an explicit `KB` (1000) vs `KiB` (1024) convention, plus a curated timezone city/abbreviation table that disambiguates short names like `EST`.
 
 ### Emoji & Symbols insertion
 
@@ -105,7 +107,7 @@ Measure key-down to first rendered frame on screen:
 ### Search Menu Items (`AXMenuBar`)
 
 - Captures the frontmost app's `pid` synchronously when the launcher opens, touching zero Accessibility APIs during ordinary root searches.
-- Walks `AXMenuBar` off-main-thread only when entering Search Menu mode, setting `AXUIElementSetMessagingTimeout` (matching `DictationContext.swift`) so hung apps never stall the walk, batching reads via `AXUIElementCopyMultipleAttributeValues`, and enforcing depth/node caps.
+- Walks `AXMenuBar` off-main-thread only when entering Search Menu mode, setting `AXUIElementSetMessagingTimeout` (matching `DictationContext.swift`) so hung apps never stall the walk, batching reads via `AXUIElementCopyMultipleAttributeValues`, and enforcing caps on depth, nodes, items, and time. The walk is breadth-first, so one large submenu (such as a font list) cannot use up the caps before the other menus are read. The items keep their menu order. When a cap stops the walk, the footer and the empty state say "Not all menus were read", and the log gets only the item count.
 - Accessibility is **not** required for the whole Launcher tool: if missing, Search Menu shows an inline row opening Mysli's Permissions view via `PermissionsManager` (never triggering the macOS system prompt).
 
 ### File Search (Phase 4)
@@ -116,7 +118,9 @@ Measure key-down to first rendered frame on screen:
   - **Tree representation:** stores each entry as `(parentIndex, rawOffset, rawLen, foldedOffset, foldedLen, bitmask, flags, modTime, size)` rather than full paths, plus a `dirPathToIndex` map with the canonical path of each indexed directory for `FSEvents` resync. No disk snapshot is written because the full crawl completes in ~1 s.
   - **No CoW stalls:** all live-tree mutations and queries serialize on one `LauncherFileIndexActor`, while full crawls run `@concurrent` off-actor and swap in atomically.
   - **Two-stage search:** single-word queries match filenames only directly over the folded byte arena before running `LauncherFuzzyMatcher` on the top coarse shortlist; queries with `/` or multiple words match reconstructed relative paths.
-  - **`FSEvents` resilience:** `SystemFSEventsWatcher` handles `kFSEventStreamEventFlagMustScanSubDirs`, `RootChanged`, dropped events, mount/unmount, directory creates and renames, and buffering events during active crawls, offloading recursive rescans to background crawls and compacting tombstones automatically. Events on excluded directories (`node_modules`, `DerivedData`, `Library`, and the rest) and directory removals never start a full recrawl.
+  - **`FSEvents` resilience:** `SystemFSEventsWatcher` handles `kFSEventStreamEventFlagMustScanSubDirs`, `RootChanged`, dropped events, mount/unmount, directory creates and renames, and buffering events during active crawls, offloading recursive rescans to background crawls and compacting tombstones automatically. Events on excluded directories (`node_modules`, `DerivedData`, `~/Library`, and the rest) and directory removals never start a full recrawl. Events on excluded directories are dropped before the 4,096-event buffer of an active crawl, so a build cannot fill it.
+  - **Cloud drives and volumes:** the index skips `~/Library`, which holds iCloud Drive (`~/Library/Mobile Documents`) and the other cloud drives (`~/Library/CloudStorage`), because macOS can show a prompt when an app opens them. The empty state and `README.md` say so. A folder named `Library` in another place is indexed. The crawl lists a mounted volume in the home folder by name but does not enter it (different device ID).
+  - **Search again when ready:** a search during the first crawl shows "Indexing files…", and `LauncherFileSession` runs it again when the crawl ends.
   - **Path queries:** a query that starts with `~/` or the home folder path is matched relative to the home folder.
   - **Natural-language kind and date queries (`LauncherFileQueryParser`):** strictly offline, rule-based parser (no model, no network, no Spotlight) that extracts English kind words (`pdf`, `image`/`photo`/`picture`/`screenshot`, `document`, `spreadsheet`, `presentation`/`slides`, `video`/`movie`, `audio`, `archive`, `folder`/`directory`, and plurals) into extension or folder filters, relative modification-date phrases (`today`, `yesterday`, `this week`, `last week`, `this month`, `last month`) using the injected clock and calendar, and remaining words as name keywords (dropping English filler words such as `from`, `about`, `the`, and `in` only when a kind or date filter matched). Queries with `/` or no kind/date filter bypass structured parsing and behave identically to literal search. Structured matches merge with literal name matches so a file whose name matched the raw query (such as `last week notes.txt` for `last week`) still appears. Package documents (`.pages`, `.numbers`, `.key`, `.rtfd`) match document extensions rather than `folder`.
   - **Integrated file previews (`LauncherFilePreviewContent`, `LauncherFilePreviewPane`, `LauncherExpandedFilePreviewView`):**
@@ -137,7 +141,7 @@ Measure key-down to first rendered frame on screen:
 Three competing interactive browser prototypes live in [launcher-prototypes.html](launcher-prototypes.html). **Direction B (Floating Pill + Morphing Drawer)** was selected:
 
 1. Direction A — Unified Glass Sheet (single panel, wide calc card, bottom action bar).
-2. **Direction B — Floating Pill + Morphing Drawer (chosen):** detached top search capsule, persistent quick-mode rail (`All · Files · Menu · Emoji`, `Tab` to cycle), inline right-aligned calc answer pill, and row-level action hints without a footer bar.
+2. **Direction B — Floating Pill + Morphing Drawer (chosen):** detached top search capsule, persistent quick-mode rail (`All · Files · Menu · Emoji`, `Tab` to cycle), and inline right-aligned calc answer pill. The prototype had key hints on each row and no footer. The app shows them in a footer, because the keys had no words on the rows.
 3. Direction C — Inspector Command Deck (persistent dual-pane inspector).
 
 ## Verification

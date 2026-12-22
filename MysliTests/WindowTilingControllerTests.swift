@@ -263,6 +263,49 @@ final class WindowTilingControllerTests: XCTestCase {
         ])
     }
 
+    /// A window that keeps a minimum size, so a half tile lands larger than asked.
+    private func keepMinimumSize(_ size: CGSize, in mock: MockWindowControlling) {
+        mock.onSetFrame = { [unowned mock] in
+            guard let asked = mock.setFrameCalls.last?.frame else { return }
+            let height = max(asked.height, size.height)
+            // Accessibility places the top left corner, so extra height grows down.
+            mock.achievedFrameToReturn = CGRect(
+                x: asked.minX, y: asked.maxY - height,
+                width: max(asked.width, size.width), height: height
+            )
+        }
+    }
+
+    func testHalfTileOfAWindowWithALargeMinimumSizeIsShiftedBackInsideTheWorkArea() {
+        let mock = MockWindowControlling()
+        let controller = makeController(mock)
+        keepMinimumSize(CGSize(width: 1200, height: 700), in: mock)
+
+        mock.focusedWindowToReturn = focusedWindow(frame: CGRect(x: 100, y: 100, width: 1200, height: 700))
+        controller.tile(.half(.right))
+        XCTAssertEqual(mock.achievedFrameToReturn, CGRect(x: 720, y: 25, width: 1200, height: 1055))
+
+        // The shifted frame counts as the right half: a second press has no other screen to go to.
+        mock.focusedWindowToReturn = focusedWindow(frame: CGRect(x: 720, y: 25, width: 1200, height: 1055))
+        let calls = mock.setFrameCalls.count
+        controller.tile(.half(.right))
+        XCTAssertEqual(mock.setFrameCalls.count, calls)
+
+        controller.tile(.half(.down))
+        XCTAssertEqual(mock.achievedFrameToReturn, CGRect(x: 0, y: 25, width: 1920, height: 700))
+    }
+
+    func testHalfTileLargerThanTheWorkAreaKeepsTheTopLeftCornerVisible() {
+        let mock = MockWindowControlling()
+        let controller = makeController(mock)
+        keepMinimumSize(CGSize(width: 2000, height: 1200), in: mock)
+
+        mock.focusedWindowToReturn = focusedWindow(frame: CGRect(x: 100, y: 100, width: 2000, height: 1200))
+        controller.tile(.half(.right))
+
+        XCTAssertEqual(mock.achievedFrameToReturn, CGRect(x: 0, y: 1080 - 1200, width: 2000, height: 1200))
+    }
+
     func testFailedCrossDisplayHopDoesNotRecordOppositeHalfOnSourceScreen() {
         let left27 = ScreenGeometry(
             frame: CGRect(x: 0, y: 0, width: 2560, height: 1440),

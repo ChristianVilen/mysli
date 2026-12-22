@@ -105,9 +105,20 @@ enum MeetingActionItemStateStore {
     static let fileName = "action-items.json"
     private static let maxBytes = 65_536
 
+    /// Files from before `tasks` and `seen` do not have them. Their overrides match only by key.
     private struct StoredState: Codable, Equatable {
+        struct Task: Codable, Equatable {
+            var owner: String?
+            var task: String
+        }
+
         var version: Int = 1
         var completed: [String: Bool] = [:]
+        /// The words of each key in `completed`, to find the same task in a summary that words it differently.
+        var tasks: [String: Task]?
+        /// Every item of the summary at the last toggle. The user saw these next to the toggled items,
+        /// so none of them is a new wording of one.
+        var seen: Set<String>?
     }
 
     static func fileURL(for meeting: MeetingFolder) -> URL {
@@ -115,29 +126,64 @@ enum MeetingActionItemStateStore {
     }
 
     /// Reads local completion overrides for `meeting`. Missing or invalid files return an empty map without writing.
+    /// The keys are those of the current summary, also for a task that it words a little differently.
     static func readOverrides(for meeting: MeetingFolder, log: Log = Log.meeting) -> [String: Bool] {
+        let state = readState(for: meeting, log: log)
+        guard state.tasks?.isEmpty == false else { return state.completed }
+        return moved(state, to: currentItems(of: meeting)).completed
+    }
+
+    private static func currentItems(of meeting: MeetingFolder) -> [MeetingActionItem] {
+        guard let markdown = try? meeting.read(.summary) else { return [] }
+        return MeetingActionItems.parse(markdown: markdown, meeting: meeting, meetingTitle: "", meetingStart: nil)
+    }
+
+    /// Gives each override whose task is not in `items` the key of the one new item that is the same
+    /// task in other words. An override without a sure match stays as it is.
+    private static func moved(_ state: StoredState, to items: [MeetingActionItem]) -> StoredState {
+        guard let tasks = state.tasks else { return state }
+        let currentKeys = Set(items.map(\.key))
+        let newItems = items.filter { state.completed[$0.key] == nil && state.seen?.contains($0.key) != true }
+        var matches: [String: [String]] = [:]
+        for (oldKey, old) in tasks where state.completed[oldKey] != nil && !currentKeys.contains(oldKey) {
+            let same = newItems.filter {
+                MeetingActionItems.isSameTask(owner: old.owner, task: old.task, as: $0)
+            }
+            if same.count == 1 { matches[same[0].key, default: []].append(oldKey) }
+        }
+        var result = state
+        for item in newItems {
+            guard let oldKeys = matches[item.key], oldKeys.count == 1 else { continue }
+            result.completed[item.key] = result.completed.removeValue(forKey: oldKeys[0])
+            result.tasks?[oldKeys[0]] = nil
+            result.tasks?[item.key] = .init(owner: item.owner, task: item.task)
+        }
+        return result
+    }
+
+    private static func readState(for meeting: MeetingFolder, log: Log) -> StoredState {
         let url = fileURL(for: meeting)
         let handle: FileHandle
         do {
             handle = try FileHandle(forReadingFrom: url)
         } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile, POSIXError.ENOENT {
-            return [:]
+            return StoredState()
         } catch {
             log.error("Could not open action item state: \(ErrorTag(error), privacy: .public)")
-            return [:]
+            return StoredState()
         }
         defer { try? handle.close() }
         do {
             guard let data = try handle.read(upToCount: maxBytes + 1), data.count <= maxBytes else {
                 log.error("Action item state exceeded size limit")
-                return [:]
+                return StoredState()
             }
             let decoded = try JSONDecoder().decode(StoredState.self, from: data)
-            guard decoded.version == 1 else { return [:] }
-            return decoded.completed
+            guard decoded.version == 1 else { return StoredState() }
+            return decoded
         } catch {
             log.error("Could not decode action item state: \(ErrorTag(error), privacy: .public)")
-            return [:]
+            return StoredState()
         }
     }
 
@@ -145,14 +191,20 @@ enum MeetingActionItemStateStore {
     /// and deletes the sidecar file when no overrides remain.
     @discardableResult
     static func setDone(_ done: Bool, for item: MeetingActionItem) throws -> [String: Bool] {
-        var overrides = readOverrides(for: item.meeting)
+        let items = currentItems(of: item.meeting)
+        var state = moved(readState(for: item.meeting, log: .meeting), to: items)
+        var tasks = state.tasks ?? [:]
         if done == item.summaryDone {
-            overrides.removeValue(forKey: item.key)
+            state.completed[item.key] = nil
+            tasks[item.key] = nil
         } else {
-            overrides[item.key] = done
+            state.completed[item.key] = done
+            tasks[item.key] = .init(owner: item.owner, task: item.task)
         }
+        state.tasks = tasks
+        state.seen = Set(items.map(\.key))
         let url = fileURL(for: item.meeting)
-        if overrides.isEmpty {
+        if state.completed.isEmpty {
             do {
                 try FileManager.default.removeItem(at: url)
             } catch CocoaError.fileNoSuchFile {
@@ -162,9 +214,13 @@ enum MeetingActionItemStateStore {
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        let data = try encoder.encode(StoredState(version: 1, completed: overrides))
+        var data = try encoder.encode(state)
+        if data.count > maxBytes {
+            // A file over the limit is not read again, and every tick would be lost.
+            data = try encoder.encode(StoredState(completed: state.completed))
+        }
         try data.write(to: url, options: .atomic)
-        return overrides
+        return state.completed
     }
 }
 
@@ -183,6 +239,44 @@ enum MeetingActionItems {
     }
 
     static let maximumSummaryBytes = 128 * 1024
+
+    /// Words that can be added or left out without a change of the task.
+    private static let fillerWords: Set<String> = ["a", "an", "the", "to", "of", "for", "on", "in", "at"]
+    /// Words that make it a different task when only one of the two texts has them.
+    private static let decidingWords: Set<String> = [
+        "not", "no", "never", "without", "dont", "doesnt", "wont", "cant", "cannot", "shouldnt", "stop", "cancel",
+        "and", "or", "also", "again", "instead", "next", "another", "one", "two", "three", "first", "second", "third",
+        "nicht", "kein", "keine", "und", "inte", "ej", "och", "ei", "ala", "ja", "ne", "pas", "et", "y",
+    ]
+
+    /// Strict on purpose, because a wrong match ticks a task that nobody did: the same owner, and one
+    /// text has all the words of the other plus at most half as many more. A changed word never matches.
+    fileprivate static func isSameTask(owner: String?, task: String, as item: MeetingActionItem) -> Bool {
+        guard normalizeForKey(owner ?? "") == normalizeForKey(item.owner ?? "") else { return false }
+        let old = comparableWords(task)
+        let new = comparableWords(item.task)
+        let (shorter, longer) = old.stems.count <= new.stems.count ? (old.stems, new.stems) : (new.stems, old.stems)
+        return old.deciding == new.deciding && shorter.count >= 3 && shorter.isSubset(of: longer)
+            && longer.count * 2 <= shorter.count * 3
+    }
+
+    private static func comparableWords(_ task: String) -> (stems: Set<String>, deciding: [String]) {
+        let words = normalizeForKey(task).lowercased()
+            .replacing(/['’]/, with: "")
+            .split { !$0.isLetter && !$0.isNumber }
+            .map(String.init)
+            .filter { !fillerWords.contains($0) }
+        let deciding = words.filter { decidingWords.contains($0) || $0.contains(where: \.isNumber) }
+        return (Set(words.map(stem)), deciding.sorted())
+    }
+
+    /// "Update", "updated", and "updating" give the same stem.
+    private static func stem(_ word: String) -> String {
+        for ending in ["ing", "ed", "es", "s", "e"] where word.hasSuffix(ending) && word.count >= ending.count + 3 {
+            return String(word.dropLast(ending.count))
+        }
+        return word
+    }
 
     /// Reads open action items from `meeting`'s `summary.md`: open checkboxes (with `action-items.json`
     /// overrides applied) plus "Still open" / "Not mentioned" lines in `## Previous action items`, deduplicated.

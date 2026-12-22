@@ -29,11 +29,13 @@ final class OnboardingWindowTests: XCTestCase {
         defaults.removePersistentDomain(forName: suite)
     }
 
-    private func makeController(_ model: Onboarding, onDeviceAvailable: @escaping @MainActor () -> Bool = { false }) -> SettingsWindowController {
+    private func makeController(_ model: Onboarding, onDeviceAvailable: @escaping @MainActor () -> Bool = { false },
+                                moveToApplications: (() -> Void)? = nil) -> SettingsWindowController {
         let tools = ToolController(settings: settings, applyEffect: { _, _ in }, setCalendarReminders: { _ in })
         model.onApplyChoices = { tools.apply($0) }
         return SettingsWindowController(settings: settings, apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
                                         onboarding: model, onDeviceAvailable: onDeviceAvailable,
+                                        moveToApplications: moveToApplications,
                                         repeatingCheck: { _ in {} }, present: { _ in },
                                         activation: .fake(), isWindowVisible: { _ in true })
     }
@@ -155,6 +157,23 @@ final class OnboardingWindowTests: XCTestCase {
         XCTAssertTrue(kbStep.controls.contains { $0 === kbStep.knowledgeBasesView.addLocalFolderButton })
         view.nextButton.performClick(nil)
         XCTAssertEqual(model.step, .ai)
+    }
+
+    func testTheAccessStepOfAResumedSetupFitsAboveTheFooter() throws {
+        for tool in MysliTool.allCases { model.setTool(tool, enabled: true) }
+        while model.step != .permissions { model.advance() }
+        // Resumed, so that the page also has its banner.
+        controller = makeController(makeModel())
+        controller.window?.setContentSize(NSSize(width: 760, height: 700))
+        controller.show()
+        let view = try XCTUnwrap(controller.onboardingView)
+        controller.renderPermissions(.init(accessibility: false, screenRecording: false, microphone: .notDetermined,
+                                           calendar: .notDetermined, notifications: .notDetermined))
+        view.layoutSubtreeIfNeeded()
+        let scroll = try XCTUnwrap(view.permissionList.enclosingScrollView)
+        let document = try XCTUnwrap(scroll.documentView)
+        let last = try XCTUnwrap((view.permissionList.superview as? NSStackView)?.arrangedSubviews.last)
+        XCTAssertLessThanOrEqual(last.convert(last.bounds, to: document).maxY, scroll.documentVisibleRect.maxY)
     }
 
     private func chooseKeepAwakeAndContinue() {
@@ -495,11 +514,15 @@ final class OnboardingWindowTests: XCTestCase {
             view.nextButton.performClick(nil)
         }
         controller.close()
-        controller = makeController(makeModel())
+        controller = makeController(makeModel(), moveToApplications: {})
         controller.showScreenshotConflicts([.captureArea])
         controller.show()
         try captureStep()
         try XCTUnwrap(controller.onboardingView).nextButton.performClick(nil)
+        // One refused, one missing, and one allowed permission, so that the pages show each state and their hints.
+        settings.teamsSpeakerNamesEnabled = true
+        controller.renderPermissions(.init(accessibility: false, screenRecording: true, microphone: .denied,
+                                           calendar: .notDetermined, notifications: .notDetermined))
         for page in SettingsPage.allCases {
             controller.show(page)
             let window = try XCTUnwrap(controller.window)

@@ -59,6 +59,11 @@ struct ClipboardItem: Equatable {
         }
     }
 
+    var isImage: Bool {
+        if case .image = kind { return true }
+        return false
+    }
+
     /// Total payload byte count: UTF-8 plain text plus optional RTF and HTML
     /// data for text, or PNG bytes for images. Feeds `ClipboardHistory`'s
     /// byte budget.

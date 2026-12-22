@@ -49,6 +49,28 @@ final class MeetingTranscriptTextTests: XCTestCase {
                        TranscriptText.render([kept, speech("Final", at: 4)]).text.string)
     }
 
+    /// The colour of a row comes from its speaker and its draft state, and the text before
+    /// `location` keeps the old colour.
+    func testARowWithAnotherSpeakerOrDraftStateIsReplacedFromItsStart() {
+        func row(_ speaker: Speaker, _ text: String, at time: TimeInterval, isFinal: Bool = true) -> LiveRow {
+            LiveRow(at: time, content: .speech(speaker, text: text, isFinal: isFinal))
+        }
+        let kept = row(.them, "We start tomorrow.", at: 0)
+        let keptLength = (TranscriptText.render([kept]).text.string as NSString).length
+
+        let otherSpeaker = change(from: [kept, row(.them, "Yes.", at: 4)], to: [kept, row(.me, "Yes.", at: 4)])
+        XCTAssertEqual(otherSpeaker.replacement.location, keptLength)
+
+        let nowFinal = change(from: [kept, row(.me, "Yes", at: 4, isFinal: false)], to: [kept, row(.me, "Yes", at: 4)])
+        XCTAssertEqual(nowFinal.replacement.location, keptLength)
+
+        // The first changed row reads the same, so the characters agree into the row after it.
+        let laterRow = change(from: [row(.them, "Hi.", at: 1.1), row(.them, "Yes.", at: 4)],
+                              to: [row(.them, "Hi.", at: 1.2), row(.me, "Yes.", at: 4)])
+        XCTAssertEqual(laterRow.replacement.location,
+                       (TranscriptText.render([row(.them, "Hi.", at: 1.2)]).text.string as NSString).length)
+    }
+
     func testAReplacementNeverStartsInsideASurrogatePair() {
         let result = change(from: [speech("Ship 😀")], to: [speech("Ship 😃")])
         let old = result.old as NSString

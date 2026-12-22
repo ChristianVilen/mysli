@@ -128,7 +128,7 @@ final class AskStarterCardButton: HoverRowButton {
 
         let kicker = NSTextField(labelWithString: starter.kicker.uppercased())
         kicker.font = .systemFont(ofSize: 10, weight: .semibold)
-        kicker.textColor = .tertiaryLabelColor
+        kicker.textColor = ReadableColor.quiet
 
         let prompt = NSTextField(wrappingLabelWithString: starter.prompt)
         prompt.font = .systemFont(ofSize: 12.5, weight: .medium)
@@ -211,7 +211,7 @@ final class AskSourceCardButton: HoverRowButton {
 
         let actionCue = NSTextField(labelWithString: "Read here ›")
         actionCue.font = .systemFont(ofSize: 11, weight: .medium)
-        actionCue.textColor = .controlAccentColor
+        actionCue.textColor = ReadableColor.text(.controlAccentColor, onFillAlpha: 0)
 
         let stack = SettingsLayout.stack(spacing: 4)
         SettingsLayout.add(meta, to: stack)
@@ -262,6 +262,9 @@ final class AskSourceInspectorView: NSView {
     let readerTextView = NSTextView()
     private(set) var sourceCards: [AskSourceCardButton] = []
     private(set) var readingSource: MeetingAskSource?
+
+    /// The controls in reading order, for Tab. AppKit steps over the hidden ones.
+    var keyViews: [NSView] { sourceCards + [backToSourcesButton, openFullSourceButton, readerTextView] }
 
     var onSelectSource: ((MeetingAskSource) -> Void)?
     var onOpenFullSource: ((MeetingAskSource) -> Void)?
@@ -321,7 +324,7 @@ final class AskSourceInspectorView: NSView {
 
         let meetingsCard = makeInfoCard(
             title: "Finished Meetings",
-            meta: "Up to 30 recent summaries (128 KiB max)",
+            meta: "Up to 30 recent summaries, or fewer when they are long",
             detail: "Matches keywords locally first, or uses your newest summaries when nothing matches directly."
         )
         SettingsLayout.add(meetingsCard, to: listContent)
@@ -329,14 +332,14 @@ final class AskSourceInspectorView: NSView {
         for kbName in knowledgeBaseNames {
             let kbCard = makeInfoCard(
                 title: kbName,
-                meta: "Local Markdown vault · Include in Ask on",
-                detail: "Relevant Markdown pages are picked locally when Knowledge Base or Both is selected."
+                meta: "Knowledge base · Include in Ask is on",
+                detail: "\(Bundle.main.appName) picks the pages that match on this Mac when Knowledge Base or Both is selected."
             )
             SettingsLayout.add(kbCard, to: listContent)
         }
 
         let privacy = SettingsLayout.label(
-            "Never sends transcripts, typed notes, or audio. Questions and answers stay in memory and clear when you close the window.",
+            "Never sends transcripts, typed notes, or audio. Questions and answers stay in memory until you quit \(Bundle.main.appName) or click Clear.",
             size: 11,
             secondary: true
         )
@@ -604,7 +607,7 @@ final class AskSourceInspectorView: NSView {
     private func makeSectionHeading(_ title: String) -> NSTextField {
         let label = NSTextField(labelWithString: title.uppercased())
         label.font = .systemFont(ofSize: 10.5, weight: .semibold)
-        label.textColor = .tertiaryLabelColor
+        label.textColor = ReadableColor.quiet
         return label
     }
 

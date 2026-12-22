@@ -356,6 +356,29 @@ final class AudioTrackWriterTests: XCTestCase {
         ])
     }
 
+    /// The quietest room noise that counts as sound is two steps of 16-bit audio.
+    @MainActor
+    func testTheMicrophoneActivityTellsDigitalSilenceFromVeryQuietSound() throws {
+        let recording = try makeRecording(
+            into: MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: Date()),
+            clock: RecordingClock(origin: HostTime(seconds: 0)))
+        defer { recording.stop() }
+        func send(_ sample: Int16, at time: Double, of type: SCStreamOutputType = .microphone) throws {
+            let buffer = try buffer([Int16](repeating: sample, count: 160), at: time)
+            recording.queue.sync { recording.stream(stream, didOutputSampleBuffer: buffer, of: type) }
+        }
+
+        try send(1_000, at: 0, of: .audio)
+        XCTAssertEqual(recording.microphoneActivity(), MicrophoneActivity())
+        try send(2, at: 0.01)
+        try send(1, at: 0.02)
+        try send(0, at: 0.03)
+
+        let activity = recording.microphoneActivity()
+        XCTAssertEqual(try XCTUnwrap(activity.lastSound).seconds, 0.01, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(activity.lastBuffer).seconds, 0.03, accuracy: 0.001)
+    }
+
     @MainActor
     func testABufferThatCannotBeConvertedLogsItsFormatAndThenTheCause() async throws {
         let logged = OSAllocatedUnfairLock(initialState: [LogLine]())

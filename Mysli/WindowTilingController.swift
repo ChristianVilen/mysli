@@ -99,7 +99,11 @@ final class WindowTilingController {
         case .move(let target, let kind):
             // Only record state when the move actually landed; otherwise a
             // later restore or hop could misread a frame the window never reached.
-            guard let achievedFrame = move(focused, to: target) else { return }
+            guard var achievedFrame = move(focused, to: target) else { return }
+            if case .half(_, let hopped) = kind,
+               let area = hopped ? engine.adjacentWorkArea(in: context) : engine.workArea(in: context) {
+                achievedFrame = shiftInside(area, achievedFrame, of: handle)
+            }
             let destinationIndex = targetScreenIndex(for: achievedFrame, screens: screens) ?? screenIndex
             switch kind {
             case .half(let landedDirection, let hopped):
@@ -159,8 +163,19 @@ final class WindowTilingController {
     /// adjusted, for example to keep a minimum size, still counts as a move.
     private func move(_ window: FocusedWindow, to target: CGRect) -> CGRect? {
         guard let achievedFrame = windowControl.setFrame(target, of: window.handle, from: window.frame),
-              !TilingLayoutEngine.isWithinTolerance(achievedFrame, window.frame) else { return nil }
+              !TilingLayoutEngine.isWithinTolerance(achievedFrame, window.frame) else {
+            Log.tiling.info("Tiling refused: the window did not move")
+            return nil
+        }
         return achievedFrame
+    }
+
+    /// A window with a minimum size larger than its half can reach past the screen edge.
+    private func shiftInside(_ area: CGRect, _ frame: CGRect, of handle: WindowHandle) -> CGRect {
+        let shifted = TilingLayoutEngine.shifted(frame, inside: area)
+        // A failed move to the other screen leaves the window outside `area`. That is not a size problem.
+        guard frame.intersects(area), !TilingLayoutEngine.isWithinTolerance(shifted, frame) else { return frame }
+        return windowControl.setFrame(shifted, of: handle, from: frame) ?? frame
     }
 
     private func updateState(for handle: WindowHandle, _ mutate: (inout WindowTilingState) -> Void) {

@@ -9,6 +9,12 @@ struct MeetingViewerServices {
     var recordingMeeting: () -> MeetingFolder?
     /// A job for the meeting waits in the queue or runs.
     var hasJob: (MeetingFolder) -> Bool
+    /// What the last job of the meeting does, or why it failed.
+    var jobStatus: (MeetingFolder) -> MeetingJobStatus?
+    /// False while Meetings is turned off in Settings.
+    var canRecord: () -> Bool
+    var startRecording: () -> Void
+    var showMeetingControls: () -> Void
     var wordsToCheck: (MeetingFolder) -> Int
     /// Read at each read of a meeting, never kept.
     var knownWords: () -> KnownWordsList
@@ -52,6 +58,10 @@ struct MeetingViewerServices {
          retry: @escaping (MeetingFolder) -> Void,
          notesView: @escaping (MeetingFolder) throws -> MeetingTypedNotesView?,
          leftNotes: @escaping (MeetingFolder) -> Void,
+         jobStatus: @escaping (MeetingFolder) -> MeetingJobStatus? = { _ in nil },
+         canRecord: @escaping () -> Bool = { true },
+         startRecording: @escaping () -> Void = {},
+         showMeetingControls: @escaping () -> Void = {},
          openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
          showInFinder: @escaping (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) },
          copy: @escaping (String) -> Void = {
@@ -81,6 +91,10 @@ struct MeetingViewerServices {
         self.retry = retry
         self.notesView = notesView
         self.leftNotes = leftNotes
+        self.jobStatus = jobStatus
+        self.canRecord = canRecord
+        self.startRecording = startRecording
+        self.showMeetingControls = showMeetingControls
         self.openURL = openURL
         self.showInFinder = showInFinder
         self.copy = copy

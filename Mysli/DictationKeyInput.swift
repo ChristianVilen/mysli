@@ -47,6 +47,8 @@ final class SystemDictationKeyInput: DictationKeyInput {
     private var hold = FnHold.up
     private var cancellable = false
     private var updatingCarbon = false
+    private var paused = false
+    private var carbonHeld = false
     private(set) var mode: DictationKeyMode
     private(set) var failure: DictationKeyFailure?
     private var retainedIssues: [HotkeyRegistrationIssue] = []
@@ -72,11 +74,13 @@ final class SystemDictationKeyInput: DictationKeyInput {
         switch mode {
         case .fn: return source.isAvailable
         case .carbon:
-            return manager.isRunning && !manager.isSuspended && manager.dictationEnabled && manager.hasBinding(for: .dictation)
-                && !manager.issues.contains {
-                    $0.shortcut == .dictation || (cancellable && $0.shortcut == .dictationEscape)
-                }
+            return requestsCarbon && (manager.isSuspended || (manager.isRegistered(.dictation)
+                && (!cancellable || manager.isRegistered(.dictationEscape))))
         }
+    }
+
+    private var requestsCarbon: Bool {
+        manager.isRunning && manager.dictationEnabled && manager.hasBinding(for: .dictation)
     }
 
     /// Stops input. The owner starts it again in the new mode.
@@ -106,21 +110,26 @@ final class SystemDictationKeyInput: DictationKeyInput {
             case .carbon:
                 manager.onDictation = { [weak self] event in
                     guard let self, self.generation == token, let receive = self.receive else { return }
+                    self.carbonHeld = event == .pressed
                     receive(event)
                 }
                 manager.onDictationAvailabilityChange = { [weak self] in
                     guard let self, self.generation == token, self.receive != nil,
                           !self.updatingCarbon else { return }
                     self.onAvailabilityChange?()
-                    if !self.isAvailable { self.fail() }
+                    self.carbonChanged()
                 }
                 updatingCarbon = true
                 manager.dictationEnabled = true
                 updatingCarbon = false
-                guard isAvailable, self.receive != nil else { throw DictationKeyFailure.carbon }
+                guard requestsCarbon, self.receive != nil else { throw DictationKeyFailure.carbon }
+                guard isAvailable else {
+                    onAvailabilityChange?()
+                    carbonChanged()
+                    return
+                }
             }
         } catch {
-            retainedIssues = manager.issues.filter { $0.shortcut == .dictation || $0.shortcut == .dictationEscape }
             stop()
             let keyFailure = error as? DictationKeyFailure
             failure = keyFailure
@@ -167,6 +176,8 @@ final class SystemDictationKeyInput: DictationKeyInput {
         generation = UUID()
         hold = .up
         cancellable = false
+        paused = false
+        carbonHeld = false
         lastInterruptLogAt = nil
         suppressedInterrupts = 0
         burstLoggedInWindow = false
@@ -177,8 +188,27 @@ final class SystemDictationKeyInput: DictationKeyInput {
         manager.dictationEnabled = false
     }
 
+    /// Keeps the request for a shortcut that macOS does not give now, so that the poll of `HotkeyManager` gets it
+    /// back, as it does for the other shortcuts.
+    private func carbonChanged() {
+        guard requestsCarbon else { return fail() }
+        let lost = !manager.isSuspended && !manager.isRegistered(.dictation)
+        // The release of a held key does not arrive without a registration.
+        if carbonHeld, lost || manager.isSuspended {
+            carbonHeld = false
+            receive?(.cancelled)
+        }
+        guard !manager.isSuspended, lost != paused, receive != nil else { return }
+        paused = lost
+        if lost {
+            log.error("Dictation key input paused: mode=\(mode), reason=\(DictationKeyFailure.carbon). Tries again with the other shortcuts")
+        } else {
+            log.notice("Dictation key input resumed: mode=\(mode)")
+        }
+        receive?(lost ? .paused : .resumed)
+    }
+
     private func fail() {
-        retainedIssues = manager.issues.filter { $0.shortcut == .dictation || $0.shortcut == .dictationEscape }
         let callback = receive
         receive = nil
         stop()

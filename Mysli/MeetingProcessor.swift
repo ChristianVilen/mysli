@@ -11,6 +11,19 @@ enum MeetingOutcome: Equatable {
     case busy
     /// The folder was moved or deleted.
     case gone
+
+    var logName: String {
+        switch self {
+        case .done: "done"
+        case .noSpeech: "no speech"
+        case .failed(.transcribe, _): "transcription failed"
+        case .failed(.summarize, _): "summary failed"
+        case .summaryToolFailed: "every summary tool failed"
+        case .cancelled: "cancelled"
+        case .busy: "folder in use"
+        case .gone: "folder gone"
+        }
+    }
 }
 
 /// Update Notes never writes `error.md`: the meeting stays done, and its old `summary.md` stays
@@ -19,11 +32,26 @@ enum NotesUpdateOutcome: Equatable {
     case updated(summary: URL)
     case summaryToolFailed(failures: [SummaryFailure])
     case failed(message: String)
+    /// The known-words list exists but cannot be read. Update Notes changed nothing, because the
+    /// transcript would lose its corrections.
+    case knownWordsUnreadable
     case cancelled
     /// Another recorder or processor holds the folder's lock.
     case busy
     /// The meeting is not done, or its folder is gone.
     case notReady
+
+    var logName: String {
+        switch self {
+        case .updated: "updated"
+        case .summaryToolFailed: "every summary tool failed"
+        case .failed: "failed"
+        case .knownWordsUnreadable: "known-words list not readable"
+        case .cancelled: "cancelled"
+        case .busy: "folder in use"
+        case .notReady: "meeting not ready"
+        }
+    }
 }
 
 /// The transcript work of each step runs through `offMainActor`. Measured in Release for a 2-hour
@@ -33,19 +61,20 @@ struct MeetingProcessor {
     private let transcribers: [Transcribing]
     private let roomLabeller: RoomLabelling
     private let summarizer: Summarizer
-    private let knownWords: () -> KnownWordsList
+    private let knownWords: () throws -> KnownWordsList
     private let knowledgeBases: @MainActor () -> [KnowledgeBaseProfile]
     private let knowledgeBaseContextProvider: KnowledgeBaseContextProvider
     private let isOrdinary: @MainActor (String) -> Bool?
     private let language: () -> MeetingLanguage
     private let now: () -> Date
 
-    /// Reads the known-words list once per summary; the list is never cached. `isOrdinary` is the
+    /// Reads the known-words list once per summary; the list is never cached. `knownWords` throws when
+    /// the list exists but cannot be read: only Update Notes stops then. `isOrdinary` is the
     /// ordinary-words check of `SoundAlikeWords`, nil for a word when this Mac cannot check it.
     init(transcribers: [Transcribing] = [WhisperKitTranscriber(), SpeechTranscriberAdapter()],
          roomLabeller: RoomLabelling,
          summarizer: Summarizer,
-         knownWords: @escaping () -> KnownWordsList,
+         knownWords: @escaping () throws -> KnownWordsList,
          knowledgeBases: @escaping @MainActor () -> [KnowledgeBaseProfile],
          knowledgeBaseContextProvider: KnowledgeBaseContextProvider = KnowledgeBaseContextProvider(),
          isOrdinary: @escaping @MainActor (String) -> Bool?,
@@ -101,7 +130,9 @@ struct MeetingProcessor {
             let list: KnownWordsList
             switch source {
             case .correctedTranscript:
-                let corrected = try await prepareCorrectedContent(in: meeting)
+                let known: KnownWordsList
+                do { known = try knownWords() } catch { return .knownWordsUnreadable }
+                let corrected = try await prepareCorrectedContent(in: meeting, list: known)
                 prepared = corrected
                 content = corrected.summaryContent
                 list = corrected.list
@@ -109,7 +140,7 @@ struct MeetingProcessor {
                 prepared = nil
                 let saved = try meeting.read(.transcript)
                 content = await offMainActor { Transcript.contentForSummary(Transcript.withoutCorrectionNote(saved)) }
-                list = knownWords()
+                list = readableKnownWords()
             }
             let result = try await summarizeContent(content, in: meeting, list: list, typedNotes: typedNotes,
                                                     engines: engines, style: style, summaryLanguage: summaryLanguage,
@@ -118,7 +149,7 @@ struct MeetingProcessor {
             switch result {
             case .written(let notes, _, _, _):
                 try prepared?.writeTranscript(to: meeting)
-                try meeting.write(SummaryDocument.markdown(title: meeting.title, body: notes), to: .summary)
+                try meeting.replaceSummary(with: SummaryDocument.markdown(title: meeting.title, body: notes))
             case .failed(let failures):
                 try prepared?.writeTranscript(to: meeting)
                 return .summaryToolFailed(failures: failures)
@@ -129,6 +160,7 @@ struct MeetingProcessor {
             return .cancelled
         } catch {
             if Task.isCancelled { return .cancelled }
+            Log.meeting.error("Could not update the notes or the summary of \(meeting.name): \(ErrorTag(error))")
             return .failed(message: error.localizedDescription)
         }
         return .updated(summary: meeting.url(for: .summary))
@@ -185,6 +217,7 @@ struct MeetingProcessor {
                     return .cancelled
                 } catch {
                     if Task.isCancelled { return .cancelled }
+                    Log.meeting.error("Could not \(step == .transcribe ? "transcribe" : "summarize", privacy: .public) \(meeting.name): \(ErrorTag(error))")
                     return fail(meeting, at: step, message: error.localizedDescription)
                 }
                 if meeting.stage() == stage {
@@ -194,8 +227,13 @@ struct MeetingProcessor {
         }
     }
 
+    /// Without `error.md` the stage stays pending, so `MeetingNotesController` keeps that failure itself.
     private func fail(_ meeting: MeetingFolder, at step: MeetingStep, message: String) -> MeetingOutcome {
-        try? meeting.write(Self.failureText(step: step, message: message, at: now()), to: .failure)
+        do {
+            try meeting.write(Self.failureText(step: step, message: message, at: now()), to: .failure)
+        } catch {
+            Log.meeting.error("Could not write error.md of \(meeting.name): \(ErrorTag(error))")
+        }
         return .failed(step, message: message)
     }
 
@@ -204,6 +242,9 @@ struct MeetingProcessor {
         let (tracks, transcriber, failures) = try await transcribeTracks(meeting, progress: progress)
         let rooms = try await labelRooms(meeting, tracks: tracks, progress: progress)
         try Task.checkCancellation()
+        if case .failed(let failure) = rooms {
+            Log.meeting.error("No room labels: \(failure.logName, privacy: .public)")
+        }
         let title = meeting.title
         let heard = await offMainActor {
             let speech = Transcript.resolvedSpeech(tracks.mapValues(\.segments), rooms: rooms, speakers: speakers)
@@ -258,6 +299,7 @@ struct MeetingProcessor {
             do {
                 try await downloading(.speaker, progress: progress) { try await roomLabeller.download(onStart: $0) }
             } catch {
+                Log.meeting.error("Speaker model download failed: \(ErrorTag(error))")
                 return .failed(.download(error.localizedDescription))
             }
         }
@@ -314,6 +356,7 @@ struct MeetingProcessor {
                 // URLSession reports a cancelled download as URLError(.cancelled),
                 // not CancellationError, so the task is asked instead.
                 if Task.isCancelled { throw error }
+                Log.meeting.error("\(transcriber.name, privacy: .public) is not used (\(String(describing: stage), privacy: .public)): \(ErrorTag(error))")
                 failures.append(TranscriberFailure(transcriber: transcriber.name, stage: stage,
                                                    message: error.localizedDescription))
             }
@@ -334,7 +377,7 @@ struct MeetingProcessor {
             Log.meeting.error("Could not delete the early text of \(meeting.name) (code \((error as NSError).code)): \(error.localizedDescription)")
         }
         let typedNotes = try TypedNotes(in: meeting)
-        let prepared = try await prepareCorrectedContent(in: meeting)
+        let prepared = try await prepareCorrectedContent(in: meeting, list: readableKnownWords())
         try prepared.writeTranscript(to: meeting)
         let content = prepared.summaryContent
         let list = prepared.list
@@ -384,7 +427,7 @@ struct MeetingProcessor {
     /// Rebuilds `transcript.md` from the heard copy without writing to disk until the caller commits,
     /// so corrections never apply twice, a removed list line undoes its replacement, and a cancelled
     /// Update Notes job leaves `transcript.md` untouched.
-    private func prepareCorrectedContent(in meeting: MeetingFolder) async throws -> CorrectedContent {
+    private func prepareCorrectedContent(in meeting: MeetingFolder, list: KnownWordsList) async throws -> CorrectedContent {
         let heard: String
         let writeHeardCopy: Bool
         do {
@@ -394,7 +437,6 @@ struct MeetingProcessor {
             heard = Transcript.withoutCorrectionNote(try meeting.read(.transcript))
             writeHeardCopy = true
         }
-        let list = knownWords()
         let (markdown, summaryContent) = await offMainActor {
             let corrected = Transcript.corrected(heard, by: list.corrector)
             return (corrected.markdown, Transcript.contentForSummary(corrected.body))
@@ -403,6 +445,9 @@ struct MeetingProcessor {
         return CorrectedContent(heard: heard, writeHeardCopy: writeHeardCopy,
                                 markdown: markdown, summaryContent: summaryContent, list: list)
     }
+
+    /// Empty for a list that cannot be read, so that a problem with the list never stops a summary.
+    private func readableKnownWords() -> KnownWordsList { (try? knownWords()) ?? .empty }
 
     /// A blank row stays in the saved file but never reaches the tool, so only `forTool` tells
     /// whether a meeting has notes.
@@ -446,8 +491,9 @@ struct MeetingProcessor {
         if Task.isCancelled { return .cancelled }
         switch result {
         case .written(_, _, let engine, let earlier):
+            Log.meeting.notice("\(engine.logLabel, privacy: .public) wrote the summary of \(meeting.name)")
             for failure in earlier {
-                Log.meeting.notice("\(engine.name, privacy: .public) wrote the notes of \(meeting.name). Earlier failure: \(failure.logMessage)")
+                Log.meeting.notice("Earlier failure: \(failure.logMessage)")
             }
         case .failed(let failures):
             for failure in failures {

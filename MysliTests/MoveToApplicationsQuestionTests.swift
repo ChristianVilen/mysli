@@ -25,4 +25,14 @@ final class MoveToApplicationsQuestionTests: XCTestCase {
         XCTAssertFalse(asks("/Users/someone/Downloads/Mysli.app", updaterIsOn: false))
         XCTAssertFalse(asks("/Users/someone/Downloads/Mysli.app", dontAskAgain: true))
     }
+
+    func testDontAskAgainDoesNotHideThatUpdatesCanFail() {
+        func updatesCanFail(_ path: String, updaterIsOn: Bool = true) -> Bool {
+            MoveToApplicationsQuestion(bundle: URL(fileURLWithPath: path, isDirectory: true), homeFolder: home,
+                                       updaterIsOn: updaterIsOn, dontAskAgain: true).updatesCanFail
+        }
+        XCTAssertTrue(updatesCanFail("/Users/someone/Downloads/Mysli.app"))
+        XCTAssertFalse(updatesCanFail("/Applications/Mysli.app"))
+        XCTAssertFalse(updatesCanFail("/Users/someone/Downloads/Mysli.app", updaterIsOn: false))
+    }
 }

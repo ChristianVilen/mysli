@@ -354,7 +354,10 @@ final class ClipboardHistoryController {
         // the delay elapses — the pasteboard write above already happened
         // and shouldn't be left half finished.
         let keystrokes = self.keystrokes
-        delay { try? keystrokes.sendPasteKeystroke() }
+        delay {
+            do { try keystrokes.sendPasteKeystroke() }
+            catch { Log.clipboard.error("The paste keystroke failed: \(ErrorTag(error))") }
+        }
     }
 
     // MARK: - Helpers

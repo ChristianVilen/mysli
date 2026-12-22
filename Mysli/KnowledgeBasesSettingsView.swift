@@ -40,7 +40,7 @@ final class KnowledgeBasesSettingsView: NSView {
         emptyCard = SettingsLayout.group([
             SettingsLayout.label("No knowledge bases configured yet.", size: 13),
             SettingsLayout.label(
-                "Add a local Markdown folder (such as an Obsidian vault or documentation folder) to pull relevant background into meeting summaries, widen Ask across your notes, and import glossary terms into Known Words.",
+                "Add a local Markdown folder (such as your Obsidian notes or a documentation folder) to pull relevant background into meeting summaries, widen Ask across your notes, and import glossary terms into Known Words.",
                 size: 11, secondary: true
             ),
         ])
@@ -59,7 +59,7 @@ final class KnowledgeBasesSettingsView: NSView {
             .init(item: .init(
                 page: .knowledgeBases,
                 title: "Add Local Folder…",
-                detail: "Connect a local Markdown vault or documentation folder.",
+                detail: "Connect a local Markdown folder.",
                 keywords: ["knowledge base", "second brain", "vault", "obsidian", "markdown", "docs", "glossary", "ai setup"]
             )) { [unowned self] in
                 .init(view: addLocalFolderButton, control: addLocalFolderButton)
@@ -106,8 +106,8 @@ final class KnowledgeBasesSettingsView: NSView {
 
         let headerRow = SettingsLayout.group([
             SettingsLayout.row(
-                "Local Markdown vault",
-                detail: "Connect an Obsidian vault, documentation folder, or plain Markdown directory.",
+                "Local knowledge base",
+                detail: "Connect your Obsidian notes, a documentation folder, or any folder of Markdown files.",
                 control: addLocalFolderButton
             )
         ])

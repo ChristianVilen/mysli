@@ -26,6 +26,7 @@ final class FakeCapture: CaptureProviding {
     var onFreeze: (() async -> Void)?
     /// Thrown in place of `result`, as when the screenshot could not be saved.
     var saveError: Error?
+    var freezeError: Error?
     private(set) var calls: [String] = []
     private(set) var lastExcludedWindowIDs: Set<CGWindowID>?
     private(set) var lastFreezeExcludedWindowIDs: Set<CGWindowID>?
@@ -33,10 +34,11 @@ final class FakeCapture: CaptureProviding {
     private(set) var lastCroppedScreenFrame: CGRect?
     private(set) var lastCroppedImage: CapturedImage?
 
-    func freeze(screenFrames: [CGRect], primaryHeight: CGFloat, excludingWindowIDs: Set<CGWindowID>) async -> [CapturedImage?] {
+    func freeze(screenFrames: [CGRect], primaryHeight: CGFloat, excludingWindowIDs: Set<CGWindowID>) async throws -> [CapturedImage?] {
         calls.append("freeze")
         lastFreezeExcludedWindowIDs = excludingWindowIDs
         await onFreeze?()
+        if let freezeError { throw freezeError }
         if let frozenImages {
             return frozenImages
         }
@@ -117,6 +119,7 @@ struct CaptureFlowTests {
             thumbnailDuration: { 5.0 },
             flash: { flashed.value.append($0) },
             alertSaveFailure: { alerts.value.append($0.localizedDescription) },
+            alertCaptureFailure: { alerts.value.append("No picture") },
             endMenuTracking: endMenuTracking,
             extraExcludedWindowIDs: extraExcludedWindowIDs,
             settleDelay: 0.05,
@@ -188,6 +191,7 @@ struct CaptureFlowTests {
         #expect(f.selection.runCount == 1)
         #expect(f.capture.calls == ["freeze"])
         #expect(f.sleeps.value.isEmpty)
+        #expect(f.alerts.value.isEmpty)
         #expect(f.thumbnails.added.isEmpty)
     }
 
@@ -256,13 +260,37 @@ struct CaptureFlowTests {
         #expect(f.selection.runCount == 2)
     }
 
-    @Test func `Failed capture shows no thumbnail`() async {
+    @Test func `Failed capture shows a message and no thumbnail`() async {
         let f = makeFixture()
         f.selection.result = .rect(CGRect(x: 0, y: 0, width: 10, height: 10), on: screen)
         f.capture.result = nil
         await f.flow.start(.interactive, layout: [screen], mouseLocation: mouseOnScreen)
         #expect(f.capture.calls == ["freeze", "crop"])
+        #expect(f.alerts.value == ["No picture"])
         #expect(f.thumbnails.added.isEmpty)
+    }
+
+    @Test func `A freeze that times out shows a message, and the next capture works`() async {
+        let endMenuCount = Box(0)
+        let f = makeFixture(endMenuTracking: { endMenuCount.value += 1 })
+        f.capture.freezeError = CaptureTimedOut()
+        await f.flow.start(.interactive, layout: [screen], mouseLocation: mouseOnScreen)
+        #expect(f.alerts.value == ["No picture"])
+        #expect(endMenuCount.value == 1)
+        #expect(f.selection.runCount == 0)
+
+        f.capture.freezeError = nil
+        f.selection.result = .rect(CGRect(x: 0, y: 0, width: 10, height: 10), on: screen)
+        await f.flow.start(.interactive, layout: [screen], mouseLocation: mouseOnScreen)
+        #expect(f.thumbnails.added.count == 1)
+        #expect(f.alerts.value == ["No picture"])
+    }
+
+    @Test func `A live capture that times out shows the capture message, not the save message`() async {
+        let f = makeFixture()
+        f.capture.saveError = CaptureTimedOut()
+        await f.flow.start(.fullScreen, layout: [screen], mouseLocation: mouseOnScreen)
+        #expect(f.alerts.value == ["No picture"])
     }
 
     @Test func `Failed save alerts with the reason and shows no thumbnail`() async {

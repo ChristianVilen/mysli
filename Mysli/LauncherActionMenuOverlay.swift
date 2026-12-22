@@ -15,7 +15,7 @@ final class LauncherActionMenuOverlay: NSView, NSTableViewDataSource, NSTableVie
     private let increaseContrast: () -> Bool
 
     private let headerLabel = NSTextField(labelWithString: "ACTIONS")
-    private let escCap = LauncherKeycapView(text: "⎋")
+    private let escCap = LauncherKeycapView(text: "Esc")
     private let tableView = NSTableView()
     private let scrollView = NSScrollView()
     private var heightConstraint: NSLayoutConstraint!

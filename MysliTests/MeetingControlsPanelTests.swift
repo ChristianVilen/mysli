@@ -395,6 +395,61 @@ final class MeetingControlsPanelTests: XCTestCase {
         XCTAssertEqual(recorder.phase, .recording)
     }
 
+    func testHideInTheTranscriptHeaderClosesOnlyTheTranscript() async throws {
+        await startMeeting()
+        sut.openTranscript()
+
+        try XCTUnwrap(allViews.compactMap { $0 as? NSButton }.first { $0.title == "Hide" && !$0.isHiddenOrHasHiddenAncestor })
+            .performClick(nil)
+
+        XCTAssertTrue(sut.isVisible)
+        XCTAssertFalse(transcriptIsShown)
+        XCTAssertEqual(sut.frame.height, pillHeight)
+    }
+
+    func testTheMicrophoneWarningMakesRoomInThePillAndGoesAway() async throws {
+        await startMeeting()
+        let recording = try XCTUnwrap(capture.recordings.last)
+        recording.activity = MicrophoneActivity()
+        hostTime = hostTime + 10
+        recorder.onControlsChange?()
+        let warning = try XCTUnwrap(allViews.first {
+            ($0 as? NSTextField)?.stringValue == MeetingPanelCopy.silentMicrophone && !$0.isHiddenOrHasHiddenAncestor
+        })
+        XCTAssertGreaterThan(sut.frame.height, pillHeight)
+        XCTAssertTrue(sut.contentView!.bounds.contains(warning.convert(warning.bounds, to: sut.contentView)))
+
+        recording.activity = MicrophoneActivity(lastBuffer: hostTime, lastSound: hostTime)
+        recorder.onControlsChange?()
+        XCTAssertTrue(warning.isHiddenOrHasHiddenAncestor)
+        XCTAssertEqual(sut.frame.height, pillHeight)
+    }
+
+    func testRecordTheRestInTheInterruptionNoticeStartsANewRecording() async throws {
+        await startMeeting()
+        capture.interrupt(reason: "The microphone was disconnected.")
+        let rest = try XCTUnwrap(button("Record the rest of the meeting"))
+        XCTAssertTrue(sut.contentView!.bounds.contains(rest.convert(rest.bounds, to: sut.contentView)))
+
+        rest.performClick(nil)
+
+        await waitUntil { recorder.phase == .recording }
+        XCTAssertEqual(capture.recordings.count, 2)
+    }
+
+    func testTheSavedNoticeOpensNotesThatAreNotSaved() async throws {
+        var opened: [MeetingFolder] = []
+        sut.onOpenUnsavedNotes = { opened.append($0) }
+        recorder.hasUnsavedNotes = { _ in true }
+        await startMeeting()
+        let meeting = try XCTUnwrap(recorder.activeMeeting)
+        recorder.stopRecording()
+
+        try XCTUnwrap(button("Open the notes that are not saved")).performClick(nil)
+
+        XCTAssertEqual(opened, [meeting])
+    }
+
     func testTheDrawerSaysWhyThereIsNoTextAndShowsTheLag() async {
         await startMeeting()
         sut.openTranscript()
@@ -668,6 +723,21 @@ final class MeetingControlsPanelTests: XCTestCase {
 
         capture.interrupt(reason: "The microphone was disconnected.")
         try snap("11-interrupted")
+
+        recorder.hasUnsavedNotes = { _ in true }
+        sut.reload()
+        try snap("12-interrupted-unsaved-notes")
+
+        await startMeeting()
+        capture.recordings.last?.activity = MicrophoneActivity()
+        hostTime = hostTime + 10
+        recorder.onControlsChange?()
+        try snap("13-no-microphone")
+        sut.openTranscript()
+        try snap("14-no-microphone-open")
+
+        recorder.stopRecording()
+        try snap("15-saved-unsaved-notes")
     }
 
     func testChoosingATranslationTargetTranslatesRemoteRowsInlineAndNextMeetingStartsClosed() async throws {

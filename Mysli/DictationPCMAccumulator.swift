@@ -3,6 +3,7 @@ import AVFAudio
 final class DictationPCMAccumulator {
     private let maximumSamples: Int
     private var samples: [Float] = []
+    private var mixer = MultichannelMixer()
     private var converter: AVAudioConverter?
     private var peak: Float = 0
     private var voicedFrames = 0
@@ -46,13 +47,14 @@ final class DictationPCMAccumulator {
     }
 
     @discardableResult
-    func append(_ input: AVAudioPCMBuffer) throws -> Double {
+    func append(_ received: AVAudioPCMBuffer) throws -> Double {
         guard finished == nil else { throw DictationCaptureFailure.conversion }
-        guard samples.count < maximumSamples, input.frameLength > 0 else { return 0 }
-        guard input.format.sampleRate > 0, input.format.channelCount > 0,
+        guard samples.count < maximumSamples, received.frameLength > 0 else { return 0 }
+        guard received.format.sampleRate > 0, received.format.channelCount > 0,
               let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1) else {
             throw DictationCaptureFailure.conversion
         }
+        let input = try mixer.mono(received)
         if converter?.inputFormat != input.format {
             converter = AVAudioConverter(from: input.format, to: format)
             converter?.downmix = true

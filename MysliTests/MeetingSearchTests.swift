@@ -1,4 +1,5 @@
 import AppKit
+import os
 import XCTest
 @testable import Mysli
 
@@ -185,7 +186,7 @@ final class MeetingSearchTests: XCTestCase {
         await split.searchCacheTask?.value
 
         // Search matches Notes body in m2; selecting it switches right pane to .notes and highlights.
-        split.sidebar.filter(by: "darkmode")
+        await split.sidebar.finishSearch(for: "darkmode")
         XCTAssertEqual(split.sidebar.visibleResults.count, 1)
         XCTAssertEqual(split.sidebar.visibleResults[0].row.meeting, m2)
         XCTAssertEqual(split.sidebar.visibleResults[0].bodyMatch?.source, .notes)
@@ -198,7 +199,7 @@ final class MeetingSearchTests: XCTestCase {
         XCTAssertNotNil(split.detail.highlightedRange)
 
         // Search matches Transcript body in m1; selecting it switches right pane back to .transcript and highlights.
-        split.sidebar.filter(by: "migration")
+        await split.sidebar.finishSearch(for: "migration")
         XCTAssertEqual(split.sidebar.visibleResults.count, 1)
         XCTAssertEqual(split.sidebar.visibleResults[0].row.meeting, m1)
         XCTAssertEqual(split.sidebar.visibleResults[0].bodyMatch?.source, .transcript)
@@ -214,7 +215,7 @@ final class MeetingSearchTests: XCTestCase {
         try m1.write("# Standup\nDiscussed launch checklist and nebula rollout.", to: .summary)
         await split.reload().value
         await split.searchCacheTask?.value
-        split.sidebar.filter(by: "nebula")
+        await split.sidebar.finishSearch(for: "nebula")
         XCTAssertEqual(split.sidebar.visibleResults.map(\.row.meeting), [m1])
         XCTAssertEqual(split.sidebar.visibleResults[0].bodyMatch?.source, .summary)
 
@@ -222,14 +223,14 @@ final class MeetingSearchTests: XCTestCase {
         currentRoot = root2
         await split.reload().value
         await split.searchCacheTask?.value
-        split.sidebar.filter(by: "nebula")
+        await split.sidebar.finishSearch(for: "nebula")
         XCTAssertTrue(split.sidebar.visibleResults.isEmpty)
-        split.sidebar.filter(by: "quantum")
+        await split.sidebar.finishSearch(for: "quantum")
         XCTAssertEqual(split.sidebar.visibleResults.map(\.row.meeting), [mOther])
 
         // Closing the viewer clears the in-memory cache.
         split.leave()
-        split.sidebar.filter(by: "quantum")
+        await split.sidebar.finishSearch(for: "quantum")
         XCTAssertTrue(split.sidebar.visibleResults.isEmpty)
     }
 
@@ -262,9 +263,110 @@ final class MeetingSearchTests: XCTestCase {
         await split.reload().value
         await split.searchCacheTask?.value
 
-        split.sidebar.filter(by: "secret")
+        await split.sidebar.finishSearch(for: "secret")
         XCTAssertTrue(split.sidebar.visibleResults.isEmpty)
-        split.sidebar.filter(by: "Live Call")
+        await split.sidebar.finishSearch(for: "Live Call")
         XCTAssertEqual(split.sidebar.visibleResults.map(\.row.meeting), [recording])
+    }
+
+    // MARK: Off the main actor
+
+    @MainActor
+    func testAnOldSearchNeverReplacesANewerOne() async throws {
+        let searches = HeldSearches()
+        let sidebar = MeetingViewerSidebarController(now: { self.now }, search: searches.run)
+        let first = MeetingLibraryRow(meeting: meeting("2026-12-08_11-00"), title: "First", start: nil, state: .done)
+        let second = MeetingLibraryRow(meeting: meeting("2026-12-08_12-00"), title: "Second", start: nil, state: .done)
+        sidebar.show(rows: [first, second], selected: nil)
+
+        sidebar.filter(by: "first")
+        let old = try XCTUnwrap(sidebar.searchTask)
+        await searches.waitForStart(of: "first")
+        sidebar.filter(by: "second")
+        let new = try XCTUnwrap(sidebar.searchTask)
+        await searches.waitForStart(of: "second")
+
+        searches.finish("second", with: [second])
+        await new.value
+        searches.finish("first", with: [first])
+        await old.value
+
+        XCTAssertEqual(sidebar.visibleRows, [second])
+    }
+
+    @MainActor
+    func testClearingTheTextDropsTheSearchAndShowsEveryRowAtOnce() async throws {
+        let searches = HeldSearches()
+        let sidebar = MeetingViewerSidebarController(now: { self.now }, search: searches.run)
+        let row = MeetingLibraryRow(meeting: meeting("2026-12-08_11-00"), title: "First", start: nil, state: .done)
+        sidebar.show(rows: [row], selected: nil)
+        sidebar.filter(by: "nothing")
+        let search = try XCTUnwrap(sidebar.searchTask)
+        await searches.waitForStart(of: "nothing")
+
+        sidebar.filter(by: "")
+        XCTAssertEqual(sidebar.visibleRows, [row])
+        searches.finish("nothing", with: [])
+        await search.value
+
+        XCTAssertEqual(sidebar.visibleRows, [row])
+    }
+
+    @MainActor
+    func testNoMatchIsCertainOnlyAfterTheMeetingTextIsRead() async throws {
+        let sidebar = MeetingViewerSidebarController(now: { self.now })
+        let row = MeetingLibraryRow(meeting: meeting("2026-12-08_11-00"), title: "First", start: nil, state: .done)
+        sidebar.setReadingText(true)
+        sidebar.show(rows: [row], selected: nil)
+        XCTAssertEqual(sidebar.note, .none)
+
+        await sidebar.finishSearch(for: "budget")
+        XCTAssertEqual(sidebar.note, .readingText)
+
+        sidebar.setReadingText(false)
+        XCTAssertEqual(sidebar.note, .noMatches)
+    }
+}
+
+extension MeetingViewerSidebarController {
+    func finishSearch(for text: String) async {
+        filter(by: text)
+        await searchTask?.value
+    }
+}
+
+/// Searches that end only when the test says so, in the order that the test wants.
+private final class HeldSearches: Sendable {
+    private struct State {
+        var held: [String: CheckedContinuation<[MeetingLibraryResult], Never>] = [:]
+        var waiting: [String: CheckedContinuation<Void, Never>] = [:]
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    @Sendable func run(_ query: MeetingSearch.Query) async -> [MeetingLibraryResult] {
+        await withCheckedContinuation { continuation in
+            let waiting = state.withLock { state in
+                state.held[query.text] = continuation
+                return state.waiting.removeValue(forKey: query.text)
+            }
+            waiting?.resume()
+        }
+    }
+
+    func waitForStart(of text: String) async {
+        await withCheckedContinuation { continuation in
+            let started = state.withLock { state in
+                if state.held[text] != nil { return true }
+                state.waiting[text] = continuation
+                return false
+            }
+            if started { continuation.resume() }
+        }
+    }
+
+    func finish(_ text: String, with rows: [MeetingLibraryRow]) {
+        let continuation = state.withLock { $0.held.removeValue(forKey: text) }
+        continuation?.resume(returning: rows.map { MeetingLibraryResult(row: $0, bodyMatch: nil) })
     }
 }

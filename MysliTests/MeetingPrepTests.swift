@@ -172,8 +172,10 @@ final class MeetingPrepTests: XCTestCase {
         store.save("Old standup draft", for: expiredEvent)
         store.save("Active lunch draft", for: activeEvent)
 
-        // Exact expiration boundary (eventEnd + 3600 == now) counts as expired.
-        currentNow = localDate(2026, 12, 20, 11, 0)
+        // One second before seven days after the end, the draft is still there.
+        currentNow = localDate(2026, 12, 27, 10, 0).addingTimeInterval(-1)
+        XCTAssertEqual(store.notes(for: expiredEvent.id), "Old standup draft")
+        currentNow = localDate(2026, 12, 27, 10, 0)
 
         XCTAssertEqual(store.notes(for: expiredEvent.id), "")
         XCTAssertEqual(store.notes(for: activeEvent.id), "Active lunch draft")
@@ -185,6 +187,24 @@ final class MeetingPrepTests: XCTestCase {
         XCTAssertFalse(rawAfterWrite.contains("Old standup draft"))
         XCTAssertTrue(rawAfterWrite.contains("Active lunch draft"))
         XCTAssertTrue(rawAfterWrite.contains("Afternoon notes"))
+    }
+
+    @MainActor
+    func testNotesStoreMovesAFileItCannotReadAsideBeforeItWrites() throws {
+        let fileURL = tempDir.appendingPathComponent("meeting-prep.json")
+        let newerVersion = Data(#"{"version":99,"drafts":[]}"#.utf8)
+        try newerVersion.write(to: fileURL)
+        let event = makeOccurrence(item: "evt-1", title: "Design Review",
+                                   start: localDate(2026, 12, 20, 14, 0), end: localDate(2026, 12, 20, 15, 0))
+        let store = MeetingPrepNotesStore(url: fileURL, now: { localDate(2026, 12, 20, 13, 0) })
+
+        store.save("Agenda", for: event)
+        store.save("Agenda, longer", for: event)
+
+        let aside = try FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("meeting-prep-unreadable-") }
+        XCTAssertEqual(try aside.map { try Data(contentsOf: $0) }, [newerVersion])
+        XCTAssertTrue(try String(contentsOf: fileURL, encoding: .utf8).contains("Agenda, longer"))
     }
 
     func testLoaderFindsNewestEarlierSeriesMeetingAppliesOverridesAndIncludesCarriedOverItems() async throws {

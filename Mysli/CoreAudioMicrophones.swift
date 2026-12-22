@@ -42,15 +42,51 @@ enum CoreAudioInput {
         return id
     }
 
-    fileprivate static func hasInput(_ id: AudioDeviceID) -> Bool {
+    /// Runs `action` on `queue` after each change of the default input device, until the app quits.
+    static func onDefaultInputChange(queue: DispatchQueue, _ action: @escaping @Sendable () -> Void) {
+        var address = property(kAudioHardwarePropertyDefaultInputDevice)
+        AudioObjectAddPropertyListenerBlock(system, &address, queue) { _, _ in action() }
+    }
+
+    static func defaultInputFormat() -> (transport: String, channels: Int, sampleRate: Int)? {
+        guard let id = defaultInputID() else { return nil }
+        var address = property(kAudioDevicePropertyNominalSampleRate)
+        var rate = Float64(0)
+        var size = UInt32(MemoryLayout<Float64>.size)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &rate) == noErr else { return nil }
+        return (transport(of: id), inputChannels(of: id), Int(rate))
+    }
+
+    private static func transport(of id: AudioDeviceID) -> String {
+        var address = property(kAudioDevicePropertyTransportType)
+        var type: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &type) == noErr else { return "unknown" }
+        return switch type {
+        case kAudioDeviceTransportTypeBuiltIn: "built-in"
+        case kAudioDeviceTransportTypeUSB: "USB"
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: "Bluetooth"
+        case kAudioDeviceTransportTypeContinuityCaptureWired, kAudioDeviceTransportTypeContinuityCaptureWireless: "iPhone"
+        case kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort: "display"
+        case kAudioDeviceTransportTypeThunderbolt: "Thunderbolt"
+        case kAudioDeviceTransportTypeAirPlay: "AirPlay"
+        case kAudioDeviceTransportTypeAggregate, kAudioDeviceTransportTypeAutoAggregate: "aggregate"
+        case kAudioDeviceTransportTypeVirtual: "virtual"
+        default: "other"
+        }
+    }
+
+    fileprivate static func hasInput(_ id: AudioDeviceID) -> Bool { inputChannels(of: id) > 0 }
+
+    private static func inputChannels(of id: AudioDeviceID) -> Int {
         var address = property(kAudioDevicePropertyStreamConfiguration, scope: kAudioDevicePropertyScopeInput)
         var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(id, &address, 0, nil, &size) == noErr, size > 0 else { return false }
+        guard AudioObjectGetPropertyDataSize(id, &address, 0, nil, &size) == noErr, size > 0 else { return 0 }
         let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment)
         defer { raw.deallocate() }
-        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, raw) == noErr else { return false }
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, raw) == noErr else { return 0 }
         return UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self))
-            .contains { $0.mNumberChannels > 0 }
+            .reduce(0) { $0 + Int($1.mNumberChannels) }
     }
 
     fileprivate static func device(_ id: AudioDeviceID) -> DictationInputDevice? {

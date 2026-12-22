@@ -52,6 +52,7 @@ final class HomeCoordinator {
     private let prepSheetSaveDebounce: Duration
 
     private var recentMeetings: [HomeRecentMeeting] = []
+    private var recentMeetingsState = HomeRecentMeetingsState.loading
     private var filedKnowledgeBases: [MeetingFolder: [String]] = [:]
     private var locallyFiledKnowledgeBases: [MeetingFolder: [String]] = [:]
     private var openWordReviewCount = 0
@@ -212,6 +213,7 @@ final class HomeCoordinator {
             )
             guard !Task.isCancelled, let self, self.recentLoadRevision == revision else { return }
             self.recentMeetings = loaded.recent
+            self.recentMeetingsState = loaded.isUnreadable ? .unreadable : .loaded
             self.openWordReviewCount = loaded.openWordReviewCount
             if enabledKBs.isEmpty {
                 self.filedKnowledgeBases = [:]
@@ -299,13 +301,15 @@ final class HomeCoordinator {
         }
 
         let snapshot = HomeSnapshot(
-            now: now(),
+            // Home shows no seconds, so two renders in one minute are equal and rebuild nothing.
+            now: Date(timeIntervalSinceReferenceDate: floor(now().timeIntervalSinceReferenceDate / 60) * 60),
             calendar: calendar(),
             meetingsEnabled: settings.meetingsEnabled,
             liveRecording: live,
             calendarAccess: services.calendarAccess(),
             upcomingMeetings: upcoming,
             recentMeetings: recentWithFiling,
+            recentMeetingsState: recentMeetingsState,
             attentionItems: attention,
             lastDictationText: services.lastDictationText(),
             canAsk: canAsk,

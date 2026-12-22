@@ -477,10 +477,13 @@ final class Settings {
         return result
     }
 
-    /// Validates `combination` for `shortcut` against modifier and duplicate rules without writing defaults.
+    /// Validates `combination` for `shortcut` without writing defaults. Only a new recording goes through these
+    /// rules: a combination that is already saved keeps working.
     func validateKeyCombination(_ combination: KeyCombination, for shortcut: HotkeyShortcut) -> ShortcutValidationError? {
         guard shortcut.isCustomizable else { return .notCustomizable }
         guard combination.hasModifier else { return .missingModifier }
+        if combination.typesText { return .typesText }
+        if combination.isEditingCommand { return .editingCommand }
         let current = shortcutCombinations
         if let conflict = HotkeyShortcut.allCases.first(where: { $0 != shortcut && current[$0] == combination }) {
             return .duplicate(conflict)

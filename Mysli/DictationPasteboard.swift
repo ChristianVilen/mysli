@@ -18,6 +18,9 @@ protocol DictationPasteboardAccess: AnyObject {
     var items: [any DictationPasteboardItem] { get throws }
     /// Throws only before ownership changes. A partial write returns its owned count.
     func replace(with snapshot: DictationPasteSnapshot) throws -> DictationPasteWrite
+    /// Writes the text with the transient marker, and runs `onRead` when a process first reads the text.
+    /// Throws and returns as `replace(with:)`.
+    func offer(_ text: String, onRead: @escaping @MainActor () -> Void) throws -> DictationPasteWrite
 }
 
 enum DictationPasteError: Error, Equatable { case snapshot, changed, write, restore }
@@ -36,6 +39,7 @@ final class DictationPasteboard: DictationPasting {
     private let keystrokes: any KeystrokeSending
     private let schedule: DictationSchedule
     private let settleInterval: Double
+    private let readLimit: Double
     private let adoptOwnWrite: (Int) -> Void
     private(set) var isBusy = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
@@ -45,11 +49,13 @@ final class DictationPasteboard: DictationPasting {
          keystrokes: any KeystrokeSending = CGEventKeystrokeSender(),
          schedule: @escaping DictationSchedule,
          settleInterval: Double = 0.15,
+         readLimit: Double = 1,
          adoptOwnWrite: @escaping (Int) -> Void) {
         self.board = board
         self.keystrokes = keystrokes
         self.schedule = schedule
         self.settleInterval = settleInterval
+        self.readLimit = readLimit
         self.adoptOwnWrite = adoptOwnWrite
     }
 
@@ -92,18 +98,17 @@ final class DictationPasteboard: DictationPasting {
         }
         guard board.changeCount == baseline else { throw DictationPasteError.changed }
         try Task.checkCancellation()
-        let write = try board.replace(with: [[.string: Data(text.value.utf8),
-                                              .init("org.nspasteboard.TransientType"): Data()]])
+        let read = FirstRead()
+        let write = try board.offer(text.value, onRead: { read.happened() })
         var failure: Error?
         do {
             guard write.succeeded else { throw DictationPasteError.write }
             guard board.changeCount == write.changeCount else { throw DictationPasteError.changed }
             try Task.checkCancellation()
             try keystrokes.sendPasteKeystroke()
-            // CGEvent posting has no consumption acknowledgement. Cancellation must still wait.
-            await withCheckedContinuation { continuation in
-                _ = schedule(settleInterval) { continuation.resume() }
-            }
+            // A slow app reads the clipboard late, and then the old content must not be back yet. Cancellation must
+            // still wait. A clipboard manager that ignores the transient marker can read first and start the short wait.
+            await read.wait(settleInterval: settleInterval, limit: readLimit, schedule: schedule)
             try Task.checkCancellation()
         } catch { failure = error }
         if board.changeCount == write.changeCount {
@@ -113,11 +118,46 @@ final class DictationPasteboard: DictationPasting {
         }
         if let failure { throw failure }
     }
+
+    /// Ends the wait a short time after the first read, or at the limit when nothing reads the text.
+    @MainActor
+    private final class FirstRead {
+        private var isRead = false
+        private var continuation: CheckedContinuation<Void, Never>?
+        private var startSettling: (() -> Void)?
+
+        func happened() {
+            guard !isRead else { return }
+            isRead = true
+            startSettling?()
+        }
+
+        func wait(settleInterval: Double, limit: Double, schedule: @escaping DictationSchedule) async {
+            await withCheckedContinuation { continuation in
+                self.continuation = continuation
+                let settle = { _ = schedule(settleInterval) { self.finish() } }
+                guard !isRead else { settle(); return }
+                let cancelLimit = schedule(limit) {
+                    Log.dictation.notice("No app read the pasted text in \(limit) s")
+                    self.finish()
+                }
+                startSettling = { cancelLimit(); settle() }
+            }
+        }
+
+        private func finish() {
+            continuation?.resume()
+            continuation = nil
+            startSettling = nil
+        }
+    }
 }
 
 @MainActor
 final class NativeDictationPasteboard: DictationPasteboardAccess {
     private let pasteboard: NSPasteboard
+    /// The pasteboard item does not say that it keeps its provider alive.
+    private var provider: TextProvider?
 
     init(pasteboard: NSPasteboard = .general) { self.pasteboard = pasteboard }
 
@@ -139,6 +179,19 @@ final class NativeDictationPasteboard: DictationPasteboardAccess {
             }
             return item
         }
+        return write(items)
+    }
+
+    func offer(_ text: String, onRead: @escaping @MainActor () -> Void) throws -> DictationPasteWrite {
+        let item = NSPasteboardItem()
+        let provider = TextProvider(text: text, onRead: onRead)
+        guard item.setDataProvider(provider, forTypes: [.string]),
+              item.setData(Data(), forType: .init("org.nspasteboard.TransientType")) else { throw DictationPasteError.write }
+        self.provider = provider
+        return write([item])
+    }
+
+    private func write(_ items: [NSPasteboardItem]) -> DictationPasteWrite {
         let count = pasteboard.clearContents()
         guard pasteboard.changeCount == count else {
             return DictationPasteWrite(changeCount: count, succeeded: false)
@@ -146,6 +199,22 @@ final class NativeDictationPasteboard: DictationPasteboardAccess {
         // writeObjects adds to this ownership without incrementing the returned count.
         let succeeded = items.isEmpty || pasteboard.writeObjects(items)
         return DictationPasteWrite(changeCount: count, succeeded: succeeded)
+    }
+
+    /// AppKit asks for the text on the main thread, one time, when a process reads it. A read of only the types does not ask.
+    private final class TextProvider: NSObject, NSPasteboardItemDataProvider {
+        private let text: String
+        private let onRead: @MainActor () -> Void
+        init(text: String, onRead: @escaping @MainActor () -> Void) {
+            self.text = text
+            self.onRead = onRead
+        }
+
+        nonisolated func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+                                    provideDataForType type: NSPasteboard.PasteboardType) {
+            item.setString(text, forType: type)
+            Task { @MainActor in onRead() }
+        }
     }
 
     private struct NativeItem: DictationPasteboardItem {

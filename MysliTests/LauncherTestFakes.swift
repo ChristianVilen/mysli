@@ -414,9 +414,32 @@ final class FakeLauncherFileIndex: LauncherFileIndexing {
         var stopCount = 0
         var suspendedContinuations: [CheckedContinuation<[LauncherFileMatch], Never>] = []
         var suspendNextSearch = false
+        var readyWaiters: [CheckedContinuation<Void, Never>] = []
     }
 
     private let lock = OSAllocatedUnfairLock(initialState: State())
+
+    var hasReadyWaiter: Bool { lock.withLock { !$0.readyWaiters.isEmpty } }
+
+    func waitUntilReady() async {
+        await withCheckedContinuation { waiter in
+            let waits = lock.withLock { state -> Bool in
+                guard state.indexState == .indexing else { return false }
+                state.readyWaiters.append(waiter)
+                return true
+            }
+            if !waits { waiter.resume() }
+        }
+    }
+
+    func finishIndexing(entryCount: Int) {
+        let waiters = lock.withLock { state in
+            state.indexState = .ready(entryCount: entryCount)
+            defer { state.readyWaiters = [] }
+            return state.readyWaiters
+        }
+        waiters.forEach { $0.resume() }
+    }
 
     var indexState: LauncherFileIndexState {
         get { lock.withLock(\.indexState) }

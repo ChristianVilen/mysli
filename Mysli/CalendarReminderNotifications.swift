@@ -61,7 +61,14 @@ final class CalendarReminderNotifications: CalendarReminderNotifying {
         await task.value
     }
     func authorizationGranted() async -> Bool { await calls.authorized() }
-    func requestAccess() async -> Bool { (try? await calls.requestAccess()) == true }
+    func requestAccess() async -> Bool {
+        do {
+            return try await calls.requestAccess()
+        } catch {
+            Log.meeting.error("Could not ask for notification permission: \(ErrorTag(error))")
+            return false
+        }
+    }
     func add(_ reminder: CalendarReminder) async throws {
         adding.insert(reminder.token)
         defer { adding.remove(reminder.token); invalidated.remove(reminder.token) }

@@ -111,6 +111,24 @@ struct TilingLayoutEngine {
         Self.workArea(for: context.visibleFrame, stageStripTakesSpace: context.stageStripTakesSpace)
     }
 
+    func adjacentWorkArea(in context: TilingContext) -> CGRect? {
+        context.adjacent.map {
+            Self.workArea(for: $0.visibleFrame,
+                          stageStripTakesSpace: context.stageManagerEnabled && $0.windowCount >= 2)
+        }
+    }
+
+    /// Moves `frame` inside `area` without a resize. The top left corner of a
+    /// frame that is larger than `area` stays visible, because the title bar is there.
+    static func shifted(_ frame: CGRect, inside area: CGRect) -> CGRect {
+        CGRect(
+            x: max(min(frame.minX, area.maxX - frame.width), area.minX),
+            y: min(max(frame.minY, area.minY), area.maxY - frame.height),
+            width: frame.width,
+            height: frame.height
+        )
+    }
+
     static func workArea(for visibleFrame: CGRect, stageStripTakesSpace: Bool) -> CGRect {
         guard stageStripTakesSpace else { return visibleFrame }
         let leftInset = (stageManagerLeftInsetFraction * visibleFrame.width).rounded()
@@ -187,9 +205,7 @@ struct TilingLayoutEngine {
         }
         let alreadyAtTarget = Self.isWithinTolerance(currentFrame, target) || matchesLastHalf
         if alreadyAtTarget {
-            guard let adjacent = context.adjacent else { return nil }
-            let adjacentStageStrip = context.stageManagerEnabled && adjacent.windowCount >= 2
-            let adjacentArea = Self.workArea(for: adjacent.visibleFrame, stageStripTakesSpace: adjacentStageStrip)
+            guard let adjacentArea = adjacentWorkArea(in: context) else { return nil }
             // Step across the shared bezel onto the adjacent screen's near half
             // (e.g. L-right + Right -> R-left, L-left + Left -> R-right).
             let landedDirection = direction.opposite

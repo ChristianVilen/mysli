@@ -5,7 +5,7 @@ import Foundation
 @MainActor
 final class MeetingPrepNotesStore {
     static let fileName = "meeting-prep.json"
-    static let expirationInterval: TimeInterval = 3_600
+    static let expirationInterval: TimeInterval = 7 * 86_400
     static let maxDraftBytes = 32_768
     private static let schemaVersion = 1
     private static let maxDrafts = 256
@@ -32,6 +32,8 @@ final class MeetingPrepNotesStore {
     let url: URL
     private let now: () -> Date
     private var loaded = false
+    /// The file holds something that this version cannot read, so the next write moves it aside first.
+    private var fileIsUnreadable = false
     private var drafts: [CalendarOccurrence.ID: Draft] = [:]
 
     init(url: URL = MeetingPrepNotesStore.defaultFileURL,
@@ -130,9 +132,13 @@ final class MeetingPrepNotesStore {
     private func loadIfNeeded() {
         guard !loaded else { return }
         loaded = true
-        guard case .loaded(let raw) = RegularTextFile.read(url, maxBytes: Self.maxBytes),
+        let outcome = RegularTextFile.read(url, maxBytes: Self.maxBytes)
+        guard outcome != .missing else { return }
+        guard case .loaded(let raw) = outcome,
               let document = try? JSONDecoder().decode(StoredDocument.self, from: Data(raw.utf8)),
               document.version == Self.schemaVersion else {
+            fileIsUnreadable = true
+            Log.meeting.error("Could not read the meeting prep notes file.")
             return
         }
         var map: [CalendarOccurrence.ID: Draft] = [:]
@@ -153,6 +159,7 @@ final class MeetingPrepNotesStore {
                 at: url.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
+            try moveUnreadableFileAside()
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             let data = try encoder.encode(StoredDocument(version: Self.schemaVersion, drafts: sorted))
@@ -160,5 +167,14 @@ final class MeetingPrepNotesStore {
         } catch {
             Log.meeting.error("Could not save meeting prep notes: \(ErrorTag(error), privacy: .public)")
         }
+    }
+
+    private func moveUnreadableFileAside() throws {
+        guard fileIsUnreadable else { return }
+        if FileManager.default.fileExists(atPath: url.path) {
+            let name = "\(url.deletingPathExtension().lastPathComponent)-unreadable-\(UUID().uuidString).json"
+            try FileManager.default.moveItem(at: url, to: url.deletingLastPathComponent().appendingPathComponent(name))
+        }
+        fileIsUnreadable = false
     }
 }

@@ -38,6 +38,7 @@ final class CalendarReminderTests: XCTestCase {
         CalendarReminderController(source: source, notifications: notices, recorder: recorder,
                                    driver: driver, settings: settings,
                                    store: CalendarReminderStore(fileURL: receiptsURL, legacyDefaults: defaults),
+                                   notifier: FakeNotifier(),
                                    now: { self.time })
     }
 
@@ -428,7 +429,8 @@ final class CalendarReminderTests: XCTestCase {
         let adapter = CalendarReminderNotifications(calls: center.calls)
         sut = CalendarReminderController(source: source, notifications: adapter, recorder: recorder,
             driver: driver, settings: settings,
-            store: CalendarReminderStore(fileURL: receiptsURL, legacyDefaults: defaults), now: { self.time })
+            store: CalendarReminderStore(fileURL: receiptsURL, legacyDefaults: defaults),
+            notifier: FakeNotifier(), now: { self.time })
         var release: CheckedContinuation<Void, Never>?
         center.addWait = { await withCheckedContinuation { release = $0 } }
         let enabling = Task { await self.sut.setEnabled(true) }
@@ -745,8 +747,11 @@ final class CalendarRecorderFake: CalendarReminderRecording {
     var controlsShown = 0
     func showControls() { controlsShown += 1 }
     var duringStart: (() async -> Void)?
-    func startRecording(title: String?, seriesID: String?, initialNotes: String?) async -> UUID? {
+    var sources: [RecordingCommandSource] = []
+    func startRecording(title: String?, seriesID: String?, initialNotes: String?,
+                        source: RecordingCommandSource) async -> UUID? {
         guard activeSessionID == nil else { return nil }
+        sources.append(source)
         if failNextStart {
             failNextStart = false
             return nil

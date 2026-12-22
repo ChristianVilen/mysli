@@ -328,7 +328,8 @@ final class OnDeviceSummaryTests: XCTestCase {
         let kbDir = try makeTemporaryDirectory()
         let kbProfile = KnowledgeBaseProfile(name: "KB", kind: .localFolder(path: kbDir.path))
         let store = LocalMarkdownKnowledgeBase(profile: kbProfile)
-        let filer = KnowledgeBaseFiler(runner: runner, keys: keys, transport: transport, shellPaths: .inert, isExecutable: { _ in true })
+        let filer = KnowledgeBaseFiler(runner: runner, keys: keys, transport: transport, shellPaths: .inert,
+                                       isOrdinary: { _ in nil }, isExecutable: { _ in true })
         let draftOutcome = await filer.draft(meeting: meeting, title: "Sync", mode: .create, store: store, engines: [.appleOnDevice])
         XCTAssertEqual(draftOutcome, .failed([.unsupportedOnDevice(.knowledgeBaseDraft)]))
 

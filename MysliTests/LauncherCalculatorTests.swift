@@ -14,11 +14,13 @@ final class LauncherCalculatorTests: XCTestCase {
 
     private func makeCalculator(
         now: Date = LauncherCalculatorTests.fixedDate,
-        localTimeZone: TimeZone = LauncherCalculatorTests.helsinki
+        localTimeZone: TimeZone = LauncherCalculatorTests.helsinki,
+        locale: String = "fi_FI"
     ) -> LauncherCalculator {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = localTimeZone
-        return LauncherCalculator(now: { now }, calendar: cal, localTimeZone: localTimeZone)
+        return LauncherCalculator(now: { now }, calendar: cal, localTimeZone: localTimeZone,
+                                  locale: Locale(identifier: locale))
     }
 
     // MARK: - Strict Non-Triggers
@@ -81,6 +83,14 @@ final class LauncherCalculatorTests: XCTestCase {
             "2e",
             "1e5",
             "((42))",
+            "2026-12-22",
+            "22-12-2026",
+            "2026/12/22",
+            "555-1234",
+            "555-123-4567",
+            "+1-555-123-4567",
+            "040-1234567",
+            "1,00,000 * 2",
             String(repeating: "(", count: 100) + "1+1" + String(repeating: ")", count: 100),
         ]
 
@@ -143,6 +153,62 @@ final class LauncherCalculatorTests: XCTestCase {
         XCTAssertEqual(calc.evaluate("10000000000000.1 + 0.2")?.copyValue, "10000000000000.3")
     }
 
+    func testSubtractionStillWorksWhenItDoesNotLookLikeADateOrAPhoneNumber() {
+        let calc = makeCalculator()
+
+        XCTAssertEqual(calc.evaluate("100-20")?.copyValue, "80")
+        XCTAssertEqual(calc.evaluate("2026 - 12 - 22")?.copyValue, "1992")
+        XCTAssertEqual(calc.evaluate("555 - 1234")?.copyValue, "-679")
+    }
+
+    func testCommaBeforeThreeDigitsFollowsTheNumberFormatOfTheMac() {
+        let american = makeCalculator(locale: "en_US")
+        XCTAssertEqual(american.evaluate("1,000 * 3")?.copyValue, "3000")
+        XCTAssertEqual(american.evaluate("12,5 * 4")?.copyValue, "50")
+        XCTAssertEqual(american.evaluate("0,125 * 8")?.copyValue, "1")
+        XCTAssertEqual(american.evaluate("1,000 m in km")?.copyValue, "1")
+
+        let finnish = makeCalculator(locale: "fi_FI")
+        XCTAssertEqual(finnish.evaluate("1,000 * 3")?.copyValue, "3")
+        XCTAssertNil(finnish.evaluate("1,000 * 3")?.note)
+
+        // More than one comma, or a dot after it, can only be a thousands separator.
+        XCTAssertEqual(finnish.evaluate("1,000,000 * 3")?.copyValue, "3000000")
+        XCTAssertEqual(finnish.evaluate("1,234.5 * 2")?.copyValue, "2469")
+    }
+
+    func testAnUnclearCommaNumberShowsHowItWasRead() {
+        // Swiss German groups with ’ and has a decimal point, so it says nothing about a comma.
+        let swiss = makeCalculator(locale: "de_CH")
+
+        let result = swiss.evaluate("1,250 * 4")
+        XCTAssertEqual(result?.copyValue, "5")
+        XCTAssertEqual(result?.note, "1,250 read as 1.25")
+        XCTAssertNil(swiss.evaluate("12,5 * 4")?.note)
+    }
+
+    func testLargeIntegersKeepEachDigit() {
+        let calc = makeCalculator()
+
+        XCTAssertEqual(calc.evaluate("123456789*987654321")?.copyValue, "121932631112635269")
+        XCTAssertEqual(calc.evaluate("2^64")?.copyValue, "18446744073709551616")
+        XCTAssertEqual(calc.evaluate("-(9007199254740993 + 2)")?.copyValue, "-9007199254740995")
+        XCTAssertEqual(calc.evaluate("121932631112635269 / 987654321")?.copyValue, "123456789")
+        XCTAssertEqual(calc.evaluate("121932631112635269 % 10")?.copyValue, "9")
+        XCTAssertEqual(calc.evaluate("7 / 2")?.copyValue, "3.5")
+        // Past 38 digits the result is rounded, not wrong.
+        XCTAssertEqual(calc.evaluate("10^30 * 10^30")?.copyValue, "1e+60")
+    }
+
+    func testTimeZoneIsReadAtEachCalculation() {
+        nonisolated(unsafe) var zone = Self.helsinki
+        let calc = LauncherCalculator(now: { Self.fixedDate }, localTimeZone: zone)
+        XCTAssertEqual(calc.evaluate("now in here")?.copyValue, "14:00")
+
+        zone = Self.utc
+        XCTAssertEqual(calc.evaluate("now in here")?.copyValue, "12:00")
+    }
+
     func testSmallNumberScientificThresholdAndUnicodeMinus() throws {
         let calc = makeCalculator()
 
@@ -196,6 +262,18 @@ final class LauncherCalculatorTests: XCTestCase {
         XCTAssertEqual(calc.evaluate("20% of (200 + 250)")?.formattedValue, "90")
         XCTAssertEqual(calc.evaluate("20% * 450")?.formattedValue, "90")
         XCTAssertEqual(calc.evaluate("450 * 20%")?.formattedValue, "90")
+    }
+
+    func testPercentOfIsOneTermOfALongerCalculation() {
+        let calc = makeCalculator()
+
+        XCTAssertEqual(calc.evaluate("10 + 20% of 50")?.copyValue, "20")
+        XCTAssertEqual(calc.evaluate("100 - 20% of 50")?.copyValue, "90")
+        XCTAssertEqual(calc.evaluate("50% of 200 + 10")?.copyValue, "110")
+        XCTAssertEqual(calc.evaluate("50% of 20% of 200")?.copyValue, "20")
+        XCTAssertEqual(calc.evaluate("100 + 20%")?.copyValue, "120")
+        XCTAssertNil(calc.evaluate("20% of"))
+        XCTAssertNil(calc.evaluate("20% of 50%"))
     }
 
     // MARK: - Base Conversions

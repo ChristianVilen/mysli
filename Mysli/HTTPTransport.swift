@@ -39,6 +39,7 @@ extension HTTPTransport {
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
                 throw CancellationError()
             }
+            Log.app.error("Request to \(request.url?.host() ?? "no host", privacy: .public) got no reply: \(ErrorTag(error))")
             if (error as? URLError)?.code == .timedOut { throw LLMError.timedOut }
             throw LLMError.network(error.localizedDescription)
         }

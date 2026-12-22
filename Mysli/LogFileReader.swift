@@ -64,6 +64,26 @@ actor LogFileReader: LogReading {
         return result
     }
 
+    struct PreviousRun: Sendable {
+        let processID: Int32
+        let lastLine: Date
+        let didQuit: Bool
+    }
+
+    /// The process that wrote the newest line before `processID` did. Reads only the end of a file.
+    func previousRun(before processID: Int32, quitLine: String) throws -> PreviousRun? {
+        let files = try LogFileEntry.list(in: folder, timeZone: timeZone())
+        for file in files.sorted(by: { $0.url.lastPathComponent > $1.url.lastPathComponent }) {
+            let text = String(decoding: try Self.readFile(file.url, onlyLast: 65_536), as: UTF8.self)
+            let lines = text.components(separatedBy: "\n").compactMap(LogLine.init(parsing:))
+            guard let last = lines.last(where: { $0.processID != processID }) else { continue }
+            // Not only the last line: a background task can write one more line while the app quits.
+            let didQuit = lines.contains { $0.processID == last.processID && $0.message == quitLine }
+            return PreviousRun(processID: last.processID, lastLine: last.date, didQuit: didQuit)
+        }
+        return nil
+    }
+
     /// A daily file is named for the day in the time zone that wrote it. Time zones run from UTC-12
     /// to UTC+14, so after a time-zone change a file named up to two days before or after the range
     /// can hold rows from inside the range.
@@ -86,7 +106,7 @@ actor LogFileReader: LogReading {
         let rows: [LogRow]
     }
 
-    private static func readFile(_ url: URL) throws -> Data {
+    private static func readFile(_ url: URL, onlyLast limit: Int64 = .max) throws -> Data {
         let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { throw systemError() }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
@@ -94,7 +114,8 @@ actor LogFileReader: LogReading {
         var info = stat()
         guard fstat(descriptor, &info) == 0 else { throw systemError() }
         guard info.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EINVAL) }
-        var remaining = info.st_size
+        var remaining = min(info.st_size, limit)
+        try handle.seek(toOffset: UInt64(info.st_size - remaining))
         var data = Data()
         while remaining > 0 {
             try Task.checkCancellation()

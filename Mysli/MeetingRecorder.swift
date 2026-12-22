@@ -41,6 +41,36 @@ struct MeetingControls: Equatable {
     let status: Status
     /// Recorded seconds. Nil outside a meeting.
     let recordedTime: TimeInterval?
+    var hasSilentMicrophone = false
+    /// The meeting that ended waits, because its typed notes are not on disk.
+    var hasUnsavedNotes = false
+}
+
+/// Who started or stopped a recording. For the log.
+enum RecordingCommandSource: String, PublicLogValue {
+    case menu, home, launcher, panel, reminder, autoRecord, quit, unknown
+
+    var description: String { rawValue }
+}
+
+/// Why nothing useful comes from the microphone. `rawValue` is for the log.
+enum MicrophoneFault: String {
+    case noBuffers = "no buffers"
+    case digitalSilence = "digital silence"
+
+    static let noBuffersLimit: TimeInterval = 10
+    static let digitalSilenceLimit: TimeInterval = 30
+
+    /// `since` is the last start or resume: nothing is expected from before it.
+    init?(_ activity: MicrophoneActivity, since: HostTime, now: HostTime) {
+        if now - max(activity.lastBuffer ?? since, since) >= Self.noBuffersLimit {
+            self = .noBuffers
+        } else if now - max(activity.lastSound ?? since, since) >= Self.digitalSilenceLimit {
+            self = .digitalSilence
+        } else {
+            return nil
+        }
+    }
 }
 
 /// One-shot requests from the recorder to the panel, for things that are not state.
@@ -65,11 +95,13 @@ final class MeetingRecorder {
             case .active(let meeting): return meeting.state.clock.isPaused ? .paused : .recording
             }
         }
+    }
 
-        var isControlsHidden: Bool {
-            guard case .active(let meeting) = self else { return false }
-            return meeting.state.isHidden
-        }
+    /// A share is about the screen, not about one meeting, so it outlasts a recording.
+    private enum Sharing {
+        case none
+        case hiding
+        case shownByUser
     }
 
     private enum EndNotice {
@@ -87,20 +119,13 @@ final class MeetingRecorder {
     /// Dropped at Stop, interruption, or quit to release the folder lock and all live state.
     private struct ActiveMeeting {
         struct State: Equatable {
-            enum Sharing: Equatable {
-                case none
-                case hiding
-                case shownByUser
-            }
-
             /// The only clock that changes. `handle` gets a copy after each change.
             var clock: RecordingClock
+            /// When the recording started or resumed last.
+            var listeningSince: HostTime
             var live = LiveTranscript()
             var liveEngine: LiveEngine?
             var isUserHidden = false
-            var sharing: Sharing = .none
-
-            var isHidden: Bool { isUserHidden || sharing == .hiding }
         }
 
         let session: Session
@@ -139,6 +164,7 @@ final class MeetingRecorder {
     private let now: () -> Date
     private let hostNow: () -> HostTime
     private let closeSavedNoticeLater: @MainActor (@escaping @MainActor () -> Void) -> Void
+    private let limitStart: @MainActor (@escaping @MainActor () -> Void) -> Void
     private let displayTickInterval: TimeInterval
     /// Nil: the recording gets no early transcript.
     private let earlyTranscript: (@MainActor (MeetingFolder, MeetingLanguage) -> EarlyTranscriptWorker)?
@@ -160,6 +186,13 @@ final class MeetingRecorder {
             onControlsChange?()
         }
     }
+    private var sharing: Sharing = .none {
+        didSet { if sharing != oldValue { onControlsChange?() } }
+    }
+    /// The meeting that the end notice is about.
+    private var ended: (session: Session, folder: MeetingFolder)?
+    /// The fault that the log already has.
+    private var loggedMicrophoneFault: MicrophoneFault?
     /// Runs only while recording; the displayed time stops while paused.
     private var displayTimer: Timer?
 
@@ -173,9 +206,26 @@ final class MeetingRecorder {
     /// The meeting controls panel: anything it draws changed.
     var onControlsChange: (@MainActor () -> Void)?
     var onControlsRequest: (@MainActor (MeetingControlsRequest) -> Void)?
+    var hasUnsavedNotes: ((MeetingFolder) -> Bool)?
+    /// Starts the recording for the one calendar event that runs now. Returns false, and starts
+    /// nothing, when there is no such event.
+    var startForRunningEvent: ((RecordingCommandSource) async -> Bool)?
 
     var phase: RecorderPhase { state.phase }
-    var isControlsHidden: Bool { state.isControlsHidden }
+    var isControlsHidden: Bool {
+        switch state {
+        case .idle: return false
+        case .starting: return hidesMeetingText
+        case .active(let meeting): return meeting.state.isUserHidden || hidesMeetingText
+        }
+    }
+    /// True while the user shares the screen: no notes and no transcript may show.
+    var hidesMeetingText: Bool { sharing == .hiding }
+    /// The meeting of the end notice, while its typed notes are not on disk.
+    var endedMeetingWithUnsavedNotes: MeetingFolder? {
+        guard case .idle(_?) = state, let folder = ended?.folder, hasUnsavedNotes?(folder) == true else { return nil }
+        return folder
+    }
     var activeMeeting: MeetingFolder? {
         guard case .active(let meeting) = state else { return nil }
         return meeting.folder
@@ -204,7 +254,7 @@ final class MeetingRecorder {
 
     func stopRecording(ifSession session: UUID) {
         guard activeSessionID == session else { return }
-        stopRecording()
+        stopRecording(source: .reminder)
     }
 
     /// Nil outside a meeting. It stands still while paused.
@@ -273,18 +323,27 @@ final class MeetingRecorder {
         case .idle(nil):
             return nil
         case .idle(.saved?):
+            guard !hidesMeetingText else { return nil }
             status = .saved
         case .idle(.interrupted(let reason)?):
+            // Also on a shared screen: the user must know that nothing is recorded now.
             status = .interrupted(reason: reason)
         case .starting:
+            guard !hidesMeetingText else { return nil }
             status = .starting
         case .active(let meeting):
-            let current = meeting.state
-            guard !current.isHidden else { return nil }
-            return MeetingControls(status: current.clock.isPaused ? .paused : .recording,
-                                   recordedTime: current.clock.recordedTime(at: hostNow()))
+            guard !isControlsHidden else { return nil }
+            let clock = meeting.state.clock
+            return MeetingControls(status: clock.isPaused ? .paused : .recording,
+                                   recordedTime: clock.recordedTime(at: hostNow()),
+                                   hasSilentMicrophone: microphoneFault(in: meeting) != nil)
         }
-        return MeetingControls(status: status, recordedTime: nil)
+        return MeetingControls(status: status, recordedTime: nil, hasUnsavedNotes: endedMeetingWithUnsavedNotes != nil)
+    }
+
+    private func microphoneFault(in meeting: ActiveMeeting) -> MicrophoneFault? {
+        guard !meeting.state.clock.isPaused else { return nil }
+        return MicrophoneFault(meeting.handle.microphoneActivity(), since: meeting.state.listeningSince, now: hostNow())
     }
 
     init(permissions: PermissionsManager,
@@ -300,7 +359,8 @@ final class MeetingRecorder {
          alertStartFailure: @escaping @MainActor (String, Bool) -> Bool = MeetingRecorder.showStartFailureAlert,
          now: @escaping () -> Date = { Date() },
          hostNow: @escaping () -> HostTime = HostTime.now,
-         closeSavedNoticeLater: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = MeetingRecorder.afterSixSeconds,
+         closeSavedNoticeLater: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = { MeetingRecorder.after(6, $0) },
+         limitStart: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = { MeetingRecorder.after(15, $0) },
          displayTickInterval: TimeInterval = 1,
          earlyTranscript: (@MainActor (MeetingFolder, MeetingLanguage) -> EarlyTranscriptWorker)? = nil,
          log: Log = .meeting) {
@@ -318,6 +378,7 @@ final class MeetingRecorder {
         self.now = now
         self.hostNow = hostNow
         self.closeSavedNoticeLater = closeSavedNoticeLater
+        self.limitStart = limitStart
         self.displayTickInterval = displayTickInterval
         self.earlyTranscript = earlyTranscript
         self.log = log
@@ -340,29 +401,45 @@ final class MeetingRecorder {
 
     func toggleRecording() async {
         switch state {
-        case .idle: _ = await startRecording()
-        case .active: stopRecording()
+        case .idle: await startManually(from: .menu)
+        case .active: stopRecording(source: .menu)
         case .starting: break
         }
     }
 
-    func startRecording(title: String? = nil, seriesID: String? = nil, initialNotes: String? = nil) async -> UUID? {
+    /// For a start that names no event. It links the calendar event that runs now, if there is one.
+    func startManually(from source: RecordingCommandSource) async {
+        guard case .idle = state else { return }
+        if let startForRunningEvent, await startForRunningEvent(source) { return }
+        _ = await startRecording(source: source)
+    }
+
+    /// After an interruption: a new recording with the same title and series.
+    func recordRest() async {
+        guard case .idle(.interrupted?) = state, let session = ended?.session else { return }
+        _ = await startRecording(title: session.title, seriesID: session.seriesID, source: .panel)
+    }
+
+    func startRecording(title: String? = nil, seriesID: String? = nil, initialNotes: String? = nil,
+                        source: RecordingCommandSource = .unknown) async -> UUID? {
         guard case .idle = state else { return nil }
+        log.notice("Meeting recording start requested: source=\(source)")
         let seedNotes = Self.validatedSeedNotes(initialNotes)
         let session = Session(id: UUID(), title: title.flatMap(MeetingTitle.normalized),
                               seriesID: seriesID.flatMap(MeetingFolder.normalizedSeriesID))
         let namesEnabled = teamsSpeakerNamesEnabled()
         state = .starting(session, folder: nil)
         notifier.requestPermission()
-        let reason = await missingGrant()
+        let missing = await missingGrant()
         guard activeSessionID == session.id else { return nil }
         guard !Task.isCancelled else {
             state = .idle(notice: nil)
             return nil
         }
-        if let reason {
+        if let missing {
             state = .idle(notice: nil)
-            if alertStartFailure(reason, true) { onShowPermissions?() }
+            log.error("Meeting recording did not start: missing permission=\(missing.rawValue, privacy: .public)")
+            if alertStartFailure(missing.reason, true) { onShowPermissions?() }
             return nil
         }
         do {
@@ -378,9 +455,7 @@ final class MeetingRecorder {
                 let clock = RecordingClock(origin: hostNow())
                 let handle: ActiveRecording
                 do {
-                    handle = try await capture.start(into: meeting, clock: clock) { [weak self] reason in
-                        self?.handleInterruption(of: meeting, reason: reason)
-                    }
+                    handle = try await startCapture(into: meeting, clock: clock)
                 } catch {
                     // The capture never ran, so the track files that it made hold no audio. Without
                     // them the folder has no stage, and the catch below removes it before recovery sees it.
@@ -395,14 +470,15 @@ final class MeetingRecorder {
                     return nil
                 }
                 if let reason = handle.endReason {
-                    endRecording(meeting, interruptedBecause: reason)
+                    endRecording(meeting, session: session, interruptedBecause: reason)
                 } else {
                     Log.teams.notice(TeamsSpeakerRecording.startLine(enabled: namesEnabled,
                                                                      accessibilityGranted: permissions.accessibility))
                     let speakers = namesEnabled ? TeamsSpeakerRecording(observer: teamsSpeakerObserver) : nil
                     speakers?.resume(at: hostNow())
                     let meetingLanguage = language()
-                    var activeState = ActiveMeeting.State(clock: clock)
+                    loggedMicrophoneFault = nil
+                    var activeState = ActiveMeeting.State(clock: clock, listeningSince: hostNow())
                     let liveTask: Task<Void, Never>?
                     let liveOverride = OSAllocatedUnfairLock<String?>(initialState: nil)
                     let isAutoLive: Bool
@@ -468,39 +544,85 @@ final class MeetingRecorder {
             guard activeSessionID == session.id else { return nil }
             state = .idle(notice: nil)
             guard !Task.isCancelled else { return nil }
-            _ = alertStartFailure(error.localizedDescription, false)
+            let captureError = error as? MeetingCaptureError
+            log.error("Meeting recording did not start: cause=\(captureError?.rawValue ?? ErrorTag(error).description, privacy: .public)")
+            if alertStartFailure(error.localizedDescription, captureError == .screenRecordingDeclined) { onShowPermissions?() }
         }
         return nil
     }
 
-    private func missingGrant() async -> String? {
+    /// ScreenCaptureKit can fail to answer at all. The limit covers only the capture: before it, the
+    /// user can take a long time to answer the microphone prompt.
+    private func startCapture(into meeting: MeetingFolder, clock: RecordingClock) async throws -> ActiveRecording {
+        try await withCheckedThrowingContinuation { continuation in
+            var waiting: CheckedContinuation<ActiveRecording, any Error>? = continuation
+            Task.immediate { @MainActor in
+                do {
+                    let handle = try await capture.start(into: meeting, clock: clock) { [weak self] reason in
+                        self?.handleInterruption(of: meeting, reason: reason)
+                    }
+                    guard let caller = waiting else {
+                        log.error("The capture started after its time limit, so it was stopped.")
+                        handle.stop()
+                        return
+                    }
+                    waiting = nil
+                    caller.resume(returning: handle)
+                } catch {
+                    waiting?.resume(throwing: error)
+                    waiting = nil
+                }
+            }
+            limitStart {
+                waiting?.resume(throwing: MeetingCaptureError.startTimedOut)
+                waiting = nil
+            }
+        }
+    }
+
+    private enum MissingGrant: String {
+        case screenRecording, microphone
+
+        var reason: String {
+            switch self {
+            case .screenRecording:
+                "\(Bundle.main.appName) needs Screen Recording permission to record the other people on the call."
+            case .microphone:
+                "\(Bundle.main.appName) needs Microphone permission to record your side of the call."
+            }
+        }
+    }
+
+    private func missingGrant() async -> MissingGrant? {
         permissions.refresh()
-        guard permissions.screenRecording else {
-            return "Mysli needs Screen Recording permission to record the other people on the call."
-        }
-        guard permissions.microphone != .denied, await permissions.requestMicrophone() else {
-            return "Mysli needs Microphone permission to record your side of the call."
-        }
+        guard permissions.screenRecording else { return .screenRecording }
+        guard permissions.microphone != .denied, await permissions.requestMicrophone() else { return .microphone }
         return nil
     }
 
     /// The one Stop, for the menu and the meeting controls. Never starts a meeting.
-    func stopRecording() {
+    func stopRecording(source: RecordingCommandSource = .unknown) {
         guard case .active(let meeting) = state else { return }
         let recordedSeconds = meeting.state.clock.recordedTime(at: hostNow())
         let speakers = meeting.speakers?.finish(clock: meeting.state.clock, endingAt: hostNow()) ?? .empty
         meeting.endBackgroundWork()
         // Not `meeting`: it holds the folder lock, which processing needs now.
         let folder = meeting.folder
+        ended = (meeting.session, folder)
         state = .idle(notice: .saved(folder))
-        log.notice("Meeting recording stopped: recorded=\(Int(recordedSeconds)) s")
+        log.notice("Meeting recording stopped: recorded=\(Int(recordedSeconds)) s, source=\(source)")
         meeting.handle.stop()
         closeSavedNoticeLater { [weak self] in self?.closeNotice(ifSavedFor: folder) }
         onEnded?(RecordedMeeting(folder: folder, speakers: speakers))
     }
 
+    /// The notice stays while the notes are not saved, because it has the way to open them.
     private func closeNotice(ifSavedFor meeting: MeetingFolder) {
         guard case .idle(.saved(let saved)?) = state, saved == meeting else { return }
+        guard endedMeetingWithUnsavedNotes == nil else {
+            closeSavedNoticeLater { [weak self] in self?.closeNotice(ifSavedFor: meeting) }
+            return
+        }
         state = .idle(notice: nil)
     }
 
@@ -509,6 +631,7 @@ final class MeetingRecorder {
         if case .active(let meeting) = state {
             meeting.speakers?.pause()
             meeting.endBackgroundWork()
+            log.notice("Meeting recording stopped: recorded=\(Int(meeting.state.clock.recordedTime(at: hostNow()))) s, source=\(RecordingCommandSource.quit)")
             state = .idle(notice: nil)
             meeting.handle.stop()
             return
@@ -524,6 +647,8 @@ final class MeetingRecorder {
             guard state.clock.pause(at: time) else { return }
             if case .active(let meeting) = self.state { meeting.speakers?.pause() }
             state.live.settleTails()
+            loggedMicrophoneFault = nil
+            log.notice("Meeting recording paused.")
         }
     }
 
@@ -531,6 +656,8 @@ final class MeetingRecorder {
         let time = hostNow()
         updateActive {
             guard $0.clock.resume(at: time) else { return }
+            $0.listeningSince = time
+            log.notice("Meeting recording resumed.")
             if case .active(let meeting) = self.state { meeting.speakers?.resume(at: time) }
         }
     }
@@ -543,30 +670,24 @@ final class MeetingRecorder {
     func dismissControls() {
         switch state {
         case .active:
-            updateActive {
-                $0.isUserHidden = true
-                if $0.sharing == .shownByUser { $0.sharing = .hiding }
-            }
+            updateActive { $0.isUserHidden = true }
+            if sharing == .shownByUser { sharing = .hiding }
         case .idle(_?): state = .idle(notice: nil)
         case .idle(nil), .starting: break
         }
     }
 
     func showControls() {
-        updateActive {
-            $0.isUserHidden = false
-            if $0.sharing == .hiding { $0.sharing = .shownByUser }
-        }
+        updateActive { $0.isUserHidden = false }
+        if phase != .idle, sharing == .hiding { sharing = .shownByUser }
         if controls != nil { onControlsRequest?(.focus) }
     }
 
     func setScreenSharing(_ active: Bool) {
-        updateActive {
-            if active {
-                if $0.sharing == .none { $0.sharing = .hiding }
-            } else {
-                $0.sharing = .none
-            }
+        if !active {
+            sharing = .none
+        } else if sharing == .none {
+            sharing = .hiding
         }
     }
 
@@ -621,15 +742,16 @@ final class MeetingRecorder {
         let recordedSeconds = active.state.clock.recordedTime(at: hostNow())
         let speakers = active.speakers?.finish(clock: active.state.clock, endingAt: hostNow()) ?? .empty
         active.endBackgroundWork()
-        endRecording(meeting, interruptedBecause: reason, recordedSeconds: recordedSeconds, speakers: speakers)
+        endRecording(meeting, session: active.session, interruptedBecause: reason, recordedSeconds: recordedSeconds, speakers: speakers)
     }
 
-    private func endRecording(_ meeting: MeetingFolder, interruptedBecause reason: String,
+    private func endRecording(_ meeting: MeetingFolder, session: Session, interruptedBecause reason: String,
                               recordedSeconds: TimeInterval = 0,
                               speakers: TeamsSpeakerEvidence = .empty) {
         log.notice("Meeting recording stopped (interrupted): recorded=\(Int(recordedSeconds)) s")
+        ended = (session, meeting)
         state = .idle(notice: .interrupted(reason: reason))
-        notifier.post(title: "Recording Stopped", body: MeetingPanelCopy.interruptedNote(reason), onClick: nil)
+        notifier.post(title: "Recording Stopped", body: MeetingPanelCopy.interruptedNotification(reason), onClick: nil)
         onEnded?(RecordedMeeting(folder: meeting, speakers: speakers))
     }
 
@@ -653,14 +775,29 @@ final class MeetingRecorder {
         let interval = displayTickInterval
         let firstTick = Date().addingTimeInterval(interval - recorded.truncatingRemainder(dividingBy: interval))
         let timer = Timer(fire: firstTick, interval: interval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.onControlsChange?() }
+            MainActor.assumeIsolated {
+                self?.logMicrophoneFault()
+                self?.onControlsChange?()
+            }
         }
         RunLoop.main.add(timer, forMode: .common)
         displayTimer = timer
     }
 
-    static func afterSixSeconds(_ work: @escaping @MainActor () -> Void) {
-        let timer = Timer(timeInterval: 6, repeats: false) { _ in
+    private func logMicrophoneFault() {
+        guard case .active(let meeting) = state else { return }
+        let fault = microphoneFault(in: meeting)
+        guard fault != loggedMicrophoneFault else { return }
+        loggedMicrophoneFault = fault
+        if let fault {
+            log.error("No microphone audio: \(fault.rawValue, privacy: .public)")
+        } else {
+            log.notice("Microphone audio is back.")
+        }
+    }
+
+    static func after(_ seconds: TimeInterval, _ work: @escaping @MainActor () -> Void) {
+        let timer = Timer(timeInterval: seconds, repeats: false) { _ in
             MainActor.assumeIsolated { work() }
         }
         RunLoop.main.add(timer, forMode: .common)

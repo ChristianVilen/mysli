@@ -26,6 +26,8 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         let status: MeetingControls.Status
         let content: PanelContent
         let liveStatus: LiveTranscript.Status?
+        let hasSilentMicrophone: Bool
+        let hasUnsavedNotes: Bool
 
         var isOpen: Bool { content != .none }
     }
@@ -33,6 +35,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private let recorder: MeetingRecorder
     var onWriteNotes: (() -> Void)?
     var onSnapScreenshot: (() -> Void)?
+    var onOpenUnsavedNotes: ((MeetingFolder) -> Void)?
     /// Written only when a user drag, resize, or translation choice ends, or by Restore Default
     /// Position, so a launch or the panel's own move never rewrites the saved preferences.
     private let settings: Settings
@@ -44,6 +47,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
     /// Used only to announce changes; button actions read the recorder.
     private var announcedStatus: MeetingControls.Status?
+    private var announcedSilentMicrophone = false
     private var sessionID: UUID?
     /// Reused during drag, resize, and screen changes to avoid rebuilding transcript rows.
     private var drawnShape: Shape?
@@ -73,6 +77,10 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private lazy var hideButton = MeetingPanelButton(target: self, action: #selector(hideClicked))
     private let buttonSeparator = MeetingPanelFill(color: .separatorColor, rounded: .none)
     private let noteLabel = NSTextField.makeWrappingLabel(size: 12, color: .secondaryLabelColor)
+    /// The buttons below the note.
+    private let actionsStack = NSStackView()
+    private lazy var recordRestButton = MeetingPanelButton(target: self, action: #selector(recordRestClicked))
+    private lazy var openNotesButton = MeetingPanelButton(target: self, action: #selector(openNotesClicked))
     private let drawer: MeetingTranscriptDrawer
     private let notesGrip = MeetingDrawerGrip()
     private let splitDivider = MeetingDrawerGrip()
@@ -86,6 +94,8 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
     /// Shows `view` in the floating panel (independently of the live transcript) and gives it the keyboard.
     func attachNotes(_ view: MeetingTypedNotesView) {
+        // The user asked for the notes, so hidden controls show, also on a shared screen.
+        if recorder.isControlsHidden { recorder.showControls() }
         if notesView !== view {
             notesView?.removeFromSuperview()
             notesView = view
@@ -168,7 +178,10 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
         buildPill()
         liveTranslation.onChange = { [weak self] in self?.reload() }
-        drawer.onHide = { [weak self] in self?.recorder.dismissControls() }
+        drawer.onHide = { [weak self] in
+            self?.showsTranscript = false
+            self?.reload()
+        }
         drawer.onLiveLanguageOverrideChanged = { [weak self] code in
             self?.recorder.setLiveLanguageOverride(code)
         }
@@ -244,17 +257,12 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         let hadNotesAfterStop = !recorder.phase.isCapturing && notesView != nil
         showsTranscript = false
         showsNotes = false
-        if releaseHiddenStoppedNotesIfNeeded() {
-            if hadNotesAfterStop, recorder.controls?.status == .saved {
-                recorder.dismissControls()
-            }
-            return
-        }
-        if hadNotesAfterStop, recorder.controls?.status == .saved {
+        let releasedNotes = releaseHiddenStoppedNotesIfNeeded()
+        if hadNotesAfterStop, let controls = recorder.controls, controls.status == .saved, !controls.hasUnsavedNotes {
             recorder.dismissControls()
-            return
+        } else if !releasedNotes {
+            reload()
         }
-        reload()
     }
 
     @discardableResult
@@ -296,19 +304,24 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         }
         if releaseHiddenStoppedNotesIfNeeded() { return }
         let controls = recorder.controls
-        if let announcement = MeetingPanelCopy.announcement(from: announcedStatus, to: controls?.status) {
+        if let announcement = MeetingPanelCopy.announcement(from: announcedStatus, to: controls?.status,
+                                                            hasUnsavedNotes: controls?.hasUnsavedNotes == true) {
             announce(announcement.text, announcement.priority)
         }
         announcedStatus = controls?.status
-        if controls == nil, recorder.activeSessionID != nil {
+        let hasSilentMicrophone = controls?.hasSilentMicrophone == true
+        if hasSilentMicrophone, !announcedSilentMicrophone { announce(MeetingPanelCopy.silentMicrophone, .high) }
+        announcedSilentMicrophone = hasSilentMicrophone
+        if controls == nil, recorder.activeSessionID != nil || recorder.hidesMeetingText {
             liveTranslation.cancelInFlight()
             return disappear()
         }
         // After the saved notice ends, open notes keep the saved look.
-        guard let status = controls?.status ?? (notesView == nil ? nil : .saved) else {
+        guard let controls = controls ?? (notesView == nil ? nil : MeetingControls(status: .saved, recordedTime: nil)) else {
             liveTranslation.reset()
             return disappear()
         }
+        let status = controls.status
         let isRecording = status == .recording || status == .paused
         let rawPreview = content(for: status).showsTranscript ? recorder.livePreview : nil
         let preview = liveTranslation.apply(
@@ -317,16 +330,16 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
             remoteAudioURL: recorder.usesAppleLiveTranscript ? recorder.activeMeeting?.audioURL(.system) : nil,
             isRecording: isRecording)
         let isAppearing = !isVisible
-        draw(status: status, recordedTime: controls?.recordedTime, preview: preview, isAppearing: isAppearing)
+        draw(controls, preview: preview, isAppearing: isAppearing)
         if isAppearing { appear() }
     }
 
     /// Only a new `Shape` needs layout; ticks and new text update their views directly.
-    private func draw(status: MeetingControls.Status, recordedTime: TimeInterval?, preview: LivePreview?,
-                      isAppearing: Bool) {
-        let shape = Shape(status: status, content: content(for: status), liveStatus: preview?.status)
+    private func draw(_ controls: MeetingControls, preview: LivePreview?, isAppearing: Bool) {
+        let shape = Shape(status: controls.status, content: content(for: controls.status), liveStatus: preview?.status,
+                          hasSilentMicrophone: controls.hasSilentMicrophone, hasUnsavedNotes: controls.hasUnsavedNotes)
         let wasOpen = !drawer.isHidden
-        renderTime(recordedTime)
+        renderTime(controls.recordedTime)
         drawer.showBehind(preview?.behind)
         if shape.content.showsTranscript {
             drawer.showLiveLanguage(visible: recorder.isAutomaticLiveLanguage,
@@ -349,7 +362,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private func content(for status: MeetingControls.Status) -> PanelContent {
         let isRecording = status == .recording || status == .paused
         let transcript = isRecording && showsTranscript
-        let notes = showsNotes && notesView != nil && status != .starting
+        let notes = showsNotes && notesView != nil && status != .starting && !recorder.hidesMeetingText
         switch (transcript, notes) {
         case (false, false): return .none
         case (true, false): return .transcript
@@ -401,7 +414,15 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
                                                : Self.symbol("pause.fill", size: 12, color: .labelColor),
                               copy: MeetingPanelCopy.pauseButton(isPaused: isPaused))
 
-        noteLabel.show(shape.isOpen ? nil : MeetingPanelCopy.note(for: status))
+        // Open notes after Stop show their own save state.
+        let isInterrupted = if case .interrupted = status { true } else { false }
+        noteLabel.show(shape.isOpen && status == .saved ? nil
+            : MeetingPanelCopy.note(for: status, hasSilentMicrophone: shape.hasSilentMicrophone,
+                                    hasUnsavedNotes: shape.hasUnsavedNotes))
+        noteLabel.textColor = shape.hasSilentMicrophone ? .labelColor : .secondaryLabelColor
+        recordRestButton.isHidden = !isInterrupted
+        openNotesButton.isHidden = !shape.hasUnsavedNotes || shape.isOpen
+        actionsStack.isHidden = recordRestButton.isHidden && openNotesButton.isHidden
 
         let isCapturing = status == .recording || status == .paused
         root.content = shape.content
@@ -431,13 +452,15 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
             case .starting: baseWidth = Layout.startingWidth
             case .recording: baseWidth = Layout.recordingWidth
             case .paused: baseWidth = Layout.pausedWidth
-            case .saved, .interrupted:
-                let width = Layout.noticeWidth - Layout.noteLeading - Layout.noteTrailing
-                let note = noteLabel.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude))
-                return CGSize(width: Layout.noticeWidth, height: Layout.noteTop + ceil(note.height) + Layout.noteBottom)
+            case .saved, .interrupted: baseWidth = Layout.noticeWidth
             }
         }
-        return CGSize(width: max(baseWidth, minimumCompactWidth()), height: Layout.pillHeight)
+        let width = max(baseWidth, minimumCompactWidth())
+        guard !noteLabel.isHidden else { return CGSize(width: width, height: Layout.pillHeight) }
+        noteLabel.preferredMaxLayoutWidth = width - Layout.noteLeading - Layout.noteTrailing
+        let noteHeight = ceil(noteLabel.intrinsicContentSize.height)
+        let actionsHeight = actionsStack.isHidden ? 0 : Layout.noteActionSpacing + Layout.buttonSize
+        return CGSize(width: width, height: Layout.noteTop + noteHeight + actionsHeight + Layout.noteBottom)
     }
 
     private func minimumCompactWidth() -> CGFloat {
@@ -531,11 +554,20 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     }
 
     @objc private func pauseClicked() { recorder.togglePause() }
-    @objc private func stopClicked() { recorder.stopRecording() }
+    @objc private func stopClicked() { recorder.stopRecording(source: .panel) }
     @objc private func hideClicked() { recorder.dismissControls() }
     @objc private func closeClicked() {
-        if notesView != nil { onCloseNotes?() }
+        // Notes that a share hides stay attached, so they come back when it ends.
+        if notesView != nil, !recorder.hidesMeetingText {
+            onCloseNotes?()
+            // The notice is the way back to a draft that is not saved.
+            if recorder.endedMeetingWithUnsavedNotes != nil { return }
+        }
         recorder.dismissControls()
+    }
+    @objc private func recordRestClicked() { Task { await recorder.recordRest() } }
+    @objc private func openNotesClicked() {
+        if let meeting = recorder.endedMeetingWithUnsavedNotes { onOpenUnsavedNotes?(meeting) }
     }
 
     @objc private func transcriptClicked() {
@@ -711,7 +743,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         notesButton.configure(symbol: Self.symbol("square.and.pencil", size: 13, color: .labelColor),
                               copy: MeetingPanelCopy.notesButton)
         hideButton.configure(symbol: Self.symbol("eye.slash", size: 11, color: .labelColor),
-                             copy: MeetingPanelCopy.pillHideButton)
+                             copy: MeetingPanelCopy.hidePanelButton)
         buttonSeparator.translatesAutoresizingMaskIntoConstraints = false
         for view in [pauseButton, stopButton, closeButton, buttonSeparator, notesButton, transcriptButton, hideButton] {
             buttonsStack.addArrangedSubview(view)
@@ -723,10 +755,17 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         buttonsStack.translatesAutoresizingMaskIntoConstraints = false
 
         noteLabel.translatesAutoresizingMaskIntoConstraints = false
-        noteLabel.preferredMaxLayoutWidth = Layout.noticeWidth - Layout.noteLeading - Layout.noteTrailing
         noteLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        for view in [statusStack, buttonsStack, noteLabel] { pill.addSubview(view) }
+        recordRestButton.configure(symbol: nil, copy: MeetingPanelCopy.recordRestButton)
+        openNotesButton.configure(symbol: nil, copy: MeetingPanelCopy.openNotesButton)
+        actionsStack.setViews([recordRestButton, openNotesButton], in: .leading)
+        actionsStack.orientation = .horizontal
+        actionsStack.spacing = Layout.buttonSpacing
+        actionsStack.detachesHiddenViews = true
+        actionsStack.translatesAutoresizingMaskIntoConstraints = false
+
+        for view in [statusStack, buttonsStack, noteLabel, actionsStack] { pill.addSubview(view) }
         NSLayoutConstraint.activate([
             statusStack.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: Layout.pillLeading),
             statusStack.centerYAnchor.constraint(equalTo: pill.topAnchor, constant: Layout.pillHeight / 2),
@@ -738,6 +777,8 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
             noteLabel.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: Layout.noteLeading),
             noteLabel.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -Layout.noteTrailing),
             noteLabel.topAnchor.constraint(equalTo: pill.topAnchor, constant: Layout.noteTop),
+            actionsStack.leadingAnchor.constraint(equalTo: noteLabel.leadingAnchor),
+            actionsStack.topAnchor.constraint(equalTo: noteLabel.bottomAnchor, constant: Layout.noteActionSpacing),
         ])
     }
 }
@@ -815,7 +856,8 @@ private final class RootView: NSView {
 #if DEBUG
 extension MeetingControlsPanel {
     func previewContent(status: MeetingControls.Status, recordedTime: TimeInterval? = nil,
-                        transcript: LivePreview? = nil, notes: MeetingTypedNotesView? = nil) -> NSView {
+                        transcript: LivePreview? = nil, notes: MeetingTypedNotesView? = nil,
+                        hasSilentMicrophone: Bool = false, hasUnsavedNotes: Bool = false) -> NSView {
         if let notes {
             notesView = notes
             root.addSubview(notes, positioned: .below, relativeTo: auroraRim)
@@ -826,7 +868,9 @@ extension MeetingControlsPanel {
             showsTranscript = true
         }
         // The panel stays off screen like one that is about to appear: full layout, no animation.
-        draw(status: status, recordedTime: recordedTime, preview: transcript, isAppearing: true)
+        draw(MeetingControls(status: status, recordedTime: recordedTime, hasSilentMicrophone: hasSilentMicrophone,
+                             hasUnsavedNotes: hasUnsavedNotes),
+             preview: transcript, isAppearing: true)
         contentView = nil
         return root
     }

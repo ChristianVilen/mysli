@@ -18,7 +18,7 @@ struct SystemShortcutConflictSpec {
     let stepsText: String
     let footerNote: String
     let buttonAccessibilityLabel: String?
-    let pictureAccessibilityLabel: String
+    let pictureName: String
     let pictureRowSpacing: CGFloat
     let pictureKeysWidth: CGFloat
     let searchItem: SettingsSearchItem
@@ -41,12 +41,12 @@ struct SystemShortcutConflictSpec {
             1. Click Open Keyboard Settings.
             2. Click the Keyboard Shortcuts… button.
             3. In the list on the left, click Screenshots.
-            4. Clear the checkbox of each shortcut that macOS uses. The picture shows them.
+            4. Clear the checkbox of each shortcut that macOS uses. The picture marks the ones that are on now.
             5. Click Done.
             """,
         footerNote: "The rows above change a few seconds after you clear a checkbox. If you quit Mysli, turn these shortcuts on again to use the macOS screenshot tool.",
         buttonAccessibilityLabel: nil,
-        pictureAccessibilityLabel: "Picture of the Screenshots shortcuts in Keyboard Settings. The checkboxes of Save picture of screen as a file and Save picture of selected area as a file are marked to clear.",
+        pictureName: "Picture of the Screenshots shortcuts in Keyboard Settings.",
         pictureRowSpacing: 26,
         pictureKeysWidth: 44,
         searchItem: SettingsSearchItem(
@@ -70,12 +70,12 @@ struct SystemShortcutConflictSpec {
             1. Click Open Keyboard Settings.
             2. Click the Keyboard Shortcuts… button.
             3. In the list on the left, click Spotlight.
-            4. Clear the checkbox for “Show Spotlight search”. The picture shows it.
+            4. Clear the checkbox for “Show Spotlight search”. The picture marks it while it is on.
             5. Click Done.
             """,
         footerNote: "The row above updates a few seconds after you clear the checkbox. You can also bind a different Launcher shortcut below, or turn Spotlight back on in Keyboard Settings at any time.",
         buttonAccessibilityLabel: "Open Keyboard Settings for Spotlight",
-        pictureAccessibilityLabel: "Picture of the Spotlight shortcuts in Keyboard Settings. The checkbox for Show Spotlight search is marked to clear.",
+        pictureName: "Picture of the Spotlight shortcuts in Keyboard Settings.",
         pictureRowSpacing: 28,
         pictureKeysWidth: 60,
         searchItem: SettingsSearchItem(
@@ -94,6 +94,7 @@ final class SystemShortcutConflictGuide: NSStackView {
     let spec: SystemShortcutConflictSpec
     let keyboardSettings = NSButton(title: "Open Keyboard Settings…", target: nil, action: nil)
     private(set) var rows: [(shortcut: HotkeyShortcut, status: NSTextField, icon: NSImageView)] = []
+    let picture: KeyboardSettingsShortcutsPicture
     private let allReady = NSStackView()
     private let openKeyboardSettings: () -> Void
 
@@ -102,6 +103,7 @@ final class SystemShortcutConflictGuide: NSStackView {
     init(spec: SystemShortcutConflictSpec, openKeyboardSettings: @escaping () -> Void) {
         self.spec = spec
         self.openKeyboardSettings = openKeyboardSettings
+        picture = KeyboardSettingsShortcutsPicture(spec: spec)
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
@@ -144,7 +146,7 @@ final class SystemShortcutConflictGuide: NSStackView {
         let steps = SettingsLayout.label(spec.stepsText, size: 12)
         for view in [
             SettingsLayout.group(statusRows), allReady, steps, SettingsLayout.trailing(keyboardSettings),
-            KeyboardSettingsShortcutsPicture(spec: spec),
+            picture,
             SettingsLayout.label(spec.footerNote, size: 11, secondary: true)
         ] {
             SettingsLayout.add(view, to: self)
@@ -162,6 +164,7 @@ final class SystemShortcutConflictGuide: NSStackView {
                                      accessibilityDescription: nil)
             row.icon.contentTintColor = taken ? .systemOrange : .systemGreen
         }
+        picture.conflicts = conflicts
         allReady.isHidden = !conflicts.isDisjoint(with: spec.shortcuts)
     }
 
@@ -212,6 +215,19 @@ final class SystemShortcutConflictSection: NSView {
 /// highlighted. System colours follow light and dark mode; VoiceOver reads it as one picture.
 final class KeyboardSettingsShortcutsPicture: NSView {
     private let spec: SystemShortcutConflictSpec
+    /// The shortcuts that macOS uses now. Only their rows show a checkbox, because Mysli does not know the state
+    /// of the others.
+    var conflicts: Set<HotkeyShortcut> = [] {
+        didSet {
+            let names = markedRows.map(\.name)
+            setAccessibilityLabel(([spec.pictureName] + names.map { "The checkbox of \($0) is marked to clear." })
+                .joined(separator: " "))
+            needsDisplay = true
+        }
+    }
+    var markedRows: [SystemShortcutConflictSpec.Row] {
+        spec.rows.filter { $0.mysli.map(conflicts.contains) ?? false }
+    }
 
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 196) }
@@ -221,7 +237,7 @@ final class KeyboardSettingsShortcutsPicture: NSView {
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
-        setAccessibilityLabel(spec.pictureAccessibilityLabel)
+        setAccessibilityLabel(spec.pictureName)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -257,27 +273,15 @@ final class KeyboardSettingsShortcutsPicture: NSView {
         for (index, row) in spec.rows.enumerated() {
             let line = NSRect(x: content.minX, y: content.minY + CGFloat(index) * spec.pictureRowSpacing,
                               width: content.width, height: 26)
-            let marked = row.mysli != nil
-            if marked {
-                NSColor.systemOrange.withAlphaComponent(0.14).setFill()
-                NSBezierPath(roundedRect: line, xRadius: 6, yRadius: 6).fill()
-            }
+            let marked = row.mysli.map(conflicts.contains) ?? false
             let box = NSRect(x: line.minX + 7, y: line.midY - 7, width: 14, height: 14)
-            NSColor.controlAccentColor.setFill()
-            NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5).fill()
-            let check = NSBezierPath()
-            check.move(to: NSPoint(x: box.minX + 3.5, y: box.midY))
-            check.line(to: NSPoint(x: box.minX + 6, y: box.maxY - 3.5))
-            check.line(to: NSPoint(x: box.maxX - 3, y: box.minY + 3.5))
-            check.lineWidth = 1.8
-            check.lineCapStyle = .round
-            check.lineJoinStyle = .round
-            NSColor.white.setStroke()
-            check.stroke()
             let keys = NSRect(x: line.maxX - (spec.pictureKeysWidth + 6), y: line.minY,
                               width: spec.pictureKeysWidth, height: line.height)
             var titleEnd = keys.minX - 6
             if marked {
+                NSColor.systemOrange.withAlphaComponent(0.14).setFill()
+                NSBezierPath(roundedRect: line, xRadius: 6, yRadius: 6).fill()
+                Self.drawCheckedBox(box)
                 let ring = NSBezierPath(roundedRect: box.insetBy(dx: -3, dy: -3), xRadius: 6, yRadius: 6)
                 ring.lineWidth = 2
                 NSColor.systemOrange.setStroke()
@@ -290,14 +294,28 @@ final class KeyboardSettingsShortcutsPicture: NSView {
             }
             let titleStart = box.maxX + 10
             Self.draw(row.name, in: NSRect(x: titleStart, y: line.minY, width: max(0, titleEnd - titleStart), height: line.height),
-                      color: .labelColor)
-            Self.draw(row.keys, in: keys, color: .secondaryLabelColor, alignment: .right)
+                      color: marked ? .labelColor : .tertiaryLabelColor)
+            Self.draw(row.keys, in: keys, color: marked ? .secondaryLabelColor : .tertiaryLabelColor, alignment: .right)
         }
 
         let done = NSRect(x: sheet.maxX - 70, y: sheet.maxY - 32, width: 58, height: 20)
         NSColor.controlAccentColor.setFill()
         NSBezierPath(roundedRect: done, xRadius: 6, yRadius: 6).fill()
         Self.draw("Done", in: done, color: .white, weight: .medium, alignment: .center)
+    }
+
+    private static func drawCheckedBox(_ box: NSRect) {
+        NSColor.controlAccentColor.setFill()
+        NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5).fill()
+        let check = NSBezierPath()
+        check.move(to: NSPoint(x: box.minX + 3.5, y: box.midY))
+        check.line(to: NSPoint(x: box.minX + 6, y: box.maxY - 3.5))
+        check.line(to: NSPoint(x: box.maxX - 3, y: box.minY + 3.5))
+        check.lineWidth = 1.8
+        check.lineCapStyle = .round
+        check.lineJoinStyle = .round
+        NSColor.white.setStroke()
+        check.stroke()
     }
 
     private static func draw(_ text: String, in rect: NSRect, size: CGFloat = 10.5, color: NSColor,

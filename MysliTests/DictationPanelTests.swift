@@ -21,6 +21,31 @@ final class DictationPanelTests: XCTestCase {
         XCTAssertEqual(panel.frame.midX, 1700)
     }
 
+    func testEveryMessageFitsInThePill() {
+        let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true }, reduceMotion: { true })
+        defer { panel.close() }
+        let microphone = "Someone’s AirPods Pro"
+        for state in DictationProblem.allCases.map(DictationPresentation.error)
+            + [.stillWorking, .noSpeech(microphone: microphone), .noSpeech(microphone: microphone, canSwitchMicrophone: true)] {
+            panel.show(state)
+            panel.contentView?.layoutSubtreeIfNeeded()
+            for field in descendants(panel.contentView!).compactMap({ $0 as? NSTextField }) where !field.isHiddenOrHasHiddenAncestor {
+                XCTAssertGreaterThanOrEqual(field.frame.width + 0.5, field.intrinsicContentSize.width, field.stringValue)
+            }
+        }
+    }
+
+    func testTheFirstSoundDoesNotMoveThePill() {
+        var reads = 0
+        let panel = DictationPanel(screenFrame: { reads += 1; return NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true }, reduceMotion: { true })
+        defer { panel.close() }
+        panel.show(.startingMicrophone)
+        panel.show(.listening(level: 0.1, warning: false, microphone: nil))
+        XCTAssertEqual(reads, 1)
+    }
+
     func testPanelNeverTakesFocusAndPlacesWithinChosenScreen() {
         let panel = DictationPanel(screenFrame: { NSRect(x: 900, y: 40, width: 1200, height: 800) },
                                    reduceTransparency: { true }, reduceMotion: { true })
@@ -42,12 +67,13 @@ final class DictationPanelTests: XCTestCase {
                                    reduceTransparency: { true }, reduceMotion: { true })
         defer { panel.close() }
         var symbols: Set<String> = []
-        for notice in [DictationPresentation.unpolished, .error, .noSpeech(microphone: nil)] {
+        for notice in [DictationPresentation.unpolished, .error(.paste), .noSpeech(microphone: nil)] {
             panel.show(notice)
             symbols.insert(panel.stateSymbol)
             XCTAssertEqual(visibleText(panel).filter { !$0.isEmpty }.count, 1, "\(notice)")
         }
         XCTAssertEqual(symbols.count, 3)
+        panel.show(.error(.paste))
         let noticeWidth = panel.frame.width
         panel.show(.transcribing)
         panel.layoutIfNeeded()
@@ -58,10 +84,11 @@ final class DictationPanelTests: XCTestCase {
         let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
                                    reduceTransparency: { true })
         defer { panel.close() }
-        for state in [DictationPresentation.listening(level: 0.2, warning: false, microphone: "Desk Mic"),
-                      .listening(level: 0.2, warning: true, microphone: "Desk Mic"), .noSpeech(microphone: "Desk Mic")] {
+        for (state, isWritten) in [(DictationPresentation.listening(level: 0.2, warning: false, microphone: "Desk Mic"), true),
+                                   (.listening(level: 0.2, warning: true, microphone: "Desk Mic"), false),
+                                   (.noSpeech(microphone: "Desk Mic"), true)] {
             panel.show(state)
-            XCTAssertTrue(visibleText(panel).contains { $0.contains("Desk Mic") }, "\(state)")
+            XCTAssertEqual(visibleText(panel).contains { $0.contains("Desk Mic") }, isWritten, "\(state)")
             XCTAssertTrue(descendants(panel.contentView!).contains {
                 !($0 is NSTextField) && $0.accessibilityLabel()?.contains("Desk Mic") == true
             }, "\(state)")
@@ -271,12 +298,17 @@ final class DictationPanelTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for solid in [false, true] {
             let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
-                                       reduceTransparency: { solid })
+                                       reduceTransparency: { solid },
+                                       // An animated width change is not finished when the picture is made.
+                                       reduceMotion: { true })
             defer { panel.close() }
             for (name, state) in [("listen", DictationPresentation.listening(level: 0.6, warning: false, microphone: "MacBook Pro Microphone")),
                                   ("limit", .listening(level: 0.8, warning: true, microphone: "MacBook Pro Microphone")),
                                   ("progress", .polishing), ("pasted", .pasted), ("fallback", .unpolished),
-                                  ("quiet", .noSpeech(microphone: "MacBook Pro Microphone")), ("error", .error)] {
+                                  ("quiet", .noSpeech(microphone: "MacBook Pro Microphone")),
+                                  ("quiet-switch", .noSpeech(microphone: "MacBook Pro Microphone", canSwitchMicrophone: true)),
+                                  ("starting", .startingMicrophone), ("busy", .stillWorking)]
+                + DictationProblem.allCases.map({ ("error-\($0)", .error($0)) }) {
                 panel.show(state)
                 for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                     panel.appearance = NSAppearance(named: appearance)

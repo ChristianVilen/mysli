@@ -24,6 +24,21 @@ final class BatchSpyScreenCapture: ScreenCapturing {
     func captureWindowImage(windowID: CGWindowID) async -> CapturedImage? { nil }
 }
 
+/// Holds each request until the test finishes `requests`.
+final class UnansweredScreenCapture: ScreenCapturing {
+    let requests = AsyncStream.makeStream(of: Void.self)
+
+    func captureScreenImages(rects: [CGRect], excludingWindowIDs: Set<CGWindowID>) async -> [CapturedImage?] {
+        for await _ in requests.stream {}
+        return []
+    }
+
+    func captureWindowImage(windowID: CGWindowID) async -> CapturedImage? {
+        for await _ in requests.stream {}
+        return nil
+    }
+}
+
 final class CaptureManagerTests: XCTestCase {
     var fakeStore: FakeImageStore!
 
@@ -109,7 +124,20 @@ final class CaptureManagerTests: XCTestCase {
         XCTAssertEqual(SystemScreenCapture.pixelDimension(points: 0.2, scale: 1), 1)
     }
 
-    func testFreezeFlipsAllScreenFramesAndDoesNotStore() async {
+    func testACaptureThatMacOSNeverAnswersThrowsAtTheTimeLimit() async {
+        let unanswered = UnansweredScreenCapture()
+        defer { unanswered.requests.continuation.finish() }
+        let manager = CaptureManager(screenCapture: unanswered, store: fakeStore, waitForTimeLimit: {})
+
+        do {
+            _ = try await manager.captureWindow(windowID: 1)
+            XCTFail("The capture returned without an answer from macOS")
+        } catch {
+            XCTAssertTrue(error is CaptureTimedOut)
+        }
+    }
+
+    func testFreezeFlipsAllScreenFramesAndDoesNotStore() async throws {
         var batchCalls = 0
         var capturedRects: [CGRect] = []
         var capturedExcluded: Set<CGWindowID>?
@@ -125,7 +153,7 @@ final class CaptureManagerTests: XCTestCase {
         let primary = CGRect(x: 0, y: 0, width: 1440, height: 900)
         let secondary = CGRect(x: 1440, y: 0, width: 1920, height: 1080)
 
-        let frozen = await manager.freeze(
+        let frozen = try await manager.freeze(
             screenFrames: [primary, secondary],
             primaryHeight: 900,
             excludingWindowIDs: [77, 88]

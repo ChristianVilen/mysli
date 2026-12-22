@@ -192,6 +192,7 @@ struct AccessibilityWindowControl: WindowControlling {
             // directly through AppKit instead.
             guard let window = localFocusedWindow(),
                   Self.isTilableOwnWindow(window) else {
+                Log.tiling.info("Tiling ignored: the focused window is a panel, a sheet, or has a sheet")
                 return nil
             }
             return FocusedWindow(localWindow: window, frame: window.frame)
@@ -571,11 +572,17 @@ final class AccessibilityWindowFrameObserver: WindowFrameObserving {
         onDestroyed: @escaping @MainActor () -> Void
     ) {
         var pid: pid_t = 0
-        guard AXUIElementGetPid(element, &pid) == .success, pid != 0 else { return }
+        guard AXUIElementGetPid(element, &pid) == .success, pid != 0 else {
+            Log.tiling.error("Split resize is off for a window: its app was not found")
+            return
+        }
 
         var observerRef: AXObserver?
         let createError = AXObserverCreate(pid, axObserverCallback, &observerRef)
-        guard createError == .success, let axObserver = observerRef else { return }
+        guard createError == .success, let axObserver = observerRef else {
+            Log.tiling.error("Split resize is off for a window: no observer (AXError \(createError.rawValue))")
+            return
+        }
 
         let registration = Registration(
             handle: handle,
@@ -586,13 +593,19 @@ final class AccessibilityWindowFrameObserver: WindowFrameObserving {
         )
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         var registeredAny = false
+        var lastError = AXError.success
         for notification in Self.observedNotifications {
             let err = AXObserverAddNotification(axObserver, element, notification, refcon)
             if err == .success || err == .notificationAlreadyRegistered {
                 registeredAny = true
+            } else {
+                lastError = err
             }
         }
-        guard registeredAny else { return }
+        guard registeredAny else {
+            Log.tiling.error("Split resize is off for a window: the app sends no window changes (AXError \(lastError.rawValue))")
+            return
+        }
 
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(axObserver), .commonModes)
         registrations[handle] = registration

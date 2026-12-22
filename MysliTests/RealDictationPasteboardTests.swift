@@ -5,6 +5,22 @@ import XCTest
 // TEST_RUNNER_MYSLI_DICTATION_PASTEBOARD_PROBE=1 xcodebuild -project Mysli.xcodeproj -scheme Mysli test -only-testing:MysliTests/RealDictationPasteboardTests
 @MainActor
 final class RealDictationPasteboardTests: XCTestCase {
+    func testTheOfferedTextReportsItsFirstReadAndKeepsItsMarkerAndCount() async throws {
+        guard ProcessInfo.processInfo.environment["MYSLI_DICTATION_PASTEBOARD_PROBE"] == "1" else {
+            throw XCTSkip("Opt-in synthetic named pasteboard only.")
+        }
+        let named = NSPasteboard(name: .init("mysli-dictation-probe-\(UUID().uuidString)"))
+        defer { named.releaseGlobally() }
+        let board = NativeDictationPasteboard(pasteboard: named)
+        let read = DictationTestGate<Void>()
+        let written = try board.offer("synthetic", onRead: { read.resume(()) })
+        XCTAssertTrue(written.succeeded)
+        XCTAssertTrue(SystemPasteboard(pasteboard: named).hasOptOutMarker)
+        XCTAssertEqual(NSPasteboard(name: named.name).string(forType: .string), "synthetic")
+        await read.value()
+        XCTAssertEqual(board.changeCount, written.changeCount)
+    }
+
     func testNamedPasteboardOwnershipCountsAndCompleteRepresentations() throws {
         guard ProcessInfo.processInfo.environment["MYSLI_DICTATION_PASTEBOARD_PROBE"] == "1" else {
             throw XCTSkip("Opt-in synthetic named pasteboard only.")

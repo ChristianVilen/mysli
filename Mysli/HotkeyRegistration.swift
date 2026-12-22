@@ -67,6 +67,9 @@ final class CarbonHotkeyRegistrar {
         }
     }
 
+    /// True while macOS sends the events of this shortcut, also when the last conflict check failed.
+    func isRegistered(_ shortcut: HotkeyShortcut) -> Bool { registrations[shortcut]?.state == .active }
+
     func systemConflicts(for desired: [HotkeyShortcut: KeyCombination]) -> Set<HotkeyShortcut> {
         Set(systemIssues(for: desired).filter { $0.value.failure == .systemConflict }.keys)
     }
@@ -146,11 +149,13 @@ final class CarbonHotkeyRegistrar {
         let status = GetEventParameter(event, EventParamName(kEventParamDirectObject),
                                        EventParamType(typeEventHotKeyID), nil,
                                        MemoryLayout<EventHotKeyID>.size, nil, &key)
-        guard status == noErr, key.signature == Self.signature,
-              let shortcut = registrations.first(where: { $0.value.id == key.id && $0.value.state == .active })?.key else {
+        guard status == noErr, key.signature == Self.signature else { return OSStatus(eventNotHandledErr) }
+        let pressed = kind == UInt32(kEventHotKeyPressed)
+        guard let shortcut = registrations.first(where: { $0.value.id == key.id && $0.value.state == .active })?.key else {
+            if pressed { Log.hotkeys.notice("Shortcut press ignored: its registration ended") }
             return OSStatus(eventNotHandledErr)
         }
-        let pressed = kind == UInt32(kEventHotKeyPressed)
+        if pressed { Log.hotkeys.info("Shortcut pressed: \(shortcut.shortDescription, privacy: .public)") }
         switch shortcut.binding {
         case .dictationHold: onDictation?(pressed ? .pressed : .released)
         case .dictationCancel: if pressed { onDictation?(.cancelled) }

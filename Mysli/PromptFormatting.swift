@@ -52,8 +52,9 @@ enum PromptFormatting {
 
     /// Strips every fenced block (` ``` ` or `~~~`, 3+ marks) whose info string matches `infoString`
     /// (case-insensitive) and returns the remaining trimmed body alongside each extracted block's content.
-    /// An unclosed matching block runs to the end of `text`.
-    static func extractFencedBlocks(named infoString: String, from text: String) -> (body: String, blocks: [String]) {
+    /// An unclosed matching block runs to the end of `text`, and only then is `endsInBlock` true.
+    static func extractFencedBlocks(named infoString: String, from text: String)
+        -> (body: String, blocks: [String], endsInBlock: Bool) {
         var bodyLines: [String] = []
         var blocks: [[String]] = []
         var openFence: (mark: Character, count: Int)?
@@ -74,7 +75,7 @@ enum PromptFormatting {
             }
         }
         let body = bodyLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        return (body, blocks.map { $0.joined(separator: "\n") })
+        return (body, blocks.map { $0.joined(separator: "\n") }, openFence != nil)
     }
 
     private static func openingFence(_ line: String, acceptingInfoStrings allowed: Set<String>) -> (mark: Character, count: Int)? {

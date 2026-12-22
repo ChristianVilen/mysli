@@ -11,10 +11,23 @@ struct PermissionActions {
     var filesAndFolders: () -> Void = {}
 
     static let inert = Self(accessibility: {}, screenRecording: {}, microphone: {}, calendar: {}, notifications: {}, keyboardSettings: {})
+
+    /// What an Allow click for `permission` runs, on a permission row and in the menu.
+    func allow(_ permission: MysliPermission) {
+        switch permission {
+        case .accessibility: accessibility()
+        case .screenRecording: screenRecording()
+        case .microphone: microphone()
+        case .calendar: calendar()
+        case .notifications: notifications()
+        case .inputMonitoring: inputMonitoring()
+        case .filesAndFolders: filesAndFolders()
+        }
+    }
 }
 
 final class PermissionRowView: NSView {
-    let grantButton = NSButton(title: "Grant", target: nil, action: nil)
+    let grantButton = NSButton(title: "Allow", target: nil, action: nil)
     private let statusIcon = NSImageView()
     private let name: String
     private let grant: () -> Void
@@ -41,6 +54,7 @@ final class PermissionRowView: NSView {
         grantButton.setContentHuggingPriority(.required, for: .horizontal)
         grantButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         grantButton.widthAnchor.constraint(equalToConstant: 84).isActive = true
+        grantButton.setAccessibilityLabel("Allow \(title)")
         let row = NSView()
         for child in [statusIcon, copy, grantButton] {
             child.translatesAutoresizingMaskIntoConstraints = false
@@ -77,21 +91,18 @@ final class PermissionRowView: NSView {
         case .granted:
             symbol = "checkmark.circle.fill"
             statusIcon.contentTintColor = .systemGreen
-            grantButton.title = "Allowed"
             text = "Allowed"
-        case .missing:
+        case .denied:
             symbol = "xmark.circle"
             statusIcon.contentTintColor = .systemRed
-            grantButton.title = "Grant"
-            text = "Not granted"
-        case .notAsked:
+            text = "Turned off in System Settings"
+        case .missing, .notAsked:
             symbol = "minus.circle"
             statusIcon.contentTintColor = .secondaryLabelColor
-            grantButton.title = "Allow"
-            text = "Not asked yet"
+            text = "Not allowed yet"
         }
         statusIcon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "\(name): \(text)")
-        grantButton.setAccessibilityLabel("\(grantButton.title) \(name)")
+        statusIcon.toolTip = text
         grantButton.isEnabled = status != .granted
         grantButton.isHidden = status == .granted
         guard becomesAllowed else { return }
@@ -117,16 +128,8 @@ final class PermissionListView: NSView {
     /// `inGlass` false leaves out the glass group, for a list on a background that is glass already.
     init(actions: PermissionActions, spacing: CGFloat = 6, inset: CGFloat = SettingsLayout.groupInset, inGlass: Bool = true) {
         rows = MysliPermission.allCases.map { permission in
-            let grant: () -> Void = switch permission {
-            case .accessibility: actions.accessibility
-            case .screenRecording: actions.screenRecording
-            case .microphone: actions.microphone
-            case .calendar: actions.calendar
-            case .notifications: actions.notifications
-            case .inputMonitoring: actions.inputMonitoring
-            case .filesAndFolders: actions.filesAndFolders
-            }
-            return (permission, PermissionRowView(title: permission.title, explanation: permission.explanation, grant: grant))
+            (permission, PermissionRowView(title: permission.title, explanation: permission.explanation,
+                                           grant: { actions.allow(permission) }))
         }
         separators = rows.indices.map { index in
             guard index > 0 else { return nil }

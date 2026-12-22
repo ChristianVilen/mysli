@@ -4,6 +4,7 @@ import os
 
 protocol DictationAudioSource: AnyObject {
     /// `device` is a CoreAudio UID. Nil leaves the input that macOS chooses.
+    /// `failed` tells that the device or its format changed, so this source gives no more sound.
     func start(device: String?, receive: @escaping (AVAudioPCMBuffer) -> Void, failed: @escaping () -> Void) throws
     func stop()
 }
@@ -34,15 +35,20 @@ final class DictationMicrophone: DictationCapturing {
         self.startMeter = startMeter
     }
 
-    func begin(level: @escaping @MainActor (Float) -> Void,
+    func begin(started: @escaping @MainActor () -> Void,
+               level: @escaping @MainActor (Float) -> Void,
                failed: @escaping @MainActor (DictationCaptureFailure) -> Void) throws -> any DictationCapture {
-        guard authorized() else { throw DictationCaptureFailure.permission }
+        guard authorized() else {
+            Log.dictation.error("The microphone did not start: \(DictationCaptureFailure.permission)")
+            throw DictationCaptureFailure.permission
+        }
         let choice = DictationMicrophoneChoice(selected: selectedMicrophone(), devices: microphones.inputDevices())
         if choice.selectionMissing {
             Log.dictation.notice("The chosen microphone is not connected, so dictation uses the system default")
         }
-        let storage = CaptureStorage(queue: queue, now: now, level: level, failed: failed)
-        storage.start(device: choice.engineDeviceUID, makeSource: makeSource, startMeter: startMeter)
+        let storage = CaptureStorage(device: choice.engineDeviceUID, makeSource: makeSource, queue: queue, now: now,
+                                     started: started, level: level, failed: failed)
+        storage.start(startMeter: startMeter)
         return Capture(storage, microphone: choice.device)
     }
 
@@ -75,43 +81,77 @@ private final class CaptureStorage: @unchecked Sendable {
     private struct Gate {
         var admission = Admission.open
         var seconds: Double = 0
+        var heard = false
     }
     private let gate = OSAllocatedUnfairLock(initialState: Gate())
+    private let device: String?
+    private let makeSource: () -> any DictationAudioSource
     private let queue: DispatchQueue
     private let now: @Sendable () -> Double
+    private let openedAt: Double
+    private let started: @MainActor () -> Void
     private let level: @MainActor (Float) -> Void
     private let failed: @MainActor (DictationCaptureFailure) -> Void
     // Only the audio queue owns the engine, converter, samples, and meter.
     private var source: (any DictationAudioSource)?
+    private var restarted = false
     private var accumulator = DictationPCMAccumulator()
     private var meter = RecordingAudioMeter()
     private var stopMeter: (() -> Void)?
 
-    init(queue: DispatchQueue, now: @escaping @Sendable () -> Double,
+    init(device: String?, makeSource: @escaping () -> any DictationAudioSource,
+         queue: DispatchQueue, now: @escaping @Sendable () -> Double,
+         started: @escaping @MainActor () -> Void,
          level: @escaping @MainActor (Float) -> Void,
          failed: @escaping @MainActor (DictationCaptureFailure) -> Void) {
+        self.device = device
+        self.makeSource = makeSource
         self.queue = queue
         self.now = now
+        openedAt = now()
+        self.started = started
         self.level = level
         self.failed = failed
     }
 
-    func start(device: String?, makeSource: @escaping () -> any DictationAudioSource,
-               startMeter: @escaping DictationMicrophone.StartMeter) {
+    func start(startMeter: @escaping DictationMicrophone.StartMeter) {
         queue.async { [self] in
             guard isOpen else { return }
-            let source = makeSource()
-            self.source = source
-            do {
-                try source.start(device: device, receive: { [weak self] in self?.receive($0) },
-                                 failed: { [weak self] in self?.fail(.device) })
-                guard isOpen else { stop(); return }
-                stopMeter = startMeter { [weak self] in
-                    guard let self else { return }
-                    self.queue.async { self.publishLevel() }
-                }
-            } catch { fail(.device) }
+            openSource()
+            guard isOpen else { return }
+            stopMeter = startMeter { [weak self] in
+                guard let self else { return }
+                self.queue.async { self.publishLevel() }
+            }
         }
+    }
+
+    private func openSource() {
+        let source = makeSource()
+        self.source = source
+        do {
+            try source.start(device: device, receive: { [weak self] in self?.receive($0) },
+                             failed: { [weak self, weak source] in
+                guard let self else { return }
+                self.queue.async { self.sourceChanged(source) }
+            })
+            if !isOpen { stop() }
+        } catch {
+            let reason = (error as? EngineMicrophone.Failure)?.description ?? ErrorTag(error).description
+            Log.dictation.error("The microphone did not start: \(reason, privacy: .public)")
+            fail(.device)
+        }
+    }
+
+    /// A Bluetooth headset changes its format when its microphone opens, and that stops the engine. One restart
+    /// takes the new format. The sound from before it stays.
+    private func sourceChanged(_ changed: (any DictationAudioSource)?) {
+        guard let source, source === changed, isOpen else { return }
+        guard !restarted else { fail(.device); return }
+        restarted = true
+        Log.dictation.notice("The audio configuration changed, so the microphone starts again")
+        source.stop()
+        openSource()
     }
 
     private var isOpen: Bool { gate.withLock { if case .open = $0.admission { true } else { false } } }
@@ -131,8 +171,9 @@ private final class CaptureStorage: @unchecked Sendable {
         let receivedAt = now()
         let owned = CopiedPCM(buffer: copy)
         // Enqueue under admission's lock so seal cannot overtake an accepted buffer.
-        gate.withLock { state in
-            guard case .open = state.admission, state.seconds < 120 else { return }
+        let isFirst = gate.withLock { state in
+            guard case .open = state.admission, state.seconds < 120 else { return false }
+            defer { state.heard = true }
             state.seconds += Double(copy.frameLength) / copy.format.sampleRate
             queue.async { [self] in
                 if case .cancelled = gate.withLock({ $0.admission }) { return }
@@ -142,7 +183,11 @@ private final class CaptureStorage: @unchecked Sendable {
                     meter.record(rms: rms, for: .microphone, at: receivedAt)
                 } catch { fail(.conversion) }
             }
+            return !state.heard
         }
+        guard isFirst else { return }
+        Log.dictation.info("Dictation started: \(input.format.sampleRate) Hz, \(input.format.channelCount) channels, first sound after \(Int((receivedAt - openedAt) * 1000)) ms")
+        Task { @MainActor in started() }
     }
 
     func seal() {
@@ -167,6 +212,7 @@ private final class CaptureStorage: @unchecked Sendable {
             }
         }
         guard notify else { return }
+        Log.dictation.error("The dictation microphone failed: \(failure)")
         queue.async { self.stop() }
         Task { @MainActor in failed(failure) }
     }
@@ -219,6 +265,13 @@ private final class CaptureStorage: @unchecked Sendable {
 }
 
 private final class EngineMicrophone: DictationAudioSource {
+    enum Failure: String, Error, PublicLogValue {
+        case notConnected = "the device is not connected"
+        case deviceRefused = "the audio engine did not take the device"
+        case noFormat = "the device has no input format"
+        var description: String { rawValue }
+    }
+
     private let engine = AVAudioEngine()
     private var observation: NSObjectProtocol?
     private var installed = false
@@ -228,20 +281,23 @@ private final class EngineMicrophone: DictationAudioSource {
         if let device { try use(device, for: input) }
         // Read the format after the device change. A tap in a format that differs from the device raises an exception.
         let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0, format.channelCount > 0 else { throw DictationCaptureFailure.device }
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw Failure.noFormat }
         input.installTap(onBus: 0, bufferSize: 1_024, format: format) { buffer, _ in receive(buffer) }
         installed = true
         try engine.start()
         observation = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
                                                               object: engine, queue: nil) { _ in failed() }
+        // A change between the start and the observer stops the engine without a notification.
+        if !engine.isRunning { failed() }
     }
 
     /// Sets the device of this engine's own input unit only. The macOS default input does not change.
     private func use(_ uid: String, for input: AVAudioInputNode) throws {
-        guard var id = CoreAudioInput.deviceID(uid: uid), let unit = input.audioUnit else { throw DictationCaptureFailure.device }
+        guard var id = CoreAudioInput.deviceID(uid: uid) else { throw Failure.notConnected }
+        guard let unit = input.audioUnit else { throw Failure.deviceRefused }
         let status = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
                                           &id, UInt32(MemoryLayout<AudioDeviceID>.size))
-        guard status == noErr else { throw DictationCaptureFailure.device }
+        guard status == noErr else { throw Failure.deviceRefused }
     }
 
     func stop() {

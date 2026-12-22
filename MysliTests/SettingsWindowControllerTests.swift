@@ -384,6 +384,34 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertEqual(sut.loginError.stringValue, "")
     }
 
+    /// The error sends the user to System Settings, so the switch must be right when the user comes back.
+    func testReturningToTheWindowShowsALoginApprovalFromSystemSettings() {
+        let becameKey = Notification(name: NSWindow.didBecomeKeyNotification, object: sut.window)
+        login.errorToThrow = NSError(domain: "test", code: 1)
+        sut.show()
+        sut.launchAtLogin.performClick(nil)
+        sut.windowDidBecomeKey(becameKey)
+        XCTAssertFalse(sut.loginError.isHidden, "nothing changed, so the error stays")
+        login.isEnabled = true
+        sut.windowDidBecomeKey(becameKey)
+        XCTAssertEqual(sut.launchAtLogin.state, .on)
+        XCTAssertTrue(sut.loginError.isHidden)
+        login.isEnabled = false
+        sut.hostedDidBecomeKey()
+        XCTAssertEqual(sut.launchAtLogin.state, .off)
+    }
+
+    func testTheUpdatesSectionOffersTheMoveOnlyOutsideTheApplicationsFolder() {
+        XCTAssertFalse(sut.updatesSection.controls.contains(sut.updatesSection.move))
+        XCTAssertFalse(sut.updatesSection.move.isDescendant(of: sut.updatesSection))
+        var moves = 0
+        let section = SettingsUpdatesView(updates: UpdatesOff(), moveToApplications: { moves += 1 })
+        XCTAssertTrue(section.controls.first === section.move)
+        XCTAssertTrue(section.move.isDescendant(of: section))
+        section.move.performClick(nil)
+        XCTAssertEqual(moves, 1)
+    }
+
     func testEveryPermanentThumbnailAndSummaryChoiceSavesThroughNativeActions() {
         sut.show()
         XCTAssertEqual(sut.thumbnailDuration.itemTitles, ["3 seconds", "5 seconds", "15 seconds", "Forever"])
@@ -655,7 +683,7 @@ final class SettingsWindowControllerTests: XCTestCase {
     func testSearchUsesCommonWordsForSettings() {
         for (query, title) in [
             ("startup", "Launch at login"), ("sleep", "Keep Awake"),
-            ("ai provider", "AI solution"), ("fn key", "Hold to dictate"),
+            ("ai provider", "Summary tool"), ("fn key", "Hold to dictate"),
             ("save location", "Meetings folder"), ("voice", "Dictation"),
             ("paste", "Clipboard history"), ("bug", "Something went wrong"),
             ("feedback", "Share an idea")

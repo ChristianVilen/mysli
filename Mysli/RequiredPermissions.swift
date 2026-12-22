@@ -48,10 +48,26 @@ struct RequiredPermissions {
     func allGranted(in snapshot: PermissionSnapshot) -> Bool {
         permissions.allSatisfy { snapshot.status(for: $0) == .granted }
     }
+
+    /// The permissions that the menu asks for. Launcher works without Files and Folders until the user allows it,
+    /// so that one counts only after a refusal.
+    func missing(in snapshot: PermissionSnapshot) -> [MysliPermission] {
+        permissions.filter { permission in
+            let status = snapshot.status(for: permission)
+            return status != .granted && !(permission == .filesAndFolders && status == .notAsked)
+        }
+    }
 }
 
 struct PermissionSnapshot: Equatable {
-    enum Status { case granted, missing, notAsked }
+    enum Status {
+        case granted
+        /// macOS reports only that the permission is off, so the user can have refused it or never seen it.
+        case missing
+        /// The user refused the macOS prompt or turned the permission off.
+        case denied
+        case notAsked
+    }
 
     let accessibility: Bool
     let screenRecording: Bool
@@ -69,25 +85,25 @@ struct PermissionSnapshot: Equatable {
         case .microphone:
             switch microphone {
             case .granted: return .granted
-            case .denied: return .missing
+            case .denied: return .denied
             case .notDetermined: return .notAsked
             }
         case .calendar:
             switch calendar {
             case .full: return .granted
-            case .denied: return .missing
+            case .denied: return .denied
             case .notDetermined: return .notAsked
             }
         case .notifications:
             switch notifications {
             case .granted: return .granted
-            case .denied: return .missing
+            case .denied: return .denied
             case .notDetermined: return .notAsked
             }
         case .filesAndFolders:
             switch filesAndFolders {
             case .granted: return .granted
-            case .denied: return .missing
+            case .denied: return .denied
             case .notDetermined: return .notAsked
             }
         }

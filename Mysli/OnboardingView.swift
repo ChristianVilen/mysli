@@ -152,7 +152,7 @@ final class OnboardingView: NSView {
                 scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 48),
                 scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -48),
                 scroll.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-                scroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -12)
+                scroll.bottomAnchor.constraint(equalTo: footer.topAnchor)
             ])
         }
         NSLayoutConstraint.activate([
@@ -617,6 +617,8 @@ final class OnboardingView: NSView {
         }
         onChange?()
         window?.makeFirstResponder(controls.first)
+        // Without this, a step that is longer than the window looks as if it ends at the footer.
+        if animates { page(for: model.step)?.flashScrollers() }
     }
 
     private func animateStep(from: Onboarding.Step, dotsFrom: Int?) {

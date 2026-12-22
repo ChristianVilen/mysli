@@ -41,6 +41,30 @@ final class RequiredPermissionsTests: XCTestCase {
         XCTAssertTrue(RequiredPermissions(tools: Set(MysliTool.allCases), calendarReminders: true).allGranted(in: complete))
     }
 
+    func testARefusedPermissionDiffersFromOneThatWasNotGivenYet() {
+        let snapshot = PermissionSnapshot(accessibility: false, screenRecording: false, microphone: .denied,
+                                          calendar: .denied, notifications: .notDetermined, filesAndFolders: .denied)
+        let expected: [MysliPermission: PermissionSnapshot.Status] = [
+            .accessibility: .missing, .screenRecording: .missing, .inputMonitoring: .missing,
+            .microphone: .denied, .calendar: .denied, .filesAndFolders: .denied, .notifications: .notAsked
+        ]
+        for (permission, status) in expected { XCTAssertEqual(snapshot.status(for: permission), status, permission.title) }
+    }
+
+    func testMissingListsOnlyWhatATurnedOnToolNeeds() {
+        let snapshot = PermissionSnapshot(accessibility: false, screenRecording: false, microphone: .denied,
+                                          calendar: .denied, notifications: .notDetermined)
+        func missing(_ tools: Set<MysliTool>, in snapshot: PermissionSnapshot) -> [MysliPermission] {
+            RequiredPermissions(tools: tools, calendarReminders: false).missing(in: snapshot)
+        }
+        XCTAssertEqual(missing([.meetings], in: snapshot), [.screenRecording, .microphone])
+        XCTAssertEqual(missing([.keepAwake], in: snapshot), [])
+        XCTAssertEqual(missing([.launcher], in: snapshot), [.accessibility], "Launcher works before the user is asked about folders")
+        XCTAssertEqual(missing([.launcher], in: .init(accessibility: true, screenRecording: false, microphone: .denied,
+                                                      calendar: .denied, notifications: .denied, filesAndFolders: .denied)),
+                       [.filesAndFolders])
+    }
+
     func testEachMissingPermissionPreventsCompletionWhenAllToolsAndRemindersAreOn() {
         let required = RequiredPermissions(tools: Set(MysliTool.allCases), calendarReminders: true)
         let snapshots: [PermissionSnapshot] = [

@@ -173,6 +173,15 @@ struct HomeLiveRecording: Equatable, Sendable {
     let isPaused: Bool
 }
 
+/// How far the read of the meetings folder is.
+enum HomeRecentMeetingsState: Equatable, Sendable {
+    /// The first read did not end yet.
+    case loading
+    case loaded
+    /// The meetings folder exists, but it cannot be read.
+    case unreadable
+}
+
 struct HomeSnapshot: Equatable, Sendable {
     var now: Date = Date()
     var calendar: Calendar = .current
@@ -181,6 +190,7 @@ struct HomeSnapshot: Equatable, Sendable {
     var calendarAccess: CalendarAccess = .notDetermined
     var upcomingMeetings: [HomeUpcomingMeeting] = []
     var recentMeetings: [HomeRecentMeeting] = []
+    var recentMeetingsState: HomeRecentMeetingsState = .loaded
     var attentionItems: [HomeAttentionItem] = []
     var lastDictationText: String? = nil
     var canAsk: Bool = false
@@ -223,6 +233,8 @@ enum HomeRecentMeetingLoader {
     struct Result: Equatable, Sendable {
         let recent: [HomeRecentMeeting]
         let openWordReviewCount: Int
+        /// The meetings folder exists, but it cannot be read.
+        var isUnreadable = false
     }
 
     /// Reads only folder metadata, stage, and review question counts — never transcript or summary text.
@@ -231,7 +243,13 @@ enum HomeRecentMeetingLoader {
                      activeRecording: MeetingFolder?,
                      processingMeetings: Set<MeetingFolder>,
                      calendar: Calendar = .current) -> Result {
-        let all = MeetingFolder.all(in: root)
+        let all: [(MeetingFolder, MeetingStage)]
+        do {
+            all = try MeetingFolder.list(in: root)
+        } catch {
+            Log.meeting.error("Could not read the meetings folder for Home: \(ErrorTag(error), privacy: .public)")
+            return Result(recent: [], openWordReviewCount: 0, isUnreadable: true)
+        }
         var totalOpenQuestions = 0
         var openCountByMeeting: [MeetingFolder: Int] = [:]
 

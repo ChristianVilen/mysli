@@ -87,11 +87,21 @@ enum MeetingDocumentRenderer {
                   style: style(), markdown: false)
     }
 
-    /// `reason` below the meeting's title. Each line shows as written, without Markdown, because
-    /// `error.md` is plain text that can hold tool output.
-    static func failureBody(_ reason: FailureReason) -> NSAttributedString {
+    /// What failed and what to do, below the meeting's title.
+    static func failureBody(heading: String, sentences: [String]) -> NSAttributedString {
+        let text = NSMutableAttributedString(attributedString: sectionHeading(heading, markdown: false))
+        for sentence in sentences {
+            text.append(paragraph(sentence, font: .systemFont(ofSize: bodySize), style: style(), markdown: false))
+        }
+        // The last line break would leave an empty line above the details button.
+        text.deleteCharacters(in: NSRange(location: text.length - 1, length: 1))
+        return text
+    }
+
+    /// Each line shows as written, without Markdown, because `error.md` is plain text that can hold
+    /// tool output.
+    static func failureDetails(_ reason: FailureReason) -> NSAttributedString {
         let text = NSMutableAttributedString()
-        if let heading = reason.heading { text.append(sectionHeading(heading, markdown: false)) }
         let font = NSFont.systemFont(ofSize: bodySize)
         if let date = reason.date {
             text.append(plain(date, font: font, color: .secondaryLabelColor, style: style(after: 10)))

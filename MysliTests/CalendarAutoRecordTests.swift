@@ -12,6 +12,7 @@ final class CalendarAutoRecordTests: XCTestCase {
     private var notices: CalendarNoticesFake!
     private var recorder: CalendarRecorderFake!
     private var driver: CalendarDriverFake!
+    private let notifier = FakeNotifier()
     private var sut: CalendarReminderController!
     private var utc: Calendar!
     private var time: Date!
@@ -42,6 +43,7 @@ final class CalendarAutoRecordTests: XCTestCase {
             source: source, notifications: notices, recorder: recorder,
             driver: driver, settings: settings,
             store: CalendarReminderStore(fileURL: receiptsURL, legacyDefaults: defaults),
+            notifier: notifier,
             now: { self.time },
             calendar: utc
         )
@@ -109,7 +111,7 @@ final class CalendarAutoRecordTests: XCTestCase {
         XCTAssertEqual(source.prompts, 0)
     }
 
-    func testAutoRecordSchedulesStartFiresOnceWithPrepNotesShowsControlsAndDoesNotRestartAfterEarlyStop() async {
+    func testAutoRecordSchedulesStartFiresOnceWithPrepNotesAndDoesNotRestartAfterEarlyStop() async {
         let meeting = event("design", title: "Design review", startOffset: 300, endOffset: 2_100, seriesID: "series-1")
         source.events = [meeting]
         var prepNotesByID: [CalendarOccurrence.ID: String] = [meeting.id: "Check latency"]
@@ -137,7 +139,7 @@ final class CalendarAutoRecordTests: XCTestCase {
         XCTAssertEqual(recorder.titles, ["Design review"])
         XCTAssertEqual(recorder.seriesIDs, ["series-1"])
         XCTAssertEqual(recorder.initialNotes, ["Check latency"])
-        XCTAssertEqual(recorder.controlsShown, 1)
+        XCTAssertEqual(recorder.controlsShown, 0, "Show Meeting Controls would put the panel on a shared screen")
         XCTAssertNil(prepNotesByID[meeting.id])
         XCTAssertFalse(sut.isAutoRecordEnabled(for: meeting.id))
         XCTAssertTrue(sut.autoRecordIDs.isEmpty)
@@ -268,6 +270,96 @@ final class CalendarAutoRecordTests: XCTestCase {
         sut.shutDown()
         XCTAssertTrue(sut.autoRecordIDs.isEmpty)
         XCTAssertTrue(sut.upcomingOccurrences.isEmpty)
+    }
+
+    /// A recording of `first` that runs when `second`, with auto-record on, starts.
+    private func recordFirstUntilSecondStarts() async -> (first: CalendarOccurrence, second: CalendarOccurrence) {
+        let first = event("first", title: "Standup", startOffset: 0, endOffset: 600)
+        let second = event("second", title: "Review", startOffset: 600, endOffset: 4_200)
+        source.events = [first, second]
+        await sut.setEnabled(true)
+        _ = await sut.startRecording(for: first)
+        sut.setAutoRecord(true, for: second.id)
+        time = second.start
+        await sut.refresh()
+        return (first, second)
+    }
+
+    func testAutoRecordWaitsForTheRunningRecordingWithOneNoticeAndStartsWhenItEnds() async {
+        let second = await recordFirstUntilSecondStarts().second
+        XCTAssertEqual(recorder.stops, 0)
+        XCTAssertEqual(recorder.titles, ["Standup"])
+        XCTAssertEqual(notifier.posted.map(\.title), ["Review"])
+
+        time = second.start.addingTimeInterval(900)
+        await sut.refresh()
+        XCTAssertEqual(notifier.posted.count, 1)
+
+        recorder.activeSessionID = nil
+        await sut.refresh()
+        XCTAssertEqual(recorder.titles, ["Standup", "Review"])
+        XCTAssertEqual(recorder.sources.last, .autoRecord)
+    }
+
+    func testContinueRecordingKeepsOneRecordingForBothMeetings() async throws {
+        let second = await recordFirstUntilSecondStarts().second
+        let token = try XCTUnwrap(notices.visible.first { $0.kind == .end }?.token)
+        await sut.handle(.continueRecording, token: token)
+        XCTAssertFalse(sut.isAutoRecordEnabled(for: second.id))
+
+        recorder.activeSessionID = nil
+        await sut.refresh()
+        XCTAssertEqual(recorder.titles, ["Standup"])
+    }
+
+    func testAnAutoRecordEventThatIsStartingIsNotAnotherMeeting() async {
+        let meeting = event("own", startOffset: 0, endOffset: 600)
+        source.events = [meeting]
+        await sut.resume()
+        sut.setAutoRecord(true, for: meeting.id)
+        recorder.duringStart = { [unowned self] in await sut.refresh() }
+
+        _ = await sut.startRecording(for: meeting)
+
+        XCTAssertTrue(notifier.posted.isEmpty)
+    }
+
+    func testAStartWithoutAnEventLinksTheOnlyEventThatRunsNowOrSoon() async {
+        let running = event("running", title: "Weekly sync", startOffset: -1_800, endOffset: 1_800, seriesID: "series-3")
+        let soon = event("soon", startOffset: 300, endOffset: 900)
+        let later = event("later", startOffset: 301, endOffset: 900)
+        var declined = event("declined", startOffset: 0, endOffset: 900)
+        declined.declined = true
+
+        source.events = [later, declined]
+        await sut.resume()
+        var linked = await sut.startRecordingForRunningEvent(source: .menu)
+        XCTAssertFalse(linked, "No event runs now")
+
+        source.events = [running, soon]
+        await sut.refresh()
+        linked = await sut.startRecordingForRunningEvent(source: .menu)
+        XCTAssertFalse(linked, "Two events could be the one")
+        XCTAssertTrue(recorder.titles.isEmpty)
+
+        source.events = [running, later, declined]
+        await sut.refresh()
+        linked = await sut.startRecordingForRunningEvent(source: .menu)
+        XCTAssertTrue(linked)
+        XCTAssertEqual(recorder.titles, ["Weekly sync"])
+        XCTAssertEqual(recorder.seriesIDs, ["series-3"])
+        XCTAssertEqual(recorder.sources, [.menu])
+    }
+
+    func testAStartWithoutAnEventNeverAsksForCalendarAccess() async {
+        source.events = [event("running", startOffset: 0, endOffset: 600)]
+        source.authorization = .notDetermined
+        await sut.resume()
+
+        let linked = await sut.startRecordingForRunningEvent(source: .menu)
+
+        XCTAssertFalse(linked)
+        XCTAssertEqual(source.prompts, 0)
     }
 
     func testManualAndReminderStartPassPrepNotesAndClearAutoRecord() async throws {

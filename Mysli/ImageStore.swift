@@ -8,7 +8,7 @@ protocol FileManaging {
     func writeImageData(_ data: Data, to url: URL) throws
     /// Throws `CocoaError.fileWriteFileExists` when a file exists at `url`.
     func createImageFile(_ data: Data, at url: URL) throws
-    func removeItem(at url: URL) throws
+    func moveToTrash(_ url: URL) throws
 }
 
 protocol ClipboardManaging {
@@ -41,6 +41,10 @@ extension FileManager: FileManaging {
             try? removeItem(at: url)
             throw error
         }
+    }
+
+    func moveToTrash(_ url: URL) throws {
+        try trashItem(at: url, resultingItemURL: nil)
     }
 }
 
@@ -113,7 +117,8 @@ protocol ImageStoring {
     func store(cgImage: CGImage, pointScale: CGFloat) throws -> CaptureResult
     func storeCombined(top: NSImage, bottom: NSImage) throws -> CaptureResult?
     func saveAnnotated(image: NSImage, to url: URL) throws
-    func delete(at url: URL)
+    /// Moves the file to the Trash. Throws when it is still there.
+    func delete(at url: URL) throws
 }
 
 extension ImageStoring {
@@ -126,7 +131,7 @@ extension ImageStoring {
 /// clipboard either. After any other save error, the image is on the
 /// clipboard but not on disk.
 struct NoImageData: LocalizedError {
-    var errorDescription: String? { "Mysli could not make a PNG of the image." }
+    var errorDescription: String? { "\(Bundle.main.appName) could not make a PNG of the image." }
 }
 
 /// Owns everything that happens to a produced image: disk writes, clipboard,
@@ -238,11 +243,15 @@ final class ImageStore: ImageStoring {
         }
     }
 
-    func delete(at url: URL) {
+    func delete(at url: URL) throws {
         // The removal is under the lock too: a store that takes the freed
         // name records its own state only after the old state is cleared.
-        let hashes = lock.withLock {
-            try? fileManager.removeItem(at: url)
+        let hashes = try lock.withLock {
+            do {
+                try fileManager.moveToTrash(url)
+            } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+                // The user already deleted the file, for example in Finder.
+            }
             let hashes = contentHashes.removeValue(forKey: url)
             if clipboardHoldsImage(of: url, hashes: hashes) {
                 clipboard.clearClipboard()

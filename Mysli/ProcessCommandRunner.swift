@@ -63,8 +63,9 @@ final class ProcessCommandRunner: CommandRunning, Sendable {
         process.standardInput = stdinFile?.reading ?? FileHandle.nullDevice
         process.standardOutput = stdoutFile.writing
         process.standardError = stderrFile.writing
-        // So the CLI reads no project files or instructions (such as
-        // CLAUDE.md) and asks for no workspace trust.
+        // So the CLI reads no project files or project instructions, and asks for no
+        // workspace trust. It does not stop the user's own instructions, such as
+        // ~/.claude/CLAUDE.md: the arguments of `SummaryCLI.invocation` do that.
         process.currentDirectoryURL = emptyWorkingDirectory
         process.environment = ProcessInfo.processInfo.environment
             .merging(["PATH": searchPath.joined(separator: ":")]) { $1 }
@@ -76,7 +77,8 @@ final class ProcessCommandRunner: CommandRunning, Sendable {
         let pid = process.processIdentifier
         let pendingKill = PendingKill()
         let timer = Task {
-            do { try await Task.sleep(for: timeout) } catch { return false }
+            // The child does not run while the Mac sleeps, so that time does not count.
+            do { try await Task.sleep(for: timeout, clock: .suspending) } catch { return false }
             stop(process, pendingKill: pendingKill)
             return true
         }

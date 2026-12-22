@@ -101,10 +101,21 @@ final class KnownWordsFileTests: XCTestCase {
         try latin1.write(to: listURL)
 
         XCTAssertEqual(list().read().words, [])
+        XCTAssertThrowsError(try list().load())
         XCTAssertThrowsError(try list().add(.replacement(heard: "Konvya", right: "Konvio", confirmed: true))) {
             XCTAssertEqual($0 as? KnownWordsFileError, .notText(path: listURL.path))
         }
         XCTAssertEqual(try Data(contentsOf: listURL), latin1)
+    }
+
+    func testOnlyAMissingFileLoadsAsAnEmptyListAndAnUnreadableOneThrows() throws {
+        XCTAssertEqual(try list().load(), .empty)
+        try write("- Convio → **Konvio** ✓\n")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: listURL.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: listURL.path) }
+
+        XCTAssertThrowsError(try list().load())
+        XCTAssertEqual(list().read(), .empty)
     }
 
     func testAnAnswerThatTheListWouldNotReadBackIsRefusedAndTheFileIsUnchanged() throws {

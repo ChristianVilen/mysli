@@ -30,7 +30,7 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
     private let now: () -> Date
     private let meetingsContainer = NSView()
     private let scroll = NSScrollView()
-    private let noMatches = NSTextField(labelWithString: "No Matches")
+    private let noteLabel = NSTextField.makeWrappingLabel(size: NSFont.systemFontSize, color: .secondaryLabelColor)
     private var contentTopToSafeArea: [NSLayoutConstraint] = []
     private var contentTopToModeControl: [NSLayoutConstraint] = []
     /// In-memory body text cache for the current meetings folder.
@@ -45,7 +45,30 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
     /// only re-opens a body match and never duplicates `tableViewSelectionDidChange`.
     private var clickedAlreadySelected = false
 
-    init(now: @escaping () -> Date) {
+    /// What shows in place of the rows.
+    enum Note: Equatable {
+        case none
+        case noMatches
+        /// Nothing matches yet, and the text of the meetings is still being read.
+        case readingText
+        case unreadableFolder
+    }
+
+    private(set) var note: Note = .none
+    /// The search that runs now. Nil while the list already shows the result of the last filter text.
+    private(set) var searchTask: Task<Void, Never>?
+    private let search: Search
+    private var isReadingText = false
+    private var isFolderUnreadable = false
+    /// The controls in reading order, for Tab. AppKit steps over the hidden ones.
+    var keyViews: [NSView] {
+        [modeControl, filterField, tableView, actionItemsView.filterField, actionItemsView.ownerPopUp,
+         actionItemsView.timeframePopUp, actionItemsView.statusPopUp, actionItemsView.tableView]
+    }
+    typealias Search = @Sendable (MeetingSearch.Query) async -> [MeetingLibraryResult]
+
+    init(now: @escaping () -> Date, search: @escaping Search = MeetingSearch.run) {
+        self.search = search
         self.now = now
         actionItemsView = MeetingActionItemsSidebarView(now: now)
         super.init(nibName: nil, bundle: nil)
@@ -93,11 +116,11 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
 
-        noMatches.textColor = .secondaryLabelColor
-        noMatches.alignment = .center
-        noMatches.isHidden = true
+        noteLabel.alignment = .center
+        noteLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        noteLabel.isHidden = true
 
-        for child in [filterField, scroll, noMatches] {
+        for child in [filterField, scroll, noteLabel] {
             child.translatesAutoresizingMaskIntoConstraints = false
             meetingsContainer.addSubview(child)
         }
@@ -132,9 +155,9 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
             scroll.leadingAnchor.constraint(equalTo: meetingsContainer.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: meetingsContainer.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: meetingsContainer.bottomAnchor),
-            noMatches.topAnchor.constraint(equalTo: scroll.topAnchor, constant: 24),
-            noMatches.leadingAnchor.constraint(equalTo: meetingsContainer.leadingAnchor, constant: 12),
-            noMatches.trailingAnchor.constraint(equalTo: meetingsContainer.trailingAnchor, constant: -12),
+            noteLabel.topAnchor.constraint(equalTo: scroll.topAnchor, constant: 24),
+            noteLabel.leadingAnchor.constraint(equalTo: meetingsContainer.leadingAnchor, constant: 12),
+            noteLabel.trailingAnchor.constraint(equalTo: meetingsContainer.trailingAnchor, constant: -12),
         ])
         NSLayoutConstraint.activate(actionItemsEnabled ? contentTopToModeControl : contentTopToSafeArea)
         applyModeVisibility()
@@ -156,9 +179,10 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
 
     /// Puts `rows` in the table and selects the row of `selected`, the meeting that the detail shows.
     /// Nil selects no row. The scroll position stays.
-    func show(rows: [MeetingLibraryRow], selected: MeetingFolder?) {
+    func show(rows: [MeetingLibraryRow], selected: MeetingFolder?, isFolderUnreadable: Bool = false) {
         loadViewIfNeeded()
         self.rows = rows
+        self.isFolderUnreadable = isFolderUnreadable
         selectedMeeting = selected
         update()
     }
@@ -198,6 +222,12 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
         applyModeVisibility()
     }
 
+    /// While the text of the meetings is still being read, a search without a hit proves nothing.
+    func setReadingText(_ reading: Bool) {
+        isReadingText = reading
+        if isViewLoaded { updateNote() }
+    }
+
     /// Installs or clears the in-memory body-search cache and refreshes visible search results.
     func updateSearchCache(_ cache: MeetingSearchCache?) {
         guard searchCache != cache else { return }
@@ -231,13 +261,28 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
         actionItemsView.isHidden = !showingActionItems
     }
 
-    private func matching(_ rows: [MeetingLibraryRow]) -> [MeetingLibraryResult] {
-        MeetingSearch.search(rows, by: filterField.stringValue, cache: searchCache,
-                             now: now(), calendar: .current, locale: .current)
+    /// Starts a new search, and drops the one before it. The rows of the last search stay until the
+    /// new result comes, but without filter text every row shows at once.
+    private func update() {
+        searchTask?.cancel()
+        searchTask = nil
+        let text = filterField.stringValue
+        guard !text.allSatisfy(\.isWhitespace) else {
+            present(rows.map { MeetingLibraryResult(row: $0, bodyMatch: nil) })
+            return
+        }
+        let query = MeetingSearch.Query(rows: rows, text: text, cache: searchCache, now: now())
+        searchTask = Task { [weak self, search] in
+            let results = await search(query)
+            // The cancel and this check both run on the main actor, so only the latest search gets here.
+            guard let self, !Task.isCancelled else { return }
+            searchTask = nil
+            present(results)
+        }
+        selectMeeting(selectedMeeting)
     }
 
-    private func update() {
-        let visible = matching(rows)
+    private func present(_ visible: [MeetingLibraryResult]) {
         let day = Calendar.current.startOfDay(for: now())
         changingSelection = true
         defer { changingSelection = false }
@@ -250,7 +295,24 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
             scroll.reflectScrolledClipView(scroll.contentView)
         }
         syncMeetingSelection()
-        noMatches.isHidden = !(visibleResults.isEmpty && !rows.isEmpty)
+        updateNote()
+    }
+
+    private func updateNote() {
+        if isFolderUnreadable {
+            note = .unreadableFolder
+        } else if visibleResults.isEmpty, !rows.isEmpty, searchTask == nil {
+            note = isReadingText ? .readingText : .noMatches
+        } else {
+            note = .none
+        }
+        switch note {
+        case .none: noteLabel.stringValue = ""
+        case .noMatches: noteLabel.stringValue = "No Matches"
+        case .readingText: noteLabel.stringValue = "Reading the text of your meetings…"
+        case .unreadableFolder: noteLabel.stringValue = "The meetings folder cannot be read."
+        }
+        noteLabel.isHidden = note == .none
     }
 
     private func syncMeetingSelection() {

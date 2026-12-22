@@ -325,20 +325,24 @@ final class WordReviewController {
             error: error)
     }
 
-    /// A name skips the dictionary check, because a lower-cased short name can be a dictionary word.
     private func isOrdinaryWords(_ question: WordQuestion) -> Bool {
-        switch question.kind {
-        case .person, .company, .product: return false
-        // Without a dictionary for the language, nothing is ordinary, so the answer keeps its ✓.
-        case .term, .other:
-            return OrdinaryWords.withMeeting(meeting) {
-                isOrdinary(question.heard) ?? false
-            }
-        }
+        OrdinaryWords.areOrdinary(question.heard, kind: question.kind, in: meeting, check: isOrdinary)
     }
 }
 
 enum OrdinaryWords {
+    /// True when a right word for `heard` is saved without ✓. A name skips the dictionary check,
+    /// because a lower-cased short name can be a dictionary word.
+    @MainActor
+    static func areOrdinary(_ heard: String, kind: WordKind, in meeting: MeetingFolder?,
+                            check: @MainActor (String) -> Bool?) -> Bool {
+        switch kind {
+        case .person, .company, .product: return false
+        // Without a dictionary for the language, nothing is ordinary, so the answer keeps its ✓.
+        case .term, .other: return withMeeting(meeting) { check(heard) ?? false }
+        }
+    }
+
     @MainActor
     private static var activeTranscript: (() -> String?)?
 

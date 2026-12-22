@@ -328,7 +328,8 @@ final class TeamsSpeakerLifecycleTests: XCTestCase {
         return MeetingNotesController(recorder: recorder, root: { [unowned self] in root },
                                       processor: makeMeetingProcessor(transcribers: [transcriber], runner: runner),
                                       wordsToCheck: { _ in 0 }, listMeetings: MeetingListing.atOnce(),
-                                      summaryEngines: { .automatic }, notifier: FakeNotifier())
+                                      summaryEngines: { .automatic }, notifier: FakeNotifier(),
+                                      sleepPreventer: FakeSleepPreventer())
     }
 }
 

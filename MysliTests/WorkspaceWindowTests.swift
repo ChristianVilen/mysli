@@ -1021,8 +1021,135 @@ final class WorkspaceWindowTests: XCTestCase {
         await inFlight?.value
 
         XCTAssertFalse(ask.view.isAsking)
-        XCTAssertEqual(ask.view.questionText, "")
+        XCTAssertEqual(ask.view.questionText, "Pending question?")
         XCTAssertEqual(policies, [.regular, .accessory])
+    }
+
+    @MainActor
+    func testClosingWindowKeepsTheAskThreadUntilTheUserClearsIt() throws {
+        let controller = WorkspaceWindowController(services: makeServices(), activation: .fake(),
+                                                   present: { _ in }, presentSheet: { _, _ in })
+        defer { controller.close() }
+        controller.show(.ask)
+        let ask = try XCTUnwrap(controller.askView)
+        ask.showAnswer(MeetingAskAnswer(markdown: "Done.", sources: [], usedFallback: false, checkedSummaryCount: 1), for: "Status?")
+
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: controller.window))
+        controller.show(.ask)
+        XCTAssertEqual(ask.turns.map(\.question), ["Status?"])
+
+        ask.clearSessionButton.performClick(nil)
+        XCTAssertTrue(ask.turns.isEmpty)
+    }
+
+    @MainActor
+    func testAskOpensTheAISettingsPageFromTheWindow() throws {
+        var services = makeServices()
+        services.summaryTool = { .appleOnDevice }
+        let controller = WorkspaceWindowController(services: services, activation: .fake(),
+                                                   present: { _ in }, presentSheet: { _, _ in })
+        defer { controller.close() }
+        var pages: [SettingsPage] = []
+        controller.onOpenSettings = { pages.append($0) }
+
+        controller.show(.ask)
+        try XCTUnwrap(controller.askView).openAISettingsButton.performClick(nil)
+
+        XCTAssertEqual(pages, [.ai])
+    }
+
+    /// Follows Tab from the app sidebar until it comes back.
+    @MainActor
+    private func tabOrder(of controller: WorkspaceWindowController) -> [NSView] {
+        var order: [NSView] = [controller.sidebarController.tableView]
+        while let next = order.last?.nextKeyView, next !== order[0], order.count < 100 { order.append(next) }
+        return order
+    }
+
+    @MainActor
+    private func assertTab(_ controller: WorkspaceWindowController, visits views: [NSView],
+                           _ message: String, line: UInt = #line) {
+        let order = tabOrder(of: controller)
+        XCTAssertTrue(order.last?.nextKeyView === order[0], "\(message): the loop closes", line: line)
+        let positions = views.map { view in order.firstIndex { $0 === view } }
+        XCTAssertFalse(positions.contains(nil), "\(message): \(positions)", line: line)
+        let found = positions.compactMap { $0 }
+        XCTAssertEqual(found, found.sorted(), message, line: line)
+    }
+
+    @MainActor
+    func testTabFollowsTheReadingOrderInMeetings() async throws {
+        let meeting = try makeMeeting(title: "Sync", at: localDate(2026, 12, 18, 11, 0))
+        var services = makeServices()
+        services.actionItemsEnabled = { true }
+        let controller = WorkspaceWindowController(services: services, activation: .fake(),
+                                                   present: { _ in }, presentSheet: { _, _ in })
+        defer {
+            controller.meetingsSplit?.leave()
+            controller.close()
+        }
+        controller.showMeeting(meeting)
+        let split = try XCTUnwrap(controller.meetingsSplit)
+        let detail = split.detail
+        await detail.loadTask?.value
+        let app: [NSView] = [controller.sidebarController.tableView, controller.sidebarController.settingsButton]
+        let header: [NSView] = [detail.listToggleButton, detail.copySummaryButton, detail.moreButton, detail.inspectorToggleButton]
+
+        assertTab(controller, visits: app + [split.sidebar.modeControl, split.sidebar.filterField, split.sidebar.tableView]
+            + header + [detail.summaryTextView, detail.transcriptTextView], "meetings")
+    }
+
+    @MainActor
+    func testTabFollowsTheReadingOrderInActionItems() throws {
+        var services = makeServices()
+        services.actionItemsEnabled = { true }
+        let controller = WorkspaceWindowController(services: services, activation: .fake(),
+                                                   present: { _ in }, presentSheet: { _, _ in })
+        defer {
+            controller.meetingsSplit?.leave()
+            controller.close()
+        }
+        controller.show(.meetings)
+        let split = try XCTUnwrap(controller.meetingsSplit)
+        split.sidebar.selectMode(.actionItems)
+        let items = split.sidebar.actionItemsView
+        assertTab(controller, visits: [controller.sidebarController.tableView, controller.sidebarController.settingsButton,
+                                       split.sidebar.modeControl, items.filterField, items.ownerPopUp, items.timeframePopUp,
+                                       items.statusPopUp, items.tableView, split.detail.listToggleButton], "action items")
+    }
+
+    @MainActor
+    func testTabGoesFromTheSummaryThroughEachTypedNote() async throws {
+        let meeting = try makeMeeting(title: "Sync", at: localDate(2026, 12, 18, 11, 0))
+        let session = try MeetingTypedNotesSession(meeting: meeting)
+        let notes = MeetingTypedNotesView(session: session, requestUpdate: {})
+        let controller = WorkspaceWindowController(services: makeServices(notesView: { _ in notes }), activation: .fake(),
+                                                   present: { _ in }, presentSheet: { _, _ in })
+        defer {
+            controller.meetingsSplit?.leave()
+            controller.close()
+        }
+        controller.showMeeting(meeting, pane: .notes)
+        let detail = try XCTUnwrap(controller.meetingsSplit).detail
+        await detail.loadTask?.value
+        let first = try XCTUnwrap(session.entries.first)
+        let second = try XCTUnwrap(session.splitEntry(id: first.id, selection: NSRange(location: 0, length: 0)))
+        assertTab(controller, visits: [detail.summaryTextView] + [first.id, second].compactMap(notes.editor(for:)), "notes")
+    }
+
+    @MainActor
+    func testTabFollowsTheReadingOrderInAsk() throws {
+        let controller = WorkspaceWindowController(services: makeServices(), activation: .fake(),
+                                                   present: { _ in }, presentSheet: { _, _ in })
+        defer { controller.close() }
+        controller.show(.ask)
+        let ask = try XCTUnwrap(controller.askView)
+        let app: [NSView] = [controller.sidebarController.tableView, controller.sidebarController.settingsButton]
+        assertTab(controller, visits: app + ask.starterButtons + [ask.questionField, ask.scopeControl, ask.askButton], "empty")
+
+        ask.showAnswer(MeetingAskAnswer(markdown: "Done.", sources: [], usedFallback: false, checkedSummaryCount: 1), for: "Status?")
+        assertTab(controller, visits: app + [ask.clearSessionButton] + ask.turnCopyButtons + ask.turnAnswerTextViews
+            + [ask.questionField, ask.cancelButton, ask.askButton], "answered")
     }
 
     @MainActor
@@ -1280,7 +1407,7 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertEqual(meetingsBackgrounds.count, 1)
         XCTAssertNotNil(meetingsBackgrounds[0].layer?.backgroundColor)
         let meetingsGlass = descendants(meetingsView).compactMap { $0 as? SettingsGlass }
-        XCTAssertEqual(meetingsGlass.count, 2)
+        XCTAssertEqual(meetingsGlass.count, 3)
         for group in meetingsGlass {
             XCTAssertNotNil(group.layer?.backgroundColor)
         }
@@ -1640,6 +1767,19 @@ final class WorkspaceWindowTests: XCTestCase {
             await askView.sourceInspector.openReader(for: firstSource).value
             try writeWindowPictures(named: "workspace-ask-reader")
         }
+
+        askView.reset()
+        askView.setUnavailable("Ask does not work with Apple on-device, because that model cannot read many summaries at once. "
+            + "To use Ask, choose another summary tool in the AI settings.")
+        try writeWindowPictures(named: "workspace-ask-on-device")
+        askView.setUnavailable(nil)
+
+        let failed = try XCTUnwrap(split.sidebar.rows.first { $0.state == .failed }).meeting
+        controller.showMeeting(failed)
+        await split.detail.loadTask?.value
+        window.setContentSize(NSSize(width: 640, height: 560))
+        try writeWindowPictures(named: "workspace-meetings-narrow-failed")
+        window.setContentSize(WorkspaceWindowController.defaultContentSize)
 
         controller.selectTab(.settings)
         try writeWindowPictures(named: "workspace-settings")
