@@ -1042,6 +1042,26 @@ final class MeetingControlsPanelTests: XCTestCase {
         }
     }
 
+    /// The saved notice is taller than the pill of a recording, and it grows down from its top right corner.
+    func testThePillStaysInPlaceWhenItAlsoGetsTallerUnderADrawer() async throws {
+        settings.meetingControlsTopRight = CGPoint(x: 1424, y: 80)
+        await startMeetingWithMotion()
+        _ = try attachNotes()
+        motions.finish()
+        recorder.stopRecording()
+        motions.finish()
+        let close = try XCTUnwrap(button("Close"))
+        func place() -> CGRect { sut.convertToScreen(close.convert(close.bounds, to: nil)) }
+        let before = place()
+
+        sut.cancelOperation(nil)
+        XCTAssertEqual(place(), before)
+        moveWindow(to: CGRect(x: 1424 - 380, y: 20, width: 380, height: 260))
+        XCTAssertEqual(place(), before)
+        motions.finish()
+        XCTAssertEqual(place(), before)
+    }
+
     func testADragInTheMiddleStopsTheMotion() async {
         await startMeetingWithMotion()
         sut.openTranscript()

@@ -608,6 +608,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         drawer.ignoringScroll { root.layoutSubtreeIfNeeded() }
         let old = root.parts(of: root.content)
         let new = root.parts(of: content)
+        let pillTop = start.minY + (root.pill?.frame.maxY ?? 0)
         for view in old where !new.contains(view) { root.leave(view) }
         if let view = firstResponder as? NSView, root.isLeaving(view) { _ = makeFirstResponder(nil) }
         let gone = Array(root.leaving.keys).filter { !new.contains($0) }
@@ -621,7 +622,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         root.canvas = RootView.Canvas(
             size: CGSize(width: max(start.width, placement.frame.width, root.canvas?.size.width ?? 0),
                          height: placement.frame.height),
-            isAtTop: !root.drawerAbove || placement.frame.maxY == start.maxY)
+            pillTop: abs(pillTop - placement.pillTopRight.y) < 0.5 ? placement.pillTopRight.y : nil)
         drawer.ignoringScroll {
             root.needsLayout = true
             root.layoutSubtreeIfNeeded()
@@ -951,8 +952,9 @@ private final class RootView: NSView {
     /// The size that the content is laid out for during a motion.
     struct Canvas {
         let size: CGSize
-        /// The edge of the window that does not move.
-        let isAtTop: Bool
+        /// The top of the pill in screen coordinates, when it does not move. When it does, the pill keeps to its
+        /// edge of the window.
+        let pillTop: CGFloat?
     }
     private static let gripHeight: CGFloat = 16
     private static let splitHeight: CGFloat = 10
@@ -1021,7 +1023,10 @@ private final class RootView: NSView {
     override func layout() {
         let size = canvas?.size ?? bounds.size
         let left = bounds.width - size.width
-        let bottom = canvas?.isAtTop == false ? 0 : bounds.height - size.height
+        var bottom = drawerAbove ? 0 : bounds.height - size.height
+        if let pillTop = canvas?.pillTop, let window {
+            bottom = pillTop - window.frame.minY - (drawerAbove ? pillHeight : size.height)
+        }
         func place(_ view: NSView?, _ y: CGFloat, _ height: CGFloat) {
             view?.frame = NSRect(x: left, y: bottom + y, width: size.width, height: height)
         }
