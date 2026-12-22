@@ -376,7 +376,7 @@ private final class SuspendedSpeakerCapture: MeetingAudioCapturing {
     private var latest: CheckedContinuation<ActiveRecording, any Error>?
     var starts = 0
     let first = FakeActiveRecording()
-    func start(into meeting: MeetingFolder, clock: RecordingClock,
+    func start(into meeting: MeetingFolder, clock: RecordingClock, microphoneID: String?,
                onInterrupted: @escaping @MainActor (RecordingInterruption) -> Void) async throws -> ActiveRecording {
         starts += 1
         return try await withCheckedThrowingContinuation {

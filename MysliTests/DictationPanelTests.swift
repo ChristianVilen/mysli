@@ -98,26 +98,26 @@ final class DictationPanelTests: XCTestCase {
     }
 
     func testSwitchableNoSpeechAcceptsClicksWithoutTakingFocusAndOpensMicrophoneMenu() {
-        let jabra = DictationInputDevice(uid: "jabra", name: "Jabra Headset")
-        let builtIn = DictationTestMicrophones.builtIn
-        let devices = DictationInputDevices(all: [builtIn, jabra], systemDefault: jabra)
+        let jabra = MicrophoneDevice(uid: "jabra", name: "Jabra Headset")
+        let builtIn = TestMicrophones.builtIn
+        let devices = MicrophoneDevices(all: [builtIn, jabra], systemDefault: jabra)
         var pickUID: String? = builtIn.uid
         var menuOpens = 0
         var menuCloses = 0
-        var selected: [DictationInputDevice?] = []
+        var selected: [MicrophoneDevice?] = []
 
         let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
                                    reduceTransparency: { true }, reduceMotion: { true },
                                    presentMenu: { menu, _ in
                                        guard let uid = pickUID,
                                              let index = menu.items.firstIndex(where: {
-                                                 DictationMicrophoneOption(menuItem: $0)?.device?.uid == uid
+                                                 MicrophoneOption(menuItem: $0)?.device?.uid == uid
                                              }) else { return }
                                        menu.performActionForItem(at: index)
                                    })
         defer { panel.close() }
         panel.microphoneMenuItems = { target, action in
-            DictationMicrophoneOption.menuItems(selected: nil, devices: devices, target: target, action: action)
+            MicrophoneOption.menuItems(selected: nil, devices: devices, target: target, action: action)
         }
         panel.onMicrophoneMenuWillOpen = { menuOpens += 1 }
         panel.onMicrophoneMenuDidClose = { menuCloses += 1 }

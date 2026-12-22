@@ -183,7 +183,7 @@ private final class InertMeetingServices: MeetingAudioCapturing, LiveTranscribin
     var isPreventing: Bool { false }
     func begin(reason: String, keepDisplayAwake: Bool) -> Bool { false }
     func end() {}
-    func start(into meeting: MeetingFolder, clock: RecordingClock,
+    func start(into meeting: MeetingFolder, clock: RecordingClock, microphoneID: String?,
                onInterrupted: @escaping @MainActor (RecordingInterruption) -> Void) async throws -> ActiveRecording {
         throw MeetingStepError("Recording is unavailable in previews.")
     }

@@ -12,15 +12,15 @@ protocol DictationAudioSource: AnyObject {
 @MainActor
 final class DictationMicrophone: DictationCapturing {
     typealias StartMeter = (@escaping @Sendable () -> Void) -> () -> Void
-    private let microphones: any DictationMicrophoneListing
-    private let selectedMicrophone: () -> DictationInputDevice?
+    private let microphones: any MicrophoneListing
+    private let selectedMicrophone: () -> MicrophoneDevice?
     private let authorized: () -> Bool
     private let makeSource: () -> any DictationAudioSource
     private let queue: DispatchQueue
     private let startMeter: StartMeter
     private let now: @Sendable () -> Double
 
-    init(microphones: any DictationMicrophoneListing, selectedMicrophone: @escaping () -> DictationInputDevice?,
+    init(microphones: any MicrophoneListing, selectedMicrophone: @escaping () -> MicrophoneDevice?,
          authorized: @escaping () -> Bool = { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized },
          makeSource: @escaping () -> any DictationAudioSource = { EngineMicrophone() },
          queue: DispatchQueue = DispatchQueue(label: "Mysli.dictation.audio", qos: .userInitiated),
@@ -42,11 +42,11 @@ final class DictationMicrophone: DictationCapturing {
             Log.dictation.error("The microphone did not start: \(DictationCaptureFailure.permission)")
             throw DictationCaptureFailure.permission
         }
-        let choice = DictationMicrophoneChoice(selected: selectedMicrophone(), devices: microphones.inputDevices())
+        let choice = MicrophoneChoice(selected: selectedMicrophone(), devices: microphones.inputDevices())
         if choice.selectionMissing {
             Log.dictation.notice("The chosen microphone is not connected, so dictation uses the system default")
         }
-        let storage = CaptureStorage(device: choice.engineDeviceUID, makeSource: makeSource, queue: queue, now: now,
+        let storage = CaptureStorage(device: choice.deviceUID, makeSource: makeSource, queue: queue, now: now,
                                      started: started, level: level, failed: failed)
         storage.start(startMeter: startMeter)
         return Capture(storage, microphone: choice.device)
@@ -62,8 +62,8 @@ final class DictationMicrophone: DictationCapturing {
 
     private final class Capture: DictationCapture {
         private let storage: CaptureStorage
-        let microphone: DictationInputDevice?
-        init(_ storage: CaptureStorage, microphone: DictationInputDevice?) {
+        let microphone: MicrophoneDevice?
+        init(_ storage: CaptureStorage, microphone: MicrophoneDevice?) {
             self.storage = storage
             self.microphone = microphone
         }

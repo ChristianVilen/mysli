@@ -29,7 +29,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     let dictationNearbyText = NSSwitch()
     let dictationKey = DictationKeyPopUp()
     let dictationLanguage: DictationLanguagePopUp
-    let dictationMicrophone = NSPopUpButton()
+    let microphone = NSPopUpButton()
     let dictationKeyboard = NSButton(title: "Open Keyboard Settings…", target: nil, action: nil)
     let keepScreenOn = NSSwitch()
     let calendarReminders = NSSwitch()
@@ -76,7 +76,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     let sidebar = SettingsSidebarController()
     private let onboarding: Onboarding?
     private let permissionActions: PermissionActions
-    private let microphones: any DictationMicrophoneListing
+    private let microphones: any MicrophoneListing
     private let meetingLanguages: any MeetingLanguageListing
     private let speechModels: any SpeechModelDownloading
     private let openURL: (URL) -> Void
@@ -97,8 +97,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     }
     var launcherPage: LauncherSettingsView { launcher.value }
     var launcherSection: SystemShortcutConflictSection { launcherPage.conflictSection }
-    /// Read when the Dictation page is shown. A refresh uses this copy and does not read CoreAudio again.
-    private var microphoneDevices = DictationInputDevices(all: [], systemDefault: nil)
+    /// Read when the General page is shown. A refresh uses this copy and does not read CoreAudio again.
+    private var microphoneDevices = MicrophoneDevices(all: [], systemDefault: nil)
     private(set) weak var host: (any SettingsWindowHosting)?
     var embeddedViewController: NSViewController { content }
     var isSidebarCollapsed: Bool { sidebarSplitItem?.isCollapsed ?? false }
@@ -182,6 +182,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     private var displayObserver: NSObjectProtocol?
     var onToolChanged: ((MysliTool, Bool) -> Void)?
     var onKeepScreenOnChanged: ((Bool) -> Void)?
+    var onMicrophoneChanged: (() -> Void)?
     var onPermissionsVisibilityChanged: ((Bool) -> Void)?
     var onMeetingsFolderChanged: ((URL) -> Void)?
     var onAutoHidePillWhenSharingChanged: (() -> Void)?
@@ -211,7 +212,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
          makeKnowledgeBaseStore: @escaping @Sendable (KnowledgeBaseProfile) -> any KnowledgeBaseStore = { KnowledgeBaseStoreFactory.makeStore(for: $0) },
          onboarding: Onboarding? = nil,
          permissionActions: PermissionActions = .inert,
-         microphones: any DictationMicrophoneListing = FixedMicrophones(),
+         microphones: any MicrophoneListing = FixedMicrophones(),
          meetingLanguages: any MeetingLanguageListing = FixedMeetingLanguages(),
          speechModels: any SpeechModelDownloading = FixedSpeechModels(),
          onDeviceAvailable: @escaping @MainActor () -> Bool = { false },
@@ -711,7 +712,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             (changeSummaryTool, #selector(openAIPage)),
             (changePolishTool, #selector(openAIPage)), (openKnowledgeBases, #selector(openKnowledgeBasesPage)),
             (dictationNearbyText, #selector(nearbyTextChanged)),
-            (dictationKeyboard, #selector(openDictationKeyboard)), (dictationMicrophone, #selector(dictationMicrophoneChanged))
+            (dictationKeyboard, #selector(openDictationKeyboard)), (microphone, #selector(microphoneChanged))
         ] as [(NSControl, Selector)] {
             control.target = self
             control.action = action
@@ -722,7 +723,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             (clipboardHistory, "Record clipboard history"), (keepAwakeEnabled, "Enable Keep Awake"),
             (meetingsEnabled, "Enable Meetings"), (dictationEnabled, "Enable Dictation"),
             (dictationNearbyText, "Send text near the cursor"), (dictationKeyboard, "Open Keyboard Settings for Fn"),
-            (dictationMicrophone, "Dictation microphone"), (keepScreenOn, "Keep screen on"),
+            (microphone, "Microphone"), (keepScreenOn, "Keep screen on"),
             (calendarReminders, "Calendar recording reminders"), (teamsSpeakerNames, "Teams speaker names"),
             (allowTeamsNames, "Allow \(MysliPermission.accessibility.title) for Teams speaker names"),
             (autoHidePillWhenSharing, "Hide controls while sharing screen"),
@@ -742,8 +743,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             view.setAccessibilityLabel(label)
         }
         dictationKey.onChoose = { [weak self] in self?.setDictationKey($0) }
-        // An unplugged choice keeps the disabled state that DictationMicrophoneOption gives it.
-        dictationMicrophone.autoenablesItems = false
+        // An unplugged choice keeps the disabled state that MicrophoneOption gives it.
+        microphone.autoenablesItems = false
         calendarReminderTime.onChoose = { [weak self] in self?.setCalendarReminderTime($0) }
         calendarReminderEvents.addItems([("All events", false), ("Only events with a video meeting link", true)])
         summaryStyle.addItems(SummaryStyle.allCases.map { ($0.title, $0) })
@@ -791,6 +792,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                                               detail: dictationKeyboardHelp),
                                   view: dictationKeyboard, control: dictationKeyboard))
         let launch = row(.general, "Launch at login", control: launchAtLogin, keywords: ["startup start automatically boot"])
+        let microphoneRow = row(.general, "Microphone", detail: "For meetings and dictation.", control: microphone,
+                                keywords: ["input device headset usb audio"])
         let setup = row(.general, "Setup guide", detail: "Go through the first-launch setup again. Your settings stay as they are until you change them.",
                         control: restartSetup, keywords: [restartSetup.title, "onboarding welcome"])
         let whatsNew = row(.general, "What’s new", detail: "See highlights of recent features and optional setup steps.",
@@ -808,7 +811,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                                    views: views)
         }
         destinations += registerToolPage(.general) { [unowned self] in
-            [SettingsLayout.group([SettingsLayout.column([launch.value, loginError]), setup.value, whatsNew.value]), updatesSection]
+            [SettingsLayout.group([SettingsLayout.column([launch.value, loginError]), microphoneRow.value, setup.value, whatsNew.value]),
+             updatesSection]
         }
         let screenshots = row(.screenshots, "Use \(Bundle.main.appName) for screenshots", detail: "When off, Shift + Command + 3 and 4 go back to macOS.",
                               control: screenshotShortcuts, keywords: ["screen capture hotkey"])
@@ -878,7 +882,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         let holdKey = row(.dictation, "Hold to dictate", control: dictationKey, keywords: ["fn globe key keyboard shortcut hotkey"])
         let dictationLang = row(.dictation, "Language", detail: "Automatic detects the language. Spoken formatting such as “comma” and “new line” applies only to English.",
                                 control: dictationLanguage, keywords: ["dictation language locale speech whisper english automatic multilingual"])
-        let microphone = row(.dictation, "Microphone", control: dictationMicrophone, keywords: ["input device headset usb audio"])
         let nearbyText = row(.dictation, "Send text near the cursor", detail: "Share up to 500 characters before the cursor with the polish tool. Secure fields are excluded.",
                              control: dictationNearbyText, keywords: ["preceding nearby context privacy"])
         destinations += registerToolPage(.dictation) { [unowned self] in [
@@ -886,7 +889,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                 dictation.value,
                 // Not a search result: search leads to the pop-up on the AI page.
                 SettingsLayout.row("Polish tool", value: polishToolInWords, control: changePolishTool),
-                holdKey.value, dictationLang.value, microphone.value, nearbyText.value
+                holdKey.value, dictationLang.value, nearbyText.value
             ]),
             dictationToolMissing,
             SettingsNote("Fn needs Input Monitoring. Both options need Microphone and \(MysliPermission.accessibility.title). Allow them on the Permissions page."),
@@ -944,10 +947,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             }
         }
         activeWindow?.initialFirstResponder = sidebar.tableView
-        if onboarding?.isFinished != false { selectPage(.general) }
+        // Mysli makes this window at launch. The user does not see the page yet, so CoreAudio is not read.
+        if onboarding?.isFinished != false { selectPage(.general, readsMicrophones: false) }
     }
 
-    private func selectPage(_ page: SettingsPage, focusSidebar: Bool = true) {
+    private func selectPage(_ page: SettingsPage, focusSidebar: Bool = true, readsMicrophones: Bool = true) {
         let changed = selectedPage != page
         if changed {
             pages.cancelShortcutRecording()
@@ -962,11 +966,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         scroll.isHidden = false
         if scroll.superview !== pageContainer { SettingsLayout.fill(scroll, in: pageContainer) }
         switch page {
-        case .meetings: meetingLanguage.refresh()
-        case .dictation:
-            dictationLanguage.prepareAndSelect()
+        case .general where readsMicrophones:
             microphoneDevices = microphones.inputDevices()
             showMicrophones()
+        case .meetings: meetingLanguage.refresh()
+        case .dictation: dictationLanguage.prepareAndSelect()
         case .ai:
             speechModelRow.check()
             aiPage.lookForTools()
@@ -1018,7 +1022,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             return
         }
         let controls: [NSView] = switch selectedPage {
-        case .general: [launchAtLogin, restartSetup, showWhatsNew] + updatesSection.controls
+        case .general: [launchAtLogin, microphone, restartSetup, showWhatsNew] + updatesSection.controls
         case .screenshots: [screenshotShortcuts, thumbnailDuration] + (screenshotConflictSection.made?.controls ?? [])
         case .clipboard: [clipboardHistory]
         case .windows: [windowTiling]
@@ -1027,7 +1031,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                          + (teamsAccess.isHidden ? [] : [allowTeamsNames])
                          + [liveTranslation, autoHidePillWhenSharing, calendarReminders, calendarReminderTime, calendarReminderEvents,
                          summaryStyle, summaryLanguage] + activeBackgroundButtons + [openKnowledgeBases, changeSummaryTool, actionItemsView]
-        case .dictation: [dictationEnabled, changePolishTool, dictationKey, dictationLanguage, dictationMicrophone, dictationNearbyText, dictationKeyboard]
+        case .dictation: [dictationEnabled, changePolishTool, dictationKey, dictationLanguage, dictationNearbyText, dictationKeyboard]
         case .launcher: launcherPage.controls
         case .ai: aiPage.controls + speechModelRow.controls
         case .knowledgeBases: knowledgeBasesPage.controls
@@ -1105,19 +1109,29 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
 
     @objc private func openDictationKeyboard() { onDictationKeyboardSettings?() }
 
-    @objc private func dictationMicrophoneChanged() {
-        guard let option = dictationMicrophone.selectedItem.flatMap(DictationMicrophoneOption.init(menuItem:)) else { return }
-        settings.dictationMicrophone = option.device
+    @objc private func microphoneChanged() {
+        guard let option = microphone.selectedItem.flatMap(MicrophoneOption.init(menuItem:)) else { return }
+        settings.microphone = option.device
+        showMicrophones()
+        onMicrophoneChanged?()
+    }
+
+    /// Call after an audio device is connected or removed. Another page reads the list when General is shown.
+    func microphonesConnectedOrRemoved() {
+        guard selectedPage == .general else { return }
+        let devices = microphones.inputDevices()
+        guard devices != microphoneDevices else { return }
+        microphoneDevices = devices
         showMicrophones()
     }
 
     private func showMicrophones() {
-        let items = DictationMicrophoneOption.menuItems(selected: settings.dictationMicrophone, devices: microphoneDevices)
+        let items = MicrophoneOption.menuItems(selected: settings.microphone, devices: microphoneDevices)
         // Find the choice first. Adding the first item makes the pop-up select it and check it.
         let current = items.first { $0.state == .on }
-        dictationMicrophone.removeAllItems()
-        items.forEach { dictationMicrophone.menu?.addItem($0) }
-        dictationMicrophone.select(current)
+        microphone.removeAllItems()
+        items.forEach { microphone.menu?.addItem($0) }
+        microphone.select(current)
     }
 
     @objc private func calendarChanged() { onCalendarRemindersChanged?(calendarReminders.state == .on) }

@@ -162,7 +162,7 @@ final class SettingsWindowControllerTests: XCTestCase {
     private var activations = 0
     private var tools: ToolController!
     private var toolEffects: [Bool] = []
-    private var microphones: DictationTestMicrophones!
+    private var microphones: TestMicrophones!
 
     override func setUp() {
         super.setUp()
@@ -173,7 +173,7 @@ final class SettingsWindowControllerTests: XCTestCase {
         settings.meetingsFolder = URL(fileURLWithPath: "/Users/example/Meetings")
         policies = []
         activations = 0
-        microphones = DictationTestMicrophones()
+        microphones = TestMicrophones()
         apiKeys = APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in })
         sut = SettingsWindowController(settings: settings, apiKeys: apiKeys,
                                        microphones: microphones, meetingLanguages: FixedMeetingLanguages.sample,
@@ -377,32 +377,32 @@ final class SettingsWindowControllerTests: XCTestCase {
     }
 
     func testMicrophoneRowReadsDevicesOnItsPageSavesTheChoiceAndShowsAnUnpluggedOneWithoutWriting() throws {
-        let usb = DictationInputDevice(uid: "usb", name: "USB Mic")
-        settings.dictationMicrophone = usb
+        let usb = MicrophoneDevice(uid: "usb", name: "USB Mic")
+        settings.microphone = usb
         let saved = defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary
-        sut.show()
-        XCTAssertEqual(microphones.reads, 0, "the list is read when the Dictation page is shown")
+        sut.show(.dictation)
+        XCTAssertEqual(microphones.reads, 0, "the list is read when the General page is shown")
         sut.sidebar.searchField.stringValue = "headset"
         fire(sut.sidebar.searchField)
         fire(sut.sidebar.tableView)
-        XCTAssertEqual(sut.selectedPage, .dictation)
-        XCTAssertTrue(sut.window?.firstResponder === sut.dictationMicrophone)
+        XCTAssertEqual(sut.selectedPage, .general)
+        XCTAssertTrue(sut.window?.firstResponder === sut.microphone)
         XCTAssertEqual(microphones.reads, 1)
-        let unplugged = try XCTUnwrap(sut.dictationMicrophone.selectedItem)
-        XCTAssertEqual(DictationMicrophoneOption(menuItem: unplugged)?.device, usb)
+        let unplugged = try XCTUnwrap(sut.microphone.selectedItem)
+        XCTAssertEqual(MicrophoneOption(menuItem: unplugged)?.device, usb)
         XCTAssertFalse(unplugged.isEnabled)
         XCTAssertEqual(defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary, saved)
 
-        func index(of device: DictationInputDevice) -> Int? {
-            sut.dictationMicrophone.itemArray.firstIndex { DictationMicrophoneOption(menuItem: $0)?.device == device }
+        func index(of device: MicrophoneDevice) -> Int? {
+            sut.microphone.itemArray.firstIndex { MicrophoneOption(menuItem: $0)?.device == device }
         }
-        sut.dictationMicrophone.selectItem(at: try XCTUnwrap(index(of: DictationTestMicrophones.desk)))
-        fire(sut.dictationMicrophone)
-        XCTAssertEqual(settings.dictationMicrophone, DictationTestMicrophones.desk)
+        sut.microphone.selectItem(at: try XCTUnwrap(index(of: TestMicrophones.desk)))
+        fire(sut.microphone)
+        XCTAssertEqual(settings.microphone, TestMicrophones.desk)
         XCTAssertNil(index(of: usb))
-        sut.dictationMicrophone.selectItem(at: 0)
-        fire(sut.dictationMicrophone)
-        XCTAssertNil(settings.dictationMicrophone)
+        sut.microphone.selectItem(at: 0)
+        fire(sut.microphone)
+        XCTAssertNil(settings.microphone)
     }
 
     func testReopeningAfterExternalLoginApprovalClearsPreviousError() {
@@ -678,8 +678,8 @@ final class SettingsWindowControllerTests: XCTestCase {
     }
 
     func testTheCommandFMenuItemFocusesSearch() throws {
-        sut.show(.dictation)
-        sut.window?.makeFirstResponder(sut.dictationMicrophone)
+        sut.show(.general)
+        sut.window?.makeFirstResponder(sut.microphone)
         let find = try XCTUnwrap(StatusMenu(sections: []).applicationMenu().items
             .compactMap(\.submenu).flatMap(\.items).first { $0.keyEquivalent == "f" })
         XCTAssertTrue(try XCTUnwrap(sut.window).tryToPerform(try XCTUnwrap(find.action), with: find))
@@ -796,7 +796,7 @@ final class SettingsWindowControllerTests: XCTestCase {
         for page in SettingsPage.allCases {
             sut.show(page)
             let expected: [NSView] = switch page {
-            case .general: [sut.launchAtLogin, sut.restartSetup, sut.showWhatsNew] + sut.updatesSection.controls
+            case .general: [sut.launchAtLogin, sut.microphone, sut.restartSetup, sut.showWhatsNew] + sut.updatesSection.controls
             case .screenshots: [sut.screenshotShortcuts, sut.thumbnailDuration] + shortcuts(.screenshots) + guides(.screenshots)
             case .clipboard: [sut.clipboardHistory] + shortcuts(.clipboard) + guides(.clipboard)
             case .windows: [sut.windowTiling] + shortcuts(.windows) + guides(.windows)
@@ -808,7 +808,7 @@ final class SettingsWindowControllerTests: XCTestCase {
                              sut.openKnowledgeBases, sut.changeSummaryTool, sut.actionItemsView] + guides(.meetings)
             case .permissions: sut.permissionsPage.controls + guides(.permissions)
             case .dictation: [sut.dictationEnabled, sut.changePolishTool, sut.dictationKey, sut.dictationLanguage,
-                              sut.dictationMicrophone, sut.dictationNearbyText, sut.dictationKeyboard] + shortcuts(.dictation) + guides(.dictation)
+                              sut.dictationNearbyText, sut.dictationKeyboard] + shortcuts(.dictation) + guides(.dictation)
             case .launcher: sut.launcherPage.controls + shortcuts(.launcher) + guides(.launcher)
             case .ai: sut.aiPage.controls
             case .knowledgeBases: sut.knowledgeBasesPage.controls

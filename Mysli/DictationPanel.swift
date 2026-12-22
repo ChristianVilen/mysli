@@ -131,7 +131,7 @@ final class DictationPanel: FloatingPanel {
     var microphoneMenuItems: (AnyObject, Selector) -> [NSMenuItem] = { _, _ in [] }
     var onMicrophoneMenuWillOpen: (() -> Void)?
     var onMicrophoneMenuDidClose: (() -> Void)?
-    var onSelectMicrophone: ((DictationInputDevice?) -> Void)?
+    var onSelectMicrophone: ((MicrophoneDevice?) -> Void)?
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -172,8 +172,8 @@ final class DictationPanel: FloatingPanel {
             .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold),
             .foregroundColor: NSColor.labelColor,
         ])
-        switchButton.setAccessibilityLabel("Switch dictation microphone")
-        switchButton.toolTip = "Choose a different microphone for dictation"
+        switchButton.setAccessibilityLabel("Switch microphone")
+        switchButton.toolTip = "Choose a different microphone for meetings and dictation"
         switchButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         switchButton.setContentHuggingPriority(.required, for: .horizontal)
         for view in [shimmer, mark, checkmark, meter, meterLabel, message, switchButton] as [NSView] {
@@ -550,7 +550,7 @@ final class DictationPanel: FloatingPanel {
     }
 
     @objc private func chooseMicrophone(_ item: NSMenuItem) {
-        guard let option = DictationMicrophoneOption(menuItem: item) else { return }
+        guard let option = MicrophoneOption(menuItem: item) else { return }
         onSelectMicrophone?(option.device)
     }
 

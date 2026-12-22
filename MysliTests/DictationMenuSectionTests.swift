@@ -19,7 +19,7 @@ final class DictationMenuSectionTests: XCTestCase {
 
     func testMicrophoneSubmenuSavesTheChoiceMovesTheCheckmarkAndKeepsAnUnpluggedChoice() throws {
         let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
-        let microphones = DictationTestMicrophones()
+        let microphones = TestMicrophones()
         var changes = 0
         let section = DictationMenuSection(controller: DictationFixture().controller, settings: settings,
                                            microphones: microphones, keyState: { _ in .missing },
@@ -28,11 +28,11 @@ final class DictationMenuSectionTests: XCTestCase {
         XCTAssertEqual(microphones.reads, 0, "the list is read when the menu opens")
         let submenu = try XCTUnwrap(section.microphone.submenu)
         func checked() -> [String?] {
-            submenu.items.filter { $0.state == .on }.map { DictationMicrophoneOption(menuItem: $0)?.device?.uid }
+            submenu.items.filter { $0.state == .on }.map { MicrophoneOption(menuItem: $0)?.device?.uid }
         }
         func choose(_ uid: String?) throws {
             let index = try XCTUnwrap(submenu.items.firstIndex {
-                DictationMicrophoneOption(menuItem: $0).map { $0.device?.uid == uid } ?? false
+                MicrophoneOption(menuItem: $0).map { $0.device?.uid == uid } ?? false
             })
             submenu.performActionForItem(at: index)
         }
@@ -40,20 +40,20 @@ final class DictationMenuSectionTests: XCTestCase {
         section.menuWillOpen()
         XCTAssertEqual(checked(), [nil])
         try choose("desk")
-        XCTAssertEqual(settings.dictationMicrophone, DictationTestMicrophones.desk)
+        XCTAssertEqual(settings.microphone, TestMicrophones.desk)
         section.menuWillOpen()
         XCTAssertEqual(checked(), ["desk"])
 
-        microphones.devices.all = [DictationTestMicrophones.builtIn]
+        microphones.devices.all = [TestMicrophones.builtIn]
         let saved = defaults.persistentDomain(forName: Self.suite) as NSDictionary?
         section.menuWillOpen()
         XCTAssertEqual(defaults.persistentDomain(forName: Self.suite) as NSDictionary?, saved)
         let unplugged = try XCTUnwrap(submenu.items.first { $0.state == .on })
-        XCTAssertEqual(DictationMicrophoneOption(menuItem: unplugged)?.device, DictationTestMicrophones.desk)
+        XCTAssertEqual(MicrophoneOption(menuItem: unplugged)?.device, TestMicrophones.desk)
         XCTAssertFalse(unplugged.isEnabled)
 
         try choose(nil)
-        XCTAssertNil(settings.dictationMicrophone)
+        XCTAssertNil(settings.microphone)
         XCTAssertEqual(changes, 2)
     }
 
@@ -64,7 +64,7 @@ final class DictationMenuSectionTests: XCTestCase {
         var onDeviceAvailable = false
         let section = DictationMenuSection(controller: DictationFixture().controller,
                                            settings: settings,
-                                           microphones: DictationTestMicrophones(),
+                                           microphones: TestMicrophones(),
                                            keyState: { states[$0] ?? .missing },
                                            onDeviceAvailable: { onDeviceAvailable },
                                            onMicrophoneChanged: {})

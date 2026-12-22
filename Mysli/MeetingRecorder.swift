@@ -158,6 +158,9 @@ final class MeetingRecorder {
     private let permissions: PermissionsManager
     private let root: () -> URL
     private let language: () -> MeetingLanguage
+    /// The microphone to record now. Nil is the system default, also for a chosen microphone that is
+    /// not connected.
+    private let microphoneID: @MainActor () -> String?
     private let capture: MeetingAudioCapturing
     private let liveTranscriber: LiveTranscribing
     private let automaticLiveTranscriber: (any AutomaticLiveTranscribing)?
@@ -358,6 +361,7 @@ final class MeetingRecorder {
     init(permissions: PermissionsManager,
          root: @escaping () -> URL,
          language: @escaping () -> MeetingLanguage = { .default },
+         microphoneID: @escaping @MainActor () -> String? = { nil },
          capture: MeetingAudioCapturing = ScreenCaptureMeetingAudio(),
          liveTranscriber: LiveTranscribing = AppleLiveTranscriber(),
          automaticLiveTranscriber: (any AutomaticLiveTranscribing)? = nil,
@@ -376,6 +380,7 @@ final class MeetingRecorder {
         self.permissions = permissions
         self.root = root
         self.language = language
+        self.microphoneID = microphoneID
         self.capture = capture
         self.liveTranscriber = liveTranscriber
         self.automaticLiveTranscriber = automaticLiveTranscriber
@@ -406,6 +411,12 @@ final class MeetingRecorder {
     func audioLevels() -> RecordingAudioLevels? {
         guard case .active(let meeting) = state else { return nil }
         return meeting.handle.audioLevels()
+    }
+
+    /// Call after the user chooses a microphone, and after a device is connected or removed.
+    func microphoneMayHaveChanged() {
+        guard case .active(let meeting) = state else { return }
+        meeting.handle.useMicrophone(microphoneID())
     }
 
     func toggleRecording() async {
@@ -460,11 +471,12 @@ final class MeetingRecorder {
                 if let seedNotes {
                     try meeting.write(seedNotes, to: .notes)
                 }
+                let microphone = microphoneID()
                 // Read the origin just before starting capture to align both tracks and click times.
                 let clock = RecordingClock(origin: hostNow())
                 let handle: ActiveRecording
                 do {
-                    handle = try await startCapture(into: meeting, clock: clock)
+                    handle = try await startCapture(into: meeting, clock: clock, microphoneID: microphone)
                 } catch {
                     // The capture never ran, so the track files that it made hold no audio. Without
                     // them the folder has no stage, and the catch below removes it before recovery sees it.
@@ -544,6 +556,8 @@ final class MeetingRecorder {
                                                   liveLanguageOverride: liveOverride, speakers: speakers, early: early,
                                                   state: activeState))
                     log.notice("Meeting recording started: language=\(meetingLanguage.rawValue, privacy: .public), live=\(liveLabel, privacy: .public)")
+                    // The choice or the devices can change while the capture starts.
+                    microphoneMayHaveChanged()
                     return session.id
                 }
             } catch {
@@ -568,12 +582,13 @@ final class MeetingRecorder {
 
     /// ScreenCaptureKit can fail to answer at all. The limit covers only the capture: before it, the
     /// user can take a long time to answer the microphone prompt.
-    private func startCapture(into meeting: MeetingFolder, clock: RecordingClock) async throws -> ActiveRecording {
+    private func startCapture(into meeting: MeetingFolder, clock: RecordingClock,
+                              microphoneID: String?) async throws -> ActiveRecording {
         try await withCheckedThrowingContinuation { continuation in
             var waiting: CheckedContinuation<ActiveRecording, any Error>? = continuation
             Task.immediate { @MainActor in
                 do {
-                    let handle = try await capture.start(into: meeting, clock: clock) { [weak self] interruption in
+                    let handle = try await capture.start(into: meeting, clock: clock, microphoneID: microphoneID) { [weak self] interruption in
                         self?.handleInterruption(of: meeting, interruption: interruption)
                     }
                     guard let caller = waiting else {

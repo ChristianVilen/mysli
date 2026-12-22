@@ -145,12 +145,14 @@ final class Settings {
         set { defaults.set(newValue?.rawValue, forKey: "dictationPolishTool") }
     }
 
-    /// The dictation microphone that the user chose. Nil means the macOS default input. The name is the one
-    /// at the time of the choice, and it is empty for a choice saved before Mysli saved names.
-    var dictationMicrophone: DictationInputDevice? {
+    /// The microphone that the user chose for meetings and dictation. Nil means the macOS default input. The
+    /// name is the one at the time of the choice, and it is empty for a choice saved before Mysli saved names.
+    /// The keys say "dictation" because the choice was only for dictation at first. They keep their name, so
+    /// that a saved choice stays.
+    var microphone: MicrophoneDevice? {
         get {
             defaults.string(forKey: "dictationMicrophoneUID").map {
-                DictationInputDevice(uid: $0, name: defaults.string(forKey: "dictationMicrophoneName") ?? "")
+                MicrophoneDevice(uid: $0, name: defaults.string(forKey: "dictationMicrophoneName") ?? "")
             }
         }
         set {

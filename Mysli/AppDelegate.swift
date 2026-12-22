@@ -105,12 +105,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var dictation: DictationController = DictationController(
         keys: dictationKeys,
         recorder: DictationMicrophone(microphones: microphones,
-                                      selectedMicrophone: { [settings] in settings.dictationMicrophone }),
+                                      selectedMicrophone: { [settings] in settings.microphone }),
         microphones: microphones,
         selectMicrophone: { [weak self] device in
             guard let self else { return }
-            self.settings.dictationMicrophone = device
-            self.settingsWindow.refresh()
+            self.settings.microphone = device
+            self.microphoneChoiceChanged()
         },
         speech: DictationSpeech(transcriber: whisperTranscriber,
                                 language: { [settings] in settings.dictationLanguage }),
@@ -129,6 +129,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         permissions: permissions,
         root: { [settings] in settings.meetingsFolder },
         language: { [settings] in settings.meetingLanguage },
+        microphoneID: { [settings, microphones] in
+            MicrophoneChoice(selected: settings.microphone, devices: microphones.inputDevices()).deviceUID
+        },
         liveTranscriber: FixedLanguageLiveTranscriber(whisper: whisperLiveTranscriber),
         automaticLiveTranscriber: whisperLiveTranscriber,
         teamsSpeakerNamesEnabled: { [settings] in settings.teamsSpeakerNamesEnabled },
@@ -291,7 +294,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         EnabledMenuSection(DictationMenuSection(controller: dictation, settings: settings, microphones: microphones,
                                                 keyState: { [apiKeys] in apiKeys.keyState(for: $0) },
                                                 onDeviceAvailable: { [onDevicePolisher] in onDevicePolisher.isAvailable },
-                                                onMicrophoneChanged: { [weak self] in self?.settingsWindow.refresh() }),
+                                                onMicrophoneChanged: { [weak self] in self?.microphoneChoiceChanged() }),
                            isEnabled: { [settings] in settings.dictationEnabled }),
         EnabledMenuSection(ScreenshotsMenuSection(settings: settings,
                                                   onDurationChanged: { [weak self] in self?.settingsWindow.refresh() }),
@@ -620,9 +623,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setupDictation() {
         dictationPanel.microphoneMenuItems = { [settings, microphones] target, action in
-            DictationMicrophoneOption.menuItems(selected: settings.dictationMicrophone,
-                                                devices: microphones.inputDevices(),
-                                                target: target, action: action)
+            MicrophoneOption.menuItems(selected: settings.microphone, devices: microphones.inputDevices(),
+                                       target: target, action: action)
         }
         dictationPanel.onMicrophoneMenuWillOpen = { [weak self] in
             self?.dictation.pauseNoticeExpiry()
@@ -1049,6 +1051,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             await self?.calendarReminders?.startRecordingForRunningEvent(source: $0) ?? false
         }
         meetingRecorder.onReportProblem = { [weak self] in self?.showProblemReport(from: .recordingStartFailed) }
+        settingsWindow.onMicrophoneChanged = { [weak self] in self?.microphoneChoiceChanged() }
+        CoreAudioInput.onDevicesChange(queue: .main) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.settingsWindow.microphonesConnectedOrRemoved()
+                self?.meetingRecorder.microphoneMayHaveChanged()
+            }
+        }
         meetingNotes.onCheckWords = { [weak self] in self?.wordReviewWindow.show($0) }
         meetingNotes.onOpenTypedNotes = { [weak self] in self?.openTypedNotes($0) }
         meetingNotes.onMeetingsChanged = { [weak self] in
@@ -1065,6 +1074,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         meetingControlsPanel.bindRecorder()
         wordReviewWindow.bindController()
         screenShareObserver.reconcile()
+    }
+
+    /// Call after every change of the setting.
+    private func microphoneChoiceChanged() {
+        settingsWindow.refresh()
+        meetingRecorder.microphoneMayHaveChanged()
     }
 
     /// Only call from a user action: a click on a notification, a button, or a menu item.

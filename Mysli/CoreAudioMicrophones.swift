@@ -1,13 +1,13 @@
 import CoreAudio
 
 /// Reads the input devices from CoreAudio at each call.
-struct CoreAudioMicrophones: DictationMicrophoneListing {
-    func inputDevices() -> DictationInputDevices {
+struct CoreAudioMicrophones: MicrophoneListing {
+    func inputDevices() -> MicrophoneDevices {
         let all = CoreAudioInput.deviceIDs().filter(CoreAudioInput.hasInput).compactMap(CoreAudioInput.device)
             // AVAudioEngine makes this private aggregate in Mysli's own process. It is not a microphone to choose.
             .filter { !$0.uid.hasPrefix("CADefaultDeviceAggregate") }
         let systemDefault = CoreAudioInput.defaultInputID().flatMap(CoreAudioInput.device)
-        return DictationInputDevices(all: all, systemDefault: systemDefault)
+        return MicrophoneDevices(all: all, systemDefault: systemDefault)
     }
 }
 
@@ -45,6 +45,12 @@ enum CoreAudioInput {
     /// Runs `action` on `queue` after each change of the default input device, until the app quits.
     static func onDefaultInputChange(queue: DispatchQueue, _ action: @escaping @Sendable () -> Void) {
         var address = property(kAudioHardwarePropertyDefaultInputDevice)
+        AudioObjectAddPropertyListenerBlock(system, &address, queue) { _, _ in action() }
+    }
+
+    /// Runs `action` on `queue` after an audio device is connected or removed, until the app quits.
+    static func onDevicesChange(queue: DispatchQueue, _ action: @escaping @Sendable () -> Void) {
+        var address = property(kAudioHardwarePropertyDevices)
         AudioObjectAddPropertyListenerBlock(system, &address, queue) { _, _ in action() }
     }
 
@@ -89,9 +95,9 @@ enum CoreAudioInput {
             .reduce(0) { $0 + Int($1.mNumberChannels) }
     }
 
-    fileprivate static func device(_ id: AudioDeviceID) -> DictationInputDevice? {
+    fileprivate static func device(_ id: AudioDeviceID) -> MicrophoneDevice? {
         guard let uid = string(id, kAudioDevicePropertyDeviceUID), let name = string(id, kAudioObjectPropertyName) else { return nil }
-        return DictationInputDevice(uid: uid, name: name)
+        return MicrophoneDevice(uid: uid, name: name)
     }
 
     private static func string(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {

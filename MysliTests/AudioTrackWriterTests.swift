@@ -333,6 +333,169 @@ final class AudioTrackWriterTests: XCTestCase {
         XCTAssertEqual(changes, [false, false, true])
     }
 
+    /// The order of the buffers of two devices around a change is not verified in a real recording.
+    func testAfterAMicrophoneChangeAnOverlapIsDroppedSoLaterAudioKeepsItsTime() throws {
+        let url = try makeTemporaryDirectory().appendingPathComponent("track.caf")
+        let writer = try AudioTrackWriter(url: url)
+        let clock = RecordingClock(origin: HostTime(seconds: 0))
+        func append(_ sample: Int16, count: Int = 1_600, at time: Double) throws {
+            _ = try writer.append(buffer([Int16](repeating: sample, count: count), at: time), clock: clock)
+        }
+
+        try append(1_000, at: 0)
+        writer.realign(until: HostTime(seconds: 5))
+        try append(2_000, at: 0.04) // the new device starts 60 ms before the end of the old one
+        try append(1_111, count: 160, at: 0.05) // a late buffer of the old device
+        try append(3_000, at: 0.14)
+        try append(4_000, at: 0.2) // 40 ms, inside the tolerance
+        writer.close()
+
+        XCTAssertEqual(try runLengths(in: url), [
+            SampleRun(1_000, 1_600), SampleRun(2_000, 640), SampleRun(3_000, 1_600), SampleRun(4_000, 1_600)])
+    }
+
+    func testAnOverlapOfANewDeviceWithAnotherRateIsDroppedAtItsOwnRate() throws {
+        let writer = try AudioTrackWriter(url: makeTemporaryDirectory().appendingPathComponent("track.caf"))
+        defer { writer.close() }
+        let clock = RecordingClock(origin: HostTime(seconds: 0))
+        let old = try buffer([Int16](repeating: 1_000, count: 1_600), at: 0)
+        let new = try [0.04, 0.14].map { try buffer([Int16](repeating: 2_000, count: 4_800), at: $0, sampleRate: 48_000) }
+
+        _ = try writer.convert(old, clock: clock)
+        writer.realign(until: HostTime(seconds: 5))
+        let starts = try new.map { try XCTUnwrap(writer.convert($0, clock: clock).pieces.first).startSample }
+
+        XCTAssertEqual(starts[0], 1_600)
+        // The converter holds a few frames back (6 at 48 kHz, measured).
+        XCTAssertEqual(Double(starts[1]), 0.14 * 16_000, accuracy: 10)
+    }
+
+    func testAnOverlapLongerThanOneBufferIsDroppedCompletely() throws {
+        let url = try makeTemporaryDirectory().appendingPathComponent("track.caf")
+        let writer = try AudioTrackWriter(url: url)
+        let clock = RecordingClock(origin: HostTime(seconds: 0))
+
+        _ = try writer.append(buffer([Int16](repeating: 1_000, count: 1_600), at: 0), clock: clock)
+        writer.realign(until: HostTime(seconds: 5))
+        for index in 0..<6 {
+            _ = try writer.append(buffer([Int16](repeating: 2_000, count: 320), at: 0.04 + Double(index) * 0.02), clock: clock)
+        }
+        writer.close()
+
+        XCTAssertEqual(try runLengths(in: url), [SampleRun(1_000, 1_600), SampleRun(2_000, 960)])
+    }
+
+    func testLongAfterAMicrophoneChangeAnOverlapIsKept() throws {
+        let url = try makeTemporaryDirectory().appendingPathComponent("track.caf")
+        let writer = try AudioTrackWriter(url: url)
+        let clock = RecordingClock(origin: HostTime(seconds: 0))
+
+        writer.realign(until: HostTime(seconds: 0.03))
+        _ = try writer.append(buffer([Int16](repeating: 1_000, count: 1_600), at: 0), clock: clock)
+        _ = try writer.append(buffer([Int16](repeating: 2_000, count: 1_600), at: 0.04), clock: clock)
+        writer.close()
+
+        XCTAssertEqual(try runLengths(in: url), [SampleRun(1_000, 1_600), SampleRun(2_000, 1_600)])
+    }
+
+    @MainActor
+    func testTheRecordingAppliesTheLatestMicrophoneOneUpdateAtATimeAndNoneForTheOneInUse() async throws {
+        let recording = try makeRecording(
+            into: MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: Date()),
+            clock: RecordingClock(origin: HostTime(seconds: 0)))
+        defer { recording.stop() }
+        let updates = FakeMicrophoneUpdates()
+        recording.acceptMicrophoneChanges(from: nil, captureID: { $0 == "unknown" ? nil : $0 }, update: updates.update)
+
+        recording.useMicrophone(nil)
+        recording.useMicrophone("unknown")
+        recording.useMicrophone("desk")
+        await waitUntil { !updates.ids.isEmpty }
+        recording.useMicrophone("usb")
+        recording.useMicrophone("headset")
+        XCTAssertEqual(updates.ids, ["desk"], "System Default is in use already, and an update waits for the last one")
+        await updates.finish()
+        await updates.finish()
+        XCTAssertEqual(updates.ids, ["desk", "headset"])
+
+        recording.useMicrophone(nil)
+        await waitUntil { updates.ids.count == 3 }
+        recording.stop()
+        recording.useMicrophone("desk")
+        await updates.finish()
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertEqual(updates.ids, ["desk", "headset", nil], "nothing after Stop")
+    }
+
+    @MainActor
+    func testAFailedMicrophoneUpdateKeepsTheRecordingAndTheNextCheckTriesAgain() async throws {
+        let meeting = try MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: Date())
+        let logged = OSAllocatedUnfairLock(initialState: [LogLine]())
+        let recording = try makeRecording(into: meeting, clock: RecordingClock(origin: HostTime(seconds: 0)),
+                                          log: log(into: logged))
+        let updates = FakeMicrophoneUpdates()
+        recording.acceptMicrophoneChanges(from: nil, captureID: { $0 }, update: updates.update)
+        let microphone = try buffer([1_000, 1_000, 1_000, 1_000], at: 0)
+
+        recording.useMicrophone("desk")
+        await updates.finish(throwing: TestError(errorDescription: "Desk Mic is busy"))
+        await waitUntil { logged.withLock { $0.contains { $0.level == .error } } }
+        recording.queue.sync { recording.stream(stream, didOutputSampleBuffer: microphone, of: .microphone) }
+        XCTAssertNil(recording.endInterruption)
+        recording.useMicrophone("desk")
+        await updates.finish()
+        recording.stop()
+
+        XCTAssertEqual(updates.ids, ["desk", "desk"])
+        XCTAssertEqual(try runLengths(in: meeting.audioURL(.microphone)), [SampleRun(1_000, 4)])
+        for line in logged.withLock({ $0 }) {
+            XCTAssertFalse(line.message.lowercased().contains("desk"), "a device in the log: \(line.message)")
+        }
+    }
+
+    /// A headset hears no echo. The filter of the speakers would put an inverted echo into its silence.
+    @MainActor
+    func testAMicrophoneOfTheSameFormatStartsWithoutTheEchoFilterOfTheOldOneAndLosesNoSamples() async throws {
+        let meeting = try MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: Date())
+        let logged = OSAllocatedUnfairLock(initialState: [LogLine]())
+        let change = 16_000, end = 19_200, chunk = 320
+        let recording = try makeRecording(into: meeting, clock: RecordingClock(origin: HostTime(seconds: 0)),
+                                          log: log(into: logged), hostNow: { HostTime(seconds: 1) })
+        recording.acceptMicrophoneChanges(from: nil, captureID: { $0 }) { _ in }
+        var state: UInt64 = 42
+        let system = (0..<end).map { _ -> Int16 in
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int16(Double(Int32(bitPattern: UInt32(truncatingIfNeeded: state >> 32))) / 2_147_483_648 * 12_000)
+        }
+        let speakers = (0..<change).map { $0 < 160 ? 0 : system[$0 - 160] / 2 }
+        func send(_ samples: [Int16], from start: Int, of type: SCStreamOutputType) throws {
+            let buffer = try buffer(Array(samples[start..<start + chunk]), at: Double(start) / 16_000)
+            recording.queue.sync { recording.stream(stream, didOutputSampleBuffer: buffer, of: type) }
+        }
+
+        for start in stride(from: 0, to: change - chunk, by: chunk) {
+            try send(system, from: start, of: .audio)
+            try send(speakers, from: start, of: .microphone)
+        }
+        // The canceller holds this buffer back, because the system audio of that time is not there yet.
+        try send(speakers, from: change - chunk, of: .microphone)
+        let lines = logged.withLock { $0.count }
+        recording.useMicrophone("headset")
+        await waitUntil { logged.withLock { $0.count > lines } }
+        try send(system, from: change - chunk, of: .audio)
+        let headset = [Int16](repeating: 0, count: end)
+        for start in stride(from: change - 4 * chunk, to: end, by: chunk) {
+            if start >= change { try send(system, from: start, of: .audio) }
+            try send(headset, from: start, of: .microphone)
+        }
+        recording.stop()
+
+        let written = try samples(in: meeting.audioURL(.microphone))
+        XCTAssertEqual(written.count, end, "the overlap of 80 ms is dropped")
+        XCTAssertTrue(written[(change - chunk)..<change].contains { $0 != 0 }, "the held samples are in the file")
+        XCTAssertLessThan(written[change...].map { abs(Int32($0)) }.max() ?? 0, 10, "echo in the silence of the headset")
+    }
+
     @MainActor
     func testTheLogGivesTheFormatOfTheFirstBufferAndEachChangeOnce() throws {
         let logged = OSAllocatedUnfairLock(initialState: [LogLine]())
@@ -621,10 +784,31 @@ final class AudioTrackWriterTests: XCTestCase {
     private lazy var stream = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: nil)
 
     @MainActor
-    private func makeRecording(into meeting: MeetingFolder, clock: RecordingClock,
-                               log: Log = .meeting) throws -> ScreenCaptureRecording {
-        try ScreenCaptureRecording(meeting: meeting, clock: clock, log: log) { reason in
+    private func makeRecording(into meeting: MeetingFolder, clock: RecordingClock, log: Log = .meeting,
+                               hostNow: @escaping () -> HostTime = HostTime.now) throws -> ScreenCaptureRecording {
+        try ScreenCaptureRecording(meeting: meeting, clock: clock, log: log, hostNow: hostNow) { reason in
             XCTFail("Synthetic audio interrupted the recording: \(reason)")
+        }
+    }
+
+    /// Fake of `SCStream.updateConfiguration`. That it can fail and that it answers late is from the Apple
+    /// documentation. Not verified in a real recording.
+    @MainActor
+    private final class FakeMicrophoneUpdates {
+        private(set) var ids: [String?] = []
+        private var answer: CheckedContinuation<Void, any Error>?
+
+        func update(_ id: String?) async throws {
+            ids.append(id)
+            try await withCheckedThrowingContinuation { answer = $0 }
+        }
+
+        /// Waits for the update that runs, and ends it.
+        func finish(throwing error: (any Error)? = nil) async {
+            await waitUntil { answer != nil }
+            guard let answer else { return XCTFail("No update runs") }
+            self.answer = nil
+            if let error { answer.resume(throwing: error) } else { answer.resume() }
         }
     }
 

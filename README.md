@@ -99,7 +99,7 @@ A small panel floats near the top-right corner of the screen. It has the recorde
 - Drag the panel to move it. **Restore Default Position** in the menu puts it back.
 - **Hide panel** in the panel, or **Hide Meeting Controls** in the menu or Launcher, hides the panel while the recording continues. **Show Meeting Controls** in the menu or Launcher shows it again.
 - **Hide controls while sharing screen** on **Settings → Meetings** starts on. While a meeting starts, records, or is paused, Mysli checks on-screen presenter windows once a second (Teams, Zoom, Slack, browsers sharing a screen, and macOS Screen Sharing) and hides the panel when sharing starts, then restores it after sharing stops. Choosing **Show Meeting Controls** during a presentation keeps the panel visible for the rest of that share. Opening the meeting notes does the same. Hiding the panel yourself keeps it hidden after sharing stops. If the recording ends while you still share, the panel and your notes stay hidden until sharing stops. Only a small notice shows if the recording stopped by itself.
-- **No sound from the microphone** shows in the panel when the microphone sends nothing for 10 seconds, or only digital silence for 30 seconds. A quiet room does not cause it. Check that the microphone is on and that macOS uses the correct input. The recording continues, and the warning goes away when the sound returns.
+- **No sound from the microphone** shows in the panel when the microphone sends nothing for 10 seconds, or only digital silence for 30 seconds. A quiet room does not cause it. Check that the microphone is on and that Mysli uses the correct one. You can [choose another microphone](#choose-the-microphone) while you record. The recording continues, and the warning goes away when the sound returns.
 - The menu bar icon shows a red dot while Mysli records and two white bars while the recording is paused.
 - The menu shows **Microphone** and **Mac audio** level meters while it is open. An empty meter means silence, no incoming audio, or a paused recording.
 
@@ -395,18 +395,19 @@ If the selected API provider does not accept your key, Mysli pastes the text tha
 - **Still working…** means that you held the key before the last dictation was finished. Mysli does not record that hold.
 - After the paste, a triangle means that the text was pasted without polish. A cross means an error, and the pill tells the reason.
 - If the speech model does not load, hold the key again to try the load again.
-- **No speech** means that Mysli found no speech, so it pastes nothing. The notice names the microphone that it used. When another microphone is connected, the notice also offers **Switch** so you can pick a different dictation microphone on the spot without changing macOS Sound settings.
+- **No speech** means that Mysli found no speech, so it pastes nothing. The notice names the microphone that it used. When another microphone is connected, the notice also offers **Switch** so you can pick a different microphone on the spot. This is the same choice as in Settings, so it also applies to meetings.
 - Mysli pastes only into the app and the field that had focus when you released the key. **Not pasted: the focus changed** means that you moved to another app or field before the paste. The text stays in memory.
 - **Paste last dictation again** in the menu pastes the last text again without a new request, into the field that has focus now.
 - Mysli restores your previous clipboard after an app reads the text, or after about one second if no app reads it. It does not restore it if you copied something new. If Mysli cannot save the clipboard content first, it pastes nothing. Dictation adds nothing to clipboard history.
 
 ### Choose the microphone
 
-Dictation uses the default input of macOS. To use a different microphone, choose it in **Microphone** in the Dictation part of the menu, on the Dictation page of Settings, or from **Switch** on the **No speech** notice when another microphone is connected.
+Meetings and dictation use the same microphone. At first, this is the default input of macOS. To use a different microphone, choose it in **Microphone** on the General page of Settings, in the Dictation part of the menu, or from **Switch** on the **No speech** notice when another microphone is connected.
 
-- The choice applies to dictation only. Meeting recording keeps the macOS default input.
 - Mysli does not change the input in macOS Sound settings.
-- If the chosen microphone is not connected, dictation uses the macOS default until the microphone comes back.
+- If the chosen microphone is not connected, Mysli uses the macOS default until the microphone comes back.
+- You can change the microphone while a meeting records or is paused. The recording continues with the new microphone. If you remove the chosen microphone, the recording changes to the macOS default, and it changes back when you connect the microphone again.
+- If macOS refuses the change, the recording continues with the microphone that it had.
 
 ### Spoken formatting
 

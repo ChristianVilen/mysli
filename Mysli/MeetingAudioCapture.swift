@@ -1,4 +1,4 @@
-import AVFAudio
+import AVFoundation
 import CoreMedia
 import ScreenCaptureKit
 import os
@@ -6,8 +6,9 @@ import os
 protocol MeetingAudioCapturing {
     /// The caller reads the host clock just before this call to set the recording's origin.
     /// A buffer can start before the origin; `RecordingClock` clips those frames.
+    /// `microphoneID` is the CoreAudio UID of a connected microphone. Nil is the system default.
     @MainActor
-    func start(into meeting: MeetingFolder, clock: RecordingClock,
+    func start(into meeting: MeetingFolder, clock: RecordingClock, microphoneID: String?,
                onInterrupted: @escaping @MainActor (RecordingInterruption) -> Void) async throws -> ActiveRecording
 }
 
@@ -26,6 +27,9 @@ protocol ActiveRecording: AnyObject {
     /// the click time and calls this in one main-actor step. A buffer reaches the queue only
     /// after its audio was captured, so no buffer already written holds audio from after it.
     @MainActor func apply(_ clock: RecordingClock)
+    /// Records from this microphone from now on, also while paused. Nil is the system default. When
+    /// macOS refuses the change, the recording goes on as it was, and the next call tries again.
+    @MainActor func useMicrophone(_ id: String?)
     @MainActor func stop()
 }
 
@@ -72,7 +76,7 @@ private struct TrackTotals {
 
 final class ScreenCaptureMeetingAudio: MeetingAudioCapturing {
     @MainActor
-    func start(into meeting: MeetingFolder, clock: RecordingClock,
+    func start(into meeting: MeetingFolder, clock: RecordingClock, microphoneID: String?,
                onInterrupted: @escaping @MainActor (RecordingInterruption) -> Void) async throws -> ActiveRecording {
         let content: SCShareableContent
         do {
@@ -85,31 +89,52 @@ final class ScreenCaptureMeetingAudio: MeetingAudioCapturing {
         guard let display = content.displays.first(where: { CGDisplayIsBuiltin($0.displayID) != 0 })
                 ?? content.displays.first else { throw MeetingCaptureError.noDisplay }
         let filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
-        let config = SCStreamConfiguration()
-        config.capturesAudio = true
-        config.excludesCurrentProcessAudio = true
-        config.sampleRate = 48_000
-        config.channelCount = 1
-        config.captureMicrophone = true
-        // No .screen output is added (audio arrives without one, measured),
-        // but the stream still captures the display, so keep that tiny.
-        config.width = 2
-        config.height = 2
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+        let captureID = microphoneID.flatMap(Self.captureID)
 
         let recording = try ScreenCaptureRecording(meeting: meeting, clock: clock, onInterrupted: onInterrupted)
-        let stream = SCStream(filter: filter, configuration: config, delegate: recording)
+        let stream = SCStream(filter: filter, configuration: Self.configuration(microphoneID: captureID), delegate: recording)
         do {
             for type in [SCStreamOutputType.audio, .microphone] {
                 try stream.addStreamOutput(recording, type: type, sampleHandlerQueue: recording.queue)
             }
             recording.stream = stream
+            recording.acceptMicrophoneChanges(from: captureID, captureID: Self.captureID) {
+                try await stream.updateConfiguration(Self.configuration(microphoneID: $0))
+            }
             try await stream.startCapture()
         } catch {
             recording.stop()
             throw error
         }
         return recording
+    }
+
+    /// A change of the microphone sends a complete new configuration, so only the microphone may differ.
+    private static func configuration(microphoneID: String?) -> SCStreamConfiguration {
+        let config = SCStreamConfiguration()
+        config.capturesAudio = true
+        config.excludesCurrentProcessAudio = true
+        config.sampleRate = 48_000
+        config.channelCount = 1
+        config.captureMicrophone = true
+        config.microphoneCaptureDeviceID = microphoneID
+        // No .screen output is added (audio arrives without one, measured),
+        // but the stream still captures the display, so keep that tiny.
+        config.width = 2
+        config.height = 2
+        config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+        return config
+    }
+
+    /// ScreenCaptureKit takes the `uniqueID` of an `AVCaptureDevice`. It was equal to the CoreAudio UID for
+    /// all three inputs of one Mac (measured). A UID without such a device gives nil, the system default.
+    /// Nobody has seen what ScreenCaptureKit does with an unknown ID.
+    private static func captureID(_ uid: String) -> String? {
+        guard AVCaptureDevice(uniqueID: uid) != nil else {
+            Log.meeting.error("The capture does not know the chosen microphone, so it uses the system default")
+            return nil
+        }
+        return uid
     }
 }
 
@@ -158,6 +183,19 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
     private let feeds: [MeetingTrack: LiveAudioFeed]
     private let echoCanceller = MeetingEchoCanceller()
     private let log: Log
+    private let hostNow: () -> HostTime
+
+    typealias MicrophoneUpdate = @MainActor (String?) async throws -> Void
+    /// How long after a change of the microphone its buffers can still overlap what is written.
+    private static let realignTime: TimeInterval = 5
+    /// Capture IDs. Nil is the system default.
+    @MainActor private var requestedMicrophone: String?
+    @MainActor private var appliedMicrophone: String?
+    @MainActor private var isUpdatingMicrophone = false
+    @MainActor private var microphoneCaptureID: (String) -> String? = { $0 }
+    /// Nil before the capture starts and after it stops.
+    @MainActor private var updateMicrophone: MicrophoneUpdate?
+
     /// The latest clock from the controller. Both outputs stamp buffers on the host clock
     /// (measured), so one clock cuts both tracks on one timeline. The queue copies it once
     /// per buffer and never changes it.
@@ -188,10 +226,69 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
         }
     }
 
+    /// `applied` is the microphone that the capture starts with. `captureID` gives the ID that macOS
+    /// takes for a CoreAudio UID, or nil when it has none. `update` changes the running stream.
+    @MainActor
+    func acceptMicrophoneChanges(from applied: String?, captureID: @escaping (String) -> String?,
+                                 update: @escaping MicrophoneUpdate) {
+        requestedMicrophone = applied
+        appliedMicrophone = applied
+        microphoneCaptureID = captureID
+        updateMicrophone = update
+    }
+
+    @MainActor
+    func useMicrophone(_ id: String?) {
+        requestedMicrophone = id.flatMap(microphoneCaptureID)
+        guard !isUpdatingMicrophone, updateMicrophone != nil, requestedMicrophone != appliedMicrophone else { return }
+        isUpdatingMicrophone = true
+        Task { await applyRequestedMicrophone() }
+    }
+
+    /// One update at a time, so that the last request wins. After a failure it stops, unless the user
+    /// chose another microphone in the meantime.
+    @MainActor
+    private func applyRequestedMicrophone() async {
+        defer { isUpdatingMicrophone = false }
+        while let updateMicrophone, requestedMicrophone != appliedMicrophone {
+            let id = requestedMicrophone
+            // Never the ID: it can hold the name of the device.
+            let name = id == nil ? "system default" : "chosen microphone"
+            do {
+                try await updateMicrophone(id)
+            } catch {
+                log.error("The recording could not change to the \(name, privacy: .public): \(ErrorTag(error))")
+                guard requestedMicrophone != id else { return }
+                continue
+            }
+            guard self.updateMicrophone != nil else { return }
+            appliedMicrophone = id
+            microphoneChanged(at: hostNow())
+            log.notice("The recording changed to the \(name, privacy: .public)")
+        }
+    }
+
+    /// Buffers of the new device can come before this runs, and buffers of the old one a little after it.
+    private func microphoneChanged(at time: HostTime) {
+        queue.async { [self] in
+            guard !isClosed else { return }
+            writers[.microphone]?.realign(until: time + Self.realignTime)
+            do {
+                try publishCleanedMicrophone(echoCanceller.flush())
+            } catch {
+                // Not the end of the recording: when the file really fails, the next buffer ends it.
+                log.error("Could not write the last audio of the old microphone: \(ErrorTag(error))")
+            }
+            echoCanceller.reset()
+        }
+    }
+
     init(meeting: MeetingFolder, clock: RecordingClock,
          log: Log = .meeting,
+         hostNow: @escaping () -> HostTime = HostTime.now,
          onInterrupted: @escaping @MainActor (RecordingInterruption) -> Void) throws {
         self.log = log
+        self.hostNow = hostNow
         self.onInterrupted = onInterrupted
         var writers: [MeetingTrack: AudioTrackWriter] = [:]
         for track in MeetingTrack.allCases {
@@ -363,6 +460,7 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
 
     @MainActor
     private func stopStream() {
+        updateMicrophone = nil
         stream?.stopCapture { [log] error in
             if let error { log.error("Could not stop the capture stream: \(ErrorTag(error))") }
         }
@@ -478,6 +576,10 @@ final class AudioTrackWriter {
     private var openRun: Int?
     /// Expected 16 kHz file sample position after all converted pieces emitted so far.
     private var convertedFramePosition: AVAudioFramePosition = 0
+    private var realignEnd: HostTime?
+    /// One buffer can be shorter than the overlap. The next one then has no tolerance, or the rest of the
+    /// overlap would stay.
+    private var droppedLastPiece = false
 
     init(url: URL) throws {
         file = try AVAudioFile(forWriting: url, settings: Self.fileFormat.settings,
@@ -584,6 +686,13 @@ final class AudioTrackWriter {
         return written
     }
 
+    /// Call after a change of the device. Its first buffer can start before the end of what the old
+    /// device wrote. Written after that end, it and all later audio of the device would stay late. So for
+    /// buffers that start by `end`, `convert` drops the frames whose time is written already.
+    func realign(until end: HostTime) {
+        realignEnd = end
+    }
+
     /// Cuts and converts `sampleBuffer` to 16 kHz mono Int16 pieces tagged with their target
     /// file sample positions without writing to disk yet.
     func convert(_ sampleBuffer: CMSampleBuffer, clock: RecordingClock) throws -> ConvertedAudio {
@@ -593,19 +702,29 @@ final class AudioTrackWriter {
               let inputFormat = Self.inputFormat(description) else {
             throw MeetingCaptureError.unsupportedAudioFormat
         }
-        let cut = clock.cut(start: HostTime(sampleBuffer.presentationTimeStamp), frameCount: frameCount,
-                            sampleRate: inputFormat.sampleRate)
+        let start = HostTime(sampleBuffer.presentationTimeStamp)
+        let cut = clock.cut(start: start, frameCount: frameCount, sampleRate: inputFormat.sampleRate)
+        let realigns = realignEnd.map { start <= $0 } ?? false
         var pieces: [ConvertedAudio.Piece] = []
         var formatChanged = false
         for piece in cut.pieces {
+            let overlap = realigns ? AudioTimeline.overlapFrames(
+                written: convertedFramePosition, bufferStart: piece.filePosition,
+                sampleRate: Self.fileFormat.sampleRate, sourceRate: inputFormat.sampleRate,
+                tolerance: droppedLastPiece ? 0 : AudioTimeline.tolerance) : 0
+            droppedLastPiece = overlap >= piece.frames.count
+            // Before the format and the run: a late buffer of the old device must not change them.
+            if droppedLastPiece { continue }
+            let frames = piece.frames.dropFirst(overlap)
+            let filePosition = piece.filePosition + Double(overlap) / inputFormat.sampleRate
             if let openRun, openRun != piece.run {
                 pieces.append(contentsOf: try drainConverted(forRun: openRun))
             }
             if let sourceFormat, sourceFormat != inputFormat { formatChanged = true }
             sourceFormat = inputFormat
-            let input = try mixedToMono(copy(piece.frames, of: sampleBuffer, format: inputFormat))
+            let input = try mixedToMono(copy(frames, of: sampleBuffer, format: inputFormat))
             let silence = AudioTimeline.silenceFrames(
-                written: convertedFramePosition, bufferStart: piece.filePosition, sampleRate: Self.fileFormat.sampleRate)
+                written: convertedFramePosition, bufferStart: filePosition, sampleRate: Self.fileFormat.sampleRate)
             convertedFramePosition += Int64(silence)
             if let output = try convertBuffer(input) {
                 pieces.append(ConvertedAudio.Piece(run: piece.run, startSample: convertedFramePosition,
@@ -773,10 +892,20 @@ final class AudioTrackWriter {
 }
 
 enum AudioTimeline {
+    static let tolerance: TimeInterval = 0.05
+
     static func silenceFrames(written: AVAudioFramePosition, bufferStart: TimeInterval,
-                              sampleRate: Double, tolerance: TimeInterval = 0.05) -> AVAudioFrameCount {
+                              sampleRate: Double, tolerance: TimeInterval = tolerance) -> AVAudioFrameCount {
         let expected = AVAudioFramePosition((bufferStart * sampleRate).rounded())
         let gap = expected - written
         return gap > AVAudioFramePosition(tolerance * sampleRate) ? AVAudioFrameCount(clamping: gap) : 0
+    }
+
+    /// How many frames at the start of a buffer have a time that is written already, at `sourceRate`.
+    /// `written` counts frames at `sampleRate`. Zero for an overlap inside the tolerance.
+    static func overlapFrames(written: AVAudioFramePosition, bufferStart: TimeInterval, sampleRate: Double,
+                              sourceRate: Double, tolerance: TimeInterval) -> Int {
+        let overlap = Double(written) / sampleRate - bufferStart
+        return overlap > tolerance ? Int((overlap * sourceRate).rounded()) : 0
     }
 }

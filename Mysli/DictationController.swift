@@ -107,8 +107,8 @@ final class DictationController {
 
     private let keys: any DictationKeyInput
     private let recorder: any DictationCapturing
-    private let microphones: any DictationMicrophoneListing
-    private let selectMicrophone: (DictationInputDevice?) -> Void
+    private let microphones: any MicrophoneListing
+    private let selectMicrophone: (MicrophoneDevice?) -> Void
     private let speech: any DictationSpeechPreparing
     private let polisher: any DictationPolishing
     private let paster: any DictationPasting
@@ -138,8 +138,8 @@ final class DictationController {
     }
 
     init(keys: any DictationKeyInput, recorder: any DictationCapturing,
-         microphones: any DictationMicrophoneListing,
-         selectMicrophone: @escaping (DictationInputDevice?) -> Void,
+         microphones: any MicrophoneListing,
+         selectMicrophone: @escaping (MicrophoneDevice?) -> Void,
          speech: any DictationSpeechPreparing, polisher: any DictationPolishing,
          paster: any DictationPasting, targeting: any DictationTargeting, now: @escaping () -> Double,
          schedule: @escaping DictationSchedule,
@@ -565,7 +565,7 @@ final class DictationController {
         scheduleExpiry(for: notice, duration: NoticeDuration.brief)
     }
 
-    func switchMicrophone(to device: DictationInputDevice?) {
+    func switchMicrophone(to device: MicrophoneDevice?) {
         selectMicrophone(device)
         Log.dictation.info("Dictation microphone switched from no-speech notice")
         // The key can start a dictation while the menu of the notice is open. The choice applies to the next one.

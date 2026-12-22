@@ -5,7 +5,7 @@ import XCTest
 // Run with: just test-contract
 // Or directly: TEST_RUNNER_MYSLI_CONTRACT_TESTS=1 xcodebuild -project Mysli.xcodeproj -scheme Mysli -only-testing:MysliTests/CoreAudioMicrophonesContractTests test
 //
-// Runs the same DictationMicrophoneListing contract against both the test fakes and the real
+// Runs the same MicrophoneListing contract against both the test fakes and the real
 // macOS CoreAudio implementation. Needs no permission prompts and never changes macOS settings
 // or the default audio device.
 @MainActor
@@ -18,15 +18,15 @@ final class CoreAudioMicrophonesContractTests: XCTestCase {
     }
 
     func testFakeMicrophonesMatchContract() throws {
-        let testFake = DictationTestMicrophones()
-        assertListingContract(testFake, label: "DictationTestMicrophones")
+        let testFake = TestMicrophones()
+        assertListingContract(testFake, label: "TestMicrophones")
 
-        let fixedPopulated = FixedMicrophones(devices: DictationInputDevices(
-            all: [DictationTestMicrophones.builtIn, DictationTestMicrophones.desk],
-            systemDefault: DictationTestMicrophones.builtIn))
+        let fixedPopulated = FixedMicrophones(devices: MicrophoneDevices(
+            all: [TestMicrophones.builtIn, TestMicrophones.desk],
+            systemDefault: TestMicrophones.builtIn))
         assertListingContract(fixedPopulated, label: "FixedMicrophones (populated)")
 
-        let fixedEmpty = FixedMicrophones(devices: DictationInputDevices(all: [], systemDefault: nil))
+        let fixedEmpty = FixedMicrophones(devices: MicrophoneDevices(all: [], systemDefault: nil))
         assertListingContract(fixedEmpty, label: "FixedMicrophones (empty)")
     }
 
@@ -96,10 +96,10 @@ final class CoreAudioMicrophonesContractTests: XCTestCase {
     // MARK: - Shared contract (runs identically on fakes and real CoreAudio)
 
     @discardableResult
-    private func assertListingContract(_ listing: any DictationMicrophoneListing,
+    private func assertListingContract(_ listing: any MicrophoneListing,
                                        label: String,
                                        file: StaticString = #filePath,
-                                       line: UInt = #line) -> DictationInputDevices {
+                                       line: UInt = #line) -> MicrophoneDevices {
         let first = listing.inputDevices()
         let second = listing.inputDevices()
         XCTAssertEqual(first, second, "\(label): repeated reads must be stable", file: file, line: line)

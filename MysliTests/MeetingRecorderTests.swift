@@ -930,6 +930,44 @@ final class MeetingRecorderTests: XCTestCase {
         XCTAssertEqual(sut.controls?.hasSilentMicrophone, true)
     }
 
+    /// The wiring only: `MicrophoneChoiceTests` has the rule for a microphone that is not connected.
+    func testARecordingFollowsTheMicrophoneChoiceAndTheConnectedDevicesAlsoWhilePaused() async throws {
+        let microphones = TestMicrophones()
+        var selected: MicrophoneDevice? = TestMicrophones.desk
+        let recorder = MeetingRecorder(
+            permissions: PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
+                                            microphoneAccess: { .granted }),
+            root: { self.root },
+            microphoneID: { MicrophoneChoice(selected: selected, devices: microphones.inputDevices()).deviceUID },
+            capture: capture, liveTranscriber: liveTranscriber,
+            notifier: FakeNotifier(), sleepPreventer: sleepPreventer, hostNow: { self.hostTime },
+            closeSavedNoticeLater: { _ in })
+        defer { recorder.shutDown() }
+        // The choice changes while the capture starts, when the recorder has no recording to tell yet.
+        capture.holdAfterFiles = {
+            selected = nil
+            recorder.microphoneMayHaveChanged()
+        }
+        await recorder.toggleRecording()
+        let recording = try XCTUnwrap(capture.recordings.last)
+        XCTAssertEqual(capture.startMicrophones, ["desk"])
+        XCTAssertEqual(recording.requestedMicrophones, [nil], "the check when the recording becomes active")
+
+        selected = TestMicrophones.desk
+        recorder.microphoneMayHaveChanged()
+        hostTime = hostTime + 1
+        recorder.pause()
+        microphones.devices.all = [TestMicrophones.builtIn]
+        recorder.microphoneMayHaveChanged()
+        microphones.devices.all.append(TestMicrophones.desk)
+        recorder.microphoneMayHaveChanged()
+        XCTAssertEqual(recording.requestedMicrophones, [nil, "desk", nil, "desk"])
+
+        recorder.stopRecording()
+        recorder.microphoneMayHaveChanged()
+        XCTAssertEqual(recording.requestedMicrophones.count, 4, "nothing after Stop")
+    }
+
     func testLogsLiveTranscriptReadinessUnavailableAndFailureWithoutLeakingText() async {
         let recorded = OSAllocatedUnfairLock(initialState: [(LogLevel, String)]())
         let log = Log(category: "meeting", output: LogOutput(unified: { line in
@@ -977,10 +1015,10 @@ private final class DelayedCapture: FakeMeetingAudioCapture {
     var titles: [String] = []
 
     @MainActor
-    override func start(into meeting: MeetingFolder, clock: RecordingClock,
+    override func start(into meeting: MeetingFolder, clock: RecordingClock, microphoneID: String?,
                         onInterrupted: @escaping @MainActor (RecordingInterruption) -> Void) async throws -> ActiveRecording {
         titles.append(MeetingFolder(url: meeting.url).title)
-        let handle = try await super.start(into: meeting, clock: clock, onInterrupted: onInterrupted)
+        let handle = try await super.start(into: meeting, clock: clock, microphoneID: microphoneID, onInterrupted: onInterrupted)
         if recordings.count == 1 { await withCheckedContinuation { release = $0 } }
         return handle
     }

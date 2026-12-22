@@ -141,22 +141,22 @@ final class SettingsTests: XCTestCase {
         XCTAssertFalse(Settings(defaults: defaults, loginItem: loginItem).actionItemsViewEnabled)
     }
 
-    func testDictationMicrophoneSavesTheUIDAndNameTogetherAndSystemDefaultRemovesBoth() {
-        XCTAssertNil(sut.dictationMicrophone)
+    func testMicrophoneSavesTheUIDAndNameTogetherAndSystemDefaultRemovesBoth() {
+        XCTAssertNil(sut.microphone)
         XCTAssertNil(defaults.object(forKey: "dictationMicrophoneUID"))
-        let desk = DictationInputDevice(uid: "AppleUSBAudioEngine:Desk:1", name: "Desk Mic")
-        sut.dictationMicrophone = desk
+        let desk = MicrophoneDevice(uid: "AppleUSBAudioEngine:Desk:1", name: "Desk Mic")
+        sut.microphone = desk
         XCTAssertEqual(defaults.string(forKey: "dictationMicrophoneUID"), desk.uid)
         XCTAssertEqual(defaults.string(forKey: "dictationMicrophoneName"), desk.name)
         let saved = defaults.persistentDomain(forName: "SettingsTests") as NSDictionary?
-        XCTAssertEqual(Settings(defaults: defaults, loginItem: loginItem).dictationMicrophone, desk)
+        XCTAssertEqual(Settings(defaults: defaults, loginItem: loginItem).microphone, desk)
         XCTAssertEqual(defaults.persistentDomain(forName: "SettingsTests") as NSDictionary?, saved)
-        sut.dictationMicrophone = nil
+        sut.microphone = nil
         XCTAssertNil(defaults.object(forKey: "dictationMicrophoneUID"))
         XCTAssertNil(defaults.object(forKey: "dictationMicrophoneName"))
         // A choice saved before Mysli saved names.
         defaults.set(desk.uid, forKey: "dictationMicrophoneUID")
-        XCTAssertEqual(sut.dictationMicrophone?.uid, desk.uid)
+        XCTAssertEqual(sut.microphone?.uid, desk.uid)
         XCTAssertNil(defaults.object(forKey: "dictationMicrophoneName"))
     }
 

@@ -111,7 +111,7 @@ enum APIKeyReportState: String, Equatable, Sendable {
     }
 }
 
-enum DictationMicrophoneReportState: String, Equatable, Sendable {
+enum MicrophoneReportState: String, Equatable, Sendable {
     case `default`
     case chosen
 }
@@ -161,7 +161,7 @@ struct ProblemReport: Equatable, Sendable {
         var summaryTool: SummaryTool
         var dictationPolishTool: DictationPolishTool?
         var dictationKeyMode: DictationKeyMode
-        var dictationMicrophone: DictationMicrophoneReportState
+        var microphone: MicrophoneReportState
         var meetingLanguage: MeetingLanguage
         var dictationLanguage: DictationLanguage
         var recorderPhase: RecorderPhase
@@ -199,7 +199,7 @@ struct ProblemReport: Equatable, Sendable {
             "Summary tool: \(context.summaryTool.title)",
             "Dictation polish tool: \(context.dictationPolishTool?.title ?? "unknown")",
             "Dictation key: \(context.dictationKeyMode.description)",
-            "Dictation microphone: \(context.dictationMicrophone.rawValue)",
+            "Microphone: \(context.microphone.rawValue)",
             "Meeting language: \(formattedMeetingLanguage)",
             "Dictation language: \(formattedDictationLanguage)",
             "Recorder: \(formattedRecorder)",

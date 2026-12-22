@@ -29,7 +29,7 @@ extension ProblemReport.Context {
             summaryTool: settings.summaryTool,
             dictationPolishTool: knowsPolishTool ? settings.dictationPolishToolInEffect(keys: apiKeys) : nil,
             dictationKeyMode: settings.dictationKeyMode,
-            dictationMicrophone: settings.dictationMicrophone == nil ? .default : .chosen,
+            microphone: settings.microphone == nil ? .default : .chosen,
             meetingLanguage: settings.meetingLanguage,
             dictationLanguage: settings.dictationLanguage,
             recorderPhase: recorder.phase,

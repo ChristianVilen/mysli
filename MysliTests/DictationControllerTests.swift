@@ -61,7 +61,7 @@ final class DictationControllerTests: XCTestCase {
         let defaults = UserDefaults(suiteName: "DictationControllerTests.menu")!
         defer { defaults.removePersistentDomain(forName: "DictationControllerTests.menu") }
         let section = DictationMenuSection(controller: f.controller, settings: Settings(defaults: defaults, loginItem: FakeLoginItem()),
-                                           microphones: DictationTestMicrophones(), keyState: { _ in .missing },
+                                           microphones: TestMicrophones(), keyState: { _ in .missing },
                                            onMicrophoneChanged: {})
         section.buildMenuSection(into: menu)
         menu.update()
@@ -266,7 +266,7 @@ final class DictationControllerTests: XCTestCase {
     func testNoSpeechNamesTheMicrophoneUntilItExpiresAndSkipsContextPolishAndPaste() async {
         let f = DictationFixture()
         f.speech.session.result = .noSpeech
-        f.recorder.next.microphone = DictationTestMicrophones.desk
+        f.recorder.next.microphone = TestMicrophones.desk
         await f.enable()
         f.controller.receive(.pressed)
         XCTAssertEqual(f.controller.presentation, .listening(level: 0, warning: false, microphone: "Desk Mic"))
@@ -691,9 +691,9 @@ final class DictationControllerTests: XCTestCase {
 
     func testNoSpeechOffersQuickSwitchOnlyWhenAnotherMicrophoneIsConnected() async {
         let f = DictationFixture()
-        let jabra = DictationInputDevice(uid: "jabra", name: "Jabra Headset")
-        let builtIn = DictationTestMicrophones.builtIn
-        f.microphones.devices = DictationInputDevices(all: [jabra], systemDefault: jabra)
+        let jabra = MicrophoneDevice(uid: "jabra", name: "Jabra Headset")
+        let builtIn = TestMicrophones.builtIn
+        f.microphones.devices = MicrophoneDevices(all: [jabra], systemDefault: jabra)
         f.speech.session.result = .noSpeech
         await f.enable()
 
@@ -703,7 +703,7 @@ final class DictationControllerTests: XCTestCase {
         f.clock.advance(to: f.clock.now + 2)
         XCTAssertEqual(f.controller.presentation, .idle)
 
-        f.microphones.devices = DictationInputDevices(all: [builtIn, jabra], systemDefault: jabra)
+        f.microphones.devices = MicrophoneDevices(all: [builtIn, jabra], systemDefault: jabra)
         f.recorder.next.microphone = jabra
         f.hold()
         await f.waitFor(.noSpeech(microphone: "Jabra Headset", canSwitchMicrophone: true))
@@ -716,9 +716,9 @@ final class DictationControllerTests: XCTestCase {
 
     func testQuickSwitchPausesExpirySavesSelectionAndConfirms() async {
         let f = DictationFixture()
-        let jabra = DictationInputDevice(uid: "jabra", name: "Jabra Headset")
-        let builtIn = DictationTestMicrophones.builtIn
-        f.microphones.devices = DictationInputDevices(all: [builtIn, jabra], systemDefault: jabra)
+        let jabra = MicrophoneDevice(uid: "jabra", name: "Jabra Headset")
+        let builtIn = TestMicrophones.builtIn
+        f.microphones.devices = MicrophoneDevices(all: [builtIn, jabra], systemDefault: jabra)
         f.speech.session.result = .noSpeech
         await f.enable()
 
@@ -748,7 +748,7 @@ final class DictationControllerTests: XCTestCase {
         f.clock.advance(to: f.clock.now + 2)
         XCTAssertEqual(f.controller.presentation, .idle)
 
-        f.microphones.devices = DictationInputDevices(all: [builtIn, jabra], systemDefault: builtIn)
+        f.microphones.devices = MicrophoneDevices(all: [builtIn, jabra], systemDefault: builtIn)
         f.controller.switchMicrophone(to: nil)
         XCTAssertEqual(f.selectedMicrophones, [builtIn, nil])
         XCTAssertEqual(f.controller.presentation, .microphoneSwitched("MacBook Pro Microphone"))
@@ -759,9 +759,9 @@ final class DictationControllerTests: XCTestCase {
 
     func testAMicrophoneChoiceDuringANewDictationSavesTheChoiceAndLeavesTheDictationRunning() async {
         let f = DictationFixture()
-        let jabra = DictationInputDevice(uid: "jabra", name: "Jabra Headset")
-        let builtIn = DictationTestMicrophones.builtIn
-        f.microphones.devices = DictationInputDevices(all: [builtIn, jabra], systemDefault: jabra)
+        let jabra = MicrophoneDevice(uid: "jabra", name: "Jabra Headset")
+        let builtIn = TestMicrophones.builtIn
+        f.microphones.devices = MicrophoneDevices(all: [builtIn, jabra], systemDefault: jabra)
         f.speech.session.result = .noSpeech
         await f.enable()
         f.recorder.next.microphone = jabra

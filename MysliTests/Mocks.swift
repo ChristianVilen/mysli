@@ -390,6 +390,7 @@ class FakeActiveRecording: ActiveRecording {
     var activity = MicrophoneActivity(lastBuffer: HostTime(seconds: .infinity), lastSound: HostTime(seconds: .infinity))
     private(set) var stopCount = 0
     private(set) var appliedClocks: [RecordingClock] = []
+    private(set) var requestedMicrophones: [String?] = []
     /// Real feeds: a test offers audio to them, and `stop()` finishes them.
     let feeds = Dictionary(uniqueKeysWithValues: MeetingTrack.allCases.map { ($0, LiveAudioFeed()) })
 
@@ -404,6 +405,11 @@ class FakeActiveRecording: ActiveRecording {
     @MainActor
     func apply(_ clock: RecordingClock) {
         appliedClocks.append(clock)
+    }
+
+    @MainActor
+    func useMicrophone(_ id: String?) {
+        requestedMicrophones.append(id)
     }
 
     @MainActor
@@ -423,12 +429,14 @@ class FakeMeetingAudioCapture: MeetingAudioCapturing {
     var holdAfterFiles: (@MainActor () async -> Void)?
     private(set) var recordings: [FakeActiveRecording] = []
     private(set) var clocks: [RecordingClock] = []
+    private(set) var startMicrophones: [String?] = []
     private var interruptHandler: (@MainActor (RecordingInterruption) -> Void)?
 
     @MainActor
-    func start(into meeting: MeetingFolder, clock: RecordingClock,
+    func start(into meeting: MeetingFolder, clock: RecordingClock, microphoneID: String?,
                onInterrupted: @escaping @MainActor (RecordingInterruption) -> Void) async throws -> ActiveRecording {
         clocks.append(clock)
+        startMicrophones.append(microphoneID)
         if let startError, !startErrorAfterFiles { throw startError }
         for track in MeetingTrack.allCases {
             FileManager.default.createFile(atPath: meeting.audioURL(track).path, contents: Data())

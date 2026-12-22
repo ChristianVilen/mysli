@@ -254,7 +254,7 @@ enum DictationCaptureFailure: String, Error, PublicLogValue {
 @MainActor
 protocol DictationCapture: AnyObject {
     /// The microphone that this capture opens. Nil when the Mac has no input device.
-    var microphone: DictationInputDevice? { get }
+    var microphone: MicrophoneDevice? { get }
     /// The name of the microphone that this capture opens. Nil when the Mac has no input device.
     var microphoneName: String? { get }
     /// Closes sample admission synchronously, including while startup is pending.

@@ -204,7 +204,7 @@ final class AudioFormatMatrixTests: XCTestCase {
             let source = MatrixDictationAudioSource()
             let queue = DispatchQueue(label: "dictation.matrix.test")
             let microphone = DictationMicrophone(
-                microphones: DictationTestMicrophones(), selectedMicrophone: { nil },
+                microphones: TestMicrophones(), selectedMicrophone: { nil },
                 authorized: { true }, makeSource: { source }, queue: queue, startMeter: { _ in {} })
             let label = Self.describe(channelCount, rate, commonFormat, interleaved)
             let capture = try microphone.begin(started: {}, level: { _ in }, failed: { failure in

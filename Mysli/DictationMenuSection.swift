@@ -4,7 +4,7 @@ import Cocoa
 final class DictationMenuSection: NSObject, MenuSection, NSMenuItemValidation {
     private let controller: DictationController
     private let settings: Settings
-    private let microphones: any DictationMicrophoneListing
+    private let microphones: any MicrophoneListing
     private let keyState: @MainActor (LLMProvider) -> APIKeyState
     private let onDeviceAvailable: @MainActor () -> Bool
     private let onMicrophoneChanged: () -> Void
@@ -14,7 +14,7 @@ final class DictationMenuSection: NSObject, MenuSection, NSMenuItemValidation {
                                  NSMenuItem(title: "", action: nil, keyEquivalent: "")]
 
     /// `keyState` must not read the Keychain, because the menu opens on the main thread.
-    init(controller: DictationController, settings: Settings, microphones: any DictationMicrophoneListing,
+    init(controller: DictationController, settings: Settings, microphones: any MicrophoneListing,
          keyState: @escaping @MainActor (LLMProvider) -> APIKeyState,
          onDeviceAvailable: @escaping @MainActor () -> Bool = { false },
          onMicrophoneChanged: @escaping () -> Void) {
@@ -88,40 +88,15 @@ final class DictationMenuSection: NSObject, MenuSection, NSMenuItemValidation {
     private func showMicrophones() {
         guard let choices = microphone.submenu else { return }
         choices.removeAllItems()
-        for item in DictationMicrophoneOption.menuItems(selected: settings.dictationMicrophone,
-                                                        devices: microphones.inputDevices(),
-                                                        target: self, action: #selector(chooseMicrophone)) {
+        for item in MicrophoneOption.menuItems(selected: settings.microphone, devices: microphones.inputDevices(),
+                                               target: self, action: #selector(chooseMicrophone)) {
             choices.addItem(item)
         }
     }
 
     @objc private func chooseMicrophone(_ item: NSMenuItem) {
-        guard let option = DictationMicrophoneOption(menuItem: item) else { return }
-        settings.dictationMicrophone = option.device
+        guard let option = MicrophoneOption(menuItem: item) else { return }
+        settings.microphone = option.device
         onMicrophoneChanged()
-    }
-}
-
-/// The microphone choices as menu items, for the menu bar submenu and the Settings pop-up.
-extension DictationMicrophoneOption {
-    @MainActor
-    static func menuItems(selected: DictationInputDevice?, devices: DictationInputDevices,
-                          target: AnyObject? = nil, action: Selector? = nil) -> [NSMenuItem] {
-        let items = list(selected: selected, devices: devices).map { option in
-            let item = NSMenuItem(title: option.title, action: option.isAvailable ? action : nil, keyEquivalent: "")
-            item.representedObject = option
-            item.state = option.isSelected ? .on : .off
-            item.isEnabled = option.isAvailable
-            if option.isAvailable { item.target = target }
-            return item
-        }
-        return items.count > 1 ? [items[0], .separator()] + items.dropFirst() : items
-    }
-
-    /// The option of an item from `menuItems`. Nil for a separator or another item.
-    @MainActor
-    init?(menuItem: NSMenuItem) {
-        guard let option = menuItem.representedObject as? DictationMicrophoneOption else { return nil }
-        self = option
     }
 }

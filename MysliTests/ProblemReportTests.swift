@@ -31,7 +31,7 @@ final class ProblemReportTests: XCTestCase {
             summaryTool: .automatic,
             dictationPolishTool: .claudeAPI,
             dictationKeyMode: .fn,
-            dictationMicrophone: .default,
+            microphone: .default,
             meetingLanguage: .default,
             dictationLanguage: .language("en"),
             recorderPhase: .idle,

@@ -78,7 +78,7 @@ enum DictationTestError: Error { case failed }
 final class DictationTestCapture: DictationCapture {
     var sealed = false
     var cancelled = false
-    var microphone: DictationInputDevice?
+    var microphone: MicrophoneDevice?
     var gate: DictationTestGate<DictationAudio>?
     func seal() { sealed = true }
     func cancel() { cancelled = true }
@@ -111,15 +111,15 @@ final class DictationTestRecorder: DictationCapturing {
     }
 }
 
-/// Fake of `CoreAudioMicrophones` (`DictationMicrophoneListing`).
+/// Fake of `CoreAudioMicrophones` (`MicrophoneListing`).
 /// Contract checked against real `CoreAudioMicrophones` in `CoreAudioMicrophonesContractTests` (real run).
 @MainActor
-final class DictationTestMicrophones: DictationMicrophoneListing {
-    static let builtIn = DictationInputDevice(uid: "built-in", name: "MacBook Pro Microphone")
-    static let desk = DictationInputDevice(uid: "desk", name: "Desk Mic")
-    var devices = DictationInputDevices(all: [builtIn, desk], systemDefault: builtIn)
+final class TestMicrophones: MicrophoneListing {
+    static let builtIn = MicrophoneDevice(uid: "built-in", name: "MacBook Pro Microphone")
+    static let desk = MicrophoneDevice(uid: "desk", name: "Desk Mic")
+    var devices = MicrophoneDevices(all: [builtIn, desk], systemDefault: builtIn)
     private(set) var reads = 0
-    func inputDevices() -> DictationInputDevices {
+    func inputDevices() -> MicrophoneDevices {
         reads += 1
         return devices
     }
@@ -226,19 +226,19 @@ final class DictationFixture {
     let clock = DictationTestClock()
     let keys = DictationTestKeys()
     let recorder = DictationTestRecorder()
-    let microphones = DictationTestMicrophones()
+    let microphones = TestMicrophones()
     let speech = DictationTestSpeech()
     let polisher = DictationTestPolisher()
     let paste = DictationTestPaste()
     let targeting = DictationTestTargeting()
     var pasteOverride: (any DictationPasting)?
-    var selectedMicrophones: [DictationInputDevice?] = []
+    var selectedMicrophones: [MicrophoneDevice?] = []
     var preparedHeard: [String] = []
     var textGate: DictationTestGate<Void>?
     var noContent = false
     var finalText: PasteText?
     init() {
-        microphones.devices = DictationInputDevices(all: [], systemDefault: nil)
+        microphones.devices = MicrophoneDevices(all: [], systemDefault: nil)
     }
     lazy var controller = DictationController(
         keys: keys, recorder: recorder, microphones: microphones,
