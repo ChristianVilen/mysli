@@ -148,13 +148,15 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         guard isVisible, !view.isHidden, !changesAtOnce else { return }
         let opacity = opacityOnScreen(of: view)
         setOpacity(1, of: view)
-        guard let picture = MeetingNotesPicture(of: view) else { return }
+        guard let picture = MeetingPanelPicture(of: view) else { return }
+        setOpacity(opacity, of: picture)
         root.addSubview(picture, positioned: .below, relativeTo: auroraRim)
         root.notes = picture
         guard root.isLeaving(view) else { return }
         root.leave(picture, inPlaceOf: view)
-        // The end of the motion that already runs removes the picture.
-        fade(picture, from: opacity, to: 0)
+        // The end of the motion that already runs removes the picture. It must be gone before the cover behind it.
+        let duration = Layout.resizeDuration * (root.content == .none ? 1 : Layout.leavingShare)
+        fade(picture, from: opacity, to: 0, duration: duration * opacity, Motion.easeOut)
     }
 
     /// Gives a notes view back with nothing left from a motion, because another window can take it now.
@@ -254,7 +256,8 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         contentView = root
         // A zero frame would break every inner constraint until the first layout.
         drawer.frame = root.bounds
-        root.addSubview(drawer)
+        // Below the grips of the notes, so that they stay above a drawer that takes their place.
+        root.addSubview(drawer, positioned: .below, relativeTo: notesGrip)
         root.drawer = drawer
         auroraRim.frame = root.bounds
         root.addSubview(auroraRim)
@@ -591,8 +594,10 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         let closesTranscript = !content.showsTranscript && !drawer.isHidden
         root.content = content
         root.canvas = nil
+        drawer.setBackgroundFrame(drawer.bounds)
+        for part in drawer.movableParts { setOpacity(1, of: part) }
         root.leaving.keys.forEach(root.stay)
-        root.subviews.filter { $0 is MeetingNotesPicture }.forEach { $0.removeFromSuperview() }
+        root.subviews.filter { $0 is MeetingPanelPicture || $0 is MeetingPanelCover }.forEach { $0.removeFromSuperview() }
         let shown = root.parts(of: content)
         for view in [drawer, notesView, notesGrip, splitDivider].compactMap({ $0 as NSView? }) {
             view.isHidden = !shown.contains(view)
@@ -612,25 +617,30 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
     /// Lays the content out one time at its final size. Then the window uncovers what comes and covers what
     /// goes, while their content fades. It starts from what is on screen, so it can replace a motion that runs.
+    /// When something stays open, the text that goes is gone before text at a new place shows, so nobody sees one
+    /// text through another.
     private func move(to placement: Placement, _ content: PanelContent) {
         let start = frame
         drawer.ignoringScroll { root.layoutSubtreeIfNeeded() }
         let pillTop = start.minY + (root.pill?.frame.maxY ?? 0)
         let old = root.parts(of: root.content)
         let new = root.parts(of: content)
+        // What is on screen now, which excludes the views that come from nothing.
+        var opacities = Dictionary(uniqueKeysWithValues: Set(old + Array(root.leaving.keys)).map { ($0, opacityOnScreen(of: $0)) })
+        let staying = stayingParts(of: new, opacities)
+        let oldDrawer = opacities[drawer] == nil ? nil : root.place(of: drawer)
+        if !new.contains(drawer) {
+            for part in drawer.movableParts { setOpacity(opacityOnScreen(of: part), of: part) }
+        }
         for view in old where !new.contains(view) { root.leave(view) }
         if let view = firstResponder as? NSView, root.isLeaving(view) { _ = makeFirstResponder(nil) }
-        let gone = Array(root.leaving.keys).filter { !new.contains($0) }
-        // What is on screen now, which excludes the views that come from nothing.
-        let opacities = Dictionary(uniqueKeysWithValues: Set(old + Array(root.leaving.keys)).map { ($0, opacityOnScreen(of: $0)) })
         new.forEach(root.stay)
         root.content = content
         root.pillHeight = placement.pillHeight
         // On a close, the square corners and the side of the drawer change at the end, when nobody can see it.
         if content != .none { shapeParts(for: content, drawerAbove: placement.drawerAbove) }
         root.canvas = RootView.Canvas(
-            size: CGSize(width: max(start.width, placement.frame.width, root.canvas?.size.width ?? 0),
-                         height: placement.frame.height),
+            size: placement.frame.size,
             pillTop: abs(pillTop - placement.pillTopRight.y) < 0.5 ? placement.pillTopRight.y : nil)
         drawer.ignoringScroll {
             root.needsLayout = true
@@ -639,14 +649,62 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         if content.showsTranscript, !old.contains(drawer) { drawer.opened() }
         for view in new { view.isHidden = false }
 
+        if content.showsTranscript {
+            var area = root.place(of: drawer).union(oldDrawer ?? root.place(of: drawer))
+            area = area.union(NSRect(x: -start.width, y: area.minY, width: start.width, height: area.height))
+            drawer.setBackgroundFrame(root.convert(root.rect(at: area), to: drawer))
+
+            let notesLeave = root.notes.map(root.isLeaving) == true
+            if notesLeave || (oldDrawer != nil && content.showsNotes && !old.contains { $0 === root.notes }) {
+                let cover = root.cover ?? addCover(over: [root.notes, notesGrip, splitDivider].compactMap { $0 }
+                    .filter { root.isLeaving($0) || new.contains($0) })
+                opacities[cover] = notesLeave ? 1 : opacities[cover] ?? 0
+            }
+        }
+        var starts = Dictionary(uniqueKeysWithValues: new.map { ($0, opacities[$0] ?? 0) })
+        for part in staying {
+            let moved = !root.isPlaced(part.view, at: part.place)
+            starts[part.view] = moved ? 0 : part.opacity
+            guard moved, let picture = part.picture else { continue }
+            // The text of the drawer leaves below the cover.
+            let isOfDrawer = part.view.isDescendant(of: drawer)
+            root.addSubview(picture, positioned: isOfDrawer ? .above : .below, relativeTo: isOfDrawer ? drawer : auroraRim)
+            root.leave(picture, at: part.place)
+            opacities[picture] = part.opacityOnScreen
+        }
+        for (view, start) in starts where !isSeen(start) {
+            guard let picture = root.picture(inPlaceOf: view), let opacity = opacities[picture], isSeen(opacity) else { continue }
+            root.stay(picture)
+            picture.removeFromSuperview()
+            starts[view] = opacity
+        }
+        for (view, start) in starts { setOpacity(start, of: view) }
+        let cover = root.cover
+        if let cover { setOpacity(opacities[cover] ?? 1, of: cover) }
+        let gone = root.leaving.keys.filter { $0 !== cover }
+
+        let takesTurns = content != .none && gone.contains { isSeen(opacities[$0] ?? 0) }
+        let leaves = takesTurns ? Layout.resizeDuration * Layout.leavingShare : Layout.resizeDuration
+        let wait = takesTurns ? leaves : 0
+        let timing = takesTurns ? Motion.easeOut : Motion.easeInOut
         lastMotion += 1
         let current = lastMotion
         motion = current
         runMotion(Layout.resizeDuration, { [self] in
             NSAnimationContext.current.timingFunction = Motion.easeInOut
             animator().setFrame(placement.frame, display: true)
-            for view in new { fade(view, from: opacities[view] ?? 0, to: 1) }
-            for view in gone { fade(view, from: opacities[view] ?? 0, to: 0) }
+            for (view, start) in starts {
+                let delay = isSeen(start) ? 0 : wait
+                fade(view, from: start, to: 1, duration: Layout.resizeDuration - delay, delay: delay, timing)
+            }
+            for view in gone { fade(view, from: opacities[view] ?? 0, to: 0, duration: leaves, timing) }
+            guard let cover else { return }
+            let start = opacities[cover] ?? 1
+            if content.showsNotes {
+                fade(cover, from: start, to: 1, duration: leaves, timing)
+            } else {
+                fade(cover, from: start, to: 0, duration: Layout.resizeDuration - wait, delay: wait, timing)
+            }
         }, { [weak self] in
             guard let self, motion == current else { return }
             motion = nil
@@ -662,6 +720,40 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         (pillBackground as? NSGlassEffectView)?.cornerRadius = isOpen ? 0 : Layout.cornerRadius
         (pillBackground as? MeetingPanelFill)?.rounded = isOpen ? (above ? .bottom : .top) : .all
     }
+
+    /// A part that is on screen before a motion and after it.
+    private struct StayingPart {
+        let view: NSView
+        let place: NSRect
+        let opacity: CGFloat
+        /// With the opacity of the drawer around it.
+        let opacityOnScreen: CGFloat
+        /// Fades out in the old place, when the motion moves the part.
+        let picture: MeetingPanelPicture?
+    }
+
+    private func stayingParts(of views: [NSView], _ opacities: [NSView: CGFloat]) -> [StayingPart] {
+        views.flatMap { view -> [StayingPart] in
+            guard let around = opacities[view] else { return [] }
+            guard view === drawer else { return [stayingPart(view, opacity: around, around: 1)] }
+            return drawer.movableParts.filter { !$0.isHidden }.map { stayingPart($0, opacity: opacityOnScreen(of: $0), around: around) }
+        }
+    }
+
+    private func stayingPart(_ view: NSView, opacity: CGFloat, around: CGFloat) -> StayingPart {
+        setOpacity(1, of: view)
+        return StayingPart(view: view, place: root.place(of: view), opacity: opacity, opacityOnScreen: opacity * around,
+                           picture: isSeen(opacity * around) ? MeetingPanelPicture(of: view) : nil)
+    }
+
+    private func addCover(over views: [NSView]) -> MeetingPanelCover {
+        let cover = MeetingPanelCover()
+        root.addSubview(cover, positioned: .above, relativeTo: drawer)
+        root.leave(cover, at: views.map(root.place).reduce(.null) { $0.union($1) })
+        return cover
+    }
+
+    private func isSeen(_ opacity: CGFloat) -> Bool { opacity > 0.01 }
 
     private func fader(of view: NSView) -> NSView {
         view === drawer ? drawer.fadingContent : view
@@ -679,9 +771,11 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     }
 
     /// Not through `animator()`: seen on macOS 27.3, it does not fade a view that was hidden until now.
-    private func fade(_ view: NSView, from start: CGFloat, to end: CGFloat) {
+    private func fade(_ view: NSView, from start: CGFloat, to end: CGFloat, duration: TimeInterval, delay: TimeInterval = 0,
+                      _ timing: CAMediaTimingFunction) {
         setOpacity(end, of: view)
-        fader(of: view).layer?.animate("opacity", from: start, duration: Layout.resizeDuration, timing: Motion.easeInOut)
+        guard start != end else { return }
+        fader(of: view).layer?.animate("opacity", from: start, duration: duration, delay: delay, timing: timing)
     }
 
     /// A panel that fades out comes back from the opacity on screen.
@@ -1011,10 +1105,35 @@ private final class RootView: NSView {
          content == .transcriptAndNotes ? splitDivider : nil].compactMap { $0 }
     }
 
-    func leave(_ view: NSView) {
-        leaving[view] = view.frame.offsetBy(dx: -bounds.width, dy: -pillInnerEdge)
+    var cover: MeetingPanelCover? { subviews.lazy.compactMap { $0 as? MeetingPanelCover }.first }
+
+    /// The place of a view relative to the pill's inner edge and the window's right edge.
+    func place(of view: NSView) -> NSRect {
+        convert(view.bounds, from: view).offsetBy(dx: -bounds.width, dy: -pillInnerEdge)
+    }
+
+    func isPlaced(_ view: NSView, at place: NSRect) -> Bool {
+        let now = self.place(of: view)
+        return zip([now.minX, now.minY, now.width, now.height], [place.minX, place.minY, place.width, place.height])
+            .allSatisfy { abs($0 - $1) < 0.5 }
+    }
+
+    /// The picture that leaves from the place that `view` has now.
+    func picture(inPlaceOf view: NSView) -> MeetingPanelPicture? {
+        leaving.lazy.compactMap { picture, place in
+            (picture as? MeetingPanelPicture).flatMap { $0.source === view && self.isPlaced(view, at: place) ? $0 : nil }
+        }.first
+    }
+
+    func leave(_ view: NSView) { leave(view, at: place(of: view)) }
+
+    func leave(_ view: NSView, at place: NSRect) {
+        leaving[view] = place
+        view.frame = rect(at: place)
         needsDisplay = true
     }
+
+    func rect(at place: NSRect) -> NSRect { place.offsetBy(dx: bounds.width, dy: pillInnerEdge) }
 
     func leave(_ view: NSView, inPlaceOf other: NSView) {
         leaving[view] = leaving.removeValue(forKey: other)
@@ -1076,7 +1195,7 @@ private final class RootView: NSView {
             place(notes, notesY, notesHeight - grip)
             place(notesGrip, drawerAbove ? notesY + notesHeight - grip : 0, grip)
         }
-        for (view, place) in leaving { view.frame = place.offsetBy(dx: bounds.width, dy: pillInnerEdge) }
+        for (view, place) in leaving { view.frame = rect(at: place) }
         auroraRim?.frame = bounds
         super.layout()
     }

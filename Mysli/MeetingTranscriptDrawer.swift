@@ -43,6 +43,8 @@ final class MeetingTranscriptDrawer: NSView {
     private let background = MeetingPanelFill(color: Colors.drawer, radius: Layout.cornerRadius, rounded: .bottom)
     /// All that fades when the drawer opens or closes. The background does not fade, because the window behind it is clear.
     let fadingContent = MeetingDrawerContent()
+    /// The parts of `fadingContent` that can each get another place when the drawer changes its size.
+    var movableParts: [NSView] { header.views + [topStack, scrollView, returnToLiveButton] }
     private let pillEdge = MeetingAuroraSeamView()
     private let header = NSStackView()
     private let draftLabel = NSTextField.makeLabel(size: 11.5, color: .secondaryLabelColor)
@@ -103,6 +105,11 @@ final class MeetingTranscriptDrawer: NSView {
         glassBackground.isHidden = solid
         background.isHidden = !solid
         transcriptFade.isHidden = !solid
+    }
+
+    /// The background can be larger than the drawer while the window still shows more than the final size of the drawer.
+    func setBackgroundFrame(_ frame: NSRect) {
+        for view in [glassBackground, background] where view.frame != frame { view.frame = frame }
     }
 
     /// The header always lies next to the pill and the grip at the far edge.
