@@ -24,6 +24,7 @@ Mysli splits verification into separate layers so that fast checks stay fast whi
 - Every test must stay under `0.1 s` (`scripts/check-tests.sh` fails above `0.15 s` unless the test is justified in `scripts/slow-tests-allowed.txt`).
 - Tests in `just test` use fakes, temporary folders, and isolated defaults. They never touch the Keychain, the network, the login shell, real capture, EventKit, Teams Accessibility, notification delivery, permission prompts, model downloads, the log folder, or `~/mysli-meetings`.
 - `MysliTests/AudioFormatMatrixTests.swift` runs synthetic buffers (`1, 2, 3, 4, 5, 8, 9` channels, `8` to `96` kHz, Float32, Int16, and Int32, interleaved and non-interleaved) through `MultichannelMixer`, `AudioTrackWriter`, `ScreenCaptureRecording`, `DictationPCMAccumulator`, and `DictationMicrophone` without audio hardware or permissions.
+- `MysliTests/StateMachineTests.swift` runs deterministic seeded random action sequences against `RecordingClock`, `OrdinaryWindowActivation`, `MeetingRecorder`, and `DictationController` to catch ordering, sleep-assertion, folder-lock, and cleanup bugs.
 
 When to run: after every code change, before finishing any task, and on every pull request in CI. Wrap `xcodebuild` and `just test` with `lockf /tmp/mysli-xcodebuild.lock` when other agents run in parallel.
 
@@ -48,11 +49,12 @@ When to run: whenever you change a macOS adapter or its fake, and before cutting
 `MysliUITests` is a separate UI test target in a synchronized `MysliUITests/` folder with its own scheme (`MysliUITests.xcscheme`), so `just test` never runs it.
 
 - `just build-ui-tests` builds `Mysli.app` and `MysliUITests.xctest` with `build-for-testing` without launching the app or touching the desktop.
-- `just test-ui` runs `scripts/test-ui.sh`, which first checks whether `io.github.christianvilen.mysli` is already running and exits with an error without quitting it (so `XCUIApplication.launch()` cannot terminate a running Mysli and erase its clipboard history). A running Mysli RC (`io.github.christianvilen.mysli.rc`) is ignored. When clear, it launches the built app with `--uitesting` (`SettingsPreviewAppDelegate`), drives the real window server, and checks four flows:
+- `just test-ui` runs `scripts/test-ui.sh`, which first checks whether `io.github.christianvilen.mysli` is already running and exits with an error without quitting it (so `XCUIApplication.launch()` cannot terminate a running Mysli and erase its clipboard history). A running Mysli RC (`io.github.christianvilen.mysli.rc`) is ignored. When clear, it launches the built app with `--uitesting` (`SettingsPreviewAppDelegate`), drives the real window server, and checks five flows:
   1. First ordinary window opens in front, activates the app, and accepts `Command+,` from the keyboard.
   2. Opening a second ordinary window (**Report a Problem** from **Settings -> Help**) keeps the app `.regular`; closing it with `Command+W` keeps `.regular`; closing the last window with `Command+W` returns the app to `.accessory` without quitting.
   3. Switching tabs with the keyboard (`Down` arrow in the workspace sidebar), opening the native find bar in **Meetings** with `Command+F`, and searching **Settings** with `Command+F` all accept input and dismiss cleanly on `Escape`.
   4. `Escape` closes the **Meeting Prep** sheet without closing the workspace window, and `Command+W` then closes the window.
+  5. `performAccessibilityAudit(for: [.parentChild, .action])` checks accessibility tree links and valid actions on Home, Meetings, and Settings.
 
 ### Limits of `--uitesting` and what a real `AppDelegate` run needs
 
@@ -76,8 +78,7 @@ When to run: run `just build-ui-tests` after changes to windows, menus, focus, s
 
 ## Next steps not included yet
 
-1. **Seeded state-machine tests in the fast suite.** Drive random action sequences (record, pause, resume, stop, quit; window open and close; dictation hold, cancel, and paste restore) against a simple state model to catch ordering and race bugs.
-2. **VoiceOver and accessibility audits inside `MysliUITests`.** Call `performAccessibilityAudit` on macOS 14+ and, when on macOS 27+, `XCUIVoiceOverService` to catch missing labels and broken focus trees ([Apple Accessibility Audits](https://developer.apple.com/documentation/accessibility/performing-accessibility-audits-for-your-app), [XCUIVoiceOverService](https://developer.apple.com/documentation/xcuiautomation/xcuivoiceoverservice)).
-3. **Independent verification pass.** Have a second agent that did not write the change check the built app against written pass and fail criteria, with screenshots as evidence.
-4. **Cloned macOS VM for full end-to-end runs.** Use a local macOS virtualization tool (such as Lume or Tart, within the macOS licence limit of two extra copies per Mac) with a seed VM that holds approved permissions and a fixed signing certificate.
-5. **Nightly sanitizer and stress plan.** Add a scheduled test plan with Thread Sanitizer, random test order, repetition, and runtime issues treated as failures.
+1. **VoiceOver spoken-text checks inside `MysliUITests`.** Add `XCUIVoiceOverService` checks when running on macOS 27+ ([XCUIVoiceOverService](https://developer.apple.com/documentation/xcuiautomation/xcuivoiceoverservice)).
+2. **Independent verification pass.** Have a second agent that did not write the change check the built app against written pass and fail criteria, with screenshots as evidence.
+3. **Cloned macOS VM for full end-to-end runs.** Use a local macOS virtualization tool (such as Lume or Tart, within the macOS licence limit of two extra copies per Mac) with a seed VM that holds approved permissions and a fixed signing certificate.
+4. **Nightly sanitizer and stress plan.** Add a scheduled test plan with Thread Sanitizer, random test order, repetition, and runtime issues treated as failures.

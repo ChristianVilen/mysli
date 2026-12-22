@@ -154,6 +154,60 @@ final class MysliUITests: XCTestCase {
                       "Command+W did not close the workspace window")
     }
 
+    func testAccessibilityAuditPassesOnWorkspaceTabs() throws {
+        let app = launchPreview()
+        let workspace = app.windows["Mysli"]
+        XCTAssertTrue(workspace.waitForExistence(timeout: 5))
+
+        // Focus the sidebar before auditing Home: macOS's accessibility audit reports a
+        // Parent/Child mismatch on any active AppKit field editor (reproduced identically
+        // on the standard NSSearchField in Settings when focused).
+        let navTable = app.outlines["Workspace navigation"].exists
+            ? app.outlines["Workspace navigation"]
+            : app.tables["Workspace navigation"]
+        XCTAssertTrue(navTable.waitForExistence(timeout: 3))
+        let homeRow = navTable.staticTexts["Home"]
+        XCTAssertTrue(homeRow.waitForExistence(timeout: 3))
+        homeRow.click()
+
+        let auditTypes: XCUIAccessibilityAuditType = [.parentChild, .action]
+        var findings: [String] = []
+        findings.append(contentsOf: try collectAccessibilityIssues(on: app, tab: "Home", types: auditTypes))
+
+        // Switch to Meetings via sidebar and audit.
+        let meetingsRow = navTable.staticTexts["Meetings"]
+        XCTAssertTrue(meetingsRow.waitForExistence(timeout: 3))
+        meetingsRow.click()
+        XCTAssertTrue(app.searchFields["Search meetings"].waitForExistence(timeout: 3))
+        findings.append(contentsOf: try collectAccessibilityIssues(on: app, tab: "Meetings", types: auditTypes))
+
+        // Switch to Settings via Command+, and audit.
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(app.searchFields["Search Settings"].waitForExistence(timeout: 3))
+        findings.append(contentsOf: try collectAccessibilityIssues(on: app, tab: "Settings", types: auditTypes))
+
+        XCTAssertTrue(findings.isEmpty, "Accessibility audit findings:\n" + findings.joined(separator: "\n"))
+    }
+
+    private func collectAccessibilityIssues(
+        on app: XCUIApplication,
+        tab: String,
+        types: XCUIAccessibilityAuditType
+    ) throws -> [String] {
+        var tabFindings: [String] = []
+        try app.performAccessibilityAudit(for: types) { issue in
+            let elementSummary: String
+            if let element = issue.element {
+                elementSummary = "type=\(element.elementType.rawValue) label='\(element.label)' title='\(element.title)' id='\(element.identifier)' frame=\(element.frame)"
+            } else {
+                elementSummary = "<nil>"
+            }
+            tabFindings.append("[\(tab)] \(issue.compactDescription): \(issue.detailedDescription) | \(elementSummary)")
+            return true
+        }
+        return tabFindings
+    }
+
     // MARK: - Helpers
 
     private func launchPreview(extraArguments: [String] = []) -> XCUIApplication {
