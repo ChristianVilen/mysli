@@ -13,7 +13,6 @@ final class DictationPanel: FloatingPanel {
         static let meterToNameGap: CGFloat = 12
         /// The pill width without the content after the mark.
         static let aroundContent = inset + markSize + gap + inset
-        static let spinnerWidth: CGFloat = 96
         static let meterWidth: ClosedRange<CGFloat> = 136...340
         static let messageMaxWidth: CGFloat = 460
     }
@@ -23,6 +22,8 @@ final class DictationPanel: FloatingPanel {
         static let morphCurve = CAMediaTimingFunction(controlPoints: 0.22, 1.08, 0.36, 1.0)
         static let enterDuration: TimeInterval = 0.18
         static let crossfadeDuration: TimeInterval = 0.14
+        /// The draw starts before the bars arrive, so that the notice is easy to read early.
+        static let drawDelay: TimeInterval = 0.12
         static let cancelDismissDuration: TimeInterval = 0.18
         static let cancelCurve = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.2, 1)
         static let noticeDismissDuration: TimeInterval = 0.16
@@ -32,13 +33,13 @@ final class DictationPanel: FloatingPanel {
     }
 
     fileprivate enum Part: CaseIterable {
-        case mark, checkmark, spinner, meter, meterLabel, message, switchButton
+        case mark, checkmark, meter, meterLabel, message, switchButton
     }
 
     /// What the pill shows for one presentation.
     fileprivate struct Look {
         enum Content {
-            case spinner(shimmer: Bool = false)
+            case working(polishing: Bool)
             case meter(level: Float, warning: Bool, label: String?)
             case pasted
             case message(String, canSwitchMicrophone: Bool = false)
@@ -46,8 +47,8 @@ final class DictationPanel: FloatingPanel {
             var phaseTag: Int {
                 switch self {
                 case .meter: 1
-                case .spinner(false): 2
-                case .spinner(true): 3
+                case .working(polishing: false): 2
+                case .working(polishing: true): 3
                 case .pasted: 4
                 case .message: 5
                 }
@@ -56,8 +57,8 @@ final class DictationPanel: FloatingPanel {
             /// The visible parts, each with its text. A part with the same text in two looks does not crossfade.
             var parts: [Part: String] {
                 switch self {
-                case .spinner:
-                    return [.spinner: ""]
+                case .working:
+                    return [.meter: ""]
                 case .meter(_, _, let label):
                     var parts: [Part: String] = [.meter: ""]
                     parts[.meterLabel] = label
@@ -75,7 +76,7 @@ final class DictationPanel: FloatingPanel {
 
             var isActiveDictation: Bool {
                 switch self {
-                case .meter, .spinner: true
+                case .meter, .working: true
                 case .pasted, .message: false
                 }
             }
@@ -84,12 +85,12 @@ final class DictationPanel: FloatingPanel {
                 switch self {
                 case .meter(let level, let warning, _): .aurora(level: level, warning: warning)
                 case .pasted: .pasted
-                case .spinner, .message: .hidden
+                case .working, .message: .hidden
                 }
             }
 
             var isPolishing: Bool {
-                if case .spinner(let shimmer) = self { return shimmer }
+                if case .working(let polishing) = self { return polishing }
                 return false
             }
         }
@@ -101,7 +102,8 @@ final class DictationPanel: FloatingPanel {
 
         var parts: [Part: String] {
             var parts = content.parts
-            if parts[.checkmark] == nil { parts[.mark] = symbol }
+            // The mark has no text here, because a new symbol replaces the old one inside the same view.
+            if parts[.checkmark] == nil { parts[.mark] = "" }
             return parts
         }
 
@@ -119,7 +121,6 @@ final class DictationPanel: FloatingPanel {
     let checkmark = DictationCheckmarkView()
     lazy var switchButton = MeetingPanelButton(target: self, action: #selector(switchClicked))
     private let mark = NSImageView()
-    private let progress = NSProgressIndicator()
     private let meterLabel = NSTextField.makeLabel(size: NSFont.smallSystemFontSize, color: .secondaryLabelColor)
     private let message = NSTextField.makeLabel(size: 13)
     private let pill = NSView()
@@ -176,9 +177,6 @@ final class DictationPanel: FloatingPanel {
         // The picture of an old, wider message must not show outside a narrower pill.
         pill.clipsToBounds = true
         pill.layer?.cornerRadius = Layout.cornerRadius
-        progress.style = .spinning
-        progress.controlSize = .small
-        progress.isDisplayedWhenStopped = true
         message.lineBreakMode = .byTruncatingTail
         // A label that resists compression would make the window jump to its full width in the middle of a morph.
         message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -195,7 +193,7 @@ final class DictationPanel: FloatingPanel {
         switchButton.toolTip = "Choose a different microphone for dictation"
         switchButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         switchButton.setContentHuggingPriority(.required, for: .horizontal)
-        for view in [shimmer, mark, checkmark, meter, progress, meterLabel, message, switchButton] as [NSView] {
+        for view in [shimmer, mark, checkmark, meter, meterLabel, message, switchButton] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             view.wantsLayer = true
             pill.addSubview(view)
@@ -230,9 +228,7 @@ final class DictationPanel: FloatingPanel {
             message.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
             switchButton.trailingAnchor.constraint(equalTo: pill.trailingAnchor,
                                                    constant: -MeetingControlsPanel.Layout.pillTrailing),
-            switchButton.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
-            progress.centerXAnchor.constraint(equalTo: contentArea.centerXAnchor),
-            progress.centerYAnchor.constraint(equalTo: pill.centerYAnchor)
+            switchButton.centerYAnchor.constraint(equalTo: pill.centerYAnchor)
         ])
         displayObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
@@ -305,10 +301,9 @@ final class DictationPanel: FloatingPanel {
     /// Changes only what a new level can change. A level arrives every 0.1 s, so this must not touch an entrance or
     /// a width morph that still runs.
     private func update(to look: Look, reducedMotion reduced: Bool, advancePhase: Bool = true) {
-        showMark(of: look)
-        if case .meter(let level, let warning, _) = look.content {
-            meter.setLevel(level, warning: warning, reducedMotion: reduced, advancePhase: advancePhase)
-        }
+        applyMaterial()
+        showMark(of: look, replacesSymbol: !reduced)
+        showBars(of: look, reducedMotion: reduced, advancePhase: advancePhase)
         if reduced { checkmark.animateIn(reducedMotion: true) }
         showEffects(of: look, reducedMotion: reduced)
         renderedLook = look
@@ -351,50 +346,82 @@ final class DictationPanel: FloatingPanel {
         let oldParts = renderedLook?.parts ?? [:]
         let changed = Part.allCases.filter { oldParts[$0] != look.parts[$0] }
         renderedLook = look
+        // The pictures need the old layout, and a move to a new content view comes before every new animation.
         if crossfades { changed.forEach(fadeOutPicture) }
-        showMark(of: look)
-        let width = lay(out: look, reducedMotion: reduced)
+        applyMaterial()
+        showMark(of: look, replacesSymbol: crossfades && oldParts[.mark] != nil && look.parts[.mark] != nil)
+        let width = lay(out: look)
+        let gathers = crossfades && look.parts[.checkmark] != nil && meter.isShown
+        if gathers {
+            meter.setMode(.gathered(x: -(Layout.gap + Layout.markSize / 2)), reducedMotion: false)
+        } else {
+            showBars(of: look, reducedMotion: reduced)
+        }
         if crossfades {
+            let delay = gathers ? Animation.drawDelay : 0
             for part in changed where look.parts[part] != nil && !(view(for: part) is DictationFadingView) {
-                view(for: part).layer?.animate("opacity", from: 0, duration: Animation.crossfadeDuration)
+                view(for: part).layer?.animate("opacity", from: 0, duration: Animation.crossfadeDuration, delay: delay)
             }
             // The checkmark draws itself in, so it needs no fade.
             checkmark.setShown(look.parts[.checkmark] != nil,
                                fadeDuration: look.parts[.checkmark] != nil ? 0 : Animation.crossfadeDuration)
-            meter.setShown(look.parts[.meter] != nil, fadeDuration: Animation.crossfadeDuration)
+            if gathers {
+                // Ease in, so that the bars stay visible until they are close to the checkmark.
+                meter.setShown(false, fadeDuration: DictationWaveformView.gatherDuration,
+                               timing: CAMediaTimingFunction(name: .easeIn))
+            } else {
+                meter.setShown(look.parts[.meter] != nil, fadeDuration: Animation.crossfadeDuration)
+            }
         } else {
             settleCrossfade()
         }
         if look.parts[.checkmark] != nil, reduced || !crossfades || changed.contains(.checkmark) {
-            checkmark.animateIn(reducedMotion: reduced)
+            checkmark.animateIn(reducedMotion: reduced, delay: gathers ? Animation.drawDelay : 0)
         }
         showEffects(of: look, reducedMotion: reduced)
         return width
     }
 
-    private func showMark(of look: Look) {
-        // A new image on each level would draw the same symbol again ten times a second.
-        if stateSymbol != look.symbol || mark.image?.accessibilityDescription != look.accessibilityLabel {
-            mark.image = NSImage(systemSymbolName: look.symbol, accessibilityDescription: look.accessibilityLabel)
+    private func showMark(of look: Look, replacesSymbol: Bool) {
+        // A level update sends the same symbol ten times a second, and a new image would cut a transition that runs.
+        if stateSymbol != look.symbol, let image = NSImage(systemSymbolName: look.symbol, accessibilityDescription: nil) {
+            if replacesSymbol {
+                mark.setSymbolImage(image, contentTransition: .replace)
+            } else {
+                mark.image = image
+            }
         }
         stateSymbol = look.symbol
         mark.contentTintColor = look.symbolColor
+        mark.setAccessibilityLabel(look.accessibilityLabel)
         pill.setAccessibilityLabel(look.accessibilityLabel)
     }
 
+    private func showBars(of look: Look, reducedMotion reduced: Bool, advancePhase: Bool = true) {
+        switch look.content {
+        case .meter(let level, let warning, _):
+            meter.setLevel(level, warning: warning, reducedMotion: reduced, advancePhase: advancePhase)
+        case .working(let polishing):
+            meter.setMode(reduced ? .still : .wave(polishing ? .polishing : .transcribing), reducedMotion: reduced)
+        case .pasted, .message:
+            settleBars(reducedMotion: reduced)
+        }
+    }
+
+    /// Bars that already go away keep their movement, for example into the checkmark.
+    private func settleBars(reducedMotion reduced: Bool) {
+        if meter.isShown || reduced { meter.setMode(.still, reducedMotion: reduced) }
+    }
+
     private func showEffects(of look: Look, reducedMotion reduced: Bool) {
-        if progress.isHidden || reduced { progress.stopAnimation(nil) }
-        else { progress.startAnimation(nil) }
         auroraRim.setMode(look.content.rimMode, reducedMotion: reduced)
         shimmer.setActive(look.content.isPolishing, reducedMotion: reduced)
-        applyMaterial()
     }
 
     private func view(for part: Part) -> NSView {
         switch part {
         case .mark: mark
         case .checkmark: checkmark
-        case .spinner: progress
         case .meter: meter
         case .meterLabel: meterLabel
         case .message: message
@@ -426,7 +453,7 @@ final class DictationPanel: FloatingPanel {
     }
 
     /// Shows only the views of this look, sets their constraints, and returns the pill width.
-    private func lay(out look: Look, reducedMotion reduced: Bool) -> CGFloat {
+    private func lay(out look: Look) -> CGFloat {
         for part in Part.allCases where !(view(for: part) is DictationFadingView) {
             view(for: part).isHidden = look.parts[part] == nil
         }
@@ -434,15 +461,14 @@ final class DictationPanel: FloatingPanel {
         meterLabel.stringValue = look.parts[.meterLabel] ?? ""
         message.stringValue = look.parts[.message] ?? ""
         // Hidden views keep their constraints. This one would hold the pill at the meter width, so AppKit would
-        // widen the narrower spinner and "Pasted" pills to the right a moment later.
+        // widen a narrower pill to the right a moment later.
         meterLabelTrailing.isActive = look.parts[.meterLabel] != nil
         messageTrailingAction.isActive = false
         messageTrailingContent.isActive = true
         switch look.content {
-        case .spinner:
-            return Layout.spinnerWidth
-        case .meter(let level, let warning, let label):
-            meter.setLevel(level, warning: warning, reducedMotion: reduced)
+        case .working:
+            return Layout.aroundContent + DictationWaveformView.clusterWidth
+        case .meter(_, _, let label):
             guard label != nil else { return Layout.meterWidth.lowerBound }
             let width = Layout.aroundContent + DictationWaveformView.clusterWidth + Layout.meterToNameGap
                 + ceil(meterLabel.intrinsicContentSize.width)
@@ -462,8 +488,8 @@ final class DictationPanel: FloatingPanel {
 
     private func dismiss(from previous: DictationPresentation, to next: DictationPresentation, wasVisible: Bool) {
         ignoresMouseEvents = true
-        progress.stopAnimation(nil)
         let reduced = reduceMotion()
+        settleBars(reducedMotion: reduced)
         auroraRim.setMode(.hidden, reducedMotion: reduced)
         shimmer.setActive(false, reducedMotion: reduced)
 
@@ -539,6 +565,10 @@ final class DictationPanel: FloatingPanel {
         pop.stiffness = 380
         pop.damping = 20
         pop.duration = pop.settlingDuration
+        // When a window goes out and comes back soon, its layer animations start again about 0.25 s after it went out
+        // (seen on macOS 27.3). An animation with its own begin time does not play twice.
+        pop.beginTime = hostLayer.convertTime(CACurrentMediaTime(), from: nil)
+        pop.fillMode = .backwards
         hostLayer.add(pop, forKey: Animation.popKey)
     }
 
@@ -648,8 +678,8 @@ private extension DictationPresentation {
                          accessibilityLabel: warning ? "\(listening), ten seconds remaining" : listening,
                          content: .meter(level: level, warning: warning, label: warning ? "10 s left" : microphone),
                          symbolColor: tint)
-        case .transcribing: return .init(symbol: "waveform", accessibilityLabel: "Transcribing dictation", content: .spinner())
-        case .polishing: return .init(symbol: "sparkles", accessibilityLabel: "Polishing dictation", content: .spinner(shimmer: true))
+        case .transcribing: return .init(symbol: "waveform", accessibilityLabel: "Transcribing dictation", content: .working(polishing: false))
+        case .polishing: return .init(symbol: "sparkles", accessibilityLabel: "Polishing dictation", content: .working(polishing: true))
         case .pasted:
             return .init(symbol: "checkmark.circle.fill", accessibilityLabel: "Dictation pasted",
                          content: .pasted, symbolColor: .systemGreen)

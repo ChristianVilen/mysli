@@ -349,6 +349,135 @@ final class DictationPanelTests: XCTestCase {
         XCTAssertTrue(panel.isVisible)
     }
 
+    func testTheBarsStayAndWaveInADifferentWayWhileTranscribingAndPolishing() throws {
+        let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true }, reduceMotion: { false })
+        defer { panel.close() }
+        panel.show(.listening(level: 0.4, warning: false, microphone: nil))
+        XCTAssertFalse(panel.meter.isWaving)
+
+        panel.show(.transcribing)
+        XCTAssertTrue(panel.meter.isShown)
+        XCTAssertTrue(panel.meter.isWaving)
+        let transcribing = waveStarts(panel)
+        XCTAssertEqual(transcribing, transcribing.sorted(), "the wave goes from left to right")
+
+        panel.show(.transcribing)
+        XCTAssertEqual(waveStarts(panel), transcribing, "the same state starts the wave again")
+
+        panel.show(.polishing)
+        XCTAssertTrue(panel.meter.isShown)
+        let polishing = waveStarts(panel)
+        XCTAssertEqual(polishing.count, transcribing.count)
+        let first = try XCTUnwrap(polishing.min())
+        XCTAssertEqual(polishing.firstIndex(of: first), polishing.count / 2, "the wave goes out from the centre")
+        XCTAssertGreaterThan(try XCTUnwrap(polishing.last), first)
+    }
+
+    func testReduceMotionShowsStillBarsAndStopsAWaveThatRuns() {
+        var reduced = true
+        let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true }, reduceMotion: { reduced })
+        defer { panel.close() }
+        func postDisplayOptions() {
+            NSWorkspace.shared.notificationCenter.post(
+                name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: NSWorkspace.shared)
+        }
+        panel.show(.listening(level: 0, warning: false, microphone: nil))
+        let silent = panel.meter.barHeights
+        for state in [DictationPresentation.transcribing, .polishing] {
+            panel.show(state)
+            XCTAssertTrue(panel.meter.isShown, "\(state)")
+            XCTAssertFalse(panel.meter.isWaving, "\(state)")
+            XCTAssertNotEqual(panel.meter.barHeights, silent, "\(state) looks like a silent microphone")
+        }
+
+        reduced = false
+        postDisplayOptions()
+        XCTAssertTrue(panel.meter.isWaving)
+
+        reduced = true
+        postDisplayOptions()
+        XCTAssertFalse(panel.meter.isWaving)
+    }
+
+    func testAHideStopsEveryRepeatingAnimationAndAReShowStartsTheWaveAgain() {
+        let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true }, reduceMotion: { false })
+        defer { panel.close() }
+        func assertNothingRepeats(line: UInt = #line) {
+            XCTAssertFalse(panel.meter.isWaving, line: line)
+            XCTAssertFalse(panel.auroraRim.isRotating, line: line)
+            XCTAssertFalse(panel.shimmer.isShimmering, line: line)
+        }
+        panel.show(.listening(level: 0.4, warning: false, microphone: nil))
+        XCTAssertTrue(panel.auroraRim.isRotating)
+        panel.show(.idle)
+        assertNothingRepeats()
+
+        panel.show(.polishing)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertTrue(panel.meter.isWaving)
+        XCTAssertTrue(panel.shimmer.isShimmering)
+        panel.show(.idle)
+        XCTAssertTrue(panel.isDismissing)
+        assertNothingRepeats()
+
+        panel.show(.polishing)
+        XCTAssertTrue(panel.meter.isWaving)
+
+        panel.show(.disabled)
+        assertNothingRepeats()
+    }
+
+    func testPastedGathersTheBarsIntoTheCheckmark() throws {
+        var reduced = false
+        let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true }, reduceMotion: { reduced })
+        defer { panel.close() }
+        panel.show(.polishing)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.show(.pasted)
+        let checkmarkCenter = panel.meter.convert(NSPoint(x: panel.checkmark.bounds.midX, y: 0), from: panel.checkmark).x
+        for x in barPositions(panel) { XCTAssertEqual(x, checkmarkCenter, accuracy: 0.5) }
+        XCTAssertFalse(panel.meter.isShown)
+        XCTAssertFalse(panel.meter.isWaving)
+        XCTAssertTrue(panel.checkmark.hasDrawAnimation)
+
+        reduced = true
+        panel.show(.polishing)
+        let resting = barPositions(panel)
+        panel.show(.pasted)
+        XCTAssertEqual(barPositions(panel), resting)
+        XCTAssertTrue(panel.meter.isHidden)
+        XCTAssertFalse(panel.checkmark.isHidden)
+        XCTAssertFalse(panel.checkmark.hasDrawAnimation)
+    }
+
+    func testListeningDuringTheGatheringBringsTheBarsBack() {
+        let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true }, reduceMotion: { false })
+        defer { panel.close() }
+        panel.show(.polishing)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        let resting = barPositions(panel)
+        panel.show(.pasted)
+        XCTAssertNotEqual(barPositions(panel), resting)
+
+        panel.show(.listening(level: 0.4, warning: false, microphone: nil))
+        XCTAssertEqual(barPositions(panel), resting)
+        XCTAssertTrue(panel.meter.isShown)
+        XCTAssertFalse(panel.checkmark.isShown)
+    }
+
+    private func waveStarts(_ panel: DictationPanel) -> [CFTimeInterval] {
+        (panel.meter.layer?.sublayers ?? []).compactMap { $0.animation(forKey: DictationWaveformView.waveKey)?.beginTime }
+    }
+
+    private func barPositions(_ panel: DictationPanel) -> [CGFloat] {
+        (panel.meter.layer?.sublayers ?? []).map(\.position.x)
+    }
+
     private func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
 
     private func visibleText(_ panel: DictationPanel) -> [String] {
@@ -370,7 +499,7 @@ final class DictationPanelTests: XCTestCase {
             defer { panel.close() }
             for (name, state) in [("listen", DictationPresentation.listening(level: 0.6, warning: false, microphone: "MacBook Pro Microphone")),
                                   ("limit", .listening(level: 0.8, warning: true, microphone: "MacBook Pro Microphone")),
-                                  ("progress", .polishing), ("pasted", .pasted), ("fallback", .unpolished),
+                                  ("transcribing", .transcribing), ("progress", .polishing), ("pasted", .pasted), ("fallback", .unpolished),
                                   ("quiet", .noSpeech(microphone: "MacBook Pro Microphone")),
                                   ("quiet-switch", .noSpeech(microphone: "MacBook Pro Microphone", canSwitchMicrophone: true)),
                                   ("starting", .startingMicrophone), ("busy", .stillWorking)]
