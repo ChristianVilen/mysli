@@ -314,6 +314,21 @@ final class DictationPanelTests: XCTestCase {
         XCTAssertEqual(target.midX, shown.midX)
     }
 
+    func testAHiddenMicrophoneLabelDoesNotPushANarrowPillSideways() {
+        let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true }, reduceMotion: { true })
+        defer { panel.close() }
+        for state in [DictationPresentation.transcribing, .pasted] {
+            panel.show(.listening(level: 0.4, warning: false, microphone: "MacBook Pro Microphone"))
+            panel.layoutIfNeeded()
+            panel.show(state)
+            let shown = panel.frame
+            panel.layoutIfNeeded()
+            XCTAssertEqual(panel.frame, shown, "\(state)")
+            XCTAssertEqual(panel.frame.midX, 600, accuracy: 0.5, "\(state)")
+        }
+    }
+
     func testShowingThePillDuringADismissContinuesFromTheAlphaOnScreen() {
         let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
                                    reduceTransparency: { true }, reduceMotion: { false })

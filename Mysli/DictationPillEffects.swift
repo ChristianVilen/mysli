@@ -278,6 +278,16 @@ final class DictationAuroraRimView: NSView {
     }
 }
 
+extension CALayer {
+    /// Adds an animation with its own begin time. When a window goes out and comes back soon, AppKit starts the other
+    /// animations of its layers a second time, about 0.25 s after the window went out (seen on macOS 27.3).
+    func addFromNow(_ animation: CAAnimation, forKey key: String?, delay: CFTimeInterval = 0) {
+        animation.beginTime = convertTime(CACurrentMediaTime(), from: nil) + delay
+        animation.fillMode = .backwards
+        add(animation, forKey: key)
+    }
+}
+
 /// A view whose own sublayers move. It fades out itself, because a still picture of it would stop that movement.
 @MainActor
 class DictationFadingView: NSView {
@@ -336,11 +346,21 @@ final class DictationWaveformView: DictationFadingView {
     }
 
     enum Mode: Equatable {
-        case level
+        case level(Float, warning: Bool)
         case wave(Wave)
         case still
         /// All bars are dots at `x`, which can be outside the view.
         case gathered(x: CGFloat)
+
+        var level: Float? {
+            if case .level(let level, _) = self { return level }
+            return nil
+        }
+
+        var isWarning: Bool {
+            if case .level(_, let warning) = self { return warning }
+            return false
+        }
     }
 
     var isWaving: Bool { bars.contains { $0.animation(forKey: Self.waveKey) != nil } }
@@ -348,12 +368,10 @@ final class DictationWaveformView: DictationFadingView {
     private(set) var mode = Mode.still
     private var bars: [CALayer] = []
     private var phase: Double = 0
-    private var warning = false
-    private(set) var level: Float = 0
     private(set) var barHeights: [CGFloat] = Array(repeating: minBarHeight, count: barCount)
     private(set) var usesSpringAnimation = false
 
-    var doubleValue: Double { Double(level) }
+    var doubleValue: Double { Double(DictationAuroraRimView.clampedLevel(mode.level ?? 0)) }
 
     override var intrinsicContentSize: NSSize {
         NSSize(width: Self.clusterWidth, height: Self.maxBarHeight)
@@ -379,7 +397,7 @@ final class DictationWaveformView: DictationFadingView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    override func isAccessibilityElement() -> Bool { mode == .level && super.isAccessibilityElement() }
+    override func isAccessibilityElement() -> Bool { mode.level != nil && super.isAccessibilityElement() }
 
     override func layout() {
         super.layout()
@@ -391,30 +409,38 @@ final class DictationWaveformView: DictationFadingView {
         applyBarColors()
     }
 
-    /// Use `setLevel` for the level mode.
-    func setMode(_ newMode: Mode, reducedMotion: Bool) {
-        let modeChanged = mode != newMode
-        if modeChanged { stopWave() }
+    func setMode(_ newMode: Mode, reducedMotion: Bool, advancePhase: Bool = true) {
+        let wasWarning = mode.isWarning
+        if newMode != mode { stopWave() }
         mode = newMode
         usesSpringAnimation = !reducedMotion
-        if reducedMotion { bars.forEach { $0.removeAllAnimations() } }
-        if modeChanged {
-            if warning {
-                warning = false
-                applyBarColors(duration: reducedMotion ? 0 : Motion.quick)
-            }
-            barHeights = (0..<Self.barCount).map { index in
-                switch newMode {
-                case .level: barHeights[index]
-                case .wave: Self.minBarHeight + 2
-                case .still: Self.minBarHeight + 1 + 9 * Self.envelope(ofBar: index, falloff: 1)
-                case .gathered: Self.barWidth
-                }
-            }
-            positionBars(animated: !reducedMotion)
+        if reducedMotion {
+            phase = 0
+            bars.forEach { $0.removeAllAnimations() }
+        } else if advancePhase {
+            phase += 0.65
         }
+        if mode.isWarning != wasWarning {
+            applyBarColors(duration: wasWarning && !reducedMotion ? Motion.quick : 0)
+        }
+        barHeights = modelHeights()
+        positionBars(animated: !reducedMotion)
         // The layers can lose the wave without a new mode, for example when the view moves to a new content view.
-        if case .wave(let wave) = newMode, !reducedMotion, !isWaving { start(wave) }
+        if case .wave(let wave) = mode, !reducedMotion, !isWaving { start(wave) }
+    }
+
+    private func modelHeights() -> [CGFloat] {
+        switch mode {
+        case .level(let level, _):
+            Self.barHeights(for: level, phase: phase, barCount: Self.barCount,
+                            minHeight: Self.minBarHeight, maxHeight: Self.maxBarHeight)
+        case .wave:
+            Array(repeating: Self.minBarHeight + 2, count: Self.barCount)
+        case .still:
+            (0..<Self.barCount).map { Self.minBarHeight + 1 + 9 * Self.envelope(ofBar: $0, of: Self.barCount, falloff: 1) }
+        case .gathered:
+            Array(repeating: Self.barWidth, count: Self.barCount)
+        }
     }
 
     private func start(_ wave: Wave) {
@@ -426,13 +452,12 @@ final class DictationWaveformView: DictationFadingView {
             let swell = CABasicAnimation(keyPath: "bounds.size.height")
             swell.isAdditive = true
             swell.fromValue = 0
-            swell.toValue = 13 * Self.envelope(ofBar: index, falloff: 0.45)
+            swell.toValue = 13 * Self.envelope(ofBar: index, of: Self.barCount, falloff: 0.45)
             swell.duration = period / 2
             swell.autoreverses = true
             swell.repeatCount = .infinity
             swell.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            swell.beginTime = bar.convertTime(CACurrentMediaTime(), from: nil) + delay
-            bar.add(swell, forKey: Self.waveKey)
+            bar.addFromNow(swell, forKey: Self.waveKey, delay: delay)
         }
     }
 
@@ -451,32 +476,10 @@ final class DictationWaveformView: DictationFadingView {
     }
 
     /// 1 at the centre bar, and `1 - falloff` at the outer bars.
-    private static func envelope(ofBar index: Int, falloff: CGFloat) -> CGFloat {
-        let center = CGFloat(barCount - 1) / 2
-        let distance = abs(CGFloat(index) - center) / center
+    private static func envelope(ofBar index: Int, of count: Int, falloff: CGFloat) -> CGFloat {
+        let center = CGFloat(count - 1) / 2
+        let distance = center > 0 ? abs(CGFloat(index) - center) / center : 0
         return 1 - falloff * distance * distance
-    }
-
-    func setLevel(_ rawLevel: Float, warning: Bool, reducedMotion: Bool, advancePhase: Bool = true) {
-        let clamped = DictationAuroraRimView.clampedLevel(rawLevel)
-        let warningChanged = self.warning != warning
-        stopWave()
-        mode = .level
-        self.level = clamped
-        self.warning = warning
-        self.usesSpringAnimation = !reducedMotion
-        if reducedMotion {
-            phase = 0
-        } else if advancePhase {
-            phase += 0.65
-        }
-        if warningChanged { applyBarColors() }
-        barHeights = Self.barHeights(for: clamped, phase: reducedMotion ? 0 : phase,
-                                     barCount: Self.barCount,
-                                     minHeight: Self.minBarHeight,
-                                     maxHeight: Self.maxBarHeight)
-        if reducedMotion { bars.forEach { $0.removeAllAnimations() } }
-        positionBars(animated: !reducedMotion)
     }
 
     /// Computes symmetric, organically varied bar heights for a normalized microphone level.
@@ -484,14 +487,11 @@ final class DictationWaveformView: DictationFadingView {
                            minHeight: CGFloat, maxHeight: CGFloat) -> [CGFloat] {
         guard barCount > 0 else { return [] }
         let boosted = CGFloat(DictationAuroraRimView.perceptualLevel(rawLevel))
-        let center = Double(barCount - 1) / 2.0
         return (0..<barCount).map { index in
-            let distance = center > 0 ? abs(Double(index) - center) / center : 0
-            // Center bars are taller; outer bars taper gently like a speech envelope.
-            let envelope = 1.0 - 0.45 * distance * distance
+            let envelope = envelope(ofBar: index, of: barCount, falloff: 0.45)
             let ripple = phase == 0 ? 1.0 : (0.72 + 0.28 * sin(phase + Double(index) * 0.95))
-            let idleLift = CGFloat(0.6 * envelope)
-            let active = (maxHeight - minHeight) * boosted * CGFloat(envelope * ripple)
+            let idleLift = 0.6 * envelope
+            let active = (maxHeight - minHeight) * boosted * envelope * CGFloat(ripple)
             return min(maxHeight, max(minHeight, minHeight + idleLift + active))
         }
     }
@@ -544,15 +544,12 @@ final class DictationWaveformView: DictationFadingView {
         movement.isAdditive = true
         movement.fromValue = offset
         movement.toValue = 0
-        // See `DictationPanel.playSpringPop` for why it has its own begin time.
-        movement.beginTime = bar.convertTime(CACurrentMediaTime(), from: nil)
-        movement.fillMode = .backwards
-        bar.add(movement, forKey: nil)
+        bar.addFromNow(movement, forKey: nil)
     }
 
     private func applyBarColors(duration: CFTimeInterval = 0) {
         let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let palette: [NSColor] = warning
+        let palette: [NSColor] = mode.isWarning
             ? [
                 NSColor(srgbRed: 1.0, green: 0.72, blue: 0.24, alpha: 0.98),
                 NSColor(srgbRed: 1.0, green: 0.48, blue: 0.26, alpha: 0.98),
@@ -691,12 +688,15 @@ final class DictationShimmerView: NSView {
 @MainActor
 final class DictationCheckmarkView: DictationFadingView {
     private static let drawKey = "pasted.stroke"
-    private static let popKey = "pasted.pop"
     private let shapeLayer = CAShapeLayer()
-    private var drawStart: CFTimeInterval = 0
 
     var hasDrawAnimation: Bool {
         shapeLayer.animation(forKey: Self.drawKey) != nil
+    }
+
+    private var waitsForDraw: Bool {
+        guard let draw = shapeLayer.animation(forKey: Self.drawKey) else { return false }
+        return shapeLayer.convertTime(CACurrentMediaTime(), from: nil) < draw.beginTime
     }
 
     override init(frame frameRect: NSRect) {
@@ -732,19 +732,16 @@ final class DictationCheckmarkView: DictationFadingView {
 
     override func setShown(_ shown: Bool, fadeDuration: CFTimeInterval, timing: CAMediaTimingFunction = Motion.easeOut) {
         // A checkmark that still waits for its draw has nothing to fade out, and it would appear during the fade.
-        let waits = !shown && CACurrentMediaTime() < drawStart
-        super.setShown(shown, fadeDuration: waits ? 0 : fadeDuration, timing: timing)
+        super.setShown(shown, fadeDuration: !shown && waitsForDraw ? 0 : fadeDuration, timing: timing)
     }
 
-    func animateIn(reducedMotion: Bool, delay: CFTimeInterval = 0) {
-        drawStart = reducedMotion ? 0 : CACurrentMediaTime() + delay
+    func finishDrawing() {
+        shapeLayer.removeAllAnimations()
+    }
+
+    func drawIn(delay: CFTimeInterval = 0) {
+        finishDrawing()
         updatePath()
-        shapeLayer.removeAnimation(forKey: Self.drawKey)
-        shapeLayer.removeAnimation(forKey: Self.popKey)
-        shapeLayer.removeMotion()
-        Motion.withoutAnimation { shapeLayer.strokeEnd = 1 }
-        guard !reducedMotion else { return }
-        let begin = shapeLayer.convertTime(CACurrentMediaTime(), from: nil) + delay
         // A round line cap can show a dot at stroke end 0, so the opacity hides the shape during the delay.
         if delay > 0 { shapeLayer.animate("opacity", from: 0, duration: 0.04, delay: delay) }
 
@@ -753,9 +750,7 @@ final class DictationCheckmarkView: DictationFadingView {
         draw.toValue = 1
         draw.duration = 0.26
         draw.timingFunction = Motion.easeOut
-        draw.beginTime = begin
-        draw.fillMode = .backwards
-        shapeLayer.add(draw, forKey: Self.drawKey)
+        shapeLayer.addFromNow(draw, forKey: Self.drawKey, delay: delay)
 
         let pop = CASpringAnimation(keyPath: "transform")
         pop.fromValue = shapeLayer.scaledAboutCenter(0.65, size: shapeLayer.bounds.size)
@@ -764,9 +759,7 @@ final class DictationCheckmarkView: DictationFadingView {
         pop.stiffness = 380
         pop.damping = 17
         pop.duration = pop.settlingDuration
-        pop.beginTime = begin
-        pop.fillMode = .backwards
-        shapeLayer.add(pop, forKey: Self.popKey)
+        shapeLayer.addFromNow(pop, forKey: nil, delay: delay)
     }
 
     private func updatePath() {
