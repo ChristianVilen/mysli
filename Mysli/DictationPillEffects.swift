@@ -278,16 +278,52 @@ final class DictationAuroraRimView: NSView {
     }
 }
 
+/// A view whose own sublayers move. It fades out itself, because a still picture of it would stop that movement.
+@MainActor
+class DictationFadingView: NSView {
+    /// False from the start of the fade out, while `isHidden` changes only at its end.
+    private(set) var isShown = true
+    private var fadeGeneration: UInt64 = 0
+
+    override func isAccessibilityElement() -> Bool { isShown && super.isAccessibilityElement() }
+
+    func setShown(_ shown: Bool, fadeDuration: CFTimeInterval) {
+        guard fadeDuration > 0, let layer else {
+            fadeGeneration &+= 1
+            isShown = shown
+            layer?.removeMotion()
+            alphaValue = shown ? 1 : 0
+            isHidden = !shown
+            return
+        }
+        guard shown != isShown else { return }
+        fadeGeneration &+= 1
+        let generation = fadeGeneration
+        let onScreen = isHidden ? 0 : layer.presentation()?.opacity ?? layer.opacity
+        isShown = shown
+        isHidden = false
+        Motion.withoutAnimation {
+            CATransaction.setCompletionBlock { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.fadeGeneration == generation else { return }
+                    self.isHidden = !shown
+                }
+            }
+            alphaValue = shown ? 1 : 0
+            layer.animate("opacity", from: onScreen, duration: fadeDuration)
+        }
+    }
+}
+
 /// Living, spring-interpolated vertical waveform bars that react to microphone input amplitude.
 @MainActor
-final class DictationWaveformView: NSView {
+final class DictationWaveformView: DictationFadingView {
     static let barCount = 9
     static let minBarHeight: CGFloat = 4.0
     static let maxBarHeight: CGFloat = 24.0
     private static let barWidth: CGFloat = 3.5
     private static let barSpacing: CGFloat = 4.0
     static let clusterWidth: CGFloat = CGFloat(barCount) * barWidth + CGFloat(barCount - 1) * barSpacing
-    private static let springKey = "waveform.height"
 
     private var bars: [CALayer] = []
     private var phase: Double = 0
@@ -348,6 +384,7 @@ final class DictationWaveformView: NSView {
                                      barCount: Self.barCount,
                                      minHeight: Self.minBarHeight,
                                      maxHeight: Self.maxBarHeight)
+        if reducedMotion { bars.forEach { $0.removeAllAnimations() } }
         positionBars(animated: !reducedMotion)
     }
 
@@ -385,16 +422,17 @@ final class DictationWaveformView: NSView {
                 bar.position = CGPoint(x: x, y: bounds.midY)
                 bar.bounds = CGRect(x: 0, y: 0, width: Self.barWidth, height: targetHeight)
                 if animated, abs(targetHeight - oldHeight) > 0.2 {
+                    // Additive springs without a key add up, so a new level keeps the position and the speed that
+                    // the bar has on screen.
                     let spring = CASpringAnimation(keyPath: "bounds.size.height")
-                    spring.fromValue = oldHeight
-                    spring.toValue = targetHeight
+                    spring.isAdditive = true
+                    spring.fromValue = oldHeight - targetHeight
+                    spring.toValue = 0
                     spring.mass = 0.55
                     spring.stiffness = 300
                     spring.damping = 18
                     spring.duration = spring.settlingDuration
-                    bar.add(spring, forKey: Self.springKey)
-                } else if !animated {
-                    bar.removeAnimation(forKey: Self.springKey)
+                    bar.add(spring, forKey: nil)
                 }
             }
         }
@@ -539,7 +577,7 @@ final class DictationShimmerView: NSView {
 
 /// Animated checkmark draw-in with a subtle green glow for `.pasted`.
 @MainActor
-final class DictationCheckmarkView: NSView {
+final class DictationCheckmarkView: DictationFadingView {
     private static let drawKey = "pasted.stroke"
     private static let popKey = "pasted.pop"
     private let shapeLayer = CAShapeLayer()

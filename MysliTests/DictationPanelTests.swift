@@ -264,6 +264,72 @@ final class DictationPanelTests: XCTestCase {
         XCTAssertFalse(panel.isVisible)
     }
 
+    func testALevelUpdateKeepsTheEntrance() throws {
+        let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true }, reduceMotion: { false })
+        defer { panel.close() }
+        panel.show(.listening(level: 0.1, warning: false, microphone: nil))
+        let startAlpha = panel.alphaValue
+        let layer = try XCTUnwrap(panel.contentView?.layer)
+        let entrance = try XCTUnwrap(layer.animationKeys())
+
+        panel.show(.listening(level: 0.6, warning: false, microphone: nil))
+
+        XCTAssertEqual(panel.alphaValue, startAlpha)
+        XCTAssertEqual(layer.animationKeys(), entrance)
+        XCTAssertEqual(panel.meter.doubleValue, 0.6, accuracy: 0.001)
+    }
+
+    func testALevelUpdateDoesNotRestartTheWidthMorph() {
+        var morphs: [NSRect] = []
+        // This runner leaves the window as it is, so the window stays in the middle of a morph.
+        let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true }, reduceMotion: { false },
+                                   runMorph: { _, target in morphs.append(target) })
+        defer { panel.close() }
+        panel.show(.listening(level: 0.1, warning: false, microphone: nil))
+        panel.show(.listening(level: 0.1, warning: false, microphone: "MacBook Pro Microphone"))
+        XCTAssertEqual(morphs.count, 1)
+
+        panel.show(.listening(level: 0.4, warning: false, microphone: "MacBook Pro Microphone"))
+        panel.show(.listening(level: 0.7, warning: false, microphone: "MacBook Pro Microphone"))
+
+        XCTAssertEqual(morphs.count, 1)
+    }
+
+    func testANewLabelMorphsThePillOnceToAWiderFrame() throws {
+        var morphs: [NSRect] = []
+        let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true }, reduceMotion: { false },
+                                   runMorph: { _, target in morphs.append(target) })
+        defer { panel.close() }
+        panel.show(.listening(level: 0.1, warning: false, microphone: nil))
+        let shown = panel.frame
+
+        panel.show(.listening(level: 0.1, warning: false, microphone: "MacBook Pro Microphone"))
+
+        XCTAssertEqual(morphs.count, 1)
+        let target = try XCTUnwrap(morphs.first)
+        XCTAssertGreaterThan(target.width, shown.width)
+        XCTAssertEqual(target.midX, shown.midX)
+    }
+
+    func testShowingThePillDuringADismissContinuesFromTheAlphaOnScreen() {
+        let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },
+                                   reduceTransparency: { true }, reduceMotion: { false })
+        defer { panel.close() }
+        panel.show(.listening(level: 0.4, warning: false, microphone: nil))
+        panel.show(.idle)
+        XCTAssertTrue(panel.isDismissing)
+        // No time passes in a test, so this stands for a dismiss that is half done.
+        panel.alphaValue = 0.5
+
+        panel.show(.listening(level: 0.4, warning: false, microphone: nil))
+
+        XCTAssertGreaterThanOrEqual(panel.alphaValue, 0.5)
+        XCTAssertFalse(panel.isDismissing)
+    }
+
     func testDisplayOptionsNotificationUpdatesMotionWithoutRetriggeringDismiss() {
         var reduced = false
         let panel = DictationPanel(screenFrame: { NSRect(x: 0, y: 0, width: 1200, height: 800) },

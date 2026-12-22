@@ -22,11 +22,17 @@ final class DictationPanel: FloatingPanel {
         static let morphDuration: TimeInterval = 0.28
         static let morphCurve = CAMediaTimingFunction(controlPoints: 0.22, 1.08, 0.36, 1.0)
         static let enterDuration: TimeInterval = 0.18
+        static let crossfadeDuration: TimeInterval = 0.14
         static let cancelDismissDuration: TimeInterval = 0.18
         static let cancelCurve = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.2, 1)
         static let noticeDismissDuration: TimeInterval = 0.16
         static let popKey = "dictation.pop"
         static let dismissKey = "dictation.dismiss"
+        static let pictureName = "dictation.outgoing"
+    }
+
+    fileprivate enum Part: CaseIterable {
+        case mark, checkmark, spinner, meter, meterLabel, message, switchButton
     }
 
     /// What the pill shows for one presentation.
@@ -45,6 +51,26 @@ final class DictationPanel: FloatingPanel {
                 case .pasted: 4
                 case .message: 5
                 }
+            }
+
+            /// The visible parts, each with its text. A part with the same text in two looks does not crossfade.
+            var parts: [Part: String] {
+                switch self {
+                case .spinner:
+                    return [.spinner: ""]
+                case .meter(_, _, let label):
+                    var parts: [Part: String] = [.meter: ""]
+                    parts[.meterLabel] = label
+                    return parts
+                case .pasted:
+                    return [.checkmark: "", .message: "Pasted"]
+                case .message(let text, let canSwitchMicrophone):
+                    return canSwitchMicrophone ? [.message: text, .switchButton: ""] : [.message: text]
+                }
+            }
+
+            func hasSameLayout(as other: Content) -> Bool {
+                phaseTag == other.phaseTag && parts == other.parts
             }
 
             var isActiveDictation: Bool {
@@ -73,11 +99,19 @@ final class DictationPanel: FloatingPanel {
         let content: Content
         var symbolColor = NSColor.labelColor
 
+        var parts: [Part: String] {
+            var parts = content.parts
+            if parts[.checkmark] == nil { parts[.mark] = symbol }
+            return parts
+        }
+
         var isInteractive: Bool {
             if case .message(_, let canSwitch) = content { return canSwitch }
             return false
         }
     }
+
+    typealias MorphRunner = @MainActor (_ panel: DictationPanel, _ target: NSRect) -> Void
 
     let meter = DictationWaveformView()
     let auroraRim = DictationAuroraRimView(pillInset: Layout.haloInset, cornerRadius: Layout.cornerRadius)
@@ -90,14 +124,20 @@ final class DictationPanel: FloatingPanel {
     private let message = NSTextField.makeLabel(size: 13)
     private let pill = NSView()
     private let contentArea = NSLayoutGuide()
+    private lazy var meterLabelTrailing = meterLabel.trailingAnchor.constraint(lessThanOrEqualTo: contentArea.trailingAnchor)
     private lazy var messageTrailingContent = message.trailingAnchor.constraint(lessThanOrEqualTo: contentArea.trailingAnchor)
     private lazy var messageTrailingAction = message.trailingAnchor.constraint(lessThanOrEqualTo: switchButton.leadingAnchor, constant: -Layout.gap)
     private let screenFrame: @MainActor () -> NSRect?
     private let reduceTransparency: () -> Bool
     private let reduceMotion: () -> Bool
+    private let runMorph: MorphRunner
     private let presentMenu: (NSMenu, NSView) -> Void
     private var solid: Bool?
     private var presentation = DictationPresentation.disabled
+    /// The look in the views. It stays during a dismiss, when `presentation` has no look.
+    private var renderedLook: Look?
+    /// Where the pill is or moves to. During a morph, `frame` is a value on the way.
+    private var targetFrame = NSRect.zero
     private var displayObserver: NSObjectProtocol?
     private var dismissGeneration: UInt64 = 0
     private(set) var isDismissing = false
@@ -115,26 +155,34 @@ final class DictationPanel: FloatingPanel {
     init(screenFrame: @escaping @MainActor () -> NSRect? = DictationPanel.focusedScreenFrame,
          reduceTransparency: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency },
          reduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
+         runMorph: @escaping MorphRunner = DictationPanel.defaultMorphRunner,
          presentMenu: @escaping (NSMenu, NSView) -> Void = { menu, anchor in
              _ = menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.height + 4), in: anchor)
          }) {
+        self.runMorph = runMorph
         self.screenFrame = screenFrame
         self.reduceTransparency = reduceTransparency
         self.reduceMotion = reduceMotion
         self.presentMenu = presentMenu
         super.init(contentRect: NSRect(x: 0, y: 0, width: Layout.meterWidth.lowerBound + Layout.haloInset * 2,
                                        height: Layout.pillHeight + Layout.haloInset * 2))
+        targetFrame = frame
         // WindowServer traces the blurred Aurora halo's faint alpha edge into a dark rim if window shadow is on.
         hasShadow = false
         ignoresMouseEvents = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         hidesOnDeactivate = false
         pill.wantsLayer = true
+        // The picture of an old, wider message must not show outside a narrower pill.
+        pill.clipsToBounds = true
+        pill.layer?.cornerRadius = Layout.cornerRadius
         progress.style = .spinning
         progress.controlSize = .small
         progress.isDisplayedWhenStopped = true
         message.lineBreakMode = .byTruncatingTail
+        // A label that resists compression would make the window jump to its full width in the middle of a morph.
         message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        meterLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         switchButton.image = NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
         switchButton.imagePosition = .imageTrailing
@@ -149,6 +197,7 @@ final class DictationPanel: FloatingPanel {
         switchButton.setContentHuggingPriority(.required, for: .horizontal)
         for view in [shimmer, mark, checkmark, meter, progress, meterLabel, message, switchButton] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
+            view.wantsLayer = true
             pill.addSubview(view)
         }
         // The pill's label already holds this text for VoiceOver.
@@ -175,7 +224,6 @@ final class DictationPanel: FloatingPanel {
             meter.widthAnchor.constraint(equalToConstant: DictationWaveformView.clusterWidth),
             meter.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
             meterLabel.leadingAnchor.constraint(equalTo: meter.trailingAnchor, constant: Layout.meterToNameGap),
-            meterLabel.trailingAnchor.constraint(lessThanOrEqualTo: contentArea.trailingAnchor),
             meterLabel.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
             message.leadingAnchor.constraint(equalTo: contentArea.leadingAnchor),
             messageTrailingContent,
@@ -208,127 +256,200 @@ final class DictationPanel: FloatingPanel {
             return
         }
 
-        cancelPendingDismiss()
         let reduced = reduceMotion()
-        let phaseChanged = previous.look?.content.phaseTag != look.content.phaseTag
-        let oldWidth = frame.width
-        let targetWidth = render(look, reducedMotion: reduced, animateEntry: phaseChanged || !wasVisible) + Layout.haloInset * 2
-        let reposition = (!wasVisible || startsListening)
-        let origin: NSPoint
-        if reposition, let screen = screenFrame() {
-            origin = NSPoint(x: screen.midX - targetWidth / 2, y: screen.minY + 24)
-        } else {
-            origin = NSPoint(x: frame.midX - targetWidth / 2, y: frame.minY)
-        }
-        let targetFrame = NSRect(origin: origin, size: NSSize(width: targetWidth, height: frame.height))
-
-        if wasVisible && !reposition && !reduced && abs(targetWidth - oldWidth) > 0.5 {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = Animation.morphDuration
-                context.timingFunction = Animation.morphCurve
-                context.allowsImplicitAnimation = true
-                animator().setFrame(targetFrame, display: true)
-            }
-        } else {
-            setFrame(targetFrame, display: false)
+        if wasVisible, !startsListening, let renderedLook, renderedLook.content.hasSameLayout(as: look.content) {
+            update(to: look, reducedMotion: reduced)
+            return
         }
 
-        if wasVisible && phaseChanged {
-            pill.layer?.animate("opacity", from: Float(0.35), duration: reduced ? Motion.quick : 0.16)
+        let wasOnScreen = isVisible
+        // `render` can replace the content view, and the scale on screen goes away with its layer.
+        let onScreenTransform = contentView?.layer.map { ($0.presentation() ?? $0).transform }
+        let targetWidth = render(look, crossfades: wasOnScreen && !reduced, reducedMotion: reduced) + Layout.haloInset * 2
+        let oldTarget = targetFrame
+        var bottomCenter = NSPoint(x: oldTarget.midX, y: oldTarget.minY)
+        if !wasVisible || startsListening, let screen = screenFrame() {
+            bottomCenter = NSPoint(x: screen.midX, y: screen.minY + 24)
+        }
+        targetFrame = NSRect(x: bottomCenter.x - targetWidth / 2, y: bottomCenter.y,
+                             width: targetWidth, height: oldTarget.height)
+        let staysInPlace = abs(targetFrame.midX - oldTarget.midX) < 0.5 && abs(targetFrame.minY - oldTarget.minY) < 0.5
+        if reduced || !wasOnScreen || !staysInPlace {
+            setFrameImmediately(targetFrame)
+        } else if abs(targetWidth - oldTarget.width) > 0.5 {
+            runMorph(self, targetFrame)
         }
 
-        if !wasVisible {
-            if reduced {
-                setAlphaImmediately(1)
-                orderFrontRegardless()
-            } else {
-                setAlphaImmediately(0)
-                orderFrontRegardless()
-                fadeIn(duration: Animation.enterDuration, timingFunction: Motion.easeOut)
-                playSpringPop(fromScale: 0.90, size: targetFrame.size)
-            }
-        } else {
+        if reduced {
+            cancelPendingDismiss()
+            settleEntrance()
             orderFrontRegardless()
-            if case .pasted = look.content, phaseChanged, !reduced {
-                playSpringPop(fromScale: 0.92, size: targetFrame.size)
+        } else if !wasOnScreen {
+            settleEntrance()
+            setAlphaImmediately(0)
+            orderFrontRegardless()
+            fadeIn(duration: Animation.enterDuration, timingFunction: Motion.easeOut)
+            if let hostLayer = contentView?.layer {
+                playSpringPop(from: hostLayer.scaledAboutCenter(0.90, size: targetFrame.size).caTransform3DValue)
             }
+        } else {
+            if isDismissing {
+                cancelPendingDismiss()
+                fadeIn(duration: Animation.enterDuration, timingFunction: Motion.easeOut)
+                if let onScreenTransform { playSpringPop(from: onScreenTransform) }
+            }
+            orderFrontRegardless()
+        }
+    }
+
+    /// Changes only what a new level can change. A level arrives every 0.1 s, so this must not touch an entrance or
+    /// a width morph that still runs.
+    private func update(to look: Look, reducedMotion reduced: Bool, advancePhase: Bool = true) {
+        showMark(of: look)
+        if case .meter(let level, let warning, _) = look.content {
+            meter.setLevel(level, warning: warning, reducedMotion: reduced, advancePhase: advancePhase)
+        }
+        if reduced { checkmark.animateIn(reducedMotion: true) }
+        showEffects(of: look, reducedMotion: reduced)
+        renderedLook = look
+    }
+
+    /// Goes through a zero-duration animation for the same reason as `setAlphaImmediately`.
+    private func setFrameImmediately(_ target: NSRect) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            animator().setFrame(target, display: false)
+        }
+        setFrame(target, display: false)
+    }
+
+    private static func defaultMorphRunner(panel: DictationPanel, target: NSRect) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Animation.morphDuration
+            context.timingFunction = Animation.morphCurve
+            context.allowsImplicitAnimation = true
+            panel.animator().setFrame(target, display: true)
         }
     }
 
     private func refreshDisplayOptions() {
         let reduced = reduceMotion()
         guard let look = presentation.look else {
-            if isDismissing && reduced {
-                cancelPendingDismiss()
-                orderOut(nil)
-            }
+            if isDismissing && reduced { hideNow() }
             return
         }
-        applyMaterial()
-        auroraRim.setMode(look.content.rimMode, reducedMotion: reduced)
-        shimmer.setActive(look.content.isPolishing, reducedMotion: reduced)
-        if case .meter(let level, let warning, _) = look.content {
-            meter.setLevel(level, warning: warning, reducedMotion: reduced, advancePhase: false)
+        update(to: look, reducedMotion: reduced, advancePhase: false)
+        if reduced {
+            setFrameImmediately(targetFrame)
+            settleEntrance()
+            settleCrossfade()
         }
-        if progress.isHidden || reduced { progress.stopAnimation(nil) }
-        else { progress.startAnimation(nil) }
     }
 
-    private func render(_ look: Look, reducedMotion reduced: Bool, animateEntry: Bool) -> CGFloat {
+    private func render(_ look: Look, crossfades: Bool, reducedMotion reduced: Bool) -> CGFloat {
         ignoresMouseEvents = !look.isInteractive
-        stateSymbol = look.symbol
-        mark.image = NSImage(systemSymbolName: look.symbol, accessibilityDescription: look.accessibilityLabel)
-        mark.contentTintColor = look.symbolColor
-        pill.setAccessibilityLabel(look.accessibilityLabel)
-        let width = lay(out: look.content, reducedMotion: reduced, animateEntry: animateEntry)
-        if progress.isHidden || reduced { progress.stopAnimation(nil) }
-        else { progress.startAnimation(nil) }
-        auroraRim.setMode(look.content.rimMode, reducedMotion: reduced)
-        shimmer.setActive(look.content.isPolishing, reducedMotion: reduced)
-        applyMaterial()
+        let oldParts = renderedLook?.parts ?? [:]
+        let changed = Part.allCases.filter { oldParts[$0] != look.parts[$0] }
+        renderedLook = look
+        if crossfades { changed.forEach(fadeOutPicture) }
+        showMark(of: look)
+        let width = lay(out: look, reducedMotion: reduced)
+        if crossfades {
+            for part in changed where look.parts[part] != nil && !(view(for: part) is DictationFadingView) {
+                view(for: part).layer?.animate("opacity", from: 0, duration: Animation.crossfadeDuration)
+            }
+            // The checkmark draws itself in, so it needs no fade.
+            checkmark.setShown(look.parts[.checkmark] != nil,
+                               fadeDuration: look.parts[.checkmark] != nil ? 0 : Animation.crossfadeDuration)
+            meter.setShown(look.parts[.meter] != nil, fadeDuration: Animation.crossfadeDuration)
+        } else {
+            settleCrossfade()
+        }
+        if look.parts[.checkmark] != nil, reduced || !crossfades || changed.contains(.checkmark) {
+            checkmark.animateIn(reducedMotion: reduced)
+        }
+        showEffects(of: look, reducedMotion: reduced)
         return width
     }
 
-    /// Shows only the views of this content, sets their constraints, and returns the pill width.
-    private func lay(out content: Look.Content, reducedMotion reduced: Bool, animateEntry: Bool) -> CGFloat {
-        for view in [meter, progress, meterLabel, message, switchButton, checkmark] as [NSView] {
-            view.isHidden = true
+    private func showMark(of look: Look) {
+        // A new image on each level would draw the same symbol again ten times a second.
+        if stateSymbol != look.symbol || mark.image?.accessibilityDescription != look.accessibilityLabel {
+            mark.image = NSImage(systemSymbolName: look.symbol, accessibilityDescription: look.accessibilityLabel)
         }
-        mark.isHidden = false
+        stateSymbol = look.symbol
+        mark.contentTintColor = look.symbolColor
+        pill.setAccessibilityLabel(look.accessibilityLabel)
+    }
+
+    private func showEffects(of look: Look, reducedMotion reduced: Bool) {
+        if progress.isHidden || reduced { progress.stopAnimation(nil) }
+        else { progress.startAnimation(nil) }
+        auroraRim.setMode(look.content.rimMode, reducedMotion: reduced)
+        shimmer.setActive(look.content.isPolishing, reducedMotion: reduced)
+        applyMaterial()
+    }
+
+    private func view(for part: Part) -> NSView {
+        switch part {
+        case .mark: mark
+        case .checkmark: checkmark
+        case .spinner: progress
+        case .meter: meter
+        case .meterLabel: meterLabel
+        case .message: message
+        case .switchButton: switchButton
+        }
+    }
+
+    /// Leaves a picture of the part that fades out, so that the view can change at once.
+    private func fadeOutPicture(of part: Part) {
+        let view = view(for: part)
+        guard !(view is DictationFadingView) else { return }
+        let onScreen = view.layer?.presentation()?.opacity ?? 1
+        guard let picture = view.coveringPicture() else { return }
+        picture.name = Animation.pictureName
+        Motion.withoutAnimation {
+            CATransaction.setCompletionBlock { [weak picture] in picture?.removeFromSuperlayer() }
+            picture.opacity = 0
+            picture.animate("opacity", from: onScreen, duration: Animation.crossfadeDuration)
+        }
+    }
+
+    private func settleCrossfade() {
+        for picture in pill.layer?.sublayers ?? [] where picture.name == Animation.pictureName {
+            picture.removeFromSuperlayer()
+        }
+        for part in Part.allCases { view(for: part).layer?.removeMotion() }
+        meter.setShown(renderedLook?.parts[.meter] != nil, fadeDuration: 0)
+        checkmark.setShown(renderedLook?.parts[.checkmark] != nil, fadeDuration: 0)
+    }
+
+    /// Shows only the views of this look, sets their constraints, and returns the pill width.
+    private func lay(out look: Look, reducedMotion reduced: Bool) -> CGFloat {
+        for part in Part.allCases where !(view(for: part) is DictationFadingView) {
+            view(for: part).isHidden = look.parts[part] == nil
+        }
         // A hidden label still sets a minimum window width from its text, so it must hold none.
-        meterLabel.stringValue = ""
-        message.stringValue = ""
+        meterLabel.stringValue = look.parts[.meterLabel] ?? ""
+        message.stringValue = look.parts[.message] ?? ""
+        // Hidden views keep their constraints. This one would hold the pill at the meter width, so AppKit would
+        // widen the narrower spinner and "Pasted" pills to the right a moment later.
+        meterLabelTrailing.isActive = look.parts[.meterLabel] != nil
         messageTrailingAction.isActive = false
         messageTrailingContent.isActive = true
-        switch content {
+        switch look.content {
         case .spinner:
-            progress.isHidden = false
             return Layout.spinnerWidth
         case .meter(let level, let warning, let label):
-            meter.isHidden = false
             meter.setLevel(level, warning: warning, reducedMotion: reduced)
-            guard let label else { return Layout.meterWidth.lowerBound }
-            meterLabel.stringValue = label
-            meterLabel.isHidden = false
+            guard label != nil else { return Layout.meterWidth.lowerBound }
             let width = Layout.aroundContent + DictationWaveformView.clusterWidth + Layout.meterToNameGap
                 + ceil(meterLabel.intrinsicContentSize.width)
             return min(max(width, Layout.meterWidth.lowerBound), Layout.meterWidth.upperBound)
-        case .pasted:
-            mark.isHidden = true
-            checkmark.isHidden = false
-            if animateEntry || reduced {
-                checkmark.animateIn(reducedMotion: reduced)
-            }
-            message.stringValue = "Pasted"
-            message.isHidden = false
+        case .pasted, .message(_, canSwitchMicrophone: false):
             return min(Layout.aroundContent + ceil(message.intrinsicContentSize.width), Layout.messageMaxWidth)
-        case .message(let text, let canSwitchMicrophone):
-            message.stringValue = text
-            message.isHidden = false
-            guard canSwitchMicrophone else {
-                return min(Layout.aroundContent + ceil(message.intrinsicContentSize.width), Layout.messageMaxWidth)
-            }
-            switchButton.isHidden = false
+        case .message(_, canSwitchMicrophone: true):
             messageTrailingContent.isActive = false
             messageTrailingAction.isActive = true
             let buttonWidth = ceil(switchButton.intrinsicContentSize.width)
@@ -348,9 +469,8 @@ final class DictationPanel: FloatingPanel {
 
         let isCancel = (previous.look?.content.isActiveDictation == true) && next == .idle
         guard wasVisible, !reduced, next != .disabled else {
-            cancelPendingDismiss()
             lastDismissWasCancel = isCancel
-            orderOut(nil)
+            hideNow()
             return
         }
 
@@ -361,10 +481,12 @@ final class DictationPanel: FloatingPanel {
         let duration = isCancel ? Animation.cancelDismissDuration : Animation.noticeDismissDuration
 
         if isCancel, let hostLayer = contentView?.layer {
+            let onScreen = (hostLayer.presentation() ?? hostLayer).transform
             let shrunk = hostLayer.scaledAboutCenter(0.82, size: frame.size)
+            hostLayer.removeAnimation(forKey: Animation.popKey)
             Motion.withoutAnimation { hostLayer.transform = shrunk.caTransform3DValue }
             let scale = CABasicAnimation(keyPath: "transform")
-            scale.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
+            scale.fromValue = NSValue(caTransform3D: onScreen)
             scale.toValue = shrunk
             scale.duration = duration
             scale.timingFunction = Animation.cancelCurve
@@ -378,31 +500,40 @@ final class DictationPanel: FloatingPanel {
         }, completionHandler: { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.dismissGeneration == generation else { return }
-                self.isDismissing = false
-                self.orderOut(nil)
-                self.resetPresentationLayer()
+                self.hideNow()
             }
         })
+    }
+
+    private func hideNow() {
+        cancelPendingDismiss()
+        orderOut(nil)
+        settleEntrance()
+        settleCrossfade()
     }
 
     private func cancelPendingDismiss() {
         dismissGeneration &+= 1
         isDismissing = false
-        resetPresentationLayer()
     }
 
-    private func resetPresentationLayer() {
+    private func settleEntrance() {
         setAlphaImmediately(1)
+        resetScale()
+    }
+
+    private func resetScale() {
         guard let hostLayer = contentView?.layer else { return }
         hostLayer.removeAnimation(forKey: Animation.dismissKey)
         hostLayer.removeAnimation(forKey: Animation.popKey)
         Motion.withoutAnimation { hostLayer.transform = CATransform3DIdentity }
     }
 
-    private func playSpringPop(fromScale: CGFloat, size: CGSize) {
+    private func playSpringPop(from start: CATransform3D) {
+        resetScale()
         guard let hostLayer = contentView?.layer else { return }
         let pop = CASpringAnimation(keyPath: "transform")
-        pop.fromValue = hostLayer.scaledAboutCenter(fromScale, size: size)
+        pop.fromValue = NSValue(caTransform3D: start)
         pop.toValue = NSValue(caTransform3D: CATransform3DIdentity)
         pop.mass = 0.7
         pop.stiffness = 380
@@ -555,7 +686,7 @@ extension DictationPanel {
     static func preview(_ state: DictationPresentation, reduceTransparency: Bool = false) -> NSViewController {
         let panel = DictationPanel(screenFrame: { nil }, reduceTransparency: { reduceTransparency }, reduceMotion: { false })
         if let look = state.look {
-            let width = panel.render(look, reducedMotion: false, animateEntry: true) + Layout.haloInset * 2
+            let width = panel.render(look, crossfades: false, reducedMotion: false) + Layout.haloInset * 2
             panel.setFrame(NSRect(x: 0, y: 0, width: width, height: panel.frame.height), display: false)
             panel.contentView?.layoutSubtreeIfNeeded()
         }
