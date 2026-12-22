@@ -83,7 +83,11 @@ Never treat a passing snapshot test as visual approval, and never inspect only t
 
 Never run a real Teams AX probe (`scripts/teams-ax-probe.swift`) until the user confirms an active call. Never run real Claude/Gemini API calls unless the user provides a key for that purpose.
 
-## 5. Manual checks that automated layers do NOT prove
+## 5. Independent verification pass
+
+Before merging a non-trivial change or running `just install-local`, you can run a fresh verifier agent that did not write the code. See `.agents/skills/mysli-independent-verify/SKILL.md` for the read-only brief template, check matrix, and report format.
+
+## 6. Manual checks that automated layers do NOT prove
 
 Always report these as **not done** unless exercised in the real app:
 - Real `AppDelegate` startup, screen capture, window tiling, simulated paste, global hotkeys, and VoiceOver (and keyboard/sheet flows if `just test-ui` was not run).

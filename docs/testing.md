@@ -81,6 +81,10 @@ When to run: run `just build-ui-tests` after changes to windows, menus, focus, s
 
 When to run: after changing locks, async tasks, audio callbacks, or shared test doubles, and automatically every night in CI.
 
+## Independent verification pass
+
+Before merging a non-trivial change, a fresh agent that did not write the code can verify the branch against written pass and fail criteria using real command output and rendered light and dark screenshots. The procedure, check matrix, and read-only brief template live in `.agents/skills/mysli-independent-verify/SKILL.md`.
+
 ## Rules for writing honest tests
 
 - **Check the requirement, not the code.** Write assertions from what the user should observe, not by mirroring internal calls.
@@ -90,6 +94,5 @@ When to run: after changing locks, async tasks, audio callbacks, or shared test 
 
 ## Next steps not included yet
 
-1. **VoiceOver spoken-text checks inside `MysliUITests`.** Add `XCUIVoiceOverService` checks when running on macOS 27+ ([XCUIVoiceOverService](https://developer.apple.com/documentation/xcuiautomation/xcuivoiceoverservice)).
-2. **Independent verification pass.** Have a second agent that did not write the change check the built app against written pass and fail criteria, with screenshots as evidence.
-3. **Cloned macOS VM for full end-to-end runs.** Use a local macOS virtualization tool (such as Lume or Tart, within the macOS licence limit of two extra copies per Mac) with a seed VM that holds approved permissions and a fixed signing certificate.
+1. **VoiceOver spoken-text checks inside `MysliUITests`.** `XCUIVoiceOverService` ([Apple docs](https://developer.apple.com/documentation/xcuiautomation/xcuivoiceoverservice)) was tested on macOS 27.3 (`26C62`), where `enable()` times out because macOS blocks its own test runner from turning VoiceOver on automatically. Revisit once macOS fixes programmatic VoiceOver startup.
+2. **Cloned macOS VM for full end-to-end runs.** Use a local macOS VM (for example, Parallels Desktop Pro or Business, Lume, or Tart, within Apple's license limit of two extra macOS VM copies per Mac) with a stopped seed VM that holds approved permissions and a fixed signing certificate. See [docs/testing-vm-parallels.md](testing-vm-parallels.md) for the step-by-step Parallels setup guide.
