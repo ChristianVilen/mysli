@@ -283,6 +283,13 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     /// For keyboard use after Show Meeting Controls. A click on a button never makes it key.
     override var canBecomeKey: Bool { true }
 
+    /// A panel that fades out takes no new clicks and keys. Not through `ignoresMouseEvents`: to set it, also back to
+    /// false, can change for good how AppKit passes clicks through the clear areas of a window.
+    override func sendEvent(_ event: NSEvent) {
+        if exit != nil, [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown].contains(event.type) { return }
+        super.sendEvent(event)
+    }
+
     /// AppKit moves a frame that overlaps the menu bar of a real screen down below it. A test
     /// gives its own rule, because its fake `screens` can put the panel where a real menu bar is.
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
@@ -684,7 +691,6 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
             orderFrontRegardless()
         }
         exit = nil
-        ignoresMouseEvents = false
         fadeIn(duration: Layout.fadeDuration)
     }
 
@@ -699,7 +705,6 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         lastMotion += 1
         let current = lastMotion
         exit = current
-        ignoresMouseEvents = true
         runMotion(Layout.fadeDuration, { [self] in
             NSAnimationContext.current.timingFunction = Motion.easeOut
             animator().alphaValue = 0
@@ -712,7 +717,6 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private func leaveScreen() {
         orderOut(nil)
         exit = nil
-        ignoresMouseEvents = false
         setAlphaImmediately(1)
         settle(root.content)
         if recorder.hidesMeetingText { drawer.clear() }

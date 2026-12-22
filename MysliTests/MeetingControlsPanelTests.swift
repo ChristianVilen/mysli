@@ -52,6 +52,15 @@ private final class HeldMotions {
     func completeLate(_ index: Int) { held[index].completion() }
 }
 
+private final class EventRecorderView: NSView {
+    private(set) var received: [NSEvent.EventType] = []
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var needsPanelToBecomeKey: Bool { false }
+    override func mouseDown(with event: NSEvent) { received.append(event.type) }
+    override func keyDown(with event: NSEvent) { received.append(event.type) }
+}
+
 @MainActor
 final class MeetingControlsPanelTests: XCTestCase {
     private static let suite = "MeetingControlsPanelTests"
@@ -173,11 +182,14 @@ final class MeetingControlsPanelTests: XCTestCase {
     /// The event's window location only picks the view under the pointer.
     private func mouse(_ type: NSEvent.EventType, at screenPoint: CGPoint) {
         mouseLocation = screenPoint
-        let event = NSEvent.mouseEvent(with: type, location: sut.convertPoint(fromScreen: screenPoint),
-                                       modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                       windowNumber: sut.windowNumber, context: nil, eventNumber: 0,
-                                       clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
-        sut.sendEvent(event)
+        sut.sendEvent(mouseEvent(type, at: screenPoint))
+    }
+
+    private func mouseEvent(_ type: NSEvent.EventType, at screenPoint: CGPoint) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: sut.convertPoint(fromScreen: screenPoint),
+                           modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: sut.windowNumber, context: nil, eventNumber: 0,
+                           clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
     }
 
     private func key(_ keyCode: Int, _ characters: String) -> NSEvent {
@@ -1085,14 +1097,37 @@ final class MeetingControlsPanelTests: XCTestCase {
         await startMeetingWithMotion()
         recorder.dismissControls()
         XCTAssertTrue(sut.isVisible)
-        XCTAssertTrue(sut.ignoresMouseEvents)
         recorder.onControlsChange?()
         XCTAssertEqual(motions.count, 1, "a tick does not start the fade again")
         motions.finish()
 
         XCTAssertFalse(sut.isVisible)
         XCTAssertEqual(sut.alphaValue, 1)
-        XCTAssertFalse(sut.ignoresMouseEvents)
+    }
+
+    func testAPanelThatFadesOutTakesNoClickAndNoKey() async throws {
+        await startMeetingWithMotion()
+        let pause = try XCTUnwrap(button("Pause recording"))
+        // In this test host, a real button does not finish a click, and a text view gets a key only later.
+        let events = EventRecorderView(frame: pause.convert(pause.bounds, to: sut.contentView))
+        sut.contentView?.addSubview(events)
+        sut.makeFirstResponder(events)
+        let middle = sut.convertPoint(toScreen: events.convert(CGPoint(x: events.bounds.midX, y: events.bounds.midY), to: nil))
+        func clickAndType() {
+            mouse(.leftMouseDown, at: middle)
+            mouse(.leftMouseUp, at: middle)
+            sut.sendEvent(key(kVK_ANSI_A, "a"))
+        }
+        // Without the request for the keyboard, which costs up to 0.4 s here.
+        recorder.onControlsRequest = nil
+        recorder.dismissControls()
+
+        clickAndType()
+        XCTAssertEqual(events.received, [])
+
+        recorder.showControls()
+        clickAndType()
+        XCTAssertEqual(events.received, [.leftMouseDown, .keyDown])
     }
 
     func testShowingTheControlsAgainInTheMiddleOfTheFadeKeepsThePanel() async {
@@ -1106,7 +1141,6 @@ final class MeetingControlsPanelTests: XCTestCase {
         motions.completeLate(1)
 
         XCTAssertTrue(sut.isVisible)
-        XCTAssertFalse(sut.ignoresMouseEvents)
         XCTAssertTrue(transcriptIsShown)
         XCTAssertTrue(rowTexts().contains("Let's ship on Friday."))
     }
@@ -1141,7 +1175,6 @@ final class MeetingControlsPanelTests: XCTestCase {
 
         XCTAssertFalse(sut.isVisible)
         XCTAssertEqual(transcript.string, "")
-        XCTAssertFalse(sut.ignoresMouseEvents)
     }
 
     func testDrawerAbovePlacesNotesGripAtTopEdgeAndHidesDuplicateDrawerGripInSplitMode() async throws {
