@@ -38,10 +38,14 @@ final class MeetingBackgroundSheetController: NSWindowController, NSTextViewDele
     private let savePicker: SavePicker
     private let onSaved: @MainActor () -> Void
     private let onDismiss: @MainActor (NSWindow) -> Void
+    private let askToDiscard: DiscardChangesAlert.Ask
 
     private var selectedAPIModel: LLMModel?
     private var countTask: Task<Void, Never>?
     private var generationTask: Task<Void, Never>?
+    /// The text that Mysli last put in the editor. The instructions start empty and Mysli never fills them.
+    private var startingMarkdown = ""
+    private var isAskingToDiscard = false
     private let modelRow = NSStackView()
 
     var isGenerating: Bool { generationTask != nil }
@@ -58,7 +62,8 @@ final class MeetingBackgroundSheetController: NSWindowController, NSTextViewDele
          generator: any MeetingBackgroundGenerating,
          savePicker: @escaping SavePicker,
          onSaved: @escaping @MainActor () -> Void,
-         onDismiss: @escaping @MainActor (NSWindow) -> Void) {
+         onDismiss: @escaping @MainActor (NSWindow) -> Void,
+         askToDiscard: @escaping DiscardChangesAlert.Ask = DiscardChangesAlert.show) {
         self.target = target
         self.initialFocus = focus
         self.settings = settings
@@ -67,6 +72,7 @@ final class MeetingBackgroundSheetController: NSWindowController, NSTextViewDele
         self.savePicker = savePicker
         self.onSaved = onSaved
         self.onDismiss = onDismiss
+        self.askToDiscard = askToDiscard
 
         let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 560),
                              styleMask: [.titled, .resizable],
@@ -105,6 +111,15 @@ final class MeetingBackgroundSheetController: NSWindowController, NSTextViewDele
         cancelClicked()
     }
 
+    /// Escape closes the sheet while an editor has focus; otherwise NSTextView
+    /// consumes cancelOperation: for word completion.
+    func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard (textView === promptTextView || textView === markdownTextView),
+              commandSelector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+        cancelClicked()
+        return true
+    }
+
     func textDidChange(_ notification: Notification) {
         guard (notification.object as? NSTextView) === markdownTextView else { return }
         updateEditorValidation()
@@ -121,6 +136,7 @@ final class MeetingBackgroundSheetController: NSWindowController, NSTextViewDele
             markdownTextView.string = text
             markdownTextView.undoManager?.removeAllActions()
         }
+        startingMarkdown = markdownTextView.string
         updateEditorValidation()
     }
 
@@ -193,16 +209,28 @@ final class MeetingBackgroundSheetController: NSWindowController, NSTextViewDele
         selectedAPIModel = choices[index]
     }
 
+    /// Closes without a question, for when the window or tab under the sheet goes away.
     func dismiss() {
-        cancelClicked()
-    }
-
-    @objc private func cancelClicked() {
         countTask?.cancel()
         countTask = nil
         generationTask?.cancel()
         generationTask = nil
-        if let window { onDismiss(window) }
+        guard let window else { return }
+        if let question = window.attachedSheet { window.endSheet(question) }
+        onDismiss(window)
+    }
+
+    @objc private func cancelClicked() {
+        guard let window, !isAskingToDiscard else { return }
+        guard markdownTextView.string != startingMarkdown || !promptTextView.string.isEmpty else {
+            dismiss()
+            return
+        }
+        isAskingToDiscard = true
+        askToDiscard(window, "Your changes to the background text and instructions are lost.") { [weak self] discard in
+            self?.isAskingToDiscard = false
+            if discard { self?.dismiss() }
+        }
     }
 
     @objc private func saveClicked() {
@@ -374,6 +402,7 @@ final class MeetingBackgroundSheetController: NSWindowController, NSTextViewDele
         let promptScroll = Self.makeEditorScrollView(textView: promptTextView,
                                                      font: .systemFont(ofSize: 12.5),
                                                      accessibilityLabel: "Background generation instructions")
+        promptTextView.delegate = self
         promptScroll.heightAnchor.constraint(equalToConstant: 66).isActive = true
 
         generateButton.bezelStyle = .rounded

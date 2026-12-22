@@ -17,6 +17,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         var copy: (String) -> Void
         var onSaved: @MainActor (KnowledgeBaseProfile, KnowledgeBaseWriteResult) -> Void
         var onDismiss: @MainActor (NSWindow) -> Void
+        var askToDiscard: DiscardChangesAlert.Ask = DiscardChangesAlert.show
     }
 
     // MARK: Visible Controls (internal for tests)
@@ -84,6 +85,10 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     private(set) var currentDraft: KnowledgeBaseFilingDraft?
     private(set) var savedResult: KnowledgeBaseWriteResult?
     private var flagsByButton: [ObjectIdentifier: KnowledgeBaseFilingFlag] = [:]
+    /// The path and text that Mysli last put in the fields, or saved. Anything else is the user's.
+    private var startingPath = ""
+    private var startingMarkdown = ""
+    private var isAskingToDiscard = false
 
     private(set) var preflightTask: Task<Void, Never>?
     private(set) var draftTask: Task<Void, Never>?
@@ -148,6 +153,22 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
 
     override func cancelOperation(_ sender: Any?) {
         cancelClicked()
+    }
+
+    /// Escape closes the sheet while the path field or Markdown editor has focus;
+    /// otherwise AppKit text views consume cancelOperation: for word completion.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard control === relativePathField,
+              commandSelector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+        cancelClicked()
+        return true
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard textView === markdownTextView,
+              commandSelector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+        cancelClicked()
+        return true
     }
 
     // MARK: Delegate Hooks
@@ -259,7 +280,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         duplicateModeControl.setEnabled(true, forSegment: 0)
         duplicateModeControl.selectedSegment = 0
         if relativePathField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            relativePathField.stringValue = match.page.relativePath
+            fillPath(match.page.relativePath)
         }
     }
 
@@ -277,8 +298,19 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         duplicateModeControl.selectedSegment = 1
         // The path of a page that is gone is free again.
         if problem != .pageMissing, relativePathField.stringValue == match.page.relativePath {
-            relativePathField.stringValue = ""
+            fillPath("")
         }
+    }
+
+    private func fillPath(_ path: String) {
+        relativePathField.stringValue = path
+        startingPath = path
+    }
+
+    private func fillMarkdown(_ markdown: String) {
+        markdownTextView.string = markdown
+        markdownTextView.undoManager?.removeAllActions()
+        startingMarkdown = markdown
     }
 
     private static func found(_ match: KnowledgeBaseDuplicateMatch) -> String {
@@ -362,9 +394,8 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
 
     func applyDraft(_ draft: KnowledgeBaseFilingDraft) {
         currentDraft = draft
-        relativePathField.stringValue = draft.relativePath
-        markdownTextView.string = draft.markdown
-        markdownTextView.undoManager?.removeAllActions()
+        fillPath(draft.relativePath)
+        fillMarkdown(draft.markdown)
         generateButton.title = "Regenerate Draft"
         renderFlags(draft.flags)
         renderShortSummary(draft.shortSummary)
@@ -384,6 +415,7 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
             refuseSave(Self.pathRule, reason: "the path is not allowed")
             return nil
         }
+        let path = relativePathField.stringValue
         let body = markdownTextView.string
         guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             refuseSave("The Markdown body cannot be empty.", reason: "the text is empty")
@@ -417,6 +449,8 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
                 Log.knowledgeBase.notice("Saved a knowledge base page (\(mode == .create ? "new" : "update", privacy: .public), \(body.utf8.count) bytes)")
                 guard !Task.isCancelled else { return }
                 self.setReplacedMarkdown(body, at: validatedPath)
+                self.startingPath = path
+                self.startingMarkdown = body
                 self.updateEditorModeAvailability()
                 self.savedResult = result
                 self.savedLabel.stringValue = "Saved to \(profile.displayName): \(result.id.rawValue)"
@@ -504,9 +538,8 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
         savedResult = nil
         savedBanner.isHidden = true
         currentDraft = nil
-        relativePathField.stringValue = ""
-        markdownTextView.string = ""
-        markdownTextView.undoManager?.removeAllActions()
+        fillPath("")
+        fillMarkdown("")
         generateButton.title = "Generate Draft"
         cancelButton.title = "Cancel"
         renderFlags([])
@@ -717,9 +750,10 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     }
 
     @objc private func checkWordsClicked() {
-        cancelTasks()
-        if let window { callbacks.onDismiss(window) }
-        callbacks.checkWords(meeting)
+        closeUnlessTheUserKeepsEditing { [weak self] in
+            guard let self else { return }
+            callbacks.checkWords(meeting)
+        }
     }
 
     @objc private func openExistingClicked() {
@@ -728,10 +762,10 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
 
     @objc private func duplicateModeChanged() {
         if isUpdateMode, let existingPath = existingPageMatch?.page.relativePath {
-            relativePathField.stringValue = existingPath
+            fillPath(existingPath)
         } else if !isUpdateMode, let existingPath = existingPageMatch?.page.relativePath,
                   relativePathField.stringValue == existingPath {
-            relativePathField.stringValue = ""
+            fillPath("")
         }
         updateEditorModeAvailability()
         updateControls()
@@ -771,8 +805,26 @@ final class KnowledgeBaseFilingSheetController: NSWindowController, NSTextFieldD
     }
 
     @objc private func cancelClicked() {
-        cancelTasks()
-        if let window { callbacks.onDismiss(window) }
+        closeUnlessTheUserKeepsEditing()
+    }
+
+    private func closeUnlessTheUserKeepsEditing(then: (@MainActor () -> Void)? = nil) {
+        guard let window, !isAskingToDiscard else { return }
+        let close = { @MainActor [weak self] in
+            guard let self else { return }
+            cancelTasks()
+            callbacks.onDismiss(window)
+            then?()
+        }
+        guard relativePathField.stringValue != startingPath || markdownTextView.string != startingMarkdown else {
+            close()
+            return
+        }
+        isAskingToDiscard = true
+        callbacks.askToDiscard(window, "Your changes to the page text and path are lost.") { [weak self] discard in
+            self?.isAskingToDiscard = false
+            if discard { close() }
+        }
     }
 
     @objc private func saveClicked() { _ = saveDraft() }

@@ -633,7 +633,8 @@ final class KnowledgeBaseFilingTests: XCTestCase {
                 showInFinder: { revealedURL = $0 },
                 copy: { copiedText = $0 },
                 onSaved: { savedResults.append(($0, $1)) },
-                onDismiss: { _ in dismissed = true }
+                onDismiss: { _ in dismissed = true },
+                askToDiscard: { _, _, answered in answered(true) }
             )
         )
         await sheet.preflightTask?.value
@@ -832,6 +833,184 @@ final class KnowledgeBaseFilingTests: XCTestCase {
         XCTAssertEqual(sheet.cancelButton.title, "Cancel")
         XCTAssertTrue(sheet.savedBanner.isHidden)
         XCTAssertTrue(sheet.duplicateBanner.isHidden)
+    }
+
+    @MainActor
+    func testEscapeInMarkdownEditorOrPathFieldDismissesSheet() throws {
+        let vault = tempDir.appendingPathComponent("vault", isDirectory: true)
+        try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+        let meeting = try makeDoneMeeting(in: tempDir.appendingPathComponent("meetings"))
+        let profile = KnowledgeBaseProfile(name: "KB", kind: .localFolder(path: vault.path))
+        let filer = makeFiler(runner: FakeCommandRunner())
+
+        func makeDismissTrackingSheet(_ onDismiss: @escaping () -> Void) -> KnowledgeBaseFilingSheetController {
+            KnowledgeBaseFilingSheetController(
+                meeting: meeting, meetingTitle: "Sync", profiles: [profile], defaultProfile: profile, filer: filer,
+                callbacks: .init(
+                    summaryEngines: { [.cli(.claude)] }, summaryTool: { .claude }, knownWords: { .empty },
+                    addKnownWord: { _ in }, makeStore: { LocalMarkdownKnowledgeBase(profile: $0) },
+                    checkWords: { _ in }, openURL: { _ in }, showInFinder: { _ in }, copy: { _ in },
+                    onSaved: { _, _ in XCTFail("Escape must not save") },
+                    onDismiss: { _ in onDismiss() }
+                )
+            )
+        }
+
+        var editorDismissed = 0
+        let editorSheet = makeDismissTrackingSheet { editorDismissed += 1 }
+        editorSheet.markdownTextView.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        XCTAssertEqual(editorDismissed, 1, "Escape in markdownTextView must dismiss the filing sheet")
+
+        var pathDismissed = 0
+        let pathSheet = makeDismissTrackingSheet { pathDismissed += 1 }
+        let handled = pathSheet.relativePathField.delegate?.control?(
+            pathSheet.relativePathField, textView: NSTextView(),
+            doCommandBy: #selector(NSResponder.cancelOperation(_:))) ?? false
+        XCTAssertTrue(handled, "relativePathField delegate must consume cancelOperation:")
+        XCTAssertEqual(pathDismissed, 1, "Escape in relativePathField must dismiss the filing sheet")
+    }
+
+    // MARK: - Unsaved Changes
+
+    @MainActor
+    private final class SheetEvents {
+        var questions: [@MainActor (Bool) -> Void] = []
+        var dismissed = 0
+        var checkedWords = 0
+    }
+
+    @MainActor
+    private func makeAskingSheet(_ events: SheetEvents, page: String? = nil) async throws -> KnowledgeBaseFilingSheetController {
+        let vault = tempDir.appendingPathComponent("vault")
+        try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+        let meeting = try makeDoneMeeting(in: tempDir.appendingPathComponent("meetings"))
+        if let page {
+            _ = try writeFile(page, content: "---\nmysli_meeting: \(meeting.name)\n---\n", in: vault)
+        }
+        let profile = KnowledgeBaseProfile(name: "KB", kind: .localFolder(path: vault.path))
+        let sheet = KnowledgeBaseFilingSheetController(
+            meeting: meeting, meetingTitle: "Sync", profiles: [profile], defaultProfile: profile, filer: makeFiler(),
+            callbacks: .init(
+                summaryEngines: { [.cli(.claude)] }, summaryTool: { .claude }, knownWords: { .empty },
+                addKnownWord: { _ in }, makeStore: { LocalMarkdownKnowledgeBase(profile: $0) },
+                checkWords: { _ in events.checkedWords += 1 }, openURL: { _ in }, showInFinder: { _ in }, copy: { _ in },
+                onSaved: { _, _ in }, onDismiss: { _ in events.dismissed += 1 },
+                askToDiscard: { _, _, answered in events.questions.append(answered) }
+            )
+        )
+        await sheet.preflightTask?.value
+        return sheet
+    }
+
+    @MainActor
+    private func pressEscape(in sheet: KnowledgeBaseFilingSheetController) {
+        sheet.markdownTextView.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    }
+
+    @MainActor
+    func testEscapeWithChangedTextAsksOnceAndKeepEditingKeepsTheText() async throws {
+        let events = SheetEvents()
+        let sheet = try await makeAskingSheet(events)
+        type("mine", in: sheet)
+
+        pressEscape(in: sheet)
+        pressEscape(in: sheet)
+        XCTAssertEqual(events.questions.count, 1)
+        XCTAssertEqual(events.dismissed, 0)
+
+        events.questions.first?(false)
+        XCTAssertEqual(events.dismissed, 0)
+        XCTAssertEqual(sheet.markdownTextView.string, "mine")
+
+        pressEscape(in: sheet)
+        XCTAssertEqual(events.questions.count, 2)
+    }
+
+    @MainActor
+    func testCancelWithAChangedPathAsksAndDiscardCloses() async throws {
+        let events = SheetEvents()
+        let sheet = try await makeAskingSheet(events)
+        setPath("Mine.md", in: sheet)
+
+        sheet.cancelButton.performClick(nil)
+        XCTAssertEqual(events.questions.count, 1)
+        XCTAssertEqual(events.dismissed, 0)
+
+        events.questions.first?(true)
+        XCTAssertEqual(events.dismissed, 1)
+    }
+
+    @MainActor
+    func testEscapeAsksNothingForTextThatMysliFilledOrTheUserTookBack() async throws {
+        let events = SheetEvents()
+        let sheet = try await makeAskingSheet(events, page: "Old.md")
+        XCTAssertEqual(sheet.relativePathField.stringValue, "Old.md")
+        pressEscape(in: sheet)
+
+        sheet.applyDraft(KnowledgeBaseFilingDraft(relativePath: "Draft.md", mode: .create, markdown: "# Draft",
+                                                  flags: [], shortSummary: ""))
+        pressEscape(in: sheet)
+
+        type("# Draft, changed", in: sheet)
+        type("# Draft", in: sheet)
+        pressEscape(in: sheet)
+
+        XCTAssertEqual(events.questions.count, 0)
+        XCTAssertEqual(events.dismissed, 3)
+    }
+
+    @MainActor
+    func testEscapeAsksNothingAfterASave() async throws {
+        let events = SheetEvents()
+        let sheet = try await makeAskingSheet(events)
+        setPath("New.md", in: sheet)
+        type("one", in: sheet)
+        await sheet.saveDraft()?.value
+
+        pressEscape(in: sheet)
+        XCTAssertEqual(events.questions.count, 0)
+        XCTAssertEqual(events.dismissed, 1)
+    }
+
+    @MainActor
+    func testCheckWordsFirstAsksBeforeItClosesAChangedSheet() async throws {
+        let events = SheetEvents()
+        let sheet = try await makeAskingSheet(events)
+        type("mine", in: sheet)
+
+        sheet.checkWordsButton.performClick(nil)
+        XCTAssertEqual(events.questions.count, 1)
+        XCTAssertEqual(events.checkedWords, 0)
+
+        events.questions.first?(true)
+        XCTAssertEqual(events.dismissed, 1)
+        XCTAssertEqual(events.checkedWords, 1)
+    }
+
+    @MainActor
+    func testEscapeKeepsEditingAndReturnNeverDiscards() throws {
+        final class Clicks: NSObject {
+            var titles: [String] = []
+            @objc func click(_ sender: NSButton) { titles.append(sender.title) }
+        }
+        let clicks = Clicks()
+        let alert = DiscardChangesAlert.make(lost: "Lost.")
+        alert.layout()
+        for button in alert.buttons {
+            button.target = clicks
+            button.action = #selector(Clicks.click(_:))
+        }
+
+        for (characters, keyCode) in [("\u{1b}", UInt16(53)), ("\r", UInt16(36))] {
+            let event = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: alert.window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
+            ))
+            _ = alert.window.performKeyEquivalent(with: event)
+        }
+
+        XCTAssertEqual(clicks.titles, ["Keep Editing"])
     }
 
     // MARK: - Meeting Viewer Integration & "Filed in <KB>" Indicator

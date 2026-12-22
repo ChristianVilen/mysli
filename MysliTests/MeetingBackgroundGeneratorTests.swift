@@ -447,4 +447,132 @@ final class MeetingBackgroundGeneratorTests: XCTestCase {
         XCTAssertEqual(cancelDismissed, 1)
         XCTAssertEqual(try String(contentsOf: newTarget, encoding: .utf8), originalContent)
     }
+
+    @MainActor
+    private final class SheetEvents {
+        var questions: [@MainActor (Bool) -> Void] = []
+        var dismissed = 0
+    }
+
+    @MainActor
+    private func makeAskingSheet(_ events: SheetEvents, target: URL? = nil,
+                                 generator: BlockingBackgroundGenerator = BlockingBackgroundGenerator(replyMarkdown: "## Team"))
+        -> MeetingBackgroundSheetController {
+        MeetingBackgroundSheetController(
+            target: target,
+            focus: .instructions,
+            settings: settings,
+            apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
+            generator: generator,
+            savePicker: { _, _, _, completion in completion(nil) },
+            onSaved: { XCTFail("Must not save") },
+            onDismiss: { _ in events.dismissed += 1 },
+            askToDiscard: { _, _, answered in events.questions.append(answered) }
+        )
+    }
+
+    @MainActor
+    private func type(_ text: String, into textView: NSTextView, of sheet: MeetingBackgroundSheetController) {
+        textView.string = text
+        sheet.textDidChange(Notification(name: NSText.didChangeNotification, object: textView))
+    }
+
+    @MainActor
+    private func pressEscape(in sheet: MeetingBackgroundSheetController) {
+        sheet.markdownTextView.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    }
+
+    @MainActor
+    func testEscapeWithChangedTextAsksOnceAndKeepEditingKeepsTheText() {
+        let events = SheetEvents()
+        let sheet = makeAskingSheet(events)
+        type("mine", into: sheet.markdownTextView, of: sheet)
+
+        pressEscape(in: sheet)
+        pressEscape(in: sheet)
+        XCTAssertEqual(events.questions.count, 1)
+        XCTAssertEqual(events.dismissed, 0)
+
+        events.questions.first?(false)
+        XCTAssertEqual(events.dismissed, 0)
+        XCTAssertEqual(sheet.markdownTextView.string, "mine")
+
+        pressEscape(in: sheet)
+        XCTAssertEqual(events.questions.count, 2)
+    }
+
+    @MainActor
+    func testCancelWithTypedInstructionsAsksAndDiscardCloses() {
+        let events = SheetEvents()
+        let sheet = makeAskingSheet(events)
+        type("group by customer", into: sheet.promptTextView, of: sheet)
+
+        sheet.cancelButton.performClick(nil)
+        XCTAssertEqual(events.questions.count, 1)
+        XCTAssertEqual(events.dismissed, 0)
+
+        events.questions.first?(true)
+        XCTAssertEqual(events.dismissed, 1)
+    }
+
+    @MainActor
+    func testEscapeAsksNothingForTextThatMysliFilledOrTheUserTookBack() async throws {
+        let target = meetingsFolder.appendingPathComponent("background.md")
+        try MeetingBackgroundDocument.save("## Old", to: target)
+        let events = SheetEvents()
+        let sheet = makeAskingSheet(events, target: target)
+        pressEscape(in: sheet)
+
+        await sheet.startGeneration().value
+        XCTAssertEqual(sheet.markdownTextView.string, "## Team")
+        pressEscape(in: sheet)
+
+        type("## Team, changed", into: sheet.markdownTextView, of: sheet)
+        type("## Team", into: sheet.markdownTextView, of: sheet)
+        pressEscape(in: sheet)
+
+        XCTAssertEqual(events.questions.count, 0)
+        XCTAssertEqual(events.dismissed, 3)
+    }
+
+    @MainActor
+    func testKeepEditingLeavesTheGenerationRunning() async {
+        let events = SheetEvents()
+        let generator = BlockingBackgroundGenerator(blocksUntilCancelled: true)
+        let sheet = makeAskingSheet(events, generator: generator)
+        type("mine", into: sheet.markdownTextView, of: sheet)
+        let running = sheet.startGeneration()
+        await waitUntil { generator.started }
+
+        pressEscape(in: sheet)
+        events.questions.first?(false)
+        XCTAssertEqual(events.questions.count, 1)
+        XCTAssertTrue(sheet.isGenerating)
+
+        sheet.dismiss()
+        await running.value
+        XCTAssertEqual(events.questions.count, 1, "A forced dismiss asks nothing")
+        XCTAssertEqual(events.dismissed, 1)
+    }
+
+    @MainActor
+    func testEscapeInPromptOrMarkdownEditorDismissesSheet() {
+        let apiKeys = APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in })
+
+        for textViewKeyPath in [\MeetingBackgroundSheetController.promptTextView, \.markdownTextView] {
+            var dismissed = 0
+            let sheet = MeetingBackgroundSheetController(
+                target: nil,
+                focus: .instructions,
+                settings: settings,
+                apiKeys: apiKeys,
+                generator: BlockingBackgroundGenerator(replyMarkdown: "## Team"),
+                savePicker: { _, _, _, completion in completion(nil) },
+                onSaved: { XCTFail("Escape must not save") },
+                onDismiss: { _ in dismissed += 1 }
+            )
+            sheet[keyPath: textViewKeyPath].doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            XCTAssertEqual(dismissed, 1, "Escape in \(textViewKeyPath) must dismiss the sheet")
+        }
+    }
 }

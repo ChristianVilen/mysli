@@ -503,6 +503,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         if let filingSheet {
             filingSheet.cancelTasks()
             if let sheetWindow = filingSheet.window {
+                if let question = sheetWindow.attachedSheet { sheetWindow.endSheet(question) }
                 window?.endSheet(sheetWindow)
             }
             self.filingSheet = nil
