@@ -1081,6 +1081,69 @@ final class MeetingControlsPanelTests: XCTestCase {
         mouse(.leftMouseUp, at: CGPoint(x: grab.x - 100, y: grab.y - 50))
     }
 
+    func testHideKeepsThePanelUntilItsFadeEnds() async {
+        await startMeetingWithMotion()
+        recorder.dismissControls()
+        XCTAssertTrue(sut.isVisible)
+        XCTAssertTrue(sut.ignoresMouseEvents)
+        recorder.onControlsChange?()
+        XCTAssertEqual(motions.count, 1, "a tick does not start the fade again")
+        motions.finish()
+
+        XCTAssertFalse(sut.isVisible)
+        XCTAssertEqual(sut.alphaValue, 1)
+        XCTAssertFalse(sut.ignoresMouseEvents)
+    }
+
+    func testShowingTheControlsAgainInTheMiddleOfTheFadeKeepsThePanel() async {
+        await startMeetingWithMotion()
+        sut.openTranscript()
+        motions.finish()
+        recorder.dismissControls()
+        XCTAssertEqual(motions.count, 2)
+
+        recorder.showControls()
+        motions.completeLate(1)
+
+        XCTAssertTrue(sut.isVisible)
+        XCTAssertFalse(sut.ignoresMouseEvents)
+        XCTAssertTrue(transcriptIsShown)
+        XCTAssertTrue(rowTexts().contains("Let's ship on Friday."))
+    }
+
+    func testANewMeetingInTheMiddleOfTheFadeStartsCompact() async {
+        await startMeetingWithMotion()
+        sut.openTranscript()
+        motions.finish()
+        recorder.stopRecording()
+        recorder.dismissControls()
+        XCTAssertTrue(rowTexts().contains("Let's ship on Friday."))
+        let old = motions.count
+        XCTAssertEqual(old, 3, "the open, the close, and the fade")
+
+        await startMeeting()
+        for motion in 0..<old { motions.completeLate(motion) }
+
+        XCTAssertTrue(sut.isVisible)
+        XCTAssertFalse(transcriptIsShown)
+        XCTAssertEqual(transcript.string, "")
+        XCTAssertEqual(sut.frame.height, pillHeight)
+    }
+
+    func testScreenSharingEndsTheFadeAtOnce() async {
+        await startMeetingWithMotion()
+        sut.openTranscript()
+        motions.finish()
+        recorder.dismissControls()
+        XCTAssertTrue(sut.isVisible)
+
+        recorder.setScreenSharing(true)
+
+        XCTAssertFalse(sut.isVisible)
+        XCTAssertEqual(transcript.string, "")
+        XCTAssertFalse(sut.ignoresMouseEvents)
+    }
+
     func testDrawerAbovePlacesNotesGripAtTopEdgeAndHidesDuplicateDrawerGripInSplitMode() async throws {
         settings.meetingControlsTopRight = CGPoint(x: 1424, y: 80)
         await startMeeting()

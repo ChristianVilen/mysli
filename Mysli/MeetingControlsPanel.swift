@@ -59,6 +59,8 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private var placement: Placement?
     /// The motion that runs now, so that the completion of an older one does nothing.
     private var motion: Int?
+    /// The same for the fade of the window when it goes away. The panel is still visible while it runs.
+    private var exit: Int?
     private var lastMotion = 0
     /// True while `reload` draws a new recording, which shows nothing of the one before.
     private var startsSession = false
@@ -378,7 +380,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
             fallbackSource: recorder.activeLanguage?.locale?.language,
             remoteAudioURL: recorder.usesAppleLiveTranscript ? recorder.activeMeeting?.audioURL(.system) : nil,
             isRecording: isRecording)
-        let isAppearing = !isVisible
+        let isAppearing = !isVisible || exit != nil
         draw(controls, preview: preview, isAppearing: isAppearing)
         if isAppearing { appear() }
     }
@@ -606,9 +608,9 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private func move(to placement: Placement, _ content: PanelContent) {
         let start = frame
         drawer.ignoringScroll { root.layoutSubtreeIfNeeded() }
+        let pillTop = start.minY + (root.pill?.frame.maxY ?? 0)
         let old = root.parts(of: root.content)
         let new = root.parts(of: content)
-        let pillTop = start.minY + (root.pill?.frame.maxY ?? 0)
         for view in old where !new.contains(view) { root.leave(view) }
         if let view = firstResponder as? NSView, root.isLeaving(view) { _ = makeFirstResponder(nil) }
         let gone = Array(root.leaving.keys).filter { !new.contains($0) }
@@ -675,20 +677,43 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         fader(of: view).layer?.animate("opacity", from: start, duration: Layout.resizeDuration, timing: Motion.easeInOut)
     }
 
+    /// A panel that fades out comes back from the opacity on screen.
     private func appear() {
-        setAlphaImmediately(0)
-        orderFrontRegardless()
+        if !isVisible {
+            setAlphaImmediately(0)
+            orderFrontRegardless()
+        }
+        exit = nil
+        ignoresMouseEvents = false
         fadeIn(duration: Layout.fadeDuration)
     }
 
     private func disappear() {
         guard isVisible else { return }
-        orderOut(nil)
-        setAlphaImmediately(1)
         dragStart = nil
         dragCorner = nil
         resizeStart = nil
         resizeHeight = nil
+        guard !changesAtOnce else { return leaveScreen() }
+        guard exit == nil else { return }
+        lastMotion += 1
+        let current = lastMotion
+        exit = current
+        ignoresMouseEvents = true
+        runMotion(Layout.fadeDuration, { [self] in
+            NSAnimationContext.current.timingFunction = Motion.easeOut
+            animator().alphaValue = 0
+        }, { [weak self] in
+            guard let self, exit == current else { return }
+            leaveScreen()
+        })
+    }
+
+    private func leaveScreen() {
+        orderOut(nil)
+        exit = nil
+        ignoresMouseEvents = false
+        setAlphaImmediately(1)
         settle(root.content)
         if recorder.hidesMeetingText { drawer.clear() }
     }
