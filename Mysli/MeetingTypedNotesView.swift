@@ -113,11 +113,11 @@ final class MeetingTypedNotesView: NSView {
         title.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         pinButton.configure(
-            symbol: MeetingControlsPanel.symbol("bookmark.fill", size: 11, color: .labelColor),
+            symbol: MeetingPanelSymbol(name: "bookmark.fill", size: 11),
             copy: MeetingPanelCopy.Button(title: "Pin", label: "Pin current moment",
                                           tooltip: "Drop a timestamped bookmark into your notes"))
         snapButton.configure(
-            symbol: MeetingControlsPanel.symbol("camera.viewfinder", size: 11, color: .labelColor),
+            symbol: MeetingPanelSymbol(name: "camera.viewfinder", size: 11),
             copy: MeetingPanelCopy.Button(title: "Snap", label: "Snap screenshot to notes",
                                           tooltip: "Capture a screenshot directly into your notes"))
         let headerActions = NSStackView(views: [pinButton, snapButton])

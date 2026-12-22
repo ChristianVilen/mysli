@@ -54,6 +54,23 @@ extension CALayer {
             CATransform3DScale(CATransform3DMakeTranslation(x, y, 0), scale, scale, 1), -x, -y, 0))
     }
 
+    /// Turns the layer about its center from `angle` to its plain state. It goes in small steps, because Core Animation
+    /// does not keep the center in place between two transforms about another point than the anchor point.
+    func turn(from angle: CGFloat, size: CGSize, duration: CFTimeInterval, timing: CAMediaTimingFunction) {
+        let x = size.width * (0.5 - anchorPoint.x)
+        let y = size.height * (0.5 - anchorPoint.y)
+        let steps = 24
+        let animation = CAKeyframeAnimation(keyPath: "transform")
+        animation.values = (0...steps).map { step in
+            let part = angle * (1 - CGFloat(step) / CGFloat(steps))
+            return NSValue(caTransform3D: CATransform3DTranslate(
+                CATransform3DRotate(CATransform3DMakeTranslation(x, y, 0), part, 0, 0, 1), -x, -y, 0))
+        }
+        animation.duration = duration
+        animation.timingFunction = timing
+        add(animation, forKey: Self.motionKey + "transform")
+    }
+
     /// Fades the layer out while it moves `dx` points, and then removes it.
     func fadeAway(duration: CFTimeInterval, dx: CGFloat = 0) {
         CATransaction.begin()

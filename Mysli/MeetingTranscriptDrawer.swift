@@ -417,7 +417,7 @@ final class MeetingTranscriptDrawer: NSView {
         let title = follow.returnToLiveTitle
         returnToLiveButton.isHidden = title == nil
         guard let title else { return }
-        returnToLiveButton.configure(symbol: MeetingControlsPanel.symbol("arrow.down", size: 11, color: .labelColor),
+        returnToLiveButton.configure(symbol: MeetingPanelSymbol(name: "arrow.down", size: 11),
                                      copy: MeetingPanelCopy.Button(title: title, label: title, tooltip: title))
     }
 

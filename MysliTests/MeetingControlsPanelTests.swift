@@ -1205,6 +1205,61 @@ final class MeetingControlsPanelTests: XCTestCase {
         mouse(.leftMouseUp, at: CGPoint(x: grab.x - 100, y: grab.y - 50))
     }
 
+    func testOnlyARealChangeBetweenPauseAndResumeAnimatesTheSymbol() async throws {
+        await startMeetingWithMotion()
+        let pause = try XCTUnwrap(button("Pause recording") as? MeetingPanelButton)
+        let height = pause.frame.height
+        var replaced: [String?] = []
+        pause.replaceSymbol = { [unowned pause] view, image in
+            replaced.append(pause.symbol?.name)
+            view.image = image
+        }
+        recorder.onControlsChange?()
+        XCTAssertEqual(replaced, [])
+
+        hostTime = hostTime + 10
+        recorder.pause()
+        recorder.onControlsChange?()
+        XCTAssertEqual(replaced, ["circle.fill"])
+        XCTAssertEqual(pause.accessibilityLabel(), "Resume recording")
+        XCTAssertEqual(pause.frame.height, height)
+        XCTAssertFalse(pause.symbolView.isAccessibilityElement())
+
+        reduceMotion = true
+        hostTime = hostTime + 10
+        recorder.resume()
+        XCTAssertEqual(replaced, ["circle.fill"], "Reduce Motion")
+        XCTAssertEqual(pause.symbol?.name, "pause.fill")
+        XCTAssertEqual(pause.symbolView.image, pause.image)
+
+        recorder.dismissControls()
+        hostTime = hostTime + 10
+        recorder.pause()
+        reduceMotion = false
+        recorder.showControls()
+        XCTAssertEqual(replaced, ["circle.fill"], "a panel that comes back")
+        XCTAssertEqual(pause.symbol?.name, "circle.fill")
+    }
+
+    func testTheTranscriptArrowTurnsWithTheMotionAndEndsAsThePlainSymbol() async throws {
+        await startMeetingWithMotion()
+        let arrow = try XCTUnwrap(button("Show live transcript") as? MeetingPanelButton)
+        func turns() -> Bool { arrow.symbolView.layer?.animationKeys()?.isEmpty == false }
+        XCTAssertEqual(arrow.symbol?.name, "chevron.down")
+        recorder.onControlsChange?()
+        XCTAssertFalse(turns())
+
+        sut.openTranscript()
+        XCTAssertTrue(turns())
+        XCTAssertEqual(arrow.symbol?.name, "chevron.up")
+        XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(arrow.symbolView.layer).transform))
+
+        reduceMotion = true
+        sut.cancelOperation(nil)
+        XCTAssertFalse(turns())
+        XCTAssertEqual(arrow.symbol?.name, "chevron.down")
+    }
+
     func testHideKeepsThePanelUntilItsFadeEnds() async {
         await startMeetingWithMotion()
         recorder.dismissControls()

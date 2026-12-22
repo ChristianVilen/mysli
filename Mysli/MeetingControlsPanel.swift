@@ -411,12 +411,13 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
                                    status: liveTranslation.status)
         }
         let needsLayout = isAppearing || shape != drawnShape || (motion != nil && changesAtOnce)
+        let animated = !isAppearing && !changesAtOnce
         if needsLayout {
             drawnShape = shape
-            render(shape)
+            render(shape, animated: animated)
         }
         if shape.content.showsTranscript { drawer.showRows(preview?.rows ?? []) }
-        if needsLayout { relayout(shape, animated: !isAppearing && !changesAtOnce) }
+        if needsLayout { relayout(shape, animated: animated) }
     }
 
     /// Also true when meeting text must go now, because a fade would still show it.
@@ -446,7 +447,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         timeLabel.setAccessibilityLabel(MeetingPanelCopy.timeLabel(recorded))
     }
 
-    private func render(_ shape: Shape) {
+    private func render(_ shape: Shape, animated: Bool) {
         let status = shape.status
         let isStarting = status == .starting
         let isPaused = status == .paused
@@ -477,9 +478,9 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         transcriptButton.isEnabled = !isStarting
         notesButton.isEnabled = !isStarting
         hideButton.isEnabled = !isStarting
-        pauseButton.configure(symbol: isPaused ? Self.symbol("circle.fill", size: 9, color: .systemRed)
-                                               : Self.symbol("pause.fill", size: 12, color: .labelColor),
-                              copy: MeetingPanelCopy.pauseButton(isPaused: isPaused))
+        pauseButton.configure(symbol: isPaused ? MeetingPanelSymbol(name: "circle.fill", size: 9, color: .systemRed)
+                                               : MeetingPanelSymbol(name: "pause.fill", size: 12),
+                              copy: MeetingPanelCopy.pauseButton(isPaused: isPaused), change: animated ? .replaces : .atOnce)
 
         // Open notes after Stop show their own save state.
         let isInterrupted = if case .interrupted = status { true } else { false }
@@ -560,16 +561,17 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     }
 
     private func apply(_ placement: Placement, content: PanelContent, animated: Bool) {
-        let points = content.showsTranscript != placement.drawerAbove ? "chevron.up" : "chevron.down"
-        transcriptButton.configure(symbol: Self.symbol(points, size: 11, color: .labelColor),
-                                   copy: MeetingPanelCopy.transcriptButton(isOpen: content.showsTranscript))
-
         let changes = content != root.content || placement.frame != self.placement?.frame
         // An open drawer that goes to the other side of the pill has no path that keeps the pill still.
         let wasOpen = root.content != .none || !root.leaving.isEmpty
         let changesSide = content != .none && wasOpen && placement.drawerAbove != root.drawerAbove
         self.placement = placement
-        if !animated || changesSide || (!changes && motion == nil) {
+        let settles = !animated || changesSide || (!changes && motion == nil)
+        let points = content.showsTranscript != placement.drawerAbove ? "chevron.up" : "chevron.down"
+        transcriptButton.configure(symbol: MeetingPanelSymbol(name: points, size: 11),
+                                   copy: MeetingPanelCopy.transcriptButton(isOpen: content.showsTranscript),
+                                   change: settles ? .atOnce : .turns)
+        if settles {
             settle(content)
         } else if changes {
             move(to: placement, content)
@@ -767,7 +769,11 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
     private func opacityOnScreen(of view: NSView) -> CGFloat {
         let fader = fader(of: view)
-        return fader.layer?.presentation().map { CGFloat($0.opacity) } ?? fader.alphaValue
+        // Without an animation, the presentation layer can still have the value from before the last change.
+        guard let layer = fader.layer, layer.animationKeys()?.isEmpty == false, let shown = layer.presentation() else {
+            return fader.alphaValue
+        }
+        return CGFloat(shown.opacity)
     }
 
     /// Not through `animator()`: seen on macOS 27.3, it does not fade a view that was hidden until now.
@@ -885,7 +891,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         notesCount = count
         let title = count > 0 ? "\(count)" : nil
         notesButton.configure(
-            symbol: Self.symbol("square.and.pencil", size: 12, color: .labelColor),
+            symbol: MeetingPanelSymbol(name: "square.and.pencil", size: 12),
             copy: MeetingPanelCopy.Button(title: title,
                                           label: MeetingPanelCopy.notesButton.label,
                                           tooltip: MeetingPanelCopy.notesButton.tooltip))
@@ -1015,12 +1021,10 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         statusStack.detachesHiddenViews = true
         statusStack.translatesAutoresizingMaskIntoConstraints = false
 
-        stopButton.configure(symbol: Self.symbol("stop.fill", size: 11, color: .systemRed), copy: MeetingPanelCopy.stopButton)
-        closeButton.configure(symbol: Self.symbol("xmark", size: 11, color: .labelColor), copy: MeetingPanelCopy.closeButton)
-        notesButton.configure(symbol: Self.symbol("square.and.pencil", size: 13, color: .labelColor),
-                              copy: MeetingPanelCopy.notesButton)
-        hideButton.configure(symbol: Self.symbol("eye.slash", size: 11, color: .labelColor),
-                             copy: MeetingPanelCopy.hidePanelButton)
+        stopButton.configure(symbol: MeetingPanelSymbol(name: "stop.fill", size: 11, color: .systemRed), copy: MeetingPanelCopy.stopButton)
+        closeButton.configure(symbol: MeetingPanelSymbol(name: "xmark", size: 11), copy: MeetingPanelCopy.closeButton)
+        notesButton.configure(symbol: MeetingPanelSymbol(name: "square.and.pencil", size: 13), copy: MeetingPanelCopy.notesButton)
+        hideButton.configure(symbol: MeetingPanelSymbol(name: "eye.slash", size: 11), copy: MeetingPanelCopy.hidePanelButton)
         buttonSeparator.translatesAutoresizingMaskIntoConstraints = false
         for view in [pauseButton, stopButton, closeButton, buttonSeparator, notesButton, transcriptButton, hideButton] {
             buttonsStack.addArrangedSubview(view)

@@ -97,7 +97,45 @@ final class MeetingPanelFill: NSView {
     }
 }
 
+struct MeetingPanelSymbol: Equatable {
+    let name: String
+    let size: CGFloat
+    var color: NSColor = .labelColor
+
+    var image: NSImage? { MeetingControlsPanel.symbol(name, size: size, color: color) }
+}
+
+/// Lays the symbol out but leaves its drawing to the image view of the button, which can animate a change.
+private final class MeetingPanelButtonCell: NSButtonCell {
+    override func drawImage(_ image: NSImage, withFrame frame: NSRect, in controlView: NSView) {
+        guard (controlView as? MeetingPanelButton)?.symbol == nil else { return }
+        super.drawImage(image, withFrame: frame, in: controlView)
+    }
+}
+
+private final class MeetingPanelSymbolView: NSImageView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 final class MeetingPanelButton: NSButton {
+    enum SymbolChange {
+        case atOnce
+        /// The new symbol replaces the old one with the system's effect.
+        case replaces
+        /// For a new symbol that is the old one upside down.
+        case turns
+    }
+
+    override class var cellClass: AnyClass? {
+        get { MeetingPanelButtonCell.self }
+        set {}
+    }
+
+    /// Nil also for an owner that sets `image` itself.
+    private(set) var symbol: MeetingPanelSymbol?
+    let symbolView: NSImageView = MeetingPanelSymbolView()
+    /// A test cannot see the effect of AppKit.
+    var replaceSymbol: (NSImageView, NSImage) -> Void = { $0.setSymbolImage($1, contentTransition: .replace) }
     private let fill: NSColor
     /// For a button that floats over the transcript, whose fill matches the drawer.
     private let floats: Bool
@@ -121,16 +159,24 @@ final class MeetingPanelButton: NSButton {
             shadow.shadowColor = NSColor.black.withAlphaComponent(0.18)
             self.shadow = shadow
         }
+        symbolView.wantsLayer = true
+        symbolView.imageScaling = .scaleNone
+        symbolView.setAccessibilityElement(false)
+        symbolView.isHidden = true
+        addSubview(symbolView)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override var isEnabled: Bool {
-        didSet { alphaValue = isEnabled ? 1 : 0.4 }
+        didSet {
+            alphaValue = isEnabled ? 1 : 0.4
+            symbolView.isEnabled = isEnabled
+        }
     }
 
-    func configure(symbol: NSImage?, copy: MeetingPanelCopy.Button) {
-        image = symbol
+    func configure(symbol: MeetingPanelSymbol?, copy: MeetingPanelCopy.Button, change: SymbolChange = .atOnce) {
+        show(symbol, change)
         imagePosition = symbol == nil ? .noImage : copy.title == nil ? .imageOnly : .imageLeading
         attributedTitle = NSAttributedString(string: copy.title ?? "", attributes: [
             .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold),
@@ -139,6 +185,38 @@ final class MeetingPanelButton: NSButton {
         setAccessibilityLabel(copy.label)
         toolTip = copy.tooltip
         invalidateIntrinsicContentSize()
+        needsLayout = true
+    }
+
+    private func show(_ symbol: MeetingPanelSymbol?, _ change: SymbolChange) {
+        if change == .atOnce { symbolView.layer?.removeMotion() }
+        guard symbol != self.symbol else { return }
+        self.symbol = symbol
+        image = symbol?.image
+        symbolView.isHidden = symbol == nil
+        if change == .replaces, let image {
+            return replaceSymbol(symbolView, image)
+        }
+        symbolView.image = image
+        if change == .turns { turnSymbol() }
+    }
+
+    /// Turns the new symbol from where the old one points now. Half a turn apart, both look the same.
+    private func turnSymbol() {
+        guard let layer = symbolView.layer else { return }
+        let isTurning = layer.animationKeys()?.isEmpty == false
+        let angle = isTurning ? layer.presentation().map { atan2($0.transform.m12, $0.transform.m11) } ?? 0 : 0
+        layer.turn(from: angle > 0 ? angle - .pi : angle + .pi, size: symbolView.bounds.size,
+                   duration: MeetingControlsPanel.Layout.resizeDuration, timing: Motion.easeInOut)
+    }
+
+    override func layout() {
+        super.layout()
+        guard let cell, let image else { return }
+        // The cell puts the alignment rect of the image in this rect, and the image view centers the whole image.
+        let rect = cell.imageRect(forBounds: bounds)
+        symbolView.frame = NSRect(x: rect.minX - image.alignmentRect.minX, y: rect.minY - (image.size.height - image.alignmentRect.maxY),
+                                  width: image.size.width, height: image.size.height)
     }
 
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
