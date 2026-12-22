@@ -27,11 +27,20 @@ final class MeetingTranscriptDrawer: NSView {
     private typealias Colors = MeetingControlsPanel.Colors
 
     private let reduceMotion: () -> Bool
+    private let frameTicks: FrameTicks
     private var follow = TranscriptFollow()
     private var transcript = TranscriptText()
     /// True while the panel or the drawer itself scrolls or resizes the transcript, so only a
     /// scroll by the user changes `follow`.
     private var isMovingTranscript = false
+    /// The next frames take the view on to the end.
+    private var isGliding = false
+    private var fades = TranscriptRowFades()
+    /// Where the first temporary colour of a fade starts.
+    private var fadedFrom: Int?
+    private var laidOutSize: NSSize?
+    private var stopTicks: (() -> Void)?
+    private var lastTick: CFTimeInterval?
 
     private let glassBackground: NSVisualEffectView = {
         let view = NSVisualEffectView()
@@ -87,8 +96,13 @@ final class MeetingTranscriptDrawer: NSView {
         set { grip.onEnded = newValue }
     }
 
-    init(mouseLocation: @escaping () -> CGPoint, reduceMotion: @escaping () -> Bool) {
+    /// Calls `tick` with the time of each frame until the returned closure runs.
+    typealias FrameTicks = @MainActor (_ view: NSView, _ tick: @escaping @MainActor (CFTimeInterval) -> Void) -> () -> Void
+
+    init(mouseLocation: @escaping () -> CGPoint, reduceMotion: @escaping () -> Bool,
+         frameTicks: @escaping FrameTicks = { DisplayFrameTicks.start(for: $0, $1) }) {
         self.reduceMotion = reduceMotion
+        self.frameTicks = frameTicks
         super.init(frame: .zero)
         grip.mouseLocation = mouseLocation
         build()
@@ -264,11 +278,14 @@ final class MeetingTranscriptDrawer: NSView {
     }
 
     /// Follows new rows also while the user types notes. Only a scroll up or a selection stops it.
-    func showRows(_ newRows: [LiveRow]) {
+    func showRows(_ newRows: [LiveRow], animated: Bool = true) {
         guard newRows != transcript.rows else { return }
         let oldCount = transcript.rows.count
         let shown = transcriptView.string
         let selection = transcriptView.selectedRange()
+        // Rows that are there when the drawer opens do not move.
+        let animates = animated && !isHidden && window != nil && !reduceMotion()
+        if animates { fades.rowsChanged(from: transcript.rows, to: newRows) } else { finishMotion() }
         let replacement = transcript.update(to: newRows, shown: shown, selection: selection)
         let scrollOrigin = scrollView.contentView.bounds.origin
         ignoringScroll {
@@ -279,18 +296,101 @@ final class MeetingTranscriptDrawer: NSView {
             sizeTranscript()
             if selection.length > 0 { follow.scrolled(lastRowVisible: false) }
             follow.rowsChanged(from: oldCount, to: newRows.count)
-            if follow.isFollowing {
-                scrollToEnd(animated: false)
+            if follow.isFollowing && !animates {
+                scrollToEnd()
             } else {
-                scrollView.contentView.scroll(to: scrollOrigin)
+                // The text can also get shorter, and then its end is above the old position.
+                let y = follow.isFollowing ? min(scrollOrigin.y, end.y) : scrollOrigin.y
+                isGliding = follow.isFollowing && end.y - y > 0.5
+                scrollView.contentView.scroll(to: NSPoint(x: scrollOrigin.x, y: y))
                 scrollView.reflectScrolledClipView(scrollView.contentView)
             }
         }
+        showFades()
+        updateTicks()
         renderReturnToLive()
+    }
+
+    // MARK: - Motion
+
+    /// New rows fade in, and the view glides to the end while it follows. One ticker drives both.
+    private func step(at time: CFTimeInterval) {
+        guard !reduceMotion() else { return finishMotion() }
+        let elapsed = lastTick.map { max(0, time - $0) } ?? 0
+        lastTick = time
+        if !fades.isEmpty {
+            fades.advance(by: elapsed)
+            showFades()
+        }
+        if isGliding { glide(for: elapsed) }
+        updateTicks()
+    }
+
+    /// Goes a part of the way that is left, so a new end in the middle makes no jump.
+    private func glide(for elapsed: CFTimeInterval) {
+        let clip = scrollView.contentView
+        let end = self.end
+        let left = end.y - clip.bounds.minY
+        let part = left * (1 - exp(-elapsed / 0.06))
+        isGliding = abs(left - part) > 0.5
+        ignoringScroll {
+            clip.scroll(to: isGliding ? NSPoint(x: end.x, y: clip.bounds.minY + part) : end)
+            scrollView.reflectScrolledClipView(clip)
+        }
+    }
+
+    /// The final state at once.
+    func finishMotion() {
+        fades.removeAll()
+        showFades()
+        if isGliding { scrollToEnd() }
+        updateTicks()
+    }
+
+    private func updateTicks() {
+        guard isGliding || !fades.isEmpty else {
+            stopTicks?()
+            stopTicks = nil
+            lastTick = nil
+            return
+        }
+        guard stopTicks == nil else { return }
+        stopTicks = frameTicks(self) { [weak self] in self?.step(at: $0) }
+    }
+
+    /// Temporary colours of the layout manager need no new layout, and the text keeps its real colours.
+    private func showFades() {
+        guard let manager = transcriptView.layoutManager, let text = transcriptView.textStorage else { return }
+        let ranges = fades.rows.map { ($0, transcript.range(ofRow: $0)) }
+        let start = min(fadedFrom ?? .max, ranges.first?.1.location ?? .max)
+        if start < text.length {
+            manager.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSRange(start..<text.length))
+        }
+        fadedFrom = ranges.first?.1.location
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            for (row, range) in ranges {
+                let opacity = fades.opacity(of: row)
+                text.enumerateAttribute(.foregroundColor, in: range) { color, range, _ in
+                    guard let color = (color as? NSColor)?.usingColorSpace(.sRGB) else { return }
+                    manager.addTemporaryAttribute(.foregroundColor, value: color.withAlphaComponent(color.alphaComponent * opacity),
+                                                  forCharacterRange: range)
+                }
+            }
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { finishMotion() }
     }
 
     /// The new size of the text can move the scroll position, so a transcript that follows goes back to its end.
     private func contentLaidOut() {
+        let size = scrollView.contentSize
+        // A layout without a new size, for example of the header, does not stop a glide.
+        if isGliding, size == laidOutSize { return }
+        laidOutSize = size
+        isGliding = false
         ignoringScroll {
             sizeTranscript()
             guard follow.isFollowing, !transcript.rows.isEmpty else { return }
@@ -318,6 +418,7 @@ final class MeetingTranscriptDrawer: NSView {
     /// Return to live appears to bring the user back to the end.
     func scrollTo(time: TimeInterval) {
         guard let range = transcript.rangeForRow(nearestTo: time) else { return }
+        isGliding = false
         sizeTranscript()
         follow.scrolled(lastRowVisible: false)
         ignoringScroll {
@@ -346,7 +447,8 @@ final class MeetingTranscriptDrawer: NSView {
     /// Call with the rows and the size that it opens with, before it shows.
     func opened() {
         follow.returnToLive()
-        scrollToEnd(animated: false)
+        finishMotion()
+        scrollToEnd()
         renderReturnToLive()
     }
 
@@ -356,13 +458,19 @@ final class MeetingTranscriptDrawer: NSView {
         showBehind(nil)
         follow.returnToLive()
         showRows([])
+        finishMotion()
         renderReturnToLive()
     }
 
     func returnToLive() {
         transcriptView.setSelectedRange(NSRange(location: (transcriptView.string as NSString).length, length: 0))
         follow.returnToLive()
-        scrollToEnd(animated: !reduceMotion())
+        if reduceMotion() || window == nil {
+            scrollToEnd()
+        } else {
+            isGliding = !transcript.rows.isEmpty
+            updateTicks()
+        }
         renderReturnToLive()
     }
 
@@ -374,34 +482,22 @@ final class MeetingTranscriptDrawer: NSView {
         isMovingTranscript = wasMoving
     }
 
-    private func scrollToEnd(animated: Bool) {
+    private func scrollToEnd() {
+        isGliding = false
         guard !transcript.rows.isEmpty else { return }
         // The panel's root view sets this view's frame, so the layout starts there.
         superview?.layoutSubtreeIfNeeded()
         let clip = scrollView.contentView
         sizeTranscript()
-        let end = self.end
-        guard animated else {
-            ignoringScroll {
-                clip.scroll(to: end)
-                scrollView.reflectScrolledClipView(clip)
-            }
-            return
+        ignoringScroll {
+            clip.scroll(to: end)
+            scrollView.reflectScrolledClipView(clip)
         }
-        isMovingTranscript = true
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = Layout.resizeDuration
-            clip.animator().setBoundsOrigin(end)
-        }, completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                self?.isMovingTranscript = false
-                self?.scrollView.reflectScrolledClipView(clip)
-            }
-        })
     }
 
     @objc private func transcriptScrolled() {
         guard !isMovingTranscript, !transcript.rows.isEmpty else { return }
+        isGliding = false
         follow.scrolled(lastRowVisible: transcriptView.selectedRange().length == 0 &&
                         scrollView.contentView.bounds.maxY >= transcriptView.bounds.maxY - 4)
         renderReturnToLive()
@@ -409,6 +505,7 @@ final class MeetingTranscriptDrawer: NSView {
 
     @objc private func selectionChanged() {
         guard !isMovingTranscript, transcriptView.selectedRange().length > 0 else { return }
+        isGliding = false
         follow.scrolled(lastRowVisible: false)
         renderReturnToLive()
     }

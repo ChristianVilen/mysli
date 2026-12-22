@@ -416,7 +416,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
             drawnShape = shape
             render(shape, animated: animated)
         }
-        if shape.content.showsTranscript { drawer.showRows(preview?.rows ?? []) }
+        if shape.content.showsTranscript { drawer.showRows(preview?.rows ?? [], animated: animated) }
         if needsLayout { relayout(shape, animated: animated) }
     }
 
@@ -819,6 +819,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         exit = nil
         setAlphaImmediately(1)
         settle(root.content)
+        drawer.finishMotion()
         if recorder.hidesMeetingText { drawer.clear() }
     }
 

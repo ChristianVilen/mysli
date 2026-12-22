@@ -47,6 +47,10 @@ struct TranscriptText {
                            selection: nextSelection)
     }
 
+    func range(ofRow row: Int) -> NSRange {
+        NSRange(location: rowLengths.prefix(row).reduce(0, +), length: rowLengths[row])
+    }
+
     /// Returns the UTF-16 range of the row at or just before `time`, falling back to the first row.
     func rangeForRow(nearestTo time: TimeInterval) -> NSRange? {
         guard !rows.isEmpty, rows.count == rowLengths.count else { return nil }
@@ -55,8 +59,7 @@ struct TranscriptText {
             if row.at <= time { targetIndex = index }
             else { break }
         }
-        let location = rowLengths.prefix(targetIndex).reduce(0, +)
-        return NSRange(location: location, length: rowLengths[targetIndex])
+        return range(ofRow: targetIndex)
     }
 
     /// A speaker edit can shift both the end of its own heading and every later row.

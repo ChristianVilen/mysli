@@ -1205,6 +1205,27 @@ final class MeetingControlsPanelTests: XCTestCase {
         mouse(.leftMouseUp, at: CGPoint(x: grab.x - 100, y: grab.y - 50))
     }
 
+    func testRowsThatCameWhileThePanelWasHiddenDoNotFadeIn() async throws {
+        await startMeetingWithMotion()
+        sut.openTranscript()
+        motions.finish()
+        func fades() -> Bool {
+            let end = (transcript.string as NSString).length - 1
+            return transcript.layoutManager?.temporaryAttribute(.foregroundColor, atCharacterIndex: end, effectiveRange: nil) != nil
+        }
+        await deliver(.microphone, "I will tell the team.", from: 3, to: 5)
+        XCTAssertTrue(fades())
+        recorder.dismissControls()
+        motions.finish()
+        XCTAssertFalse(fades())
+
+        await deliver(.system, "Thank you.", from: 6, to: 7)
+        recorder.onControlsRequest = nil
+        recorder.showControls()
+        XCTAssertTrue(rowTexts().contains("Thank you."))
+        XCTAssertFalse(fades())
+    }
+
     func testOnlyARealChangeBetweenPauseAndResumeAnimatesTheSymbol() async throws {
         await startMeetingWithMotion()
         let pause = try XCTUnwrap(button("Pause recording") as? MeetingPanelButton)
