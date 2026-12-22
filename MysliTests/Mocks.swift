@@ -567,12 +567,13 @@ class FakeRoomLabeller: RoomLabelling {
     var cancelsItsTask = false
     var onDownloadEnd: (() -> Void)?
     var onLabel: (() -> Void)?
-    private(set) var calls: [String] = []
+    private let callsLock = OSAllocatedUnfairLock(initialState: [String]())
+    var calls: [String] { callsLock.withLock { $0 } }
 
     var needsDownload: Bool { modelIsMissing }
 
     func download(onStart: @MainActor () -> Void) async throws {
-        calls.append("download")
+        callsLock.withLock { $0.append("download") }
         await onStart()
         defer { onDownloadEnd?() }
         if let downloadError { throw downloadError }
@@ -581,7 +582,7 @@ class FakeRoomLabeller: RoomLabelling {
 
     func label(_ microphone: URL) async -> RoomLabels {
         onLabel?()
-        calls.append("label \(microphone.lastPathComponent)")
+        callsLock.withLock { $0.append("label \(microphone.lastPathComponent)") }
         if cancelsItsTask { withUnsafeCurrentTask { $0?.cancel() } }
         return result
     }

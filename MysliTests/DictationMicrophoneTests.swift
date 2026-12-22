@@ -307,20 +307,53 @@ private final class ManualAudioMeter: @unchecked Sendable {
 }
 
 private final class FakeDictationAudioSource: DictationAudioSource, @unchecked Sendable {
-    var receive: ((AVAudioPCMBuffer) -> Void)?
+    private struct State: @unchecked Sendable {
+        var receive: ((AVAudioPCMBuffer) -> Void)?
+        var starts = 0
+        var stops = 0
+        var device: String?
+        var failsDuringStart = false
+        var failed: (() -> Void)?
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
     let started = AudioTestSignal()
-    var starts = 0
-    var stops = 0
-    var device: String?
-    var failsDuringStart = false
-    var failed: (() -> Void)?
+
+    var receive: ((AVAudioPCMBuffer) -> Void)? {
+        get { state.withLockUnchecked { $0.receive } }
+        set { state.withLockUnchecked { $0.receive = newValue } }
+    }
+    var starts: Int {
+        get { state.withLock { $0.starts } }
+        set { state.withLock { $0.starts = newValue } }
+    }
+    var stops: Int {
+        get { state.withLock { $0.stops } }
+        set { state.withLock { $0.stops = newValue } }
+    }
+    var device: String? {
+        get { state.withLock { $0.device } }
+        set { state.withLock { $0.device = newValue } }
+    }
+    var failsDuringStart: Bool {
+        get { state.withLock { $0.failsDuringStart } }
+        set { state.withLock { $0.failsDuringStart = newValue } }
+    }
+    var failed: (() -> Void)? {
+        get { state.withLockUnchecked { $0.failed } }
+        set { state.withLockUnchecked { $0.failed = newValue } }
+    }
+
     func start(device: String?, receive: @escaping (AVAudioPCMBuffer) -> Void, failed: @escaping () -> Void) throws {
-        starts += 1
-        self.device = device
-        self.receive = receive
-        self.failed = failed
-        if failsDuringStart { throw DictationCaptureFailure.device }
+        let shouldFail = state.withLockUnchecked { state in
+            state.starts += 1
+            state.device = device
+            state.receive = receive
+            state.failed = failed
+            return state.failsDuringStart
+        }
+        if shouldFail { throw DictationCaptureFailure.device }
         Task { await started.send() }
     }
-    func stop() { stops += 1 }
+    func stop() { state.withLock { $0.stops += 1 } }
 }

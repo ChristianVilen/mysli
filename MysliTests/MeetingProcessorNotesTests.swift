@@ -1,4 +1,5 @@
 import XCTest
+import os
 @testable import Mysli
 
 @MainActor
@@ -361,11 +362,12 @@ final class MeetingProcessorNotesTests: MeetingProcessorTestCase {
 }
 
 private final class WaitingCommandRunner: CommandRunning {
-    private(set) var started = false
+    private let startedLock = OSAllocatedUnfairLock(initialState: false)
+    var started: Bool { startedLock.withLock { $0 } }
 
     func run(executable: URL, arguments: [String], input: String?, searchPath: [String],
              timeout: Duration) async throws -> CommandResult {
-        started = true
+        startedLock.withLock { $0 = true }
         try await Task.sleep(for: .seconds(60))
         return CommandResult(termination: .exited(0), stdout: "## Summary\nToo late.", stderr: "")
     }
