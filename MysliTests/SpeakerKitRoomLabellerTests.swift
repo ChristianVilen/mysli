@@ -23,8 +23,9 @@ final class SpeakerKitRoomLabellerTests: XCTestCase {
         try await sut.download(onStart: { self.downloadsReported += 1 })
     }
 
+    /// Reads through a new URL, because `root` can still hold an old value (seen on macOS 27.3).
     private func isExcludedFromBackup() throws -> Bool? {
-        try root.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+        try URL(fileURLWithPath: root.path, isDirectory: true).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
     }
 
     func testAMissingModelIsDownloadedAtThePinnedRevision() async throws {

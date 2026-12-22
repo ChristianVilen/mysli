@@ -219,7 +219,9 @@ final class WhisperKitTranscriberTests: XCTestCase {
 
         _ = try await sut.load(for: english)
 
-        XCTAssertEqual(try root.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        // A new URL, because `root` can still hold the false from above (seen on macOS 27.3).
+        let written = URL(fileURLWithPath: root.path, isDirectory: true)
+        XCTAssertEqual(try written.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
     }
 
     func testTheSessionTranscribesInWhispersLanguageCode() async throws {
