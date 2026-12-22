@@ -197,6 +197,68 @@ final class TilingSnapOutlineTests: XCTestCase {
         XCTAssertFalse(panel.isVisible)
     }
 
+    func testSecondFlashDuringAGlideContinuesFromWhatIsOnScreen() {
+        let screen = ScreenGeometry(
+            frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+            visibleFrame: CGRect(x: 0, y: 25, width: 1920, height: 1030)
+        )
+        let original = CGRect(x: 700, y: 200, width: 600, height: 400)
+        let leftHalf = TilingLayoutEngine.halfFrame(.left, of: screen.visibleFrame)
+        let rightHalf = TilingLayoutEngine.halfFrame(.right, of: screen.visibleFrame)
+        var glideTargets: [CGRect] = []
+        var completions: [@MainActor () -> Void] = []
+        let panel = TilingSnapOutlinePanel(
+            reduceMotion: { false },
+            runFade: { _, _, _ in },
+            runGlide: { _, target, _, completion in
+                glideTargets.append(target)
+                completions.append(completion)
+            }
+        )
+
+        panel.flash(targetFrame: leftHalf, from: original, screens: [screen])
+        XCTAssertEqual(panel.frame, original.insetBy(dx: 4, dy: 4))
+
+        // The fake runner does not move the panel, so put it where a real glide would be halfway. A run of the real
+        // animation showed that `frame` and `alphaValue` hold the values on screen while the panel moves.
+        let halfway = CGRect(x: 350, y: 110, width: 780, height: 710)
+        panel.setFrame(halfway, display: false)
+        panel.alphaValue = 0.5
+        panel.flash(targetFrame: rightHalf, from: leftHalf, screens: [screen])
+
+        XCTAssertEqual(panel.frame, halfway)
+        XCTAssertEqual(panel.alphaValue, 0.5, accuracy: 0.01)
+        XCTAssertEqual(glideTargets, [leftHalf.insetBy(dx: 4, dy: 4), rightHalf.insetBy(dx: 4, dy: 4)])
+        guard completions.count == 2 else { return }
+
+        completions[0]()
+        XCTAssertTrue(panel.isVisible)
+        completions[1]()
+        XCTAssertFalse(panel.isVisible)
+    }
+
+    func testReduceMotionShowsTheOutlineAtTheTargetWithoutAGlide() {
+        let screen = ScreenGeometry(
+            frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+            visibleFrame: CGRect(x: 0, y: 25, width: 1920, height: 1030)
+        )
+        let leftHalf = TilingLayoutEngine.halfFrame(.left, of: screen.visibleFrame)
+        var fades = 0
+        var glides = 0
+        let panel = TilingSnapOutlinePanel(
+            reduceMotion: { true },
+            runFade: { _, _, _ in fades += 1 },
+            runGlide: { _, _, _, _ in glides += 1 }
+        )
+
+        panel.flash(targetFrame: leftHalf, from: CGRect(x: 700, y: 200, width: 600, height: 400), screens: [screen])
+
+        XCTAssertEqual(panel.frame, leftHalf.insetBy(dx: 4, dy: 4))
+        XCTAssertEqual(fades, 1)
+        XCTAssertEqual(glides, 0)
+        panel.orderOut(nil)
+    }
+
     func testReduceTransparencyUsesFallbackViewInsteadOfGlass() {
         let screen = ScreenGeometry(
             frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),

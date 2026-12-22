@@ -137,7 +137,7 @@ final class WindowTilingController {
                 }
                 splitResize.removeWindow(handle)
             }
-            snapOutline.flash(targetFrame: achievedFrame, screens: screens)
+            snapOutline.flash(targetFrame: achievedFrame, from: focused.frame, screens: screens)
         case .restore(let saved):
             let restoreTarget = TilingScreenRules.clampedRestoreFrame(
                 saved,
@@ -153,7 +153,7 @@ final class WindowTilingController {
                 state.lastHalf = nil
             }
             splitResize.removeWindow(handle)
-            snapOutline.flash(targetFrame: achievedFrame, screens: screens)
+            snapOutline.flash(targetFrame: achievedFrame, from: focused.frame, screens: screens)
         }
     }
 

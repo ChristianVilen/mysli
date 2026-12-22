@@ -569,6 +569,23 @@ final class WindowTilingControllerTests: XCTestCase {
         XCTAssertEqual(setFrameCountsAtFlash, [1, 2, 3])
     }
 
+    func testTileAndRestoreGiveTheSnapOutlineTheFrameBeforeTheMove() {
+        let mock = MockWindowControlling()
+        let outline = MockTilingSnapOutlining()
+        let controller = makeController(mock, snapOutline: outline)
+        let original = CGRect(x: 100, y: 100, width: 500, height: 400)
+
+        mock.focusedWindowToReturn = focusedWindow(frame: original)
+        mock.achievedFrameToReturn = screen.visibleFrame
+        controller.tile(.maximize)
+
+        mock.focusedWindowToReturn = focusedWindow(frame: screen.visibleFrame)
+        mock.achievedFrameToReturn = original
+        controller.tile(.maximize)
+
+        XCTAssertEqual(outline.flashCalls.map(\.previousFrame), [original, screen.visibleFrame])
+    }
+
     func testFailedMoveAndNoOpCenterNeverFlashSnapOutline() {
         let mock = MockWindowControlling()
         let outline = MockTilingSnapOutlining()
@@ -639,15 +656,15 @@ final class WindowTilingControllerTests: XCTestCase {
 
 @MainActor
 private final class MockTilingSnapOutlining: TilingSnapOutlining {
-    private(set) var flashCalls: [(targetFrame: CGRect, screens: [ScreenGeometry])] = []
+    private(set) var flashCalls: [(targetFrame: CGRect, previousFrame: CGRect?, screens: [ScreenGeometry])] = []
     private let onFlash: ((CGRect, [ScreenGeometry]) -> Void)?
 
     init(onFlash: ((CGRect, [ScreenGeometry]) -> Void)? = nil) {
         self.onFlash = onFlash
     }
 
-    func flash(targetFrame: CGRect, screens: [ScreenGeometry]) {
-        flashCalls.append((targetFrame, screens))
+    func flash(targetFrame: CGRect, from previousFrame: CGRect?, screens: [ScreenGeometry]) {
+        flashCalls.append((targetFrame, previousFrame, screens))
         onFlash?(targetFrame, screens)
     }
 }
