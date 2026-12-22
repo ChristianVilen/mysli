@@ -112,6 +112,13 @@ final class MeetingViewerPictureTests: XCTestCase {
         unreadable.view.frame = NSRect(x: 0, y: 0, width: 1100, height: 648)
         await unreadable.reload().value
         try writePictures(of: unreadable.view, named: "library-unreadable-folder", in: folder)
+
+        for (name, title) in [("trash-question", "Release planning (2.4)"),
+                              ("trash-question-long", "Weekly sync with the support team, the product owners, and the designers")] {
+            let alert = MeetingTrashAlert.make(title: title)
+            alert.layout()
+            try writePictures(of: try XCTUnwrap(alert.window.contentView), named: name, in: folder)
+        }
     }
 }
 #endif

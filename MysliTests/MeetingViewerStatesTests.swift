@@ -214,6 +214,79 @@ final class MeetingViewerStatesTests: XCTestCase {
         table.view(atColumn: 0, row: row, makeIfNecessary: true)?.subviews.compactMap { $0 as? NSButton }.first
     }
 
+    // MARK: Move to Trash
+
+    private func rows(_ titles: [String], in root: URL) -> [MeetingLibraryRow] {
+        titles.enumerated().map { index, title in
+            MeetingLibraryRow(meeting: MeetingFolder(url: root.appendingPathComponent("2026-12-1\(9 - index)_09-00")),
+                              title: title, start: nil, state: .done)
+        }
+    }
+
+    func testTheNextMeetingShowsAfterARemovalThenThePreviousOneThenTheEmptyPage() throws {
+        let root = try makeTemporaryDirectory()
+        let rows = rows(["Gamma", "Beta", "Alpha"], in: root)
+        let split = MeetingViewerSplitController(services: makeServices(root: root), now: { self.now })
+        defer { split.leave() }
+        split.detail.show(rows[1].meeting, pane: .transcript)
+        split.sidebar.show(rows: rows, selected: rows[1].meeting)
+
+        for next in [rows[2].meeting, rows[0].meeting, nil] {
+            split.remove(try XCTUnwrap(split.detail.meeting))
+            XCTAssertEqual(split.detail.meeting, next)
+        }
+
+        XCTAssertEqual(split.sidebar.rows, [])
+        XCTAssertEqual(split.detail.messageButtons.count, 1, "the empty page")
+    }
+
+    func testTheNextMeetingComesFromTheFilteredListWhileItHasOne() async throws {
+        let root = try makeTemporaryDirectory()
+        let rows = rows(["Release one", "Budget", "Release two"], in: root)
+        let sidebar = MeetingViewerSidebarController(now: { self.now })
+        sidebar.show(rows: rows, selected: nil)
+
+        sidebar.filter(by: "Release")
+        await sidebar.searchTask?.value
+        XCTAssertEqual(sidebar.neighbor(of: rows[0].meeting), rows[2].meeting)
+
+        sidebar.filter(by: "Budget")
+        await sidebar.searchTask?.value
+        XCTAssertEqual(sidebar.neighbor(of: rows[1].meeting), rows[2].meeting, "no other match, so the whole list")
+    }
+
+    func testTheRowMenuActsOnTheClickedMeetingAndNotOnTheSelectedOne() throws {
+        let root = try makeTemporaryDirectory()
+        let rows = rows(["Beta", "Alpha"], in: root)
+        let sidebar = MeetingViewerSidebarController(now: { self.now })
+        let window = notesTestWindow(sidebar.view, size: NSSize(width: 260, height: 400))
+        sidebar.show(rows: rows, selected: rows[0].meeting)
+        sidebar.view.layoutSubtreeIfNeeded()
+        var asked: [MeetingFolder] = []
+        sidebar.onMoveToTrash = { asked.append($0) }
+        sidebar.canMoveToTrash = { $0 == rows[1].meeting }
+        let table = sidebar.tableView
+        func openMenu(at point: NSPoint) throws -> NSMenu {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .rightMouseDown, location: table.convert(point, to: nil), modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            let menu = try XCTUnwrap(table.menu(for: event))
+            sidebar.menuNeedsUpdate(menu)
+            return menu
+        }
+
+        let menu = try openMenu(at: NSPoint(x: table.rect(ofRow: 1).midX, y: table.rect(ofRow: 1).midY))
+        XCTAssertEqual(menu.items.map(\.isEnabled), [true])
+        sidebar.show(rows: [rows[1]], selected: nil)
+        menu.performActionForItem(at: 0)
+        XCTAssertEqual(asked, [rows[1].meeting], "also when the rows moved while the menu was open")
+
+        sidebar.show(rows: rows, selected: rows[0].meeting)
+        XCTAssertEqual(try openMenu(at: NSPoint(x: table.rect(ofRow: 0).midX, y: table.rect(ofRow: 0).midY)).items.map(\.isEnabled),
+                       [false], "a meeting that is in use")
+        XCTAssertEqual(try openMenu(at: NSPoint(x: 100, y: table.rect(ofRow: 1).maxY + 60)).items, [], "empty space")
+    }
+
     // MARK: Header
 
     func testANarrowHeaderNeverCutsTheDate() {

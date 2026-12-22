@@ -975,6 +975,66 @@ final class WorkspaceWindowTests: XCTestCase {
         XCTAssertTrue(ask.view.hasKnowledgeBases)
     }
 
+    // MARK: Move to Trash
+
+    /// The list gets its rows from the test, because a wait for the real list costs this test host about 0.1 s.
+    @MainActor
+    func testOnlyAConfirmedMoveToTrashReachesTheServiceAndThenTheNextMeetingShows() throws {
+        let next = try makeMeeting(title: "Alpha", at: localDate(2026, 12, 17, 9, 0))
+        let shown = try makeMeeting(title: "Beta", at: localDate(2026, 12, 18, 9, 0))
+        var questions: [String] = []
+        var answer: (@MainActor (Bool) -> Void)?
+        var refusal: MeetingTrashError? = .busy
+        var moved: [MeetingFolder] = []
+        var problems = 0
+        var services = makeServices()
+        services.canMoveToTrash = { _ in true }
+        services.moveToTrash = { meeting throws(MeetingTrashError) in
+            if let refusal { throw refusal }
+            moved.append(meeting)
+        }
+        let controller = WorkspaceWindowController(
+            services: services, activation: .fake(), present: { _ in },
+            showTrashQuestion: { _, title, answered in
+                questions.append(title)
+                answer = answered
+            },
+            presentProblem: { _, _, _ in problems += 1 })
+        defer {
+            controller.meetingsSplit?.leave()
+            controller.close()
+        }
+        controller.showMeeting(shown)
+        controller.meetingsSplit?.sidebar.show(rows: [shown, next].map {
+            MeetingLibraryRow(meeting: $0, title: $0.title, start: nil, state: .done)
+        }, selected: shown)
+        func chooseInMoreMenu() {
+            controller.menuNeedsUpdate(controller.moreMenu)
+            let item = controller.moveToTrashItem
+            XCTAssertTrue(item.menu === controller.moreMenu && item.isEnabled)
+            // Not `performActionForItem(at:)`, which costs about 0.05 s for each call here.
+            _ = (item.target as? NSObject)?.perform(item.action, with: item)
+        }
+
+        chooseInMoreMenu()
+        XCTAssertEqual(questions, ["Beta"])
+        answer?(false)
+        XCTAssertEqual(problems, 0, "Cancel asks the service for nothing")
+
+        chooseInMoreMenu()
+        answer?(true)
+        XCTAssertEqual(problems, 1)
+        XCTAssertEqual(controller.detail?.meeting, shown)
+
+        refusal = nil
+        chooseInMoreMenu()
+        XCTAssertEqual(moved, [], "nothing moves before the answer")
+        answer?(true)
+        XCTAssertEqual(moved, [shown])
+        XCTAssertEqual(controller.detail?.meeting, next)
+        XCTAssertEqual(controller.meetingsSplit?.sidebar.rows.map(\.meeting), [next])
+    }
+
     @MainActor
     func testClosingWindowLeavesMeetingsAndUpdatesActivation() throws {
         let meeting = try makeMeeting(title: "Wrap-up", at: localDate(2026, 12, 18, 11, 0))

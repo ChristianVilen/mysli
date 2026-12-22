@@ -1089,6 +1089,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             retry: { [weak self] in self?.meetingNotes.retry($0) },
             notesView: { [weak self] in try self?.notesHosting.notesView(for: $0) },
             leftNotes: { [weak self] in self?.notesHosting.viewerLeft($0) },
+            canMoveToTrash: { [weak self] in self?.meetingNotes.canMoveToTrash($0) ?? false },
+            moveToTrash: { [weak self] meeting throws(MeetingTrashError) in try self?.meetingNotes.moveToTrash(meeting) },
             jobStatus: { [weak self] in self?.meetingNotes.jobStatus(for: $0) },
             canRecord: { [settings] in settings.meetingsEnabled },
             startRecording: { [weak self] in Task { await self?.meetingRecorder.startManually(from: .home) } },

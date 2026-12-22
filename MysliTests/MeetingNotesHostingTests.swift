@@ -114,6 +114,24 @@ final class MeetingNotesHostingTests: MeetingNotesTestCase {
         XCTAssertFalse(try sut.typedNotes(for: meeting) === view.session)
     }
 
+    func testTheNotesOfAMeetingInTheTrashLeaveThePanelAndAPutBackMeetingGetsNewOnes() async throws {
+        let (meeting, view) = try await recordWithNotesInThePanel()
+        recorder.stopRecording()
+        await sut.waitUntilIdle()
+        XCTAssertTrue(slot.attached === view)
+        let trashed = try makeTemporaryDirectory().appendingPathComponent(meeting.name)
+        trashItem = { try FileManager.default.moveItem(at: $0, to: trashed) }
+
+        try sut.moveToTrash(meeting)
+
+        XCTAssertNil(slot.attached)
+        try FileManager.default.moveItem(at: trashed, to: meeting.url)
+        let next = try XCTUnwrap(hosting.notesView(for: meeting))
+        XCTAssertFalse(next === view)
+        next.session.setFirstRow("After Put Back")
+        XCTAssertEqual(try savedNoteTexts(in: meeting), ["After Put Back"])
+    }
+
     func testWhenTheViewerLeavesAMeetingItReleasesSavedNotesAndKeepsAnUnsavedDraft() throws {
         let saved = try leftoverMeeting(at: localDate(2026, 10, 22, 9, 0))
         let unsaved = try leftoverMeeting(at: localDate(2026, 10, 23, 9, 0))

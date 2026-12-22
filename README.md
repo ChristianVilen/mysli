@@ -153,11 +153,21 @@ Inside **Meetings**, the meeting header bar shows contextual actions (including 
 - **Copy Summary** puts the text of `summary.md` on the clipboard.
 - **Send to Knowledge Base** shows for finished meetings when at least one knowledge base is enabled.
 - **Check Words** shows when the meeting has words to check, with their number. It opens the review window.
-- The **More** menu has **Show in Finder**, **Open in Default App**, **Send to Knowledge Base…**, **Update Summary**, **Update Summary As**, **Update Notes**, and **Meeting Settings…**. **Update Summary As** regenerates `summary.md` with a specific style (**Automatic**, **Standard**, **Brief / Slack**, **1:1**, or **Talk / Notes**) without changing your default style. **Open in Default App** gives `summary.md` to the app that macOS uses for Markdown files.
+- The **More** menu has **Show in Finder**, **Open in Default App**, **Send to Knowledge Base…**, **Update Summary**, **Update Summary As**, **Update Notes**, **Meeting Settings…**, and [**Move to Trash…**](#move-a-meeting-to-the-trash). **Update Summary As** regenerates `summary.md` with a specific style (**Automatic**, **Standard**, **Brief / Slack**, **1:1**, or **Talk / Notes**) without changing your default style. **Open in Default App** gives `summary.md` to the app that macOS uses for Markdown files.
 
 While **Retry**, **Update Summary**, or **Update Notes** waits, runs, or fails, the open meeting shows it.
 
 For a meeting that records now, the window says that its notes are in the panel, and **Show Meeting Controls** shows the panel. The window never shows the live transcript.
+
+#### Move a meeting to the Trash
+
+1. Right-click the meeting in the sidebar, or open the meeting and click **More**.
+2. Choose **Move to Trash…**.
+3. Click **Move to Trash**.
+
+Mysli moves the whole meeting folder: the recording, the transcript, the summary, and your notes. To get the meeting back, open the Trash in Finder, right-click the folder, and choose **Put Back**. A page that you sent to a knowledge base stays there.
+
+**Move to Trash…** is not available while Mysli records or processes the meeting, or while your notes for it are not saved.
 
 If Mysli cannot read the meetings folder, **Home** and **Meetings** say so. Your meetings are not deleted. Check the permissions of the folder in Finder, or choose another folder in Settings.
 
@@ -201,7 +211,7 @@ Mysli asks the summary tool to name an action owner only when the transcript or 
 
 ### What leaves your Mac
 
-Mysli keeps audio on your Mac, in the `audio` folder of each meeting. It never deletes the audio. To free space, delete that folder yourself after the summary is done.
+Mysli keeps audio on your Mac, in the `audio` folder of each meeting. It never deletes the audio by itself. To free space, delete that folder after the summary is done, or [move the whole meeting to the Trash](#move-a-meeting-to-the-trash).
 
 The summary tool gets:
 
@@ -347,7 +357,7 @@ Treat the names as best effort. Names can be missing or wrong. The video gallery
 - If Mysli quits or crashes, it resumes pending work at the next launch if **Meetings** is on and the recording is in the selected meetings folder.
 - If nobody spoke and you typed no notes, Mysli reports that it found no speech. A silent meeting with notes still gets a summary.
 - If a model download fails, that meeting uses Apple speech recognition or keeps "Me", and the next meeting tries again. The AI page of Settings shows the failure, and **Try Again** starts the download again.
-- To give up on a meeting, delete its folder. **Open Meetings Folder** opens the folder that holds them.
+- To give up on a meeting, [move it to the Trash](#move-a-meeting-to-the-trash).
 
 Turning **Meetings** off hides its menu section and turns reminders off. An active recording and queued work continue.
 

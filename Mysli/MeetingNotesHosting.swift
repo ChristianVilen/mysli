@@ -35,6 +35,7 @@ final class MeetingNotesHosting {
         self.notes = notes
         self.showInViewer = showInViewer
         panel.onCloseNotes = { [weak self] in self?.closePanelNotes() }
+        notes.onMovedToTrash = { [weak self] in self?.forget($0) }
     }
 
     /// Only call from a user action. Throws only for the meeting that records now: the viewer
@@ -87,6 +88,15 @@ final class MeetingNotesHosting {
         panel.detachNotes()
         release(meeting)
         onPanelReleasedNotes?()
+    }
+
+    /// The session of the view is closed, so a meeting that the user puts back needs a new view.
+    private func forget(_ meeting: MeetingFolder) {
+        views[meeting] = nil
+        if viewerMeeting == meeting { viewerMeeting = nil }
+        guard panelMeeting == meeting else { return }
+        panelMeeting = nil
+        panel.detachNotes()
     }
 
     private func release(_ meeting: MeetingFolder) {

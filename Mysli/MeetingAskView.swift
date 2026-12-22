@@ -281,6 +281,15 @@ final class MeetingAskView: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         applyState()
     }
 
+    /// The answers stay, without a source that opens `meeting`.
+    func removeSources(of meeting: MeetingFolder) {
+        guard turns.contains(where: { $0.answer.sources.contains { $0.meeting == meeting } }) else { return }
+        turns = turns.map { MeetingAskTurn(question: $0.question, answer: $0.answer.withoutSources(of: meeting)) }
+        if case .answered = state, let latest = turns.last { state = .answered(latest.answer) }
+        sourceInspector.showSources(turns.last?.answer.sources ?? [], knowledgeBaseNames: knowledgeBaseNames)
+        rebuildThread()
+    }
+
     func reset() {
         questionField.stringValue = ""
         userSelectedScope = false

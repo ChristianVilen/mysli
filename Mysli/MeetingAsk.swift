@@ -101,6 +101,11 @@ struct MeetingAskAnswer: Equatable, Sendable {
         self.checkedSummaryCount = checkedSummaryCount
         self.scope = scope
     }
+
+    func withoutSources(of meeting: MeetingFolder) -> MeetingAskAnswer {
+        MeetingAskAnswer(markdown: markdown, sources: sources.filter { $0.meeting != meeting },
+                         usedFallback: usedFallback, checkedSummaryCount: checkedSummaryCount, scope: scope)
+    }
 }
 
 enum MeetingAskSelector {

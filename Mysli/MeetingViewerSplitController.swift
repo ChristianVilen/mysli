@@ -113,6 +113,18 @@ final class MeetingViewerSplitController: NSSplitViewController {
         return task
     }
 
+    /// Takes `meeting` out of the list. When it is the shown one, its neighbor shows, or the empty page.
+    func remove(_ meeting: MeetingFolder) {
+        if detail.meeting == meeting {
+            if let next = sidebar.neighbor(of: meeting) {
+                detail.show(next, pane: detail.pane, preserveCompactTab: true)
+            } else {
+                detail.showNothing(message: noMeetingsMessage)
+            }
+        }
+        sidebar.show(rows: sidebar.rows.filter { $0.meeting != meeting }, selected: detail.meeting)
+    }
+
     /// Reads the list and the shown meeting again. While no meeting shows, the newest one shows
     /// when the list comes. The task ends when both are on screen.
     @discardableResult

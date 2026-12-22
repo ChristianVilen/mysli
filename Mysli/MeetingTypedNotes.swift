@@ -4,6 +4,11 @@ import Darwin
 enum MeetingTypedNotesFile {
     static let maximumBytes = 65_536
 
+    /// Held by the one open editor of the notes.
+    static func lock(in meeting: MeetingFolder) throws -> FileLock {
+        try FileLock.acquire(at: meeting.url.appendingPathComponent(".notes.lock"))
+    }
+
     static func read(in meeting: MeetingFolder) throws -> String {
         let descriptor = open(meeting.url(for: .notes).path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else {
@@ -84,7 +89,7 @@ final class MeetingTypedNotesSession {
     init(meeting: MeetingFolder) throws {
         self.meeting = meeting
         do {
-            lock = try FileLock.acquire(at: meeting.url.appendingPathComponent(".notes.lock"))
+            lock = try MeetingTypedNotesFile.lock(in: meeting)
         } catch FileLockError.held {
             throw MeetingStepError("Another Mysli has these notes open. Close the notes in that Mysli and try again.")
         }

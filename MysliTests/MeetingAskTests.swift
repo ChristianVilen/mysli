@@ -601,6 +601,26 @@ final class MeetingAskTests: XCTestCase {
         XCTAssertEqual(MeetingAskSourceLoader.stripFrontmatter(midDocRule), midDocRule)
     }
 
+    func testARemovedMeetingIsNoLongerASourceAndItsAnswerStays() {
+        let removed = MeetingFolder(url: meetingsFolder.appendingPathComponent("2026-12-18_09-00"))
+        let kept = MeetingFolder(url: meetingsFolder.appendingPathComponent("2026-12-17_09-00"))
+        let view = MeetingAskView()
+        defer { view.reset() }
+        view.showAnswer(MeetingAskAnswer(
+            markdown: "Shipped [1] [2].",
+            sources: [MeetingAskSource(number: 1, meeting: removed, title: "Beta", start: nil),
+                      MeetingAskSource(number: 2, meeting: kept, title: "Alpha", start: nil)],
+            usedFallback: false, checkedSummaryCount: 2), for: "What shipped?")
+        _ = view.sourceInspector.openReader(for: view.turns[0].answer.sources[0])
+
+        view.removeSources(of: removed)
+
+        XCTAssertEqual(view.turns.map { $0.answer.sources.map(\.number) }, [[2]])
+        XCTAssertEqual(view.sourceButtons.count, 1)
+        XCTAssertNil(view.sourceInspector.readingSource, "the open page of the meeting closes")
+        XCTAssertEqual(view.turns.first?.answer.markdown, "Shipped [1] [2].")
+    }
+
     func testAskStarterCardsSubmitPromptAndHaveNoKeyEquivalents() {
         var submitted: [String] = []
         let view = MeetingAskView()

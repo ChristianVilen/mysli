@@ -3,7 +3,7 @@ import AppKit
 /// The sidebar of the meeting viewer: the meetings list, and (when enabled) a switcher to
 /// `MeetingActionItemsSidebarView`. Selection follows the meeting shown in the detail pane.
 @MainActor
-final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
+final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
     enum Mode: Equatable {
         case meetings
         case actionItems
@@ -26,6 +26,8 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
     var visibleRows: [MeetingLibraryRow] { visibleResults.map(\.row) }
     /// Fires when the user selects the row of another meeting, or clicks a body-matched row.
     var onSelect: ((MeetingLibraryResult) -> Void)?
+    var canMoveToTrash: (MeetingFolder) -> Bool = { _ in false }
+    var onMoveToTrash: ((MeetingFolder) -> Void)?
 
     private let now: () -> Date
     private let meetingsContainer = NSView()
@@ -111,6 +113,10 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
         tableView.delegate = self
         tableView.target = self
         tableView.action = #selector(rowClicked)
+        let rowMenu = NSMenu()
+        rowMenu.autoenablesItems = false
+        rowMenu.delegate = self
+        tableView.menu = rowMenu
         scroll.documentView = tableView
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -175,6 +181,16 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
     /// The title of `meeting` in the last list.
     func title(of meeting: MeetingFolder) -> String? {
         rows.first { $0.meeting == meeting }?.title
+    }
+
+    /// The meeting below `meeting` in the list, else the one above it. When the filter leaves no other
+    /// meeting, or hides `meeting`, the whole list counts.
+    func neighbor(of meeting: MeetingFolder) -> MeetingFolder? {
+        for list in [visibleRows, rows] {
+            guard let index = list.firstIndex(where: { $0.meeting == meeting }), list.count > 1 else { continue }
+            return list[index + 1 < list.count ? index + 1 : index - 1].meeting
+        }
+        return nil
     }
 
     /// Puts `rows` in the table and selects the row of `selected`, the meeting that the detail shows.
@@ -323,6 +339,25 @@ final class MeetingViewerSidebarController: NSViewController, NSTableViewDataSou
         } else if tableView.selectedRow != -1 {
             tableView.deselectAll(nil)
         }
+    }
+
+    // MARK: Row menu
+
+    /// Empty space has no menu. The item holds its meeting, because a new list can move the rows while
+    /// the menu is open.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        guard visibleResults.indices.contains(tableView.clickedRow) else { return }
+        let meeting = visibleResults[tableView.clickedRow].row.meeting
+        let item = NSMenuItem(title: MeetingTrashAlert.menuItemTitle, action: #selector(moveToTrashClicked(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = meeting
+        item.isEnabled = canMoveToTrash(meeting)
+        menu.addItem(item)
+    }
+
+    @objc private func moveToTrashClicked(_ sender: NSMenuItem) {
+        if let meeting = sender.representedObject as? MeetingFolder { onMoveToTrash?(meeting) }
     }
 
     // MARK: Table

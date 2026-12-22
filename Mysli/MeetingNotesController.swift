@@ -55,6 +55,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     private let notifier: Notifying
     private let sleepPreventer: SleepPreventing
     private let openURL: (URL) -> Void
+    private let trashItem: MeetingTrash.Mover
     private let meterInterval: TimeInterval
 
     private var queue: [Job] = []
@@ -97,6 +98,8 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     /// Fires when the queue changes, and when a job starts, goes to its next step, or ends.
     var onMeetingsChanged: (() -> Void)?
     var onShowMeetings: (() -> Void)?
+    /// Fires after the folder and the notes session of the meeting are gone, before `onMeetingsChanged`.
+    var onMovedToTrash: ((MeetingFolder) -> Void)?
 
     /// Claims the recorder's `onChange` and `onEnded`. `sleepPreventer` is only for the jobs. The
     /// recorder has its own, because each one holds a single assertion.
@@ -111,6 +114,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
          notifier: Notifying = SystemNotifier.shared,
          sleepPreventer: SleepPreventing,
          openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
+         trashItem: @escaping MeetingTrash.Mover = MeetingTrash.trashItem,
          meterInterval: TimeInterval = 0.1) {
         self.recorder = recorder
         self.root = root
@@ -123,6 +127,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         self.notifier = notifier
         self.sleepPreventer = sleepPreventer
         self.openURL = openURL
+        self.trashItem = trashItem
         self.meterInterval = meterInterval
         statusLineItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         meterItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -290,6 +295,28 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         guard canUpdateSummary(meeting) else { return false }
         enqueue(.updateSummary(meeting, style: style))
         return true
+    }
+
+    func canMoveToTrash(_ meeting: MeetingFolder) -> Bool {
+        trashRefusal(for: meeting) == nil
+    }
+
+    private func trashRefusal(for meeting: MeetingFolder) -> MeetingTrashError? {
+        if notesSessions[meeting]?.hasUnsavedChanges == true { return .unsavedNotes }
+        return isHandledHere(meeting) ? .busy : nil
+    }
+
+    /// Moves the whole folder to the Trash, then drops what is in memory for the meeting. It stays on the
+    /// main actor from the check to the end, so no job and no notes session can start in between.
+    func moveToTrash(_ meeting: MeetingFolder) throws(MeetingTrashError) {
+        if let refusal = trashRefusal(for: meeting) { throw refusal }
+        try MeetingTrash.move(meeting, in: root(), holdsNotesLock: notesSessions[meeting] != nil, trashItem: trashItem)
+        notesSessions.removeValue(forKey: meeting)?.discardAndClose()
+        summaryResults[meeting] = nil
+        unwrittenFailures.remove(meeting)
+        onMovedToTrash?(meeting)
+        reloadFromDisk()
+        onMeetingsChanged?()
     }
 
     /// A job for `meeting` waits in the queue or runs.

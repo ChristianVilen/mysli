@@ -25,6 +25,9 @@ struct MeetingViewerServices {
     var updateNotes: (MeetingFolder) -> Void
     var canRetry: (MeetingFolder) -> Bool
     var retry: (MeetingFolder) -> Void
+    var canMoveToTrash: (MeetingFolder) -> Bool
+    /// Checks the meeting again, because it can change while the user answers the question.
+    var moveToTrash: (MeetingFolder) throws(MeetingTrashError) -> Void
     /// Nil while the notes of the meeting are in the floating panel.
     var notesView: (MeetingFolder) throws -> MeetingTypedNotesView?
     /// The viewer no longer shows the meeting, so its notes can be released.
@@ -58,6 +61,8 @@ struct MeetingViewerServices {
          retry: @escaping (MeetingFolder) -> Void,
          notesView: @escaping (MeetingFolder) throws -> MeetingTypedNotesView?,
          leftNotes: @escaping (MeetingFolder) -> Void,
+         canMoveToTrash: @escaping (MeetingFolder) -> Bool = { _ in false },
+         moveToTrash: @escaping (MeetingFolder) throws(MeetingTrashError) -> Void = { _ in },
          jobStatus: @escaping (MeetingFolder) -> MeetingJobStatus? = { _ in nil },
          canRecord: @escaping () -> Bool = { true },
          startRecording: @escaping () -> Void = {},
@@ -89,6 +94,8 @@ struct MeetingViewerServices {
         self.updateNotes = updateNotes
         self.canRetry = canRetry
         self.retry = retry
+        self.canMoveToTrash = canMoveToTrash
+        self.moveToTrash = moveToTrash
         self.notesView = notesView
         self.leftNotes = leftNotes
         self.jobStatus = jobStatus

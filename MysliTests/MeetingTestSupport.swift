@@ -199,6 +199,9 @@ class MeetingNotesTestCase: XCTestCase {
     var permissionWindows = 0
     var stateChanges = 0
     var controlsRequests: [MeetingControlsRequest] = []
+    /// Never the real Trash. The default refuses, as macOS does on a volume without a Trash
+    /// (Apple documentation of `trashItem(at:resultingItemURL:)`, not seen in a real run).
+    var trashItem: MeetingTrash.Mover = { _ in throw CocoaError(.featureUnsupported) }
     /// The one of the jobs, not of the recorder.
     let jobSleepPreventer = FakeSleepPreventer()
     var recorder: MeetingRecorder!
@@ -275,6 +278,7 @@ class MeetingNotesTestCase: XCTestCase {
             notifier: notifier,
             sleepPreventer: jobSleepPreventer,
             openURL: { [unowned self] in opened.append($0) },
+            trashItem: { [unowned self] in try trashItem($0) },
             meterInterval: meterInterval)
         controller.onStateChange = { [unowned self] in stateChanges += 1 }
         menu = NSMenu()

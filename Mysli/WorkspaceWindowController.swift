@@ -2,7 +2,7 @@ import AppKit
 
 /// Hosts Home, Meetings, Ask, and Settings (plus Onboarding) in one unified window.
 @MainActor
-final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, WindowFinding, NSMenuItemValidation, SettingsWindowHosting {
+final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSMenuDelegate, WindowFinding, NSMenuItemValidation, SettingsWindowHosting {
     static let defaultContentSize = NSSize(width: 1200, height: 780)
     static let primarySidebarWidth: CGFloat = 216
     static let primarySidebarMinWidth: CGFloat = 200
@@ -51,6 +51,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private let activation: OrdinaryWindowActivation
     private let present: @MainActor (NSWindow) -> Void
     private let presentSheet: @MainActor (NSWindow, NSWindow) -> Void
+    private let showTrashQuestion: MeetingTrashAlert.Ask
+    private let presentProblem: MeetingViewerSplitController.ProblemPresenter
     private let isWindowVisible: (NSWindow) -> Bool
     private let root = NSViewController()
     private let rootContainer = SpotlightHostContainerView()
@@ -70,6 +72,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private var settingsVisible = false
     private var wasShown = false
     private var isPresenting = false
+    private var isAskingToMoveToTrash = false
     private var didPositionWorkspaceSidebar = false
     private var didPositionMeetingsSidebar = false
     private var didPositionSettingsSidebar = false
@@ -93,6 +96,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     private lazy var updateSummaryAsItem = makeUpdateSummaryAsItem()
     private lazy var updateNotesItem = makeMenuItem("Update Notes", #selector(updateNotesClicked))
     private lazy var meetingSettingsItem = makeMenuItem("Meeting Settings…", #selector(meetingSettingsClicked))
+    private(set) lazy var moveToTrashItem = makeMenuItem(MeetingTrashAlert.menuItemTitle, #selector(moveToTrashClicked))
     private(set) lazy var moreMenu = makeMoreMenu()
 
     init(services: MeetingViewerServices,
@@ -100,12 +104,16 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
          activation: OrdinaryWindowActivation = .shared,
          present: @escaping @MainActor (NSWindow) -> Void = WorkspaceWindowController.presentWindow,
          presentSheet: @escaping @MainActor (NSWindow, NSWindow) -> Void = { $0.beginSheet($1) },
+         showTrashQuestion: @escaping MeetingTrashAlert.Ask = MeetingTrashAlert.show,
+         presentProblem: @escaping MeetingViewerSplitController.ProblemPresenter = MeetingViewerSplitController.presentAlert,
          isWindowVisible: @escaping (NSWindow) -> Bool = { $0.isVisible && !$0.isMiniaturized && !NSApp.isHidden }) {
         self.services = services
         self.now = now
         self.activation = activation
         self.present = present
         self.presentSheet = presentSheet
+        self.showTrashQuestion = showTrashQuestion
+        self.presentProblem = presentProblem
         self.isWindowVisible = isWindowVisible
 
         let window = WorkspaceWindow(contentRect: NSRect(origin: .zero, size: Self.defaultContentSize),
@@ -508,6 +516,7 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
             }
             self.filingSheet = nil
         }
+        if isAskingToMoveToTrash, let question = window?.attachedSheet { window?.endSheet(question) }
         settingsController?.dismissActiveSheets()
     }
 
@@ -707,6 +716,8 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         split.detail.onChange = { [weak self] in self?.updateWindow() }
         split.onFiledStatusChange = { [weak self] in self?.updateWindow() }
         split.onOpenSettings = { [weak self] page in self?.openSettings(page) }
+        split.sidebar.canMoveToTrash = services.canMoveToTrash
+        split.sidebar.onMoveToTrash = { [weak self] in self?.askToMoveToTrash($0) }
         split.detail.onKeyViewsChanged = { [weak self] in
             if self?.selectedTab == .meetings { self?.updateActiveKeyViewLoop() }
         }
@@ -864,9 +875,11 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
         let menu = NSMenu()
         menu.autoenablesItems = false
         for item in [showInFinderItem, openInDefaultAppItem, sendToKBMenuItem, .separator(),
-                     updateSummaryItem, updateSummaryAsItem, updateNotesItem, .separator(), meetingSettingsItem] {
+                     updateSummaryItem, updateSummaryAsItem, updateNotesItem, .separator(), meetingSettingsItem,
+                     .separator(), moveToTrashItem] {
             menu.addItem(item)
         }
+        menu.delegate = self
         updateNotesItem.toolTip = "Makes the transcript and the summary again with the known words. It replaces changes that you made to the transcript by hand."
         return menu
     }
@@ -1020,6 +1033,36 @@ final class WorkspaceWindowController: NSWindowController, NSWindowDelegate, NST
     }
 
     @objc private func meetingSettingsClicked() { openSettings(.meetings) }
+
+    @objc private func moveToTrashClicked() {
+        if let meeting = detail?.meeting { askToMoveToTrash(meeting) }
+    }
+
+    /// Only `moreMenu`. Its other items follow `updateWindow`, but typed notes can fail to save without a call to it.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        moveToTrashItem.isEnabled = detail?.meeting.map(services.canMoveToTrash) ?? false
+    }
+
+    private func askToMoveToTrash(_ meeting: MeetingFolder) {
+        guard let window, let split = meetingsSplit, !hasActiveSheet else { return }
+        let shownTitle = split.detail.meeting == meeting ? split.detail.files?.title : nil
+        isAskingToMoveToTrash = true
+        showTrashQuestion(window, shownTitle ?? split.sidebar.title(of: meeting) ?? meeting.title) { [weak self] confirmed in
+            self?.isAskingToMoveToTrash = false
+            if confirmed { self?.moveToTrash(meeting) }
+        }
+    }
+
+    private func moveToTrash(_ meeting: MeetingFolder) {
+        do {
+            try services.moveToTrash(meeting)
+        } catch {
+            presentProblem(window, MeetingTrashError.problemTitle, error.problemDetail)
+            return
+        }
+        meetingsSplit?.remove(meeting)
+        askController?.view.removeSources(of: meeting)
+    }
 
     private func openSettings(_ page: SettingsPage) {
         if let onOpenSettings {
