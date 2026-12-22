@@ -8,8 +8,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let logFolder = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/\(Bundle.main.appName)", isDirectory: true)
     private lazy var logFiles = LogFiles(folder: logFolder, onFailure: { LogOutput.shared.reportFileFailure($0) })
+    private lazy var logReader = LogFileReader(folder: logFolder)
     private lazy var logWindow = LogWindowController(
-        reader: LogFileReader(folder: logFolder), launchDate: launchDate,
+        reader: logReader, launchDate: launchDate,
         deleteLogs: { [logFiles] in try await logFiles.deleteAll() }
     )
     private lazy var stateLog = AppStateLog(setup: { [unowned self] in
@@ -18,6 +19,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                           keys: Dictionary(uniqueKeysWithValues: LLMProvider.allCases.map { ($0, .init(of: $0, in: apiKeys)) }),
                           speechModels: speechModels.state)
     })
+    private lazy var problemReportWindow = ProblemReportWindowController(reader: logReader, launchDate: launchDate)
     private var statusItem: NSStatusItem!
     private let appName = Bundle.main.appName
     private lazy var hotkeyManager = HotkeyManager(combinations: { [settings] in settings.shortcutCombinations })
@@ -754,6 +756,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         statusMenu.onShowLog = { [weak self] in self?.logWindow.show() }
         statusMenu.onAllowPermission = { [weak self] in self?.permissionActions.allow($0) }
+        statusMenu.onReportProblem = { [weak self] in self?.showProblemReport(from: .statusMenu) }
+        settingsWindow.onReportProblem = { [weak self] in self?.showProblemReport(from: .settingsHelp) }
         statusMenu.onOpenKeyboardSettings = { [weak self] in self?.permissions.openSettings(.keyboardShortcuts) }
         statusMenu.onShowScreenshotShortcuts = { [weak self] in self?.settingsWindow.show(.screenshots) }
         statusMenu.onShowLauncherShortcuts = { [weak self] in self?.settingsWindow.show(.launcher) }
@@ -1035,6 +1039,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         meetingRecorder.startForRunningEvent = { [weak self] in
             await self?.calendarReminders?.startRecordingForRunningEvent(source: $0) ?? false
         }
+        meetingRecorder.onReportProblem = { [weak self] in self?.showProblemReport(from: .recordingStartFailed) }
         meetingNotes.onCheckWords = { [weak self] in self?.wordReviewWindow.show($0) }
         meetingNotes.onOpenTypedNotes = { [weak self] in self?.openTypedNotes($0) }
         meetingNotes.onMeetingsChanged = { [weak self] in
@@ -1046,6 +1051,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         meetingControlsPanel.onWriteNotes = { [weak self] in self?.meetingNotes.openCurrentTypedNotes() }
         meetingControlsPanel.onSnapScreenshot = { [weak self] in self?.snapScreenshotToActiveMeeting() }
         meetingControlsPanel.onOpenUnsavedNotes = { [weak self] in self?.openTypedNotes($0) }
+        meetingControlsPanel.onReportProblem = { [weak self] in self?.showProblemReport(from: .recordingInterrupted) }
         meetingControlsPanel.bindRecorder()
         wordReviewWindow.bindController()
         screenShareObserver.reconcile()
@@ -1163,13 +1169,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func updateStatus() {
-        let issues = hotkeyManager.issues + dictationKeys.registrationIssues(enabled: settings.dictationEnabled)
+    private var shortcutIssues: [HotkeyRegistrationIssue] {
+        hotkeyManager.issues + dictationKeys.registrationIssues(enabled: settings.dictationEnabled)
             .filter { !hotkeyManager.issues.contains($0) }
+    }
+
+    private func updateStatus() {
         let health = permissionHandlingEnabled
             ? HotkeyHealth(accessibilityMissing: settings.requiredPermissions.permissions.contains(.accessibility)
                            && !permissions.accessibility,
-                           issues: issues)
+                           issues: shortcutIssues)
             : .healthy
         statusMenu.updateHotkeyHealth(health)
         statusMenu.showMissingPermissions(
@@ -1209,5 +1218,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
         clipboardHistory.adoptOwnWrite(pasteboard.changeCount)
+    }
+
+    private func showProblemReport(from entryPoint: ProblemReportEntryPoint) {
+        if permissionHandlingEnabled { permissions.refresh() }
+        problemReportWindow.show(entryPoint: entryPoint, context: .current(
+            launchDate: launchDate, settings: settings, apiKeys: apiKeys,
+            permissions: permissionHandlingEnabled ? permissions.snapshot : nil, shortcutIssues: shortcutIssues,
+            recorder: meetingRecorder, meetingJobsBusy: meetingNotes.isBusy, speechModels: speechModels.state))
     }
 }

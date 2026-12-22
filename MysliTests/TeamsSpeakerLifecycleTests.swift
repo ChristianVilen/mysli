@@ -32,7 +32,7 @@ final class TeamsSpeakerLifecycleTests: XCTestCase {
                         teamsSpeakerObserver: source, notifier: FakeNotifier(), sleepPreventer: FakeSleepPreventer(),
                         alertStartFailure: { [unowned self] reason, _ in
                             alerts.append(reason)
-                            return false
+                            return .dismiss
                         },
                         hostNow: { [unowned self] in time }, closeSavedNoticeLater: { _ in })
     }
@@ -377,7 +377,7 @@ private final class SuspendedSpeakerCapture: MeetingAudioCapturing {
     var starts = 0
     let first = FakeActiveRecording()
     func start(into meeting: MeetingFolder, clock: RecordingClock,
-               onInterrupted: @escaping @MainActor (String) -> Void) async throws -> ActiveRecording {
+               onInterrupted: @escaping @MainActor (RecordingInterruption) -> Void) async throws -> ActiveRecording {
         starts += 1
         return try await withCheckedThrowingContinuation {
             if starts == 1 { continuation = $0 } else { latest = $0 }

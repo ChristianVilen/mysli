@@ -4,12 +4,14 @@ final class SettingsHelpView: NSStackView {
     let reportBug = NSButton(title: "Report a bug…", target: nil, action: nil)
     let sendFeedback = NSButton(title: "Send feedback…", target: nil, action: nil)
     private let openURL: (URL) -> Void
+    private let onReportProblem: () -> Void
     private(set) var searchDestinations: [SettingsSearchDestination] = []
 
     var controls: [NSView] { [reportBug, sendFeedback] }
 
-    init(openURL: @escaping (URL) -> Void) {
+    init(openURL: @escaping (URL) -> Void, onReportProblem: @escaping () -> Void) {
         self.openURL = openURL
+        self.onReportProblem = onReportProblem
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
@@ -31,13 +33,13 @@ final class SettingsHelpView: NSStackView {
             row("Something went wrong", detail: "Tell us what happened and what you expected.", control: reportBug),
             row("Share an idea", detail: "Suggest a feature or tell us what could work better.", control: sendFeedback)
         ]), to: self)
-        SettingsLayout.add(SettingsNote("These buttons open GitHub in your browser. You can review your message before you send it. A GitHub account is required."), to: self)
+        SettingsLayout.add(SettingsNote("Report a bug opens a report window with recent logs so you can review everything and send it from your mail app. Send feedback opens GitHub in your browser and requires a GitHub account."), to: self)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     @objc private func reportBugClicked() {
-        openURL(URL(string: "https://github.com/ChristianVilen/mysli/issues/new?labels=bug")!)
+        onReportProblem()
     }
 
     @objc private func sendFeedbackClicked() {

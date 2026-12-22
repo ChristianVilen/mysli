@@ -19,6 +19,7 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
     private let previewOccurrences: [CalendarOccurrence]
     private let previewRecentMeetings: [HomeRecentMeeting]
     private let previewMeetingsFolder: PreviewMeetingsFolder
+    private let problemReportWindow: ProblemReportWindowController
 
     init(defaults: UserDefaults = UserDefaults(suiteName: "Mysli.TestHost")!,
          present: (@MainActor (NSWindow) -> Void)? = nil,
@@ -44,6 +45,9 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
             settings: settings, apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
             permissionActions: .inert, meetingLanguages: FixedMeetingLanguages.sample, openURL: { _ in },
             present: present ?? SettingsWindowController.presentWindow, activation: activation)
+        problemReportWindow = ProblemReportWindowController(
+            reader: EmptyProblemReportLog(), launchDate: fixture.now, mailer: .inert, activation: activation,
+            present: present ?? { $0.makeKeyAndOrderFront(nil) })
 
         let viewerServices = MeetingViewerServices(
             meetingsFolder: { meetingsFolder.ensurePopulated() },
@@ -98,6 +102,12 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
         statusMenu.setWhatsNewVisible(true)
         statusMenu.onShowWhatsNew = { [weak self] in self?.presentNextPreviewSpotlight(in: .workspace) }
         settingsWindow.onShowWhatsNew = { [weak self] in self?.presentNextPreviewSpotlight(in: .settings) }
+        statusMenu.onReportProblem = { [weak self] in
+            self?.problemReportWindow.show(entryPoint: .statusMenu, context: .sample())
+        }
+        settingsWindow.onReportProblem = { [weak self] in
+            self?.problemReportWindow.show(entryPoint: .settingsHelp, context: .sample())
+        }
         keepAwake.onStateChange = { [weak self] in self?.renderPreviewHome() }
         keepAwake.onDisplayAwakeChanged = { settings.keepDisplayAwake = $0 }
         settingsWindow.onKeepScreenOnChanged = { [keepAwake] in keepAwake.setDisplayAwake($0) }

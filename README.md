@@ -266,6 +266,8 @@ To download a speech model, Mysli connects to Hugging Face, where the Whisper an
 
 To check for updates, released builds fetch `https://updates.getmysli.app/appcast.xml`, where a proxy counts daily active Macs per app version for 90 days using a daily rotated one-way hash and stores no IP addresses, User-Agent strings, or cross-day identifiers.
 
+Choosing **Report a Problem…** prepares a plain-text report with your optional note, a short summary of your Mac and Mysli settings, and the newest 500 log lines from the last 24 hours. The summary never includes device names, meeting or calendar titles, participant names, file paths, folder names, knowledge base names, API keys, or raw error descriptions. Mysli never sends a report by itself; you see the full report first and send it from your own mail app.
+
 ### Change the folder or the language
 
 To keep new meetings in another folder, click **Choose…** beside **Meetings folder** in Settings. Mysli does not move existing meetings, and a meeting in progress finishes in its original folder.
@@ -538,6 +540,8 @@ Closing the lid of a laptop still sleeps the Mac, unless the laptop has power an
 
 **Search Settings**, or Command-F, finds a setting, a shortcut, a permission, or a guide. Search accepts partial words, common names such as "startup", and one typing mistake in a longer word.
 
+On **Settings → Help**, **Report a bug…** opens the Report a Problem window with recent logs so you can review the report and send it from your mail app. **Send feedback…** opens GitHub in your browser and requires a GitHub account.
+
 ### Use an API key
 
 The **AI** page holds one key for the Claude API and one key for the Gemini API. The provider bills you for each request.
@@ -615,6 +619,16 @@ The daily files are in `~/Library/Logs/Mysli/`, readable only by your account. M
 At launch and after a change, the log also gets the state of Mysli: the permissions, the tools that are on, the AI tools and languages that you chose, whether each API key is saved, the speech model state, the size of the displays, and the type of the default microphone.
 
 Logs replace private values with `<private>`. Participant names, transcript text, known words, meeting context, file paths, meeting folder names, error descriptions, and summary tool output are private. If initial processing fails, the meeting's `error.md` records the reason.
+
+**Report a Problem…** in the menu makes a plain-text report. You can also open it from these places:
+
+- **Settings → Help → Report a bug…**
+- The **Recording stopped** notice on the meeting panel. While your notes are not saved, the notice has **Open Notes** instead.
+- The alert that a recording did not start. When a permission is missing, the alert offers **Open Permissions** instead.
+
+The report has your optional note, a short summary of the system and your settings, and the newest 500 log lines from the last 24 hours, also from earlier launches. If a recording stopped or did not start, the summary gives the cause and the time, until the next recording starts.
+
+You see the full report before you click **Email Report…** or **Copy Report**. When Apple Mail is your default mail app, Mysli opens a Mail draft with the full report attached as a `.txt` file. For other mail apps, Mysli copies the full report to the clipboard and opens a draft where you can paste it. That draft starts with your note, and a long text is cut at the end. If no mail app can open, or if Mail reports a failure, Mysli copies the report and shows the address (`christian@getmysli.app`). Mysli never sends anything by itself.
 
 To watch the messages in the macOS log, run:
 

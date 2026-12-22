@@ -65,6 +65,8 @@ enum MeetingPanelCopy {
     static let stopButton = Button(title: nil, label: "Stop recording", tooltip: "Stop recording and make notes")
     static let closeButton = Button(title: nil, label: "Close", tooltip: "Close")
     static let notesButton = Button(title: nil, label: "Write meeting notes", tooltip: "Write meeting notes")
+    static let reportProblemButton = Button(title: "Report Problem…", label: "Report Problem",
+                                            tooltip: "Open a problem report with recent logs")
 
     static func transcriptButton(isOpen: Bool) -> Button {
         let label = isOpen ? "Hide live transcript" : "Show live transcript"

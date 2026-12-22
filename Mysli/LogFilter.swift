@@ -22,8 +22,8 @@ struct LogRow: Sendable {
     }
 }
 
-enum LogRange: CaseIterable, Sendable {
-    case thisLaunch, today, lastSevenDays, everything
+enum LogRange: Sendable {
+    case thisLaunch, today, lastSevenDays, everything, last24Hours
 
     func interval(now: Date, launchDate: Date, calendar: Calendar = .current) -> DateInterval? {
         let today = calendar.startOfDay(for: now)
@@ -33,6 +33,7 @@ enum LogRange: CaseIterable, Sendable {
         case .today: start = today
         case .lastSevenDays: start = calendar.date(byAdding: .day, value: -6, to: today)!
         case .everything: return nil
+        case .last24Hours: start = calendar.startOfDay(for: now.addingTimeInterval(-24 * 3600))
         }
         return DateInterval(start: start, end: calendar.date(byAdding: .day, value: 1, to: today)!)
     }
@@ -51,6 +52,7 @@ struct LogFilter: Sendable {
         let today = calendar.startOfDay(for: now)
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: today)!
         let firstDay = calendar.date(byAdding: .day, value: -6, to: today)!
+        let last24HoursStart = now.addingTimeInterval(-24 * 3600)
         let matching = rows.filter { row in
             if let category, row.line?.category != category { return false }
             if errorsOnly && row.line?.level != .error { return false }
@@ -62,6 +64,7 @@ struct LogFilter: Sendable {
             case .today: return date >= today && date < tomorrow
             case .lastSevenDays: return date >= firstDay && date < tomorrow
             case .everything: return true
+            case .last24Hours: return date >= last24HoursStart && date <= now
             }
         }
         let dated = matching.enumerated().compactMap { index, row -> (Int, Date, LogRow)? in

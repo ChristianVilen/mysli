@@ -113,8 +113,8 @@ final class StatusMenuTests: XCTestCase {
     }
 
     func testMenuEndsWithOpenHomeSettingsLogAndQuitAfterTheTools() throws {
-        XCTAssertEqual(menuItems.suffix(6).map { $0.isSeparatorItem ? "-" : $0.title },
-                       ["Open Mysli", "Settings…", "Check for Updates…", "Show Log…", "-", "Quit Mysli"])
+        XCTAssertEqual(menuItems.suffix(7).map { $0.isSeparatorItem ? "-" : $0.title },
+                       ["Open Mysli", "Settings…", "Check for Updates…", "Show Log…", "Report a Problem…", "-", "Quit Mysli"])
         XCTAssertNil(item(titled: "Mysli…"))
         XCTAssertNil(item(titled: "Permissions…"))
         XCTAssertNotNil(item(titled: "Start Recording Meeting"))

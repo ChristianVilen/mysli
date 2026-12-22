@@ -36,6 +36,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     var onWriteNotes: (() -> Void)?
     var onSnapScreenshot: (() -> Void)?
     var onOpenUnsavedNotes: ((MeetingFolder) -> Void)?
+    var onReportProblem: (() -> Void)?
     /// Written only when a user drag, resize, or translation choice ends, or by Restore Default
     /// Position, so a launch or the panel's own move never rewrites the saved preferences.
     private let settings: Settings
@@ -81,6 +82,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private let actionsStack = NSStackView()
     private lazy var recordRestButton = MeetingPanelButton(target: self, action: #selector(recordRestClicked))
     private lazy var openNotesButton = MeetingPanelButton(target: self, action: #selector(openNotesClicked))
+    private lazy var reportProblemButton = MeetingPanelButton(target: self, action: #selector(reportProblemClicked))
     private let drawer: MeetingTranscriptDrawer
     private let notesGrip = MeetingDrawerGrip()
     private let splitDivider = MeetingDrawerGrip()
@@ -422,6 +424,8 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         noteLabel.textColor = shape.hasSilentMicrophone ? .labelColor : .secondaryLabelColor
         recordRestButton.isHidden = !isInterrupted
         openNotesButton.isHidden = !shape.hasUnsavedNotes || shape.isOpen
+        // The notice has room for two buttons, and unsaved notes come first. The menu also has the report.
+        reportProblemButton.isHidden = !isInterrupted || !openNotesButton.isHidden
         actionsStack.isHidden = recordRestButton.isHidden && openNotesButton.isHidden
 
         let isCapturing = status == .recording || status == .paused
@@ -566,6 +570,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         recorder.dismissControls()
     }
     @objc private func recordRestClicked() { Task { await recorder.recordRest() } }
+    @objc private func reportProblemClicked() { onReportProblem?() }
     @objc private func openNotesClicked() {
         if let meeting = recorder.endedMeetingWithUnsavedNotes { onOpenUnsavedNotes?(meeting) }
     }
@@ -759,7 +764,8 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
         recordRestButton.configure(symbol: nil, copy: MeetingPanelCopy.recordRestButton)
         openNotesButton.configure(symbol: nil, copy: MeetingPanelCopy.openNotesButton)
-        actionsStack.setViews([recordRestButton, openNotesButton], in: .leading)
+        reportProblemButton.configure(symbol: nil, copy: MeetingPanelCopy.reportProblemButton)
+        actionsStack.setViews([recordRestButton, openNotesButton, reportProblemButton], in: .leading)
         actionsStack.orientation = .horizontal
         actionsStack.spacing = Layout.buttonSpacing
         actionsStack.detachesHiddenViews = true

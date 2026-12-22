@@ -66,6 +66,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 - Log only through `Log.<category>`, never `NSLog`. An interpolated value is `<private>` unless the call marks it public. Mark a value public only when it can never hold meeting content. Error descriptions and tool output stay private.
 - Never log a Teams name, label text, window title, or source identifier.
 - Only the production `AppDelegate` turns on log files.
+- Problem reports (`ProblemReport`) never include device names, meeting or calendar titles, participant names, file paths, knowledge base names, API keys, or `localizedDescription`, never read the Keychain or trigger permission prompts, and never send anything without the user sending the email.
 - In zsh, `log` is a builtin, so run `/usr/bin/log`.
 - To inspect a live Mysli / Mysli RC run or analyze a meeting folder, run the read-only `just diagnose [--rc] [--sample]` and `just inspect-meeting [folder] [--rc]` commands rather than guessing log or meetings paths or acquiring `.lock`.
 

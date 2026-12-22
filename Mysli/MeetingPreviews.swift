@@ -18,7 +18,7 @@ import SwiftUI
     MeetingPreviews.controls(.saved)
 }
 
-#Preview("Meeting controls · Interrupted", traits: .fixedLayout(width: 300, height: 130)) {
+#Preview("Meeting controls · Interrupted", traits: .fixedLayout(width: 300, height: 170)) {
     MeetingPreviews.controls(.interrupted(reason: "The display disconnected."))
 }
 
@@ -97,7 +97,7 @@ private enum MeetingPreviews {
                 requestMicrophoneAccess: { false }, openURL: { _ in false }),
             root: { isolatedURL() }, capture: services, liveTranscriber: services,
             teamsSpeakerObserver: services, notifier: services, sleepPreventer: services,
-            alertStartFailure: { _, _ in false }, closeSavedNoticeLater: { _ in })
+            alertStartFailure: { _, _ in .dismiss }, closeSavedNoticeLater: { _ in })
         let panel = MeetingControlsPanel(
             recorder: recorder, settings: Settings(defaults: defaults.values, loginItem: PreviewLoginItem()),
             screens: PreviewScreens(all: [ScreenGeometry(frame: screenFrame, visibleFrame: screenFrame)]),
@@ -184,7 +184,7 @@ private final class InertMeetingServices: MeetingAudioCapturing, LiveTranscribin
     func begin(reason: String, keepDisplayAwake: Bool) -> Bool { false }
     func end() {}
     func start(into meeting: MeetingFolder, clock: RecordingClock,
-               onInterrupted: @escaping @MainActor (String) -> Void) async throws -> ActiveRecording {
+               onInterrupted: @escaping @MainActor (RecordingInterruption) -> Void) async throws -> ActiveRecording {
         throw MeetingStepError("Recording is unavailable in previews.")
     }
 

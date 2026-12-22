@@ -133,6 +133,7 @@ final class MeetingRecorderTests: XCTestCase {
     private var sleepPreventer: FakeSleepPreventer!
     private var hostTime = HostTime(seconds: 1_000)
     private var alerts: [String] = []
+    private var startFailureAction = MeetingRecorder.StartFailureAction.dismiss
     private var permissionWindows = 0
     private var stateChanges = 0
     private var controlsChanges = 0
@@ -168,7 +169,7 @@ final class MeetingRecorderTests: XCTestCase {
             sleepPreventer: sleepPreventer,
             alertStartFailure: { [unowned self] reason, offersPermissions in
                 alerts.append(reason)
-                return offersPermissions
+                return offersPermissions ? .openPermissions : startFailureAction
             },
             now: { localDate(2026, 10, 23, 14, 2) },
             hostNow: { [unowned self] in hostTime },
@@ -265,6 +266,29 @@ final class MeetingRecorderTests: XCTestCase {
 
         sut.dismissControls()
         XCTAssertNil(sut.controls)
+    }
+
+    func testAnInterruptionIsTheLastProblem() async {
+        await sut.toggleRecording()
+        let code = SafeProblemCode(error: MeetingCaptureError.unsupportedAudioFormat)
+
+        capture.interrupt(reason: "The audio format changed.", safeCode: code)
+
+        XCTAssertEqual(sut.lastProblem, ReportedProblem(kind: .recordingInterrupted, code: code,
+                                                        date: localDate(2026, 10, 23, 14, 2)))
+    }
+
+    func testReportProblemInTheStartAlertReportsTheOriginalError() async {
+        capture.startError = NSError(domain: "Test", code: 7)
+        startFailureAction = .reportProblem
+        var reported: [ReportedProblem?] = []
+        sut.onReportProblem = { [unowned self] in reported.append(sut.lastProblem) }
+
+        await sut.toggleRecording()
+
+        XCTAssertEqual(reported, [ReportedProblem(kind: .recordingStartFailed,
+                                                  code: SafeProblemCode(error: NSError(domain: "Test", code: 7)),
+                                                  date: localDate(2026, 10, 23, 14, 2))])
     }
 
     func testThePanelHearsOfStartPauseResumeStopAndTheNoticeClosing() async {
@@ -954,7 +978,7 @@ private final class DelayedCapture: FakeMeetingAudioCapture {
 
     @MainActor
     override func start(into meeting: MeetingFolder, clock: RecordingClock,
-                        onInterrupted: @escaping @MainActor (String) -> Void) async throws -> ActiveRecording {
+                        onInterrupted: @escaping @MainActor (RecordingInterruption) -> Void) async throws -> ActiveRecording {
         titles.append(MeetingFolder(url: meeting.url).title)
         let handle = try await super.start(into: meeting, clock: clock, onInterrupted: onInterrupted)
         if recordings.count == 1 { await withCheckedContinuation { release = $0 } }

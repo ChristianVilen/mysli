@@ -253,7 +253,7 @@ class MeetingNotesTestCase: XCTestCase {
             sleepPreventer: FakeSleepPreventer(),
             alertStartFailure: { [unowned self] reason, offersPermissions in
                 alerts.append(reason)
-                return offersPermissions
+                return offersPermissions ? .openPermissions : .dismiss
             },
             now: { [unowned self] in clock },
             hostNow: { [unowned self] in hostTime },

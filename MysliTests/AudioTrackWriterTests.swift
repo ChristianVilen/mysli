@@ -67,7 +67,8 @@ final class AudioTrackWriterTests: XCTestCase {
         }
 
         await fulfillment(of: [interrupted], timeout: 1)
-        XCTAssertEqual(recording.endReason, "Mysli could not match the audio clock (offset 90 s).")
+        XCTAssertEqual(recording.endInterruption, RecordingInterruption(
+            reason: "Mysli could not match the audio clock (offset 90 s).", safeCode: .audioClockOffset))
         for track in MeetingTrack.allCases {
             XCTAssertEqual(try frameCount(in: meeting.audioURL(track)), 0, "\(track)")
         }
@@ -88,7 +89,8 @@ final class AudioTrackWriterTests: XCTestCase {
         }
 
         await fulfillment(of: [interrupted], timeout: 1)
-        XCTAssertEqual(recording.endReason, "Mysli could not match the audio clock (offset -2 s).")
+        XCTAssertEqual(recording.endInterruption, RecordingInterruption(
+            reason: "Mysli could not match the audio clock (offset -2 s).", safeCode: .audioClockOffset))
     }
 
     /// ScreenCaptureKit can send no system audio while the Mac is silent, as in a waiting room.

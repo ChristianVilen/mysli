@@ -8,14 +8,14 @@ protocol MeetingAudioCapturing {
     /// A buffer can start before the origin; `RecordingClock` clips those frames.
     @MainActor
     func start(into meeting: MeetingFolder, clock: RecordingClock,
-               onInterrupted: @escaping @MainActor (_ reason: String) -> Void) async throws -> ActiveRecording
+               onInterrupted: @escaping @MainActor (RecordingInterruption) -> Void) async throws -> ActiveRecording
 }
 
 protocol ActiveRecording: AnyObject {
     /// Set on the main actor just before `onInterrupted` runs. The capture can
     /// end before `start` returns, while the caller cannot yet match the
     /// callback to this recording, so the caller checks this afterwards.
-    var endReason: String? { get }
+    var endInterruption: RecordingInterruption? { get }
     /// Converted buffers with file positions, for the live view. Omits inserted silence and
     /// converter drain output. Bounded and lossy (see `LiveAudioFeed`), with one reader per
     /// stream. Finishes when the recording stops or is interrupted.
@@ -73,7 +73,7 @@ private struct TrackTotals {
 final class ScreenCaptureMeetingAudio: MeetingAudioCapturing {
     @MainActor
     func start(into meeting: MeetingFolder, clock: RecordingClock,
-               onInterrupted: @escaping @MainActor (String) -> Void) async throws -> ActiveRecording {
+               onInterrupted: @escaping @MainActor (RecordingInterruption) -> Void) async throws -> ActiveRecording {
         let content: SCShareableContent
         do {
             content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -113,7 +113,7 @@ final class ScreenCaptureMeetingAudio: MeetingAudioCapturing {
     }
 }
 
-/// `rawValue` is for the log.
+/// `rawValue` is for the log and for a problem report.
 enum MeetingCaptureError: String, LocalizedError {
     case noDisplay
     case screenRecordingDeclined
@@ -152,8 +152,8 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
 
     let queue = DispatchQueue(label: "mysli.meeting-audio")
     @MainActor var stream: SCStream?
-    private(set) var endReason: String?
-    private let onInterrupted: @MainActor (String) -> Void
+    private(set) var endInterruption: RecordingInterruption?
+    private let onInterrupted: @MainActor (RecordingInterruption) -> Void
     private let writers: [MeetingTrack: AudioTrackWriter]
     private let feeds: [MeetingTrack: LiveAudioFeed]
     private let echoCanceller = MeetingEchoCanceller()
@@ -190,7 +190,7 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
 
     init(meeting: MeetingFolder, clock: RecordingClock,
          log: Log = .meeting,
-         onInterrupted: @escaping @MainActor (String) -> Void) throws {
+         onInterrupted: @escaping @MainActor (RecordingInterruption) -> Void) throws {
         self.log = log
         self.onInterrupted = onInterrupted
         var writers: [MeetingTrack: AudioTrackWriter] = [:]
@@ -214,6 +214,7 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
             log.notice("First \(String(describing: track), privacy: .public) buffer starts \(offsetText, privacy: .public) s after the clock origin (\(format))")
             guard !isRecordingStart || Self.firstBufferOffsets.contains(offset) else {
                 interrupt(reason: "\(Bundle.main.appName) could not match the audio clock (offset \(Int(offset.rounded())) s).",
+                          safeCode: .audioClockOffset,
                           cause: "the first buffer is \(offsetText, privacy: .public) s from the clock origin")
                 return
             }
@@ -225,6 +226,7 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
             try process(sampleBuffer, track: track, clock: clock)
         } catch {
             interrupt(reason: "\(Bundle.main.appName) could not write the audio file (\(error.localizedDescription)).",
+                      safeCode: SafeProblemCode(error: error),
                       cause: "could not process a \(String(describing: track), privacy: .public) buffer, \(ErrorTag(error))")
         }
     }
@@ -312,7 +314,9 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
         // Async: the SDK does not say which thread calls this, and a sync
         // hop from `queue` onto itself would deadlock.
         queue.async {
-            self.interrupt(reason: error.localizedDescription, cause: "the stream stopped with \(ErrorTag(error))")
+            self.interrupt(reason: error.localizedDescription,
+                           safeCode: SafeProblemCode(error: error),
+                           cause: "the stream stopped with \(ErrorTag(error))")
         }
     }
 
@@ -322,15 +326,17 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
         queue.sync { closeFiles() }
     }
 
-    /// `reason` is for the user and can hold an error description. `cause` is for the log.
-    private func interrupt(reason: String, cause: LogMessage) {
+    /// `reason` is for the screen and can hold an error description. `cause` is for the log. `safeCode` is
+    /// for a problem report.
+    private func interrupt(reason: String, safeCode: SafeProblemCode, cause: LogMessage) {
         guard !isClosed else { return }
         log.error("The recording was interrupted: \(cause)")
         closeFiles()
+        let interruption = RecordingInterruption(reason: reason, safeCode: safeCode)
         Task { @MainActor in
             stopStream()
-            endReason = reason
-            onInterrupted(reason)
+            endInterruption = interruption
+            onInterrupted(interruption)
         }
     }
 

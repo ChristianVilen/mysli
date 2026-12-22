@@ -104,10 +104,16 @@ final class MeetingRecorder {
         case shownByUser
     }
 
+    enum StartFailureAction: Equatable {
+        case dismiss
+        case openPermissions
+        case reportProblem
+    }
+
     private enum EndNotice {
         case saved(MeetingFolder)
         /// Stays until the user closes it, so the end of a recording is never missed.
-        case interrupted(reason: String)
+        case interrupted(RecordingInterruption)
     }
 
     private struct Session {
@@ -159,8 +165,7 @@ final class MeetingRecorder {
     private let teamsSpeakerObserver: any TeamsSpeakerObserving
     private let notifier: Notifying
     private let sleepPreventer: SleepPreventing
-    /// Returns true when the user chose Open Permissions.
-    private let alertStartFailure: @MainActor (_ reason: String, _ offersPermissions: Bool) -> Bool
+    private let alertStartFailure: @MainActor (_ reason: String, _ offersPermissions: Bool) -> StartFailureAction
     private let now: () -> Date
     private let hostNow: () -> HostTime
     private let closeSavedNoticeLater: @MainActor (@escaping @MainActor () -> Void) -> Void
@@ -193,6 +198,9 @@ final class MeetingRecorder {
     private var ended: (session: Session, folder: MeetingFolder)?
     /// The fault that the log already has.
     private var loggedMicrophoneFault: MicrophoneFault?
+    /// The last interruption or failed start, for a problem report. It stays until a recording starts,
+    /// because the user can report the problem long after its notice or alert closed.
+    private(set) var lastProblem: ReportedProblem?
     /// Runs only while recording; the displayed time stops while paused.
     private var displayTimer: Timer?
 
@@ -200,6 +208,7 @@ final class MeetingRecorder {
     /// status icon show. The menu reads the recorded time at each tick.
     var onChange: (() -> Void)?
     var onShowPermissions: (() -> Void)?
+    var onReportProblem: (() -> Void)?
     /// A meeting stopped or was interrupted, so its notes can be made. A quit leaves the meeting
     /// for the next launch and calls nothing.
     var onEnded: ((RecordedMeeting) -> Void)?
@@ -325,9 +334,9 @@ final class MeetingRecorder {
         case .idle(.saved?):
             guard !hidesMeetingText else { return nil }
             status = .saved
-        case .idle(.interrupted(let reason)?):
+        case .idle(.interrupted(let interruption)?):
             // Also on a shared screen: the user must know that nothing is recorded now.
-            status = .interrupted(reason: reason)
+            status = .interrupted(reason: interruption.reason)
         case .starting:
             guard !hidesMeetingText else { return nil }
             status = .starting
@@ -356,7 +365,7 @@ final class MeetingRecorder {
          teamsSpeakerObserver: any TeamsSpeakerObserving = TeamsSpeakerObserver(),
          notifier: Notifying = SystemNotifier.shared,
          sleepPreventer: SleepPreventing = IOKitSleepPreventer(log: .meeting),
-         alertStartFailure: @escaping @MainActor (String, Bool) -> Bool = MeetingRecorder.showStartFailureAlert,
+         alertStartFailure: @escaping @MainActor (String, Bool) -> StartFailureAction = MeetingRecorder.showStartFailureAlert,
          now: @escaping () -> Date = { Date() },
          hostNow: @escaping () -> HostTime = HostTime.now,
          closeSavedNoticeLater: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = { MeetingRecorder.after(6, $0) },
@@ -439,7 +448,7 @@ final class MeetingRecorder {
         if let missing {
             state = .idle(notice: nil)
             log.error("Meeting recording did not start: missing permission=\(missing.rawValue, privacy: .public)")
-            if alertStartFailure(missing.reason, true) { onShowPermissions?() }
+            if alertStartFailure(missing.reason, true) == .openPermissions { onShowPermissions?() }
             return nil
         }
         do {
@@ -469,8 +478,8 @@ final class MeetingRecorder {
                     }
                     return nil
                 }
-                if let reason = handle.endReason {
-                    endRecording(meeting, session: session, interruptedBecause: reason)
+                if let interruption = handle.endInterruption {
+                    endRecording(meeting, session: session, interruptedBecause: interruption)
                 } else {
                     Log.teams.notice(TeamsSpeakerRecording.startLine(enabled: namesEnabled,
                                                                      accessibilityGranted: permissions.accessibility))
@@ -528,6 +537,7 @@ final class MeetingRecorder {
                     }
                     let early = earlyTranscript?(meeting, meetingLanguage)
                     early?.start()
+                    lastProblem = nil
                     state = .active(ActiveMeeting(session: session, folder: meeting, lock: lock, handle: handle,
                                                   liveTask: liveTask, language: meetingLanguage,
                                                   isAutomaticLiveLanguage: isAutoLive,
@@ -546,7 +556,12 @@ final class MeetingRecorder {
             guard !Task.isCancelled else { return nil }
             let captureError = error as? MeetingCaptureError
             log.error("Meeting recording did not start: cause=\(captureError?.rawValue ?? ErrorTag(error).description, privacy: .public)")
-            if alertStartFailure(error.localizedDescription, captureError == .screenRecordingDeclined) { onShowPermissions?() }
+            lastProblem = ReportedProblem(kind: .recordingStartFailed, code: SafeProblemCode(error: error), date: now())
+            switch alertStartFailure(error.localizedDescription, captureError == .screenRecordingDeclined) {
+            case .openPermissions: onShowPermissions?()
+            case .reportProblem: onReportProblem?()
+            case .dismiss: break
+            }
         }
         return nil
     }
@@ -558,8 +573,8 @@ final class MeetingRecorder {
             var waiting: CheckedContinuation<ActiveRecording, any Error>? = continuation
             Task.immediate { @MainActor in
                 do {
-                    let handle = try await capture.start(into: meeting, clock: clock) { [weak self] reason in
-                        self?.handleInterruption(of: meeting, reason: reason)
+                    let handle = try await capture.start(into: meeting, clock: clock) { [weak self] interruption in
+                        self?.handleInterruption(of: meeting, interruption: interruption)
                     }
                     guard let caller = waiting else {
                         log.error("The capture started after its time limit, so it was stopped.")
@@ -737,21 +752,23 @@ final class MeetingRecorder {
         state = .active(active)
     }
 
-    private func handleInterruption(of meeting: MeetingFolder, reason: String) {
+    private func handleInterruption(of meeting: MeetingFolder, interruption: RecordingInterruption) {
         guard case .active(let active) = state, active.folder == meeting else { return }
         let recordedSeconds = active.state.clock.recordedTime(at: hostNow())
         let speakers = active.speakers?.finish(clock: active.state.clock, endingAt: hostNow()) ?? .empty
         active.endBackgroundWork()
-        endRecording(meeting, session: active.session, interruptedBecause: reason, recordedSeconds: recordedSeconds, speakers: speakers)
+        endRecording(meeting, session: active.session, interruptedBecause: interruption, recordedSeconds: recordedSeconds,
+                     speakers: speakers)
     }
 
-    private func endRecording(_ meeting: MeetingFolder, session: Session, interruptedBecause reason: String,
+    private func endRecording(_ meeting: MeetingFolder, session: Session, interruptedBecause interruption: RecordingInterruption,
                               recordedSeconds: TimeInterval = 0,
                               speakers: TeamsSpeakerEvidence = .empty) {
         log.notice("Meeting recording stopped (interrupted): recorded=\(Int(recordedSeconds)) s")
         ended = (session, meeting)
-        state = .idle(notice: .interrupted(reason: reason))
-        notifier.post(title: "Recording Stopped", body: MeetingPanelCopy.interruptedNotification(reason), onClick: nil)
+        lastProblem = ReportedProblem(kind: .recordingInterrupted, code: interruption.safeCode, date: now())
+        state = .idle(notice: .interrupted(interruption))
+        notifier.post(title: "Recording Stopped", body: MeetingPanelCopy.interruptedNotification(interruption.reason), onClick: nil)
         onEnded?(RecordedMeeting(folder: meeting, speakers: speakers))
     }
 
@@ -821,15 +838,19 @@ final class MeetingRecorder {
         return (try? MeetingTypedNotesFile.validate(boundedRendered)) != nil ? boundedRendered : nil
     }
 
-    static func showStartFailureAlert(reason: String, offersPermissions: Bool) -> Bool {
+    static func showStartFailureAlert(reason: String, offersPermissions: Bool) -> StartFailureAction {
         let alert = NSAlert()
         alert.messageText = "Recording Did Not Start"
         alert.informativeText = reason
-        alert.addButton(withTitle: offersPermissions ? "Open Permissions" : "OK")
-        if offersPermissions { alert.addButton(withTitle: "Cancel") }
+        if offersPermissions {
+            alert.addButton(withTitle: "Open Permissions")
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate()
+            return alert.runModal() == .alertFirstButtonReturn ? .openPermissions : .dismiss
+        }
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Report Problem…")
         NSApp.activate()
-        // Not inside the `&&`: that skipped the alert for every failure without a Permissions button.
-        let response = alert.runModal()
-        return offersPermissions && response == .alertFirstButtonReturn
+        return alert.runModal() == .alertSecondButtonReturn ? .reportProblem : .dismiss
     }
 }

@@ -83,6 +83,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var onCheckForUpdates: (() -> Void)?
     var onShowLog: (() -> Void)?
     var onAllowPermission: ((MysliPermission) -> Void)?
+    var onReportProblem: (() -> Void)?
     var onOpenKeyboardSettings: (() -> Void)?
     var onShowScreenshotShortcuts: (() -> Void)?
     var onShowLauncherShortcuts: (() -> Void)?
@@ -341,6 +342,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         logItem.target = self
         menu.addItem(logItem)
 
+        let reportProblemItem = NSMenuItem(title: "Report a Problem…", action: #selector(reportProblem), keyEquivalent: "")
+        reportProblemItem.target = self
+        menu.addItem(reportProblemItem)
+
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(title: "Quit \(Bundle.main.appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -368,6 +373,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func showWhatsNew() { onShowWhatsNew?() }
     @objc private func checkForUpdates() { onCheckForUpdates?() }
     @objc private func showLog() { onShowLog?() }
+    @objc private func reportProblem() { onReportProblem?() }
 
     func menuWillOpen(_ menu: NSMenu) {
         isOpen = true

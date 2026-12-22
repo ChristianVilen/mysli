@@ -74,7 +74,7 @@ final class MeetingControlsPanelTests: XCTestCase {
             liveTranscriber: liveTranscriber,
             notifier: FakeNotifier(),
             sleepPreventer: FakeSleepPreventer(),
-            alertStartFailure: { _, _ in false },
+            alertStartFailure: { _, _ in .dismiss },
             hostNow: { [unowned self] in hostTime },
             closeSavedNoticeLater: { _ in })
         sut = MeetingControlsPanel(
@@ -786,7 +786,7 @@ final class MeetingControlsPanelTests: XCTestCase {
                                                               appleHasModel: { _ in appleHasModel }),
                 notifier: FakeNotifier(),
                 sleepPreventer: FakeSleepPreventer(),
-                alertStartFailure: { _, _ in false },
+                alertStartFailure: { _, _ in .dismiss },
                 hostNow: { [unowned self] in hostTime },
                 closeSavedNoticeLater: { _ in })
             settings.liveTranslationTarget = Locale.Language(identifier: "en")

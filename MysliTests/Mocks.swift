@@ -380,7 +380,7 @@ class FakeNotifier: Notifying {
 }
 
 class FakeActiveRecording: ActiveRecording {
-    var endReason: String?
+    var endInterruption: RecordingInterruption?
     var levels = RecordingAudioLevels.silent
     /// By default a microphone that always sends sound, so only a test about it sees the warning.
     var activity = MicrophoneActivity(lastBuffer: HostTime(seconds: .infinity), lastSound: HostTime(seconds: .infinity))
@@ -419,11 +419,11 @@ class FakeMeetingAudioCapture: MeetingAudioCapturing {
     var holdAfterFiles: (@MainActor () async -> Void)?
     private(set) var recordings: [FakeActiveRecording] = []
     private(set) var clocks: [RecordingClock] = []
-    private var interruptHandler: (@MainActor (String) -> Void)?
+    private var interruptHandler: (@MainActor (RecordingInterruption) -> Void)?
 
     @MainActor
     func start(into meeting: MeetingFolder, clock: RecordingClock,
-               onInterrupted: @escaping @MainActor (String) -> Void) async throws -> ActiveRecording {
+               onInterrupted: @escaping @MainActor (RecordingInterruption) -> Void) async throws -> ActiveRecording {
         clocks.append(clock)
         if let startError, !startErrorAfterFiles { throw startError }
         for track in MeetingTrack.allCases {
@@ -435,15 +435,16 @@ class FakeMeetingAudioCapture: MeetingAudioCapturing {
         let recording = FakeActiveRecording()
         recordings.append(recording)
         if let reason = endsWhileStarting {
-            recording.endReason = reason
-            onInterrupted(reason)
+            let interruption = RecordingInterruption(reason: reason, safeCode: .audioClockOffset)
+            recording.endInterruption = interruption
+            onInterrupted(interruption)
         }
         return recording
     }
 
     @MainActor
-    func interrupt(reason: String) {
-        interruptHandler?(reason)
+    func interrupt(reason: String, safeCode: SafeProblemCode = .audioClockOffset) {
+        interruptHandler?(RecordingInterruption(reason: reason, safeCode: safeCode))
     }
 }
 

@@ -3,6 +3,11 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class LogWindowController: NSWindowController, NSWindowDelegate, WindowFinding {
+    /// The Range menu, in order. The other cases of `LogRange` are not for this window.
+    private static let ranges: [(title: String, range: LogRange)] = [
+        ("This launch", .thisLaunch), ("Today", .today), ("Last 7 days", .lastSevenDays), ("Everything kept", .everything)
+    ]
+
     let range = NSPopUpButton()
     let category = NSPopUpButton()
     let level = NSPopUpButton()
@@ -110,7 +115,7 @@ final class LogWindowController: NSWindowController, NSWindowDelegate, WindowFin
         refreshTask?.cancel()
         let token = UUID()
         generation = token
-        let filter = LogFilter(range: LogRange.allCases[range.indexOfSelectedItem],
+        let filter = LogFilter(range: Self.ranges[range.indexOfSelectedItem].range,
                                category: category.indexOfSelectedItem == 0 ? nil : category.titleOfSelectedItem,
                                errorsOnly: level.indexOfSelectedItem == 1, rowLimit: rowLimit)
         let date = now()
@@ -257,7 +262,7 @@ final class LogWindowController: NSWindowController, NSWindowDelegate, WindowFin
     }
 
     private func buildContent(in window: NSWindow) {
-        range.addItems(withTitles: ["This launch", "Today", "Last 7 days", "Everything kept"])
+        range.addItems(withTitles: Self.ranges.map(\.title))
         category.addItems(withTitles: ["All"] + Log.categories)
         level.addItems(withTitles: ["All", "Errors only"])
         let filters = NSStackView()

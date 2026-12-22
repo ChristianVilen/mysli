@@ -68,7 +68,7 @@ final class MeetingCombinedPanelTests: XCTestCase {
             permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
                                             microphoneAccess: { .granted }, requestMicrophoneAccess: { true }),
             root: { root }, capture: FakeMeetingAudioCapture(), liveTranscriber: live,
-            notifier: FakeNotifier(), sleepPreventer: FakeSleepPreventer(), alertStartFailure: { _, _ in false },
+            notifier: FakeNotifier(), sleepPreventer: FakeSleepPreventer(), alertStartFailure: { _, _ in .dismiss },
             hostNow: { HostTime(seconds: 1_000) }, closeSavedNoticeLater: { expire = $0 })
         let panel = MeetingControlsPanel(recorder: recorder, settings: settings, screens: CombinedTestScreens(),
                                          liveTranslator: FixedLiveTranslator.sample, displayOptions: { (true, true) })
@@ -152,7 +152,7 @@ final class MeetingCombinedPanelTests: XCTestCase {
             permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
                                             microphoneAccess: { .granted }, requestMicrophoneAccess: { true }),
             root: { root }, capture: FakeMeetingAudioCapture(), liveTranscriber: FakeLiveTranscriber(),
-            notifier: FakeNotifier(), sleepPreventer: FakeSleepPreventer(), alertStartFailure: { _, _ in false },
+            notifier: FakeNotifier(), sleepPreventer: FakeSleepPreventer(), alertStartFailure: { _, _ in .dismiss },
             closeSavedNoticeLater: { expire = $0 })
         let panel = MeetingControlsPanel(recorder: recorder,
                                         settings: Settings(defaults: UserDefaults(suiteName: UUID().uuidString)!, loginItem: FakeLoginItem()),
@@ -273,7 +273,7 @@ final class MeetingCombinedPanelTests: XCTestCase {
             permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
                                             microphoneAccess: { .granted }, requestMicrophoneAccess: { true }),
             root: { root }, capture: FakeMeetingAudioCapture(), liveTranscriber: FakeLiveTranscriber(),
-            notifier: FakeNotifier(), sleepPreventer: FakeSleepPreventer(), alertStartFailure: { _, _ in false },
+            notifier: FakeNotifier(), sleepPreventer: FakeSleepPreventer(), alertStartFailure: { _, _ in .dismiss },
             closeSavedNoticeLater: { expire = $0 })
         let panel = MeetingControlsPanel(recorder: recorder,
                                         settings: Settings(defaults: UserDefaults(suiteName: UUID().uuidString)!, loginItem: FakeLoginItem()),

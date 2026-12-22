@@ -168,7 +168,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         page.onChange = { [weak self] in self?.knowledgeBasesDidChange() }
         return page
     }
-    private lazy var help = SettingsLazy { [unowned self] in SettingsHelpView(openURL: openURL) }
+    private lazy var help = SettingsLazy { [unowned self] in
+        SettingsHelpView(openURL: openURL, onReportProblem: { [weak self] in self?.onReportProblem?() })
+    }
     var permissionsPage: SettingsPermissionsView { permissions.value }
     var aiPage: AISettingsView { ai.value }
     var knowledgeBasesPage: KnowledgeBasesSettingsView { knowledgeBases.value }
@@ -196,6 +198,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     var onClearLauncherHistory: (() -> Void)?
     var onKnowledgeBasesChanged: (() -> Void)?
     var onShowWhatsNew: (() -> Void)?
+    var onReportProblem: (() -> Void)?
     var onWindowOpened: ((SettingsPage) -> Void)?
     private weak var recordingShortcutRow: ShortcutRecorderRow?
 

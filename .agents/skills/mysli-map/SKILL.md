@@ -23,6 +23,7 @@ description: >-
 - **Hotkeys & screens:** `HotkeyManager.swift`, `HotkeyRegistration.swift` (`CarbonHotkeyRegistrar`), `CarbonHotkeyAPI.swift` (5-call OS seam), `HotkeyShortcut.swift`, `HotkeyHealth.swift`, `ShortcutRecorderRow.swift`, `SystemShortcutConflictGuide.swift` (Spotlight and screenshot conflict guide and section), `Screens.swift` (`ScreenGeometry`, `Screens` seam), `ScreenCoordinates.swift`.
 - **Notifications & permissions:** `Notifier.swift` (`Notifying`, `SystemNotifier`), `PermissionsManager.swift`, `RequiredPermissions.swift`, `PermissionListView.swift`, `PermissionGuide.swift`, `PermissionGuideController.swift`, `PermissionGuidePanel.swift`, `PermissionGuidePlacement.swift`, `PermissionGuideIconView.swift`, `PermissionGuidePreviews.swift`, `SystemSettingsWindow.swift`.
 - **Logs:** `Log.swift`, `LogOutput.swift`, `LogFiles.swift`, `LogFileReader.swift`, `LogFilter.swift`, `LogLine.swift`, `LogText.swift`, `LogWindowController.swift`, `AppStateLog.swift`.
+- **Problem report:** `ProblemReport.swift` (report text and `SafeProblemCode`), `ProblemReportContext.swift` (reads the app state), `ProblemReportMailer.swift` (mail app choice and `mailto:` draft), `AppleMailShare.swift`, `ProblemReportWindowController.swift`, `ProblemReportPreviews.swift`.
 - **Concurrency & process:** `OffMainActor.swift`, `ProcessCommandRunner.swift`, `ShellToolPaths.swift`.
 
 ## Settings & onboarding
