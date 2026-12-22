@@ -107,11 +107,11 @@ final class CalendarReminderNotifications: CalendarReminderNotifying {
               let string = userInfo["calendarToken"] as? String, let token = UUID(uuidString: string) else { return nil }
         let decoded: CalendarReminderAction
         switch (category, action) {
-        case (startCategory, startAction): decoded = .start
+        case (startCategory, startAction), (startCategory, UNNotificationDefaultActionIdentifier): decoded = .start
         case (endCategory, stopAction): decoded = .stop
         case (endCategory, continueAction): decoded = .continueRecording
         case (endCategory, UNNotificationDefaultActionIdentifier): decoded = .showControls
-        case (_, UNNotificationDefaultActionIdentifier), (_, UNNotificationDismissActionIdentifier): decoded = .dismiss
+        case (_, UNNotificationDismissActionIdentifier): decoded = .dismiss
         default: return nil
         }
         return (decoded, token)

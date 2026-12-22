@@ -324,7 +324,7 @@ Open **Settings → Knowledge Bases** to connect one or more local Markdown fold
 
 ### Get calendar reminders
 
-**Calendar reminders** on the Meetings page starts off. When it is on, an event offers **Start Recording**, then **Stop Recording** or **Continue Recording** at its end. Calendar reminders themselves never start or stop a recording by themselves.
+**Calendar reminders** on the Meetings page starts off. When it is on, an event offers **Start Recording**, then **Stop Recording** or **Continue Recording** at its end. A click on the start reminder itself also starts the recording, and a click on the end reminder shows the recording controls. Calendar reminders themselves never start or stop a recording by themselves.
 
 - **Remind me** sets the reminder to the event start, or to 1, 2, or 5 minutes before it.
 - **Remind for** can limit reminders to events with a Teams, Google Meet, or Zoom link.

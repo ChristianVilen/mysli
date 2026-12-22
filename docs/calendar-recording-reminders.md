@@ -1,6 +1,6 @@
 # Calendar recording reminders integration
 
-The integration is off by default. Eligible events offer **Start Recording**, then **Stop Recording** or **Continue Recording** at the end. Calendar reminders themselves never auto-start or auto-stop a recording; only a specific upcoming occurrence explicitly opted into per-meeting **Auto-record** (from Home or the Meeting Prep sheet) starts at its scheduled time. Calendar edits and permission loss never stop audio.
+The integration is off by default. Eligible events offer **Start Recording**, then **Stop Recording** or **Continue Recording** at the end. A click on the body of the start reminder does the same as **Start Recording** (decided by the user, 2026-12-22). A click on the body of the end reminder shows the recording controls. Calendar reminders themselves never auto-start or auto-stop a recording; only a specific upcoming occurrence explicitly opted into per-meeting **Auto-record** (from Home or the Meeting Prep sheet) starts at its scheduled time. Calendar edits and permission loss never stop audio.
 
 ## Settings and onboarding
 
