@@ -14,6 +14,7 @@ description: >-
 just check-rules                      # <0.1s mechanical AGENTS.md checks
 just test-one <TestClass>             # targeted unit test
 just test                             # full fast XCTest suite + scripts/check-tests.sh
+just test-stress                      # Thread Sanitizer + Main Thread Checker + random order
 just test-contract                    # opt-in macOS contract tests (fakes + real adapters, no prompts)
 just build-ui-tests                   # compile MysliUITests without touching the desktop
 just test-ui                          # run XCUITest smoke flows (ONLY when desktop is free!)

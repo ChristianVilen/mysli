@@ -1,0 +1,26 @@
+{
+  "configurations" : [
+    {
+      "id" : "A4E8C210-6F1A-4D2B-9C3E-71B5F8A04201",
+      "name" : "Thread Sanitizer + Random Order",
+      "options" : {
+        "mainThreadCheckerEnabled" : true,
+        "testExecutionOrdering" : "random",
+        "threadSanitizerEnabled" : true
+      }
+    }
+  ],
+  "defaultOptions" : {
+    "testTimeoutsEnabled" : true
+  },
+  "testTargets" : [
+    {
+      "target" : {
+        "containerPath" : "container:Mysli.xcodeproj",
+        "identifier" : "B20000040",
+        "name" : "MysliTests"
+      }
+    }
+  ],
+  "version" : 1
+}

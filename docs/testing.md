@@ -11,6 +11,7 @@ Mysli splits verification into separate layers so that fast checks stay fast whi
 | Layer | Command | Speed | What it proves | What it does not prove |
 | :--- | :--- | :--- | :--- | :--- |
 | Fast unit and format-matrix suite | `just test` | ~10 s | App rules, pure logic, wiring with fakes, audio format conversion (`1` to `9` channels, `8` to `96` kHz, Float32, Int16, Int32, interleaved and non-interleaved), and repo rules (`scripts/check-tests.sh`). | Real macOS services, window focus, permissions, capture, global hotkeys, or `AppDelegate` startup. |
+| Sanitizer and random-order stress suite | `just test-stress` | ~1.5 min | Data races (Thread Sanitizer with `halt_on_error=1`), background UI calls (Main Thread Checker), and test-order dependencies (`testExecutionOrdering: random`) across all of `MysliTests`. | Real macOS services, permissions, capture, or `AppDelegate` startup. |
 | macOS contract tests | `just test-contract` | <1 s | The same contract checks pass on both the test fakes and the real macOS adapters (`CoreAudioMicrophones`, `IOKitSleepPreventer`, `SystemFSEventsWatcher`, `CarbonHotkeyAPI`, and named `NativeDictationPasteboard`). | Seams that require permissions (Screen Recording, Accessibility, Microphone, Calendar, Notifications) or hardware devices not connected to the Mac. |
 | Opt-in real model and pasteboard tests | `just test-real`, `Real*Tests` | Seconds to minutes | Real Whisper or Apple speech transcription on audio fixtures, and real named `NSPasteboard` behavior (`RealDictationPasteboardTests`). | Live ScreenCaptureKit streams, Teams Accessibility trees, or real cloud APIs. |
 | Native UI snapshots | `just snapshots <surface> <dir>` | Seconds | Light and dark AppKit and SwiftUI rendering, padding, alignment rails, and clipping with synthetic data. | Window ordering, keyboard routing, live sheets, Liquid Glass compositing in off-screen renders, or VoiceOver. |
@@ -69,6 +70,17 @@ Running XCUITests against the real `AppDelegate` without adding test-mode branch
 
 When to run: run `just build-ui-tests` after changes to windows, menus, focus, sheets, or keyboard handling. Run `just test-ui` only when the user confirms the desktop is free (or in a dedicated VM).
 
+## Layer 4: Sanitizer and random-order stress plan (`just test-stress`)
+
+`MysliStress.xctestplan` (attached to `MysliStress.xcscheme`) runs `MysliTests` with Thread Sanitizer, Main Thread Checker, timeouts, and random test order.
+
+- `just test-stress` runs `scripts/test-stress.sh` into a separate derived-data directory (`build/stress`) so it never invalidates the normal `just test` build cache.
+- It exports `TEST_RUNNER_TSAN_OPTIONS=halt_on_error=1` so any data race aborts and fails the run immediately, then verifies the `.xcresult` summary.
+- Pass `--iterations N` to repeat tests until failure (`-run-tests-until-failure`) or `--only TestClass` to stress one class quickly (for example, `just test-stress --only StateMachineTests --iterations 5`).
+- `.github/workflows/nightly-stress.yml` runs `scripts/test-stress.sh --iterations 2` on a nightly schedule and via `workflow_dispatch`. It makes no release.
+
+When to run: after changing locks, async tasks, audio callbacks, or shared test doubles, and automatically every night in CI.
+
 ## Rules for writing honest tests
 
 - **Check the requirement, not the code.** Write assertions from what the user should observe, not by mirroring internal calls.
@@ -81,4 +93,3 @@ When to run: run `just build-ui-tests` after changes to windows, menus, focus, s
 1. **VoiceOver spoken-text checks inside `MysliUITests`.** Add `XCUIVoiceOverService` checks when running on macOS 27+ ([XCUIVoiceOverService](https://developer.apple.com/documentation/xcuiautomation/xcuivoiceoverservice)).
 2. **Independent verification pass.** Have a second agent that did not write the change check the built app against written pass and fail criteria, with screenshots as evidence.
 3. **Cloned macOS VM for full end-to-end runs.** Use a local macOS virtualization tool (such as Lume or Tart, within the macOS licence limit of two extra copies per Mac) with a seed VM that holds approved permissions and a fixed signing certificate.
-4. **Nightly sanitizer and stress plan.** Add a scheduled test plan with Thread Sanitizer, random test order, repetition, and runtime issues treated as failures.

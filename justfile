@@ -47,6 +47,10 @@ test-real:
 test-contract:
     scripts/test-contract.sh
 
+# Run MysliTests under Thread Sanitizer, Main Thread Checker, and random order (optional: --iterations N, --only Class)
+test-stress *args:
+    scripts/test-stress.sh {{args}}
+
 # Build the XCUITest target without running it (safe while the desktop is in use)
 build-ui-tests:
     xcodebuild -project Mysli.xcodeproj -scheme MysliUITests build-for-testing
