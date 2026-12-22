@@ -8,7 +8,7 @@ description: >-
 
 # Mysli Codebase Map
 
-`Mysli/` and `MysliTests/` are flat synchronized Xcode folders (never edit `project.pbxproj`). Most UI is AppKit; only ~10 files import SwiftUI. `CONTEXT.md` defines the domain terms. When a file is missing from this map, `ls Mysli | grep <Prefix>` finds its siblings: files of one feature share a prefix.
+`Mysli/`, `MysliTests/`, and `MysliUITests/` are flat synchronized Xcode folders (never edit `project.pbxproj` to add or remove files). Most UI is AppKit; only ~10 files import SwiftUI. `CONTEXT.md` defines the domain terms. When a file is missing from this map, `ls Mysli | grep <Prefix>` finds its siblings: files of one feature share a prefix.
 
 ## Core app, menu & window lifecycle
 

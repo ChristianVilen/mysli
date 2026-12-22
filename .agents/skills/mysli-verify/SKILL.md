@@ -13,9 +13,14 @@ description: >-
 ```bash
 just check-rules                      # <0.1s mechanical AGENTS.md checks
 just test-one <TestClass>             # targeted unit test
-just test                             # full XCTest suite + scripts/check-tests.sh
+just test                             # full fast XCTest suite + scripts/check-tests.sh
+just test-contract                    # opt-in macOS contract tests (fakes + real adapters, no prompts)
+just build-ui-tests                   # compile MysliUITests without touching the desktop
+just test-ui                          # run XCUITest smoke flows (ONLY when desktop is free!)
 just site-check                       # when touching site/ (Biome + Astro build)
 ```
+
+See `docs/testing.md` for what each layer proves, what it does not prove, and when to run it.
 
 `scripts/check-tests.sh` enforces:
 - Every test runs under `0.15 s` unless justified in `scripts/slow-tests-allowed.txt`.
@@ -55,26 +60,29 @@ Never treat a passing snapshot test as visual approval, and never inspect only t
 4. **Spacing rhythm & proportion:** Check hierarchy from title → subtitle → section heading → cards → composer/footer; verify sibling cards in a grid share equal height and top-align cleanly, and no cluster looks crammed beside a large empty void.
 5. **Dark, Light, and state coverage:** Check both appearances plus idle, populated, active/reader, and compact states; fix any visual flaw and re-render before running `just install-local`.
 
-## 3. Isolated preview host (`--uitesting`)
+## 3. Isolated preview host (`--uitesting`) & XCUITest smoke suite
 
 - Build Debug first (`just build`), then launch the built binary explicitly with `--uitesting` (starts `SettingsPreviewAppDelegate` with isolated `Mysli.TestHost` defaults, inert login item, and static menu).
+- `just build-ui-tests` compiles `MysliUITests` (`MysliUITests.xcscheme`) safely while the desktop is in use.
+- `just test-ui` launches `--uitesting` and drives real mouse and keyboard events for window activation, `.regular`/`.accessory` policy, keyboard tab/Find navigation, and `Escape`/`Command+W`. **Never run `just test-ui` while the user is using the desktop**; wait for explicit confirmation.
 - Never bind computer-use tools to an absent app — `getApp` can launch Mysli without `--uitesting`.
 - To test capture in a real build, run from a folder outside `/private/tmp` (macOS does not add apps in `/private/tmp` to Screen Recording).
 - To test a branch as a real installed app without touching `/Applications/Mysli.app`, use `just install-local` (installs `/Applications/Mysli RC.app`).
 
-## 4. Opt-in `Real*Tests`
+## 4. Opt-in contract tests & `Real*Tests`
 
-These skip unless their `TEST_RUNNER_MYSLI_*` env vars are set. Read the doc comment at the top of each file for the exact command:
-- `MysliTests/RealDictationPasteboardTests.swift`
-- `MysliTests/RealEarlyTranscriptTests.swift`
-- `MysliTests/RealLiveTranscriptTests.swift`
-- `MysliTests/RealMeetingAudioTests.swift`
-- `MysliTests/RealRoomLabelsTests.swift`
-- `MysliTests/WhisperKitTranscriberTests.swift` (`RealDictationSpeechTests`)
+- `just test-contract` runs every `MysliTests/*ContractTests.swift` class with `TEST_RUNNER_MYSLI_CONTRACT_TESTS=1` against both fakes and real macOS APIs (zero permission prompts, no macOS setting changes): `CoreAudioMicrophonesContractTests`, `SleepPreventingContractTests`, `FileWatcherContractTests`, `CarbonHotkeyContractTests`, and `DictationPasteboardContractTests`.
+- The `Real*Tests` classes skip unless their `TEST_RUNNER_MYSLI_*` env vars are set. Read the doc comment at the top of each file for the exact command:
+  - `MysliTests/RealDictationPasteboardTests.swift`
+  - `MysliTests/RealEarlyTranscriptTests.swift`
+  - `MysliTests/RealLiveTranscriptTests.swift`
+  - `MysliTests/RealMeetingAudioTests.swift`
+  - `MysliTests/RealRoomLabelsTests.swift`
+  - `MysliTests/WhisperKitTranscriberTests.swift` (`RealDictationSpeechTests`)
 
 Never run a real Teams AX probe (`scripts/teams-ax-probe.swift`) until the user confirms an active call. Never run real Claude/Gemini API calls unless the user provides a key for that purpose.
 
-## 5. Manual checks that unit tests & pictures do NOT prove
+## 5. Manual checks that automated layers do NOT prove
 
 Always report these as **not done** unless exercised in the real app:
-- Screen capture, window tiling, simulated paste, keyboard navigation, sheets, and VoiceOver.
+- Real `AppDelegate` startup, screen capture, window tiling, simulated paste, global hotkeys, and VoiceOver (and keyboard/sheet flows if `just test-ui` was not run).

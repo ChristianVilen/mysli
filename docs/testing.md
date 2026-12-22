@@ -1,0 +1,83 @@
+# Testing layers in Mysli
+
+Mysli has a fast unit suite of over 2,400 tests, yet most bugs seen in real use happened at the border with macOS, audio hardware, Teams, or external CLIs. Fakes replaced those borders, and some green tests asserted behavior that macOS rejects.
+
+Adding more fake-only unit tests will not close that gap. Research on agent-written tests points to the same pattern: mocks often diverge from the real system ([arXiv:2610.14629](https://arxiv.org/abs/2610.14629)), and tests generated from existing code often assert what the code does instead of what the user needs ([arXiv:2610.11835](https://arxiv.org/abs/2610.11835), [arXiv:2410.21136](https://arxiv.org/abs/2410.21136)).
+
+Mysli splits verification into separate layers so that fast checks stay fast while real macOS borders get checked in dedicated runs.
+
+## Test layers at a glance
+
+| Layer | Command | Speed | What it proves | What it does not prove |
+| :--- | :--- | :--- | :--- | :--- |
+| Fast unit and format-matrix suite | `just test` | ~10 s | App rules, pure logic, wiring with fakes, audio format conversion (`1` to `9` channels, `8` to `96` kHz, Float32, Int16, Int32, interleaved and non-interleaved), and repo rules (`scripts/check-tests.sh`). | Real macOS services, window focus, permissions, capture, global hotkeys, or `AppDelegate` startup. |
+| macOS contract tests | `just test-contract` | <1 s | The same contract checks pass on both the test fakes and the real macOS adapters (`CoreAudioMicrophones`, `IOKitSleepPreventer`, `SystemFSEventsWatcher`, `CarbonHotkeyAPI`, and named `NativeDictationPasteboard`). | Seams that require permissions (Screen Recording, Accessibility, Microphone, Calendar, Notifications) or hardware devices not connected to the Mac. |
+| Opt-in real model and pasteboard tests | `just test-real`, `Real*Tests` | Seconds to minutes | Real Whisper or Apple speech transcription on audio fixtures, and real named `NSPasteboard` behavior (`RealDictationPasteboardTests`). | Live ScreenCaptureKit streams, Teams Accessibility trees, or real cloud APIs. |
+| Native UI snapshots | `just snapshots <surface> <dir>` | Seconds | Light and dark AppKit and SwiftUI rendering, padding, alignment rails, and clipping with synthetic data. | Window ordering, keyboard routing, live sheets, Liquid Glass compositing in off-screen renders, or VoiceOver. |
+| XCUITest smoke suite | `just build-ui-tests`, `just test-ui` | ~45 s | Real window server behavior in the `--uitesting` preview host: window opens active in front, `.regular` and `.accessory` activation policy switches, keyboard tab navigation, `Command+F`, `Command+,`, `Escape` on sheets and find bars, and `Command+W`. | Real `AppDelegate` startup, onboarding, real hotkeys, ScreenCaptureKit capture, dictation, tiling, clipboard history, Launcher, or user preferences. |
+| Manual check in Mysli RC | `just install-local` | Minutes | End-to-end behavior in the signed app with real permissions, audio devices, Spaces, global hotkeys, paste, and VoiceOver. | Automated regression coverage across every change. |
+
+## Layer 1: Fast suite (`just test`)
+
+`just test` runs `MysliTests` in parallel and then runs `scripts/check-tests.sh`.
+
+- Every test must stay under `0.1 s` (`scripts/check-tests.sh` fails above `0.15 s` unless the test is justified in `scripts/slow-tests-allowed.txt`).
+- Tests in `just test` use fakes, temporary folders, and isolated defaults. They never touch the Keychain, the network, the login shell, real capture, EventKit, Teams Accessibility, notification delivery, permission prompts, model downloads, the log folder, or `~/mysli-meetings`.
+- `MysliTests/AudioFormatMatrixTests.swift` runs synthetic buffers (`1, 2, 3, 4, 5, 8, 9` channels, `8` to `96` kHz, Float32, Int16, and Int32, interleaved and non-interleaved) through `MultichannelMixer`, `AudioTrackWriter`, `ScreenCaptureRecording`, `DictationPCMAccumulator`, and `DictationMicrophone` without audio hardware or permissions.
+
+When to run: after every code change, before finishing any task, and on every pull request in CI. Wrap `xcodebuild` and `just test` with `lockf /tmp/mysli-xcodebuild.lock` when other agents run in parallel.
+
+## Layer 2: Contract tests (`just test-contract`)
+
+A fake that makes an untested assumption about macOS hides bugs. Contract tests run the same assertions against both the test fake and the real macOS implementation, following the pattern described in [Software Engineering at Google, Chapter 13](https://abseil.io/resources/swe-book/html/ch13.html) and [Martin Fowler's ContractTest note](https://martinfowler.com/bliki/ContractTest.html).
+
+- Contract tests live in `MysliTests/*ContractTests.swift` and skip during `just test` unless `TEST_RUNNER_MYSLI_CONTRACT_TESTS=1` is set.
+- `scripts/test-contract.sh` discovers every `*ContractTests.swift` file and runs it with `TEST_RUNNER_MYSLI_CONTRACT_TESTS=1`.
+- Contract tests in `just test-contract` must need zero permission prompts, must never change macOS settings or default devices, and must never touch user files, Keychain entries, or the general clipboard.
+- Current contract suites:
+  - `CoreAudioMicrophonesContractTests`: checks `DictationTestMicrophones`, `FixedMicrophones`, and real `CoreAudioMicrophones` against `DictationMicrophoneListing`, checks `CoreAudioInput.deviceID(uid:)` and `defaultInputFormat()`, and verifies process-private `CADefaultDeviceAggregate` filtering without changing the system default input.
+  - `SleepPreventingContractTests`: checks `FakeSleepPreventer` and real `IOKitSleepPreventer` against `SleepPreventing`, and verifies `PreventUserIdleSystemSleep`, `PreventUserIdleDisplaySleep`, `end()`, and `deinit` release via `IOPMCopyAssertionsByProcess`.
+  - `FileWatcherContractTests`: checks `FakeFileWatcher` and real `SystemFSEventsWatcher` against `LauncherFileWatching` (including empty-root rejection and restart) and verifies real FSEvents create delivery in a temporary directory.
+  - `CarbonHotkeyContractTests`: checks `FakeHotkeySystem` and real `CarbonHotkeyAPI` using an unused key combination (`Control+Option+Shift+Command+F19`), including `CopySymbolicHotKeys`, handler install/remove, exclusive duplicate rejection across shortcuts, and re-registration after release.
+  - `DictationPasteboardContractTests`: checks `DictationTestPasteboard` and real `NativeDictationPasteboard` (backed by a unique named `NSPasteboard`, never `NSPasteboard.general`) for multi-item round-trip, transient marker, first-read callback without changing `changeCount`, restore, and clear.
+
+When to run: whenever you change a macOS adapter or its fake, and before cutting a release.
+
+## Layer 3: XCUITest smoke suite (`just build-ui-tests`, `just test-ui`)
+
+`MysliUITests` is a separate UI test target in a synchronized `MysliUITests/` folder with its own scheme (`MysliUITests.xcscheme`), so `just test` never runs it.
+
+- `just build-ui-tests` builds `Mysli.app` and `MysliUITests.xctest` with `build-for-testing` without launching the app or touching the desktop.
+- `just test-ui` runs `scripts/test-ui.sh`, which first checks whether `io.github.christianvilen.mysli` is already running and exits with an error without quitting it (so `XCUIApplication.launch()` cannot terminate a running Mysli and erase its clipboard history). A running Mysli RC (`io.github.christianvilen.mysli.rc`) is ignored. When clear, it launches the built app with `--uitesting` (`SettingsPreviewAppDelegate`), drives the real window server, and checks four flows:
+  1. First ordinary window opens in front, activates the app, and accepts `Command+,` from the keyboard.
+  2. Opening a second ordinary window (**Report a Problem** from **Settings -> Help**) keeps the app `.regular`; closing it with `Command+W` keeps `.regular`; closing the last window with `Command+W` returns the app to `.accessory` without quitting.
+  3. Switching tabs with the keyboard (`Down` arrow in the workspace sidebar), opening the native find bar in **Meetings** with `Command+F`, and searching **Settings** with `Command+F` all accept input and dismiss cleanly on `Escape`.
+  4. `Escape` closes the **Meeting Prep** sheet without closing the workspace window, and `Command+W` then closes the window.
+
+### Limits of `--uitesting` and what a real `AppDelegate` run needs
+
+`--uitesting` runs `SettingsPreviewAppDelegate`, not `AppDelegate`. It exercises the real window server, `OrdinaryWindowActivation.shared`, `StatusMenu.applicationMenu()`, `WorkspaceWindowController`, hosted `SettingsWindowController`, `ProblemReportWindowController`, `MeetingPrepSheetController`, and `MeetingViewerDetailController` on temporary synthetic meetings. It does not exercise `AppDelegate` launch wiring, onboarding, `HotkeyManager`, `PermissionsManager`, recording, dictation, capture, tiling, clipboard history, Launcher, or `SparkleUpdater`.
+
+Running XCUITests against the real `AppDelegate` without adding test-mode branches to `AppDelegate` requires:
+
+1. An isolated macOS user account or cloned macOS VM so `AppDelegate` does not touch the developer's preferences, Keychain, `~/Library/Logs/Mysli/`, or `~/mysli-meetings`.
+2. A stable signing identity so macOS TCC permission grants (Accessibility, Screen Recording, Microphone) stay valid across rebuilds. Ad-hoc signing loses grants on every build.
+3. A stopped seed VM with permissions approved once by hand, cloned fresh for each test run. Apple DTS recommends this pattern for macOS CI because an MDM profile cannot grant Screen Recording, Microphone, or Input Monitoring, and direct TCC database edits are unsupported ([Apple Developer Forums 834560](https://developer.apple.com/forums/thread/834560), [macOS TCC reset docs](https://developer.apple.com/documentation/xcode/resetting-access-to-protected-resources-in-macos)).
+4. An unlocked desktop dedicated to the test run, because XCUITest drives the real pointer and keyboard and cannot run alongside interactive work. On a dedicated test machine or VM, `automationmodetool enable-automationmode-without-authentication` avoids the interactive password prompt for UI automation.
+
+When to run: run `just build-ui-tests` after changes to windows, menus, focus, sheets, or keyboard handling. Run `just test-ui` only when the user confirms the desktop is free (or in a dedicated VM).
+
+## Rules for writing honest tests
+
+- **Check the requirement, not the code.** Write assertions from what the user should observe, not by mirroring internal calls.
+- **See every new test fail first.** Break the production code or run the test against the old code, observe the failure, and then restore the fix.
+- **Explain changed assertions.** Whenever you change an existing assertion, write the reason in the commit message.
+- **Document fake provenance.** Every fake of a macOS API must include a comment stating where its behavior was observed: a real run, Apple documentation, or not verified.
+
+## Next steps not included yet
+
+1. **Seeded state-machine tests in the fast suite.** Drive random action sequences (record, pause, resume, stop, quit; window open and close; dictation hold, cancel, and paste restore) against a simple state model to catch ordering and race bugs.
+2. **VoiceOver and accessibility audits inside `MysliUITests`.** Call `performAccessibilityAudit` on macOS 14+ and, when on macOS 27+, `XCUIVoiceOverService` to catch missing labels and broken focus trees ([Apple Accessibility Audits](https://developer.apple.com/documentation/accessibility/performing-accessibility-audits-for-your-app), [XCUIVoiceOverService](https://developer.apple.com/documentation/xcuiautomation/xcuivoiceoverservice)).
+3. **Independent verification pass.** Have a second agent that did not write the change check the built app against written pass and fail criteria, with screenshots as evidence.
+4. **Cloned macOS VM for full end-to-end runs.** Use a local macOS virtualization tool (such as Lume or Tart, within the macOS licence limit of two extra copies per Mac) with a seed VM that holds approved permissions and a fixed signing certificate.
+5. **Nightly sanitizer and stress plan.** Add a scheduled test plan with Thread Sanitizer, random test order, repetition, and runtime issues treated as failures.

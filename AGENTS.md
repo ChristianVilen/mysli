@@ -8,7 +8,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 
 - Build with `xcodebuild -project Mysli.xcodeproj -scheme Mysli build`, and test with the `test` action. The project uses the Swift 6.2 compiler in Swift 5 language mode, for macOS 26.0 or later.
 - Keep the `-enable-upcoming-feature IsolatedDefaultValues` flag of the Mysli target until the project moves to Swift 6 mode.
-- Xcode compiles every file in `Mysli/` and `MysliTests/`, because they are synchronized folders. Never edit `Mysli.xcodeproj/project.pbxproj` to add or remove a file. To keep a file out of the build, put it outside these folders.
+- Xcode compiles every file in `Mysli/`, `MysliTests/`, and `MysliUITests/`, because they are synchronized folders. Never edit `Mysli.xcodeproj/project.pbxproj` to add or remove a file. To keep a file out of the build, put it outside these folders.
 - The packages are `argmax-oss-swift` (pinned to 1.1.1), Sparkle (pinned to 2.10.1), and the vendored local `Packages/CSpeexDSP`. Only `WhisperKitTranscriber.swift`, `SpeakerKitRoomLabeller.swift`, and their tests import WhisperKit or SpeakerKit. Only `SparkleUpdater.swift` imports Sparkle. Only `SpeexEchoCanceller.swift` imports CSpeexDSP. Only `AppleOnDevicePolisher.swift` imports FoundationModels.
 - Signing for a release is in `scripts/build-release.sh`. Never add a team ID, a signing identity, or Hardened Runtime to the project file, so that a plain build works for a person who is not in the team.
 - Only `just release`, a manual run of `.github/workflows/release.yml`, makes a public release (decided by the user, 2026-12-03: no push, schedule, or other trigger). It signs, notarizes, publishes the DMG, the zip, and the appcast, and updates the Homebrew cask. A push to `main` makes no release. To test a branch in the real app, use `just install-local`, which makes no release. It installs the separate app Mysli RC, with its own bundle identifier and preferences and no update feed, and never touches `/Applications/Mysli.app`. `just build-release` and `just package-local` stay on this Mac.
@@ -25,6 +25,8 @@ Keep this file short. Add a rule only when an agent would break it without being
 ## Tests
 
 - Test each rule once, at the type that owns it. An integration test checks only the wiring: one path that shows the parts connect, and the rules that exist only in the wiring.
+- Check the requirement, not the code. Show that every new test can fail before passing, and state the reason in the commit message whenever you change an old assertion.
+- A fake of macOS must say in a comment where its behavior was seen: real run, Apple documentation, or not verified.
 - Do not test what cannot fail. That is a value written in the code (UI words, defaults, constant ranges), Apple framework behavior, or code that only passes a call on. Do test contracts with the outside: defaults keys, file formats on disk, and CLI arguments. Pin a measured value with one short test.
 - Never wait in real time. Inject the clock, the timer, the interval, or the limit.
 - Every test runs in under 0.1 s. `just test` runs the full suite and `scripts/check-tests.sh` (which also runs `scripts/check-rules.sh`). It fails for a test over 0.15 s without a reason in `scripts/slow-tests-allowed.txt`, for violated repo rules, or when this file is over 150 lines. XCTest adds up to about 0.12 s to some async tests at random, so the script allows that much.
@@ -32,10 +34,11 @@ Keep this file short. Add a rule only when an agent would break it without being
 - XCTest starts a passive host that never constructs `AppDelegate`, and `--uitesting` starts the isolated `SettingsPreviewAppDelegate`. `AppDelegate` has no test-mode branches.
 - Xcode Canvas uses the passive host in Debug builds. Use sample data and inert services in `#Preview`. Import SwiftUI in preview files so Xcode can compile the code it generates for the Canvas.
 - Computer-use `getApp` can launch Mysli without `--uitesting`. Start the isolated preview explicitly before binding to it; never bind to an absent app for verification.
-- Tests use fakes, temporary folders, and isolated defaults. They never use the Keychain, the network, the login shell, real capture, EventKit, Teams Accessibility, notification delivery, permission prompts, model downloads, the log folder, or `~/mysli-meetings`. The calendar source `"synthetic"` is for tests only.
-- The `Real*Tests` classes and the picture writers (`MYSLI_*_SNAPSHOTS`) are opt-in. They skip unless their variables are set, and the comment above each one gives its command (or use `just snapshots <surface> <dir>`). xcodebuild passes a variable to the tests only with the `TEST_RUNNER_` prefix.
+- Fast-suite tests (`just test`) use fakes, temporary folders, and isolated defaults. They never use the Keychain, the network, the login shell, real capture, EventKit, Teams Accessibility, notification delivery, permission prompts, model downloads, the log folder, or `~/mysli-meetings`. The calendar source `"synthetic"` is for tests only.
+- Contract tests (`*ContractTests`, run with `just test-contract`), `Real*Tests`, and picture writers (`MYSLI_*_SNAPSHOTS`) are opt-in and skip in `just test` unless their `TEST_RUNNER_` variables are set (or use `just snapshots <surface> <dir>`). Contract tests run against both fakes and real macOS APIs without showing permission prompts or changing macOS settings.
+- `MysliUITests` (`just build-ui-tests`, `just test-ui`) runs against `--uitesting` in its own scheme and never runs in `just test`. `just test-ui` drives the real mouse and keyboard; run it only when the user confirms the desktop is free. See `docs/testing.md` for all layers.
 - Before `just install-local` or reporting a UI change done, inspect rendered light and dark snapshots against the visual review gate in `.agents/skills/mysli-verify/SKILL.md` (inner card padding, outer margins, alignment rails, spacing rhythm).
-- Unit tests and pictures do not prove that capture, tiling, paste, keyboard use, sheets, or VoiceOver work in the real app. Report those checks as not done.
+- Unit tests, pictures, and `--uitesting` UI tests do not prove that `AppDelegate`, capture, tiling, paste, global hotkeys, or VoiceOver work in the real app. Report unrun checks as not done.
 
 ## App-wide rules
 
