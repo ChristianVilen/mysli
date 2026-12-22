@@ -34,8 +34,8 @@ enum TeamsScanLimit: String, Sendable {
         case .windows: 8
         // The meeting window of a real call on 2026-11-25 grew past 512 nodes.
         case .nodes: 2048
-        // The participant strip beside a shared screen reaches depth 27.
-        case .depth: 32
+        // The participant strip beside a shared screen reaches depth 27. A call with one person on 2026-12-22 went past 32.
+        case .depth: 64
         case .children: 40
         // UTF-8 bytes of one label.
         case .text: 256

@@ -471,7 +471,7 @@ final class TeamsAccessibilityTests: XCTestCase {
         XCTAssertEqual(TeamsAccessibility(reader: children).snapshot().result, .unnamed(.scanLimit(.children)))
         let depth = FakeTeamsAX.meeting()
         depth.nodes[0]!.children += [10]
-        for node in 10...42 { depth.nodes[node] = .init(children: node == 42 ? [] : [node + 1]) }
+        for node in 10...74 { depth.nodes[node] = .init(children: node == 74 ? [] : [node + 1]) }
         XCTAssertEqual(TeamsAccessibility(reader: depth).snapshot().result, .unnamed(.scanLimit(.depth)))
         let nodes = FakeTeamsAX.meeting()
         nodes.nodes[0]!.children += Array(10..<48)
