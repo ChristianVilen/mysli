@@ -1,5 +1,26 @@
 import Cocoa
 
+/// Tells its owner when its subviews have their frames.
+final class MeetingDrawerContent: NSView {
+    var onLayout: (() -> Void)?
+
+    override func layout() {
+        super.layout()
+        onLayout?()
+    }
+}
+
+/// AppKit treats an animated window frame as a live resize. At its end, a text view scrolls by itself (seen on
+/// macOS 27.3), which would look like a scroll by the user.
+private final class MeetingTranscriptTextView: NSTextView {
+    var keepingPlace: ((() -> Void) -> Void)?
+
+    override func viewDidEndLiveResize() {
+        guard let keepingPlace else { return super.viewDidEndLiveResize() }
+        keepingPlace { super.viewDidEndLiveResize() }
+    }
+}
+
 /// Owns rows, follow state, and scroll position. The panel owns visibility and geometry.
 final class MeetingTranscriptDrawer: NSView {
     private typealias Layout = MeetingControlsPanel.Layout
@@ -20,6 +41,8 @@ final class MeetingTranscriptDrawer: NSView {
         return view
     }()
     private let background = MeetingPanelFill(color: Colors.drawer, radius: Layout.cornerRadius, rounded: .bottom)
+    /// All that fades when the drawer opens or closes. The background does not fade, because the window behind it is clear.
+    let fadingContent = MeetingDrawerContent()
     private let pillEdge = MeetingAuroraSeamView()
     private let header = NSStackView()
     private let draftLabel = NSTextField.makeLabel(size: 11.5, color: .secondaryLabelColor)
@@ -35,7 +58,7 @@ final class MeetingTranscriptDrawer: NSView {
     private let translationNotice = NSTextField.makeWrappingLabel(size: 11.5, color: .secondaryLabelColor)
     private var renderedLiveLanguage: (visible: Bool, override: String?, detected: String?)?
     private var renderedTranslation: (targetTag: String?, supportedTags: [String], status: LiveTranslationStatus)?
-    private let transcriptView = NSTextView()
+    private let transcriptView = MeetingTranscriptTextView()
     private let scrollView = NSScrollView()
     private let transcriptFade = MeetingTranscriptFade()
     private lazy var returnToLiveButton = MeetingPanelButton(fill: Colors.solid, floats: true, target: self,
@@ -89,7 +112,6 @@ final class MeetingTranscriptDrawer: NSView {
         background.rounded = above ? .top : .bottom
     }
 
-    /// Nil while the drawer is closed.
     func showMessage(for status: LiveTranscript.Status?) {
         let message = status.flatMap(MeetingPanelCopy.message(for:))
         messageStack.isHidden = message == nil
@@ -260,9 +282,18 @@ final class MeetingTranscriptDrawer: NSView {
         renderReturnToLive()
     }
 
-    override func layout() {
-        super.layout()
-        sizeTranscript()
+    /// The new size of the text can move the scroll position, so a transcript that follows goes back to its end.
+    private func contentLaidOut() {
+        ignoringScroll {
+            sizeTranscript()
+            guard follow.isFollowing, !transcript.rows.isEmpty else { return }
+            scrollView.contentView.scroll(to: end)
+        }
+    }
+
+    private var end: NSPoint {
+        let clip = scrollView.contentView
+        return clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: transcriptView.bounds.maxY), size: clip.bounds.size)).origin
     }
 
     private func sizeTranscript() {
@@ -305,19 +336,20 @@ final class MeetingTranscriptDrawer: NSView {
         renderReturnToLive()
     }
 
+    /// Call with the rows and the size that it opens with, before it shows.
     func opened() {
         follow.returnToLive()
         scrollToEnd(animated: false)
         renderReturnToLive()
-        guard !reduceMotion() else {
-            alphaValue = 1
-            return
-        }
-        alphaValue = 0
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = Layout.fadeDuration
-            animator().alphaValue = 1
-        }
+    }
+
+    /// Lets go of all meeting text.
+    func clear() {
+        showMessage(for: nil)
+        showBehind(nil)
+        follow.returnToLive()
+        showRows([])
+        renderReturnToLive()
     }
 
     func returnToLive() {
@@ -341,8 +373,7 @@ final class MeetingTranscriptDrawer: NSView {
         superview?.layoutSubtreeIfNeeded()
         let clip = scrollView.contentView
         sizeTranscript()
-        let end = clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: transcriptView.bounds.maxY),
-                                                  size: clip.bounds.size)).origin
+        let end = self.end
         guard animated else {
             ignoringScroll {
                 clip.scroll(to: end)
@@ -468,6 +499,16 @@ final class MeetingTranscriptDrawer: NSView {
         topStack.detachesHiddenViews = true
         topStack.isHidden = true
 
+        transcriptView.keepingPlace = { [weak self] work in
+            guard let self else { return work() }
+            let clip = scrollView.contentView
+            let place = clip.bounds.origin
+            ignoringScroll {
+                work()
+                clip.scroll(to: place)
+                self.scrollView.reflectScrolledClipView(clip)
+            }
+        }
         transcriptView.isEditable = false
         transcriptView.isSelectable = true
         transcriptView.isRichText = true
@@ -503,11 +544,17 @@ final class MeetingTranscriptDrawer: NSView {
         transcriptFade.isHidden = true
         let body = NSLayoutGuide()
         addLayoutGuide(body)
-        for view in [pillEdge, header, topStack, scrollView, transcriptFade, returnToLiveButton, grip] as [NSView] {
+        fadingContent.onLayout = { [weak self] in self?.contentLaidOut() }
+        fadingContent.frame = bounds
+        fadingContent.autoresizingMask = [.width, .height]
+        addSubview(fadingContent)
+        for view in [pillEdge, header, topStack, scrollView, transcriptFade, returnToLiveButton] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(view)
+            fadingContent.addSubview(view)
         }
-        // While the window grows from the pill alone, the drawer is shorter than its parts.
+        grip.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(grip)
+        // Before it opens for the first time, the drawer can be shorter than its parts.
         let gripAtFarEdgeBelow = grip.bottomAnchor.constraint(equalTo: bottomAnchor)
         let headerAtFarEdgeAbove = header.bottomAnchor.constraint(equalTo: bottomAnchor)
         for constraint in [gripAtFarEdgeBelow, headerAtFarEdgeAbove] { constraint.priority = .defaultHigh }

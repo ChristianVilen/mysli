@@ -26,6 +26,32 @@ private final class ImmediateWhisperLiveTranscriber: AutomaticLiveTranscribing, 
     }
 }
 
+/// Holds each motion until the test ends it. In a separate program on macOS 27.3, `animator().setFrame` returned
+/// at once with the frame unchanged, a new animation or one without a duration ended the old one and called its
+/// completion, and the window had its target frame at the completion.
+@MainActor
+private final class HeldMotions {
+    private var held: [(changes: () -> Void, completion: () -> Void)] = []
+    var count: Int { held.count }
+
+    func run(_ duration: TimeInterval, _ changes: @escaping () -> Void, _ completion: @escaping () -> Void) {
+        held.append((changes, completion))
+    }
+
+    /// The newest motion reaches its target.
+    func finish() {
+        guard let motion = held.last else { return XCTFail("no motion runs") }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            motion.changes()
+        }
+        motion.completion()
+    }
+
+    /// The completion of a motion that another one, or a stop, replaced.
+    func completeLate(_ index: Int) { held[index].completion() }
+}
+
 @MainActor
 final class MeetingControlsPanelTests: XCTestCase {
     private static let suite = "MeetingControlsPanelTests"
@@ -49,6 +75,7 @@ final class MeetingControlsPanelTests: XCTestCase {
     private var announcements: [(text: String, priority: NSAccessibilityPriorityLevel)] = []
     private var reduceMotion = true
     private var reduceTransparency = false
+    private let motions = HeldMotions()
     /// The pointer the panel's drags read, in screen coordinates.
     private var mouseLocation = CGPoint.zero
     private var recorder: MeetingRecorder!
@@ -82,7 +109,8 @@ final class MeetingControlsPanelTests: XCTestCase {
             announce: { [unowned self] in announcements.append(($0, $1)) },
             displayOptions: { [unowned self] in (reduceMotion, reduceTransparency) },
             mouseLocation: { [unowned self] in mouseLocation },
-            constrainFrame: { $0 })
+            constrainFrame: { $0 },
+            runMotion: { [motions] in motions.run($0, $1, $2) })
         sut.bindRecorder()
     }
 
@@ -521,15 +549,9 @@ final class MeetingControlsPanelTests: XCTestCase {
         sut.openTranscript()
 
         XCTAssertLessThan(Date().timeIntervalSince(start), 0.1)
-        XCTAssertEqual(sut.animationResizeTime(sut.frame), 0)
+        XCTAssertEqual(motions.count, 0)
         XCTAssertEqual(sut.frame.height, closed.height + 280)
         XCTAssertEqual(sut.frame.maxY, closed.maxY)
-    }
-
-    func testWithoutReduceMotionTheDrawerGrowsIntoPlace() {
-        reduceMotion = false
-
-        XCTAssertGreaterThan(sut.animationResizeTime(sut.frame), 0)
     }
 
     func testWithReduceTransparencyThePillHasNoGlass() async {
@@ -819,6 +841,224 @@ final class MeetingControlsPanelTests: XCTestCase {
 
         XCTAssertEqual(whisperDrivenStarts, 0)
         XCTAssertEqual(appleDrivenStarts, 1)
+    }
+
+    private var drawer: MeetingTranscriptDrawer { allViews.lazy.compactMap { $0 as? MeetingTranscriptDrawer }.first! }
+    private var picturesOfNotes: [NSView] { allViews.filter { $0 is MeetingNotesPicture } }
+
+    /// A recording with one live row and a compact panel, from where every open and close is a motion.
+    private func startMeetingWithMotion() async {
+        await startMeeting()
+        await deliver(.system, "Let's ship on Friday.", from: 0, to: 2)
+        reduceMotion = false
+    }
+
+    private func attachNotes() throws -> MeetingTypedNotesView {
+        let session = try MeetingTypedNotesSession(meeting: XCTUnwrap(recorder.activeMeeting))
+        let notes = MeetingTypedNotesView(session: session, requestUpdate: {})
+        sut.attachNotes(notes)
+        return notes
+    }
+
+    /// The window at one step of a motion.
+    private func moveWindow(to frame: CGRect) {
+        sut.setFrame(frame, display: false)
+        sut.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    func testTheTranscriptOpensWithItsRowsAndKeepsThemUntilTheCloseEnds() async {
+        await startMeetingWithMotion()
+        await deliver(.microphone, String(repeating: "Many words fill the drawer. ", count: 60), from: 3, to: 5)
+
+        sut.openTranscript()
+        XCTAssertEqual(motions.count, 1)
+        XCTAssertEqual(sut.frame.height, pillHeight, "the open returns before the window grows")
+        XCTAssertTrue(transcriptIsShown)
+        XCTAssertTrue(rowTexts().contains("Let's ship on Friday."))
+        let clip = transcript.enclosingScrollView!.contentView.bounds
+        XCTAssertGreaterThan(transcript.bounds.height, clip.height)
+        XCTAssertGreaterThanOrEqual(clip.maxY, transcript.bounds.maxY - 4, "it opens at the newest row")
+        motions.finish()
+        XCTAssertEqual(sut.frame.height, pillHeight + 280)
+        func aClickReachesTheDrawer() -> Bool {
+            let middle = drawer.convert(CGPoint(x: drawer.bounds.midX, y: drawer.bounds.midY), to: nil)
+            return sut.contentView!.hitTest(middle)?.isDescendant(of: drawer) == true
+        }
+        XCTAssertTrue(aClickReachesTheDrawer())
+
+        sut.cancelOperation(nil)
+        XCTAssertEqual(motions.count, 2)
+        XCTAssertEqual(sut.frame.height, pillHeight + 280)
+        XCTAssertTrue(transcriptIsShown)
+        XCTAssertTrue(rowTexts().contains("Let's ship on Friday."))
+        XCTAssertFalse(aClickReachesTheDrawer())
+        motions.finish()
+        XCTAssertFalse(transcriptIsShown)
+        XCTAssertEqual(transcript.string, "")
+        XCTAssertEqual(sut.frame.height, pillHeight)
+    }
+
+    func testClosingTheNotesKeepsThemUntilTheEndButTakesTheirKeyboardFocusAtOnce() async throws {
+        await startMeetingWithMotion()
+        let notes = try attachNotes()
+        XCTAssertTrue((sut.firstResponder as? NSView)?.isDescendant(of: notes) == true)
+        motions.finish()
+
+        sut.cancelOperation(nil)
+        XCTAssertFalse(notes.isHidden)
+        XCTAssertFalse((sut.firstResponder as? NSView)?.isDescendant(of: notes) == true)
+        motions.finish()
+
+        XCTAssertTrue(notes.isHidden)
+        XCTAssertEqual(sut.frame.height, pillHeight)
+    }
+
+    func testOpeningAgainInTheMiddleOfACloseEndsOpen() async {
+        await startMeetingWithMotion()
+        sut.openTranscript()
+        motions.finish()
+        let open = sut.frame
+        sut.cancelOperation(nil)
+        moveWindow(to: CGRect(x: open.minX, y: open.maxY - 150, width: open.width, height: 150))
+
+        sut.openTranscript()
+        XCTAssertEqual(sut.frame.height, 150, "the new motion starts where the window is")
+        motions.completeLate(1)
+        XCTAssertTrue(transcriptIsShown)
+        XCTAssertEqual(sut.frame.height, 150)
+        motions.finish()
+
+        XCTAssertTrue(transcriptIsShown)
+        XCTAssertEqual(sut.frame, open)
+    }
+
+    func testATickInTheMiddleOfAMotionStartsNoOther() async {
+        await startMeetingWithMotion()
+        for change in [{ self.sut.openTranscript() }, { self.sut.cancelOperation(nil) }] {
+            change()
+            let running = motions.count
+            let frame = sut.frame
+            hostTime = hostTime + 1
+            recorder.onControlsChange?()
+            XCTAssertEqual(motions.count, running)
+            XCTAssertEqual(sut.frame, frame)
+            motions.finish()
+        }
+        XCTAssertEqual(motions.count, 2)
+    }
+
+    func testScreenSharingTakesTheMeetingTextAwayInTheMiddleOfAClose() async throws {
+        await startMeetingWithMotion()
+        sut.openTranscript()
+        let notes = try attachNotes()
+        motions.finish()
+
+        capture.interrupt(reason: "The microphone was disconnected.")
+        XCTAssertFalse(notes.isHidden)
+        XCTAssertTrue(rowTexts().contains("Let's ship on Friday."))
+        recorder.setScreenSharing(true)
+
+        XCTAssertTrue(sut.isVisible, "the notice stays")
+        XCTAssertFalse(transcriptIsShown)
+        XCTAssertEqual(transcript.string, "")
+        XCTAssertTrue(notes.isHidden)
+        XCTAssertLessThan(sut.frame.height, 200)
+    }
+
+    func testAnInterruptionNoticeDuringAShareShowsNoMeetingText() async throws {
+        await startMeetingWithMotion()
+        sut.openTranscript()
+        let notes = try attachNotes()
+        recorder.setScreenSharing(true)
+        XCTAssertFalse(sut.isVisible)
+        XCTAssertEqual(transcript.string, "")
+        let running = motions.count
+
+        capture.interrupt(reason: "The microphone was disconnected.")
+
+        XCTAssertTrue(sut.isVisible)
+        XCTAssertEqual(motions.count, running)
+        XCTAssertFalse(transcriptIsShown)
+        XCTAssertTrue(notes.isHidden)
+        XCTAssertTrue(picturesOfNotes.isEmpty)
+    }
+
+    func testDetachedNotesAreFreeAtOnceAndAPictureLeavesInTheirPlace() async throws {
+        await startMeetingWithMotion()
+        let notes = try attachNotes()
+        motions.finish()
+        let place = notes.frame
+
+        for closesFirst in [false, true] {
+            if closesFirst { sut.cancelOperation(nil) }
+            sut.detachNotes()
+            XCTAssertNil(notes.superview)
+            XCTAssertFalse(notes.isHidden)
+            XCTAssertEqual(notes.alphaValue, 1)
+            XCTAssertEqual(picturesOfNotes.map(\.frame), [place])
+            motions.finish()
+            sut.contentView?.layoutSubtreeIfNeeded()
+            if closesFirst { break }
+            XCTAssertTrue(picturesOfNotes.isEmpty)
+            XCTAssertEqual(sut.frame.height, pillHeight)
+
+            sut.attachNotes(notes)
+            motions.finish()
+            XCTAssertFalse(notes.isHiddenOrHasHiddenAncestor)
+            XCTAssertEqual(notes.frame, place)
+        }
+
+        recorder.setScreenSharing(true)
+        XCTAssertTrue(picturesOfNotes.isEmpty)
+    }
+
+    func testTheContentKeepsItsFinalSizeWhileTheWindowUncoversIt() async throws {
+        for corner in [CGPoint(x: 1424, y: 859), CGPoint(x: 1424, y: 80)] {
+            settings.meetingControlsTopRight = corner
+            reduceMotion = true
+            await startMeetingWithMotion()
+            let pill = sut.frame
+            sut.openTranscript()
+            let notes = try attachNotes()
+            let grows = corner.y == 80
+            moveWindow(to: CGRect(x: pill.maxX - 400, y: grows ? pill.minY : pill.maxY - 200, width: 400, height: 200))
+            func placesOnScreen() -> [CGRect] { [drawer, notes].map { sut.convertToScreen($0.convert($0.bounds, to: nil)) } }
+            let opening = placesOnScreen()
+
+            motions.finish()
+            XCTAssertEqual(placesOnScreen(), opening)
+            let closed = motions.count
+            sut.cancelOperation(nil)
+            XCTAssertEqual(motions.count, closed + 1)
+            moveWindow(to: CGRect(x: pill.maxX - 400, y: grows ? pill.minY : pill.maxY - 200, width: 400, height: 200))
+            XCTAssertEqual(placesOnScreen(), opening)
+            motions.finish()
+
+            XCTAssertEqual(sut.frame, pill)
+            sut.detachNotes()
+            reduceMotion = true
+            recorder.stopRecording()
+            recorder.dismissControls()
+        }
+    }
+
+    func testADragInTheMiddleStopsTheMotion() async {
+        await startMeetingWithMotion()
+        sut.openTranscript()
+        motions.finish()
+        sut.cancelOperation(nil)
+        let grab = CGPoint(x: sut.frame.minX + 4, y: sut.frame.maxY - 4)
+
+        mouse(.leftMouseDown, at: grab)
+        mouse(.leftMouseDragged, at: CGPoint(x: grab.x - 100, y: grab.y - 50))
+        XCTAssertFalse(transcriptIsShown)
+        let dragged = CGRect(x: 1324 - 292, y: 809 - pillHeight, width: 292, height: pillHeight)
+        XCTAssertEqual(sut.frame, dragged)
+        motions.completeLate(1)
+
+        XCTAssertEqual(sut.frame, dragged)
+        XCTAssertFalse(transcriptIsShown)
+        mouse(.leftMouseUp, at: CGPoint(x: grab.x - 100, y: grab.y - 50))
     }
 
     func testDrawerAbovePlacesNotesGripAtTopEdgeAndHidesDuplicateDrawerGripInSplitMode() async throws {

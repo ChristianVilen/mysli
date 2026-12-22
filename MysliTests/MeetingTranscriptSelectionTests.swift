@@ -36,12 +36,6 @@ final class MeetingTranscriptSelectionTests: XCTestCase {
         XCTAssertFalse(rect.intersects(drawer.convert(scroll.bounds, from: scroll)))
     }
 
-    func testReducedMotionOpensTranscriptAtFullOpacityImmediately() {
-        let drawer = MeetingTranscriptDrawer(mouseLocation: { .zero }, reduceMotion: { true })
-        drawer.opened()
-        XCTAssertEqual(drawer.alphaValue, 1)
-    }
-
     private func textView(in view: NSView) -> NSTextView? {
         if let text = view as? NSTextView { return text }
         return view.subviews.lazy.compactMap { self.textView(in: $0) }.first

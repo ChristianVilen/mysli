@@ -45,6 +45,10 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private let announce: (String, NSAccessibilityPriorityLevel) -> Void
     private let displayOptions: () -> (reduceMotion: Bool, reduceTransparency: Bool)
     private let constrainFrame: ((NSRect) -> NSRect)?
+    /// Runs `changes`, which go through animators, and calls `completion` when they end or when others replace them.
+    typealias MotionRunner = @MainActor (_ duration: TimeInterval, _ changes: @escaping @MainActor () -> Void,
+                                         _ completion: @escaping @MainActor () -> Void) -> Void
+    private let runMotion: MotionRunner
 
     /// Used only to announce changes; button actions read the recorder.
     private var announcedStatus: MeetingControls.Status?
@@ -53,7 +57,11 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     /// Reused during drag, resize, and screen changes to avoid rebuilding transcript rows.
     private var drawnShape: Shape?
     private var placement: Placement?
-    private var targetFrame: CGRect?
+    /// The motion that runs now, so that the completion of an older one does nothing.
+    private var motion: Int?
+    private var lastMotion = 0
+    /// True while `reload` draws a new recording, which shows nothing of the one before.
+    private var startsSession = false
     private var dragStart: CGPoint?
     private var dragCorner: CGPoint?
     private var resizeStart: (height: CGFloat, width: CGFloat, drawerAbove: Bool)?
@@ -99,8 +107,9 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         // The user asked for the notes, so hidden controls show, also on a shared screen.
         if recorder.isControlsHidden { recorder.showControls() }
         if notesView !== view {
-            notesView?.removeFromSuperview()
+            if let notesView { release(notesView) }
             notesView = view
+            view.isHidden = true
             root.addSubview(view, positioned: .below, relativeTo: auroraRim)
             root.notes = view
         }
@@ -119,6 +128,8 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
     func detachNotes() {
         guard let view = notesView else { return }
+        putPictureInPlace(of: view)
+        release(view)
         view.showsPinButton = false
         view.onSnapScreenshot = nil
         view.onTimestampClick = nil
@@ -126,11 +137,30 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         notesView = nil
         showsNotes = false
         updateNotesCount(0)
-        root.notes = nil
-        view.removeFromSuperview()
-        view.isHidden = false
         drawnShape = nil
         reload()
+    }
+
+    private func putPictureInPlace(of view: MeetingTypedNotesView) {
+        root.notes = nil
+        guard isVisible, !view.isHidden, !changesAtOnce else { return }
+        let opacity = opacityOnScreen(of: view)
+        setOpacity(1, of: view)
+        guard let picture = MeetingNotesPicture(of: view) else { return }
+        root.addSubview(picture, positioned: .below, relativeTo: auroraRim)
+        root.notes = picture
+        guard root.isLeaving(view) else { return }
+        root.leave(picture, inPlaceOf: view)
+        // The end of the motion that already runs removes the picture.
+        fade(picture, from: opacity, to: 0)
+    }
+
+    /// Gives a notes view back with nothing left from a motion, because another window can take it now.
+    private func release(_ view: MeetingTypedNotesView) {
+        root.stay(view)
+        view.removeFromSuperview()
+        view.isHidden = false
+        setOpacity(1, of: view)
     }
 
     /// Brief visual feedback on the Notes button when a screenshot is attached while recording.
@@ -158,7 +188,9 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
          announce: @escaping (String, NSAccessibilityPriorityLevel) -> Void = MeetingControlsPanel.postAnnouncement,
          displayOptions: @escaping () -> (reduceMotion: Bool, reduceTransparency: Bool) = MeetingControlsPanel.systemDisplayOptions,
          mouseLocation: @escaping () -> CGPoint = { NSEvent.mouseLocation },
-         constrainFrame: ((NSRect) -> NSRect)? = nil) {
+         constrainFrame: ((NSRect) -> NSRect)? = nil,
+         runMotion: @escaping MotionRunner = MeetingControlsPanel.runAnimation) {
+        self.runMotion = runMotion
         self.recorder = recorder
         self.settings = settings
         self.screens = screens
@@ -279,6 +311,11 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         return true
     }
 
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        if let view = responder as? NSView, root.isLeaving(view) { return false }
+        return super.makeFirstResponder(responder)
+    }
+
     /// End returns to live from any control. Keys a control does not use come here.
     override func keyDown(with event: NSEvent) {
         guard Int(event.keyCode) == kVK_End else { return super.keyDown(with: event) }
@@ -296,14 +333,24 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
          NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     }
 
+    static func runAnimation(duration: TimeInterval, changes: @escaping @MainActor () -> Void,
+                             completion: @escaping @MainActor () -> Void) {
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = duration
+            changes()
+        }, completionHandler: { MainActor.assumeIsolated { completion() } })
+    }
+
     func reload() {
         if let activeSession = recorder.activeSessionID, activeSession != sessionID {
             sessionID = activeSession
+            startsSession = true
             showsTranscript = false
             showsNotes = false
             updateNotesCount(0)
             liveTranslation.reset()
         }
+        defer { startsSession = false }
         if releaseHiddenStoppedNotesIfNeeded() { return }
         let controls = recorder.controls
         if let announcement = MeetingPanelCopy.announcement(from: announcedStatus, to: controls?.status,
@@ -340,10 +387,10 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private func draw(_ controls: MeetingControls, preview: LivePreview?, isAppearing: Bool) {
         let shape = Shape(status: controls.status, content: content(for: controls.status), liveStatus: preview?.status,
                           hasSilentMicrophone: controls.hasSilentMicrophone, hasUnsavedNotes: controls.hasUnsavedNotes)
-        let wasOpen = !drawer.isHidden
         renderTime(controls.recordedTime)
-        drawer.showBehind(preview?.behind)
+        // A drawer that closes keeps what it shows until `settle` clears it.
         if shape.content.showsTranscript {
+            drawer.showBehind(preview?.behind)
             drawer.showLiveLanguage(visible: recorder.isAutomaticLiveLanguage,
                                     override: recorder.liveLanguageOverride,
                                     detected: preview?.latestDetectedLanguage)
@@ -351,13 +398,19 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
                                    supported: liveTranslation.supportedLanguages,
                                    status: liveTranslation.status)
         }
-        if isAppearing || shape != drawnShape {
+        let needsLayout = isAppearing || shape != drawnShape || (motion != nil && changesAtOnce)
+        if needsLayout {
             drawnShape = shape
             render(shape)
-            relayout(shape, animated: !isAppearing && !displayOptions().reduceMotion)
         }
-        drawer.showRows(preview?.rows ?? [])
-        if !drawer.isHidden, !wasOpen { drawer.opened() }
+        if shape.content.showsTranscript { drawer.showRows(preview?.rows ?? []) }
+        if needsLayout { relayout(shape, animated: !isAppearing && !changesAtOnce) }
+    }
+
+    /// Also true when meeting text must go now, because a fade would still show it.
+    private var changesAtOnce: Bool {
+        displayOptions().reduceMotion || recorder.hidesMeetingText || startsSession
+            || (recorder.activeSessionID != nil && recorder.activeSessionID != sessionID)
     }
 
     /// The live transcript exists only while recording, and notes show only while attached.
@@ -429,8 +482,6 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         actionsStack.isHidden = recordRestButton.isHidden && openNotesButton.isHidden
 
         let isCapturing = status == .recording || status == .paused
-        root.content = shape.content
-        notesView?.isHidden = !shape.content.showsNotes
         notesView?.showsPinButton = isCapturing
         notesView?.onSnapScreenshot = isCapturing ? onSnapScreenshot : nil
         if isCapturing {
@@ -440,11 +491,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         } else if notesView?.onTimestampClick != nil {
             notesView?.onTimestampClick = nil
         }
-        notesGrip.isHidden = !shape.content.showsNotes
-        splitDivider.isHidden = shape.content != .transcriptAndNotes
-        drawerGrip?.isHidden = shape.content == .transcriptAndNotes
-        drawer.isHidden = !shape.content.showsTranscript
-        drawer.showMessage(for: shape.liveStatus)
+        if shape.content.showsTranscript { drawer.showMessage(for: shape.liveStatus) }
     }
 
     private func pillSize(for shape: Shape) -> CGSize {
@@ -497,37 +544,134 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
     private func relayout(_ shape: Shape, animated: Bool) {
         guard let placement = placement(for: shape) else { return }
-        apply(placement, isOpen: shape.isOpen, animated: animated)
+        apply(placement, content: shape.content, animated: animated)
     }
 
-    private func apply(_ placement: Placement, isOpen: Bool, animated: Bool) {
-        self.placement = placement
-        let above = placement.drawerAbove
-        root.pillHeight = placement.pillHeight
-        root.drawerAbove = above
-        drawer.setAbovePill(above)
-        (pillBackground as? NSGlassEffectView)?.cornerRadius = isOpen ? 0 : Layout.cornerRadius
-        (pillBackground as? MeetingPanelFill)?.rounded = isOpen ? (above ? .bottom : .top) : .all
-        let transcriptOpen = drawnShape?.content.showsTranscript == true
-        let points = transcriptOpen != above ? "chevron.up" : "chevron.down"
+    private func apply(_ placement: Placement, content: PanelContent, animated: Bool) {
+        let points = content.showsTranscript != placement.drawerAbove ? "chevron.up" : "chevron.down"
         transcriptButton.configure(symbol: Self.symbol(points, size: 11, color: .labelColor),
-                                   copy: MeetingPanelCopy.transcriptButton(isOpen: transcriptOpen))
+                                   copy: MeetingPanelCopy.transcriptButton(isOpen: content.showsTranscript))
 
-        setFrame(placement.frame, animated: animated)
-        root.needsLayout = true
-        root.layoutSubtreeIfNeeded()
+        let changes = content != root.content || placement.frame != self.placement?.frame
+        // An open drawer that goes to the other side of the pill has no path that keeps the pill still.
+        let wasOpen = root.content != .none || !root.leaving.isEmpty
+        let changesSide = content != .none && wasOpen && placement.drawerAbove != root.drawerAbove
+        self.placement = placement
+        if !animated || changesSide || (!changes && motion == nil) {
+            settle(content)
+        } else if changes {
+            move(to: placement, content)
+        } else {
+            for view in root.parts(of: content) { view.isHidden = false }
+            root.needsLayout = true
+        }
+    }
+
+    /// Stops a motion that runs, and gives everything its final state for `placement` at once.
+    private func settle(_ content: PanelContent) {
+        guard let placement else { return }
+        if motion != nil {
+            motion = nil
+            // A plain `setFrame` does not stop an animation of the frame: its next step would overwrite it.
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                animator().setFrame(frame, display: false)
+            }
+        }
+        let opensTranscript = content.showsTranscript && (drawer.isHidden || root.isLeaving(drawer))
+        let closesTranscript = !content.showsTranscript && !drawer.isHidden
+        root.content = content
+        root.canvas = nil
+        root.leaving.keys.forEach(root.stay)
+        root.subviews.filter { $0 is MeetingNotesPicture }.forEach { $0.removeFromSuperview() }
+        let shown = root.parts(of: content)
+        for view in [drawer, notesView, notesGrip, splitDivider].compactMap({ $0 as NSView? }) {
+            view.isHidden = !shown.contains(view)
+            setOpacity(1, of: view)
+        }
+        root.pillHeight = placement.pillHeight
+        shapeParts(for: content, drawerAbove: placement.drawerAbove)
+        drawer.ignoringScroll {
+            if frame != placement.frame { setFrame(placement.frame, display: true) }
+            root.needsLayout = true
+            root.layoutSubtreeIfNeeded()
+        }
+        if opensTranscript { drawer.opened() }
+        if closesTranscript { drawer.clear() }
         invalidateShadow()
     }
 
-    private func setFrame(_ frame: CGRect, animated: Bool) {
-        guard frame != targetFrame else { return }
-        targetFrame = frame
-        drawer.ignoringScroll { setFrame(frame, display: true, animate: animated) }
+    /// Lays the content out one time at its final size. Then the window uncovers what comes and covers what
+    /// goes, while their content fades. It starts from what is on screen, so it can replace a motion that runs.
+    private func move(to placement: Placement, _ content: PanelContent) {
+        let start = frame
+        drawer.ignoringScroll { root.layoutSubtreeIfNeeded() }
+        let old = root.parts(of: root.content)
+        let new = root.parts(of: content)
+        for view in old where !new.contains(view) { root.leave(view) }
+        if let view = firstResponder as? NSView, root.isLeaving(view) { _ = makeFirstResponder(nil) }
+        let gone = Array(root.leaving.keys).filter { !new.contains($0) }
+        // What is on screen now, which excludes the views that come from nothing.
+        let opacities = Dictionary(uniqueKeysWithValues: Set(old + Array(root.leaving.keys)).map { ($0, opacityOnScreen(of: $0)) })
+        new.forEach(root.stay)
+        root.content = content
+        root.pillHeight = placement.pillHeight
+        // On a close, the square corners and the side of the drawer change at the end, when nobody can see it.
+        if content != .none { shapeParts(for: content, drawerAbove: placement.drawerAbove) }
+        root.canvas = RootView.Canvas(
+            size: CGSize(width: max(start.width, placement.frame.width, root.canvas?.size.width ?? 0),
+                         height: placement.frame.height),
+            isAtTop: !root.drawerAbove || placement.frame.maxY == start.maxY)
+        drawer.ignoringScroll {
+            root.needsLayout = true
+            root.layoutSubtreeIfNeeded()
+        }
+        if content.showsTranscript, !old.contains(drawer) { drawer.opened() }
+        for view in new { view.isHidden = false }
+
+        lastMotion += 1
+        let current = lastMotion
+        motion = current
+        runMotion(Layout.resizeDuration, { [self] in
+            NSAnimationContext.current.timingFunction = Motion.easeInOut
+            animator().setFrame(placement.frame, display: true)
+            for view in new { fade(view, from: opacities[view] ?? 0, to: 1) }
+            for view in gone { fade(view, from: opacities[view] ?? 0, to: 0) }
+        }, { [weak self] in
+            guard let self, motion == current else { return }
+            motion = nil
+            settle(root.content)
+        })
     }
 
-    /// Reduce Motion: the frame changes at once, and only the drawer fades.
-    override func animationResizeTime(_ newFrame: NSRect) -> TimeInterval {
-        displayOptions().reduceMotion ? 0 : Layout.resizeDuration
+    private func shapeParts(for content: PanelContent, drawerAbove above: Bool) {
+        let isOpen = content != .none
+        root.drawerAbove = above
+        drawer.setAbovePill(above)
+        drawerGrip?.isHidden = content == .transcriptAndNotes
+        (pillBackground as? NSGlassEffectView)?.cornerRadius = isOpen ? 0 : Layout.cornerRadius
+        (pillBackground as? MeetingPanelFill)?.rounded = isOpen ? (above ? .bottom : .top) : .all
+    }
+
+    private func fader(of view: NSView) -> NSView {
+        view === drawer ? drawer.fadingContent : view
+    }
+
+    private func setOpacity(_ opacity: CGFloat, of view: NSView) {
+        let fader = fader(of: view)
+        fader.layer?.removeMotion()
+        fader.alphaValue = opacity
+    }
+
+    private func opacityOnScreen(of view: NSView) -> CGFloat {
+        let fader = fader(of: view)
+        return fader.layer?.presentation().map { CGFloat($0.opacity) } ?? fader.alphaValue
+    }
+
+    /// Not through `animator()`: seen on macOS 27.3, it does not fade a view that was hidden until now.
+    private func fade(_ view: NSView, from start: CGFloat, to end: CGFloat) {
+        setOpacity(end, of: view)
+        fader(of: view).layer?.animate("opacity", from: start, duration: Layout.resizeDuration, timing: Motion.easeInOut)
     }
 
     private func appear() {
@@ -544,6 +688,8 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         dragCorner = nil
         resizeStart = nil
         resizeHeight = nil
+        settle(root.content)
+        if recorder.hidesMeetingText { drawer.clear() }
     }
 
     private func handle(_ request: MeetingControlsRequest) {
@@ -553,7 +699,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         case .restoreDefaultPosition:
             settings.meetingControlsTopRight = nil
             guard isVisible, let drawnShape else { return }
-            relayout(drawnShape, animated: !displayOptions().reduceMotion)
+            relayout(drawnShape, animated: !changesAtOnce)
         }
     }
 
@@ -620,7 +766,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
                                           label: MeetingPanelCopy.notesButton.label,
                                           tooltip: MeetingPanelCopy.notesButton.tooltip))
         if isVisible, let drawnShape, !drawnShape.isOpen {
-            relayout(drawnShape, animated: false)
+            relayout(drawnShape, animated: motion != nil && !changesAtOnce)
         }
     }
 
@@ -630,6 +776,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
     private func splitMoved(by offset: CGSize) {
         guard let start = splitStartRatio else { return }
+        if motion != nil { settle(root.content) }
         let contentHeight = max(1, root.bounds.height - root.pillHeight)
         let delta = (placement?.drawerAbove == true ? -offset.height : offset.height) / contentHeight
         let next = min(max(start + delta, 0.25), 0.75)
@@ -672,7 +819,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
             notesWidth = previousWidth
             return
         }
-        apply(placement, isOpen: drawnShape.isOpen, animated: false)
+        apply(placement, content: drawnShape.content, animated: false)
     }
 
     private func resizeEnded() {
@@ -688,6 +835,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     }
 
     @objc private func displayOptionsChanged() {
+        settle(root.content)
         applyAccessibilityDisplay()
         guard isVisible else { return }
         drawnShape = nil
@@ -722,7 +870,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
             pill.topAnchor.constraint(equalTo: background.topAnchor),
             pill.bottomAnchor.constraint(equalTo: background.bottomAnchor),
         ])
-        if let placement { apply(placement, isOpen: drawnShape?.isOpen == true, animated: false) }
+        settle(root.content)
     }
 
     private func buildPill() {
@@ -797,9 +945,15 @@ fileprivate enum PanelContent: Equatable {
     var showsNotes: Bool { self == .transcriptAndNotes || self == .notesOnly }
 }
 
-/// Puts the pill at its edge of the window and gives the drawer and the notes the rest, at
-/// every size while the window's frame animates.
+/// Puts the pill at its edge of the window and gives the drawer and the notes the rest. While the
+/// window's frame animates, they keep the size of `canvas`, and the window only covers or uncovers them.
 private final class RootView: NSView {
+    /// The size that the content is laid out for during a motion.
+    struct Canvas {
+        let size: CGSize
+        /// The edge of the window that does not move.
+        let isAtTop: Bool
+    }
     private static let gripHeight: CGFloat = 16
     private static let splitHeight: CGFloat = 10
 
@@ -807,6 +961,10 @@ private final class RootView: NSView {
     var drawerAbove = false
     var notesRatio: CGFloat = 0.5
     var content = PanelContent.none { didSet { needsDisplay = true } }
+    /// Nil while no motion runs: the content then fills the window.
+    var canvas: Canvas?
+    /// The views that fade out, each with its place relative to the pill's inner edge and the window's right edge.
+    private(set) var leaving: [NSView: NSRect] = [:]
     weak var pill: NSView?
     weak var drawer: NSView?
     weak var notes: NSView?
@@ -814,16 +972,61 @@ private final class RootView: NSView {
     weak var splitDivider: NSView?
     weak var auroraRim: NSView?
 
+    /// The views that belong to `content`.
+    func parts(of content: PanelContent) -> [NSView] {
+        [content.showsTranscript ? drawer : nil,
+         content.showsNotes ? notes : nil,
+         content.showsNotes ? notesGrip : nil,
+         content == .transcriptAndNotes ? splitDivider : nil].compactMap { $0 }
+    }
+
+    func leave(_ view: NSView) {
+        leaving[view] = view.frame.offsetBy(dx: -bounds.width, dy: -pillInnerEdge)
+        needsDisplay = true
+    }
+
+    func leave(_ view: NSView, inPlaceOf other: NSView) {
+        leaving[view] = leaving.removeValue(forKey: other)
+    }
+
+    func stay(_ view: NSView) {
+        leaving[view] = nil
+        needsDisplay = true
+    }
+
+    func isLeaving(_ view: NSView) -> Bool {
+        leaving.keys.contains { view.isDescendant(of: $0) }
+    }
+
+    private var pillInnerEdge: CGFloat {
+        guard let pill else { return 0 }
+        return drawerAbove ? pill.frame.maxY : pill.frame.minY
+    }
+
+    /// A view that leaves takes no clicks. They go to the view behind it.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !leaving.isEmpty else { return super.hitTest(point) }
+        let local = convert(point, from: superview)
+        guard !isHidden, bounds.contains(local) else { return nil }
+        return subviews.reversed().lazy.filter { self.leaving[$0] == nil }.compactMap { $0.hitTest(local) }.first ?? self
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        if content.showsNotes {
+        if content.showsNotes || leaving.keys.contains(where: { $0 === notes }) {
             MeetingControlsPanel.Colors.drawer.setFill()
             dirtyRect.fill()
         }
     }
 
     override func layout() {
-        pill?.frame = NSRect(x: 0, y: drawerAbove ? 0 : bounds.height - pillHeight, width: bounds.width, height: pillHeight)
-        let contentHeight = max(0, bounds.height - pillHeight)
+        let size = canvas?.size ?? bounds.size
+        let left = bounds.width - size.width
+        let bottom = canvas?.isAtTop == false ? 0 : bounds.height - size.height
+        func place(_ view: NSView?, _ y: CGFloat, _ height: CGFloat) {
+            view?.frame = NSRect(x: left, y: bottom + y, width: size.width, height: height)
+        }
+        pill?.frame = NSRect(x: 0, y: bottom + (drawerAbove ? 0 : size.height - pillHeight), width: bounds.width, height: pillHeight)
+        let contentHeight = max(0, size.height - pillHeight)
         let notesHeight: CGFloat = switch content {
         case .notesOnly: contentHeight
         case .transcriptAndNotes: (contentHeight * notesRatio).rounded()
@@ -831,29 +1034,15 @@ private final class RootView: NSView {
         }
         let dividerHeight: CGFloat = content == .transcriptAndNotes ? Self.splitHeight : 0
         let drawerHeight = max(0, contentHeight - notesHeight - dividerHeight)
-        if drawerAbove {
-            drawer?.frame = NSRect(x: 0, y: pillHeight, width: bounds.width, height: drawerHeight)
-            if dividerHeight > 0 {
-                splitDivider?.frame = NSRect(x: 0, y: pillHeight + drawerHeight, width: bounds.width, height: dividerHeight)
-            }
-            if notesHeight > 0 {
-                let notesY = pillHeight + drawerHeight + dividerHeight
-                let grip = min(Self.gripHeight, notesHeight)
-                let notesBodyHeight = max(0, notesHeight - grip)
-                notes?.frame = NSRect(x: 0, y: notesY, width: bounds.width, height: notesBodyHeight)
-                notesGrip?.frame = NSRect(x: 0, y: notesY + notesBodyHeight, width: bounds.width, height: grip)
-            }
-        } else {
-            if notesHeight > 0 {
-                let grip = min(Self.gripHeight, notesHeight)
-                notesGrip?.frame = NSRect(x: 0, y: 0, width: bounds.width, height: grip)
-                notes?.frame = NSRect(x: 0, y: grip, width: bounds.width, height: max(0, notesHeight - grip))
-            }
-            if dividerHeight > 0 {
-                splitDivider?.frame = NSRect(x: 0, y: notesHeight, width: bounds.width, height: dividerHeight)
-            }
-            drawer?.frame = NSRect(x: 0, y: notesHeight + dividerHeight, width: bounds.width, height: drawerHeight)
+        let grip = min(Self.gripHeight, notesHeight)
+        if content.showsTranscript { place(drawer, drawerAbove ? pillHeight : notesHeight + dividerHeight, drawerHeight) }
+        if dividerHeight > 0 { place(splitDivider, drawerAbove ? pillHeight + drawerHeight : notesHeight, dividerHeight) }
+        if notesHeight > 0 {
+            let notesY = drawerAbove ? pillHeight + drawerHeight + dividerHeight : grip
+            place(notes, notesY, notesHeight - grip)
+            place(notesGrip, drawerAbove ? notesY + notesHeight - grip : 0, grip)
         }
+        for (view, place) in leaving { view.frame = place.offsetBy(dx: bounds.width, dy: pillInnerEdge) }
         auroraRim?.frame = bounds
         super.layout()
     }
