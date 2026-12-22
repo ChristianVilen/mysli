@@ -86,7 +86,7 @@ final class EarlyTranscriptWorkerTests: XCTestCase {
         var ended: [MeetingFolder] = []
         let root = try makeTemporaryDirectory()
         let recorder = MeetingRecorder(
-            permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+            permissions: PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                             microphoneAccess: { .granted }),
             root: { root },
             capture: FakeMeetingAudioCapture(), liveTranscriber: FakeLiveTranscriber(), notifier: FakeNotifier(),

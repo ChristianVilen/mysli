@@ -19,7 +19,7 @@ struct StatusWarning: OptionSet {
 
     fileprivate var names: [String] {
         [(StatusWarning.shortcutsUnavailable, "shortcuts unavailable"),
-         (.accessibilityMissing, "Accessibility permission missing"),
+         (.accessibilityMissing, "\(MysliPermission.accessibility.title) permission missing"),
          (.screenRecordingMissing, "Screen Recording permission missing")]
             .filter { contains($0.0) }.map(\.1)
     }

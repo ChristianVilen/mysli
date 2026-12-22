@@ -253,6 +253,7 @@ struct ProblemReport: Equatable, Sendable {
         return MysliPermission.allCases.map { permission in
             let state: String = switch permissions.status(for: permission) {
             case .granted: "granted"
+            case .someApps: "only some apps"
             case .missing: "missing"
             case .denied: "denied"
             case .notAsked: "not asked"

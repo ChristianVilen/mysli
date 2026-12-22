@@ -32,7 +32,7 @@ final class LauncherEmojiGridView: NSView, NSCollectionViewDataSource, NSCollect
     private let returnHint = LauncherKeyHintView(key: "↵", title: "Insert")
     private let copyHint = LauncherKeyHintView(key: "⌘↵", title: "Copy")
     private let actionsHint = LauncherKeyHintView(key: "⌘K", title: "Actions")
-    private let accessibilityNoteLabel = NSTextField(labelWithString: "Accessibility off")
+    private let accessibilityNoteLabel = NSTextField(labelWithString: "\(MysliPermission.accessibility.title) off")
 
     private var sections: [LauncherEmojiSection] = []
     private var selectedCategory: LauncherEmojiCategory = .all
@@ -383,7 +383,7 @@ final class LauncherEmojiGridView: NSView, NSCollectionViewDataSource, NSCollect
 
         accessibilityNoteLabel.font = .systemFont(ofSize: 10.5)
         accessibilityNoteLabel.textColor = .tertiaryLabelColor
-        accessibilityNoteLabel.toolTip = "Enable Accessibility in Settings for direct insertion. Return copies to clipboard."
+        accessibilityNoteLabel.toolTip = "Enable \(MysliPermission.accessibility.title) in Settings for direct insertion. Return copies to clipboard."
         accessibilityNoteLabel.setContentHuggingPriority(.required, for: .horizontal)
         accessibilityNoteLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         accessibilityNoteLabel.isHidden = true

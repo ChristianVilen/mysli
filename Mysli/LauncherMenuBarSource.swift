@@ -59,7 +59,7 @@ protocol LauncherMenuBarAccessibility: Sendable {
 
 /// Production macOS Accessibility bridge. Reads menu bars with per-message timeouts and never prompts.
 struct SystemMenuBarAccessibility: LauncherMenuBarAccessibility {
-    var isTrusted: Bool { AXIsProcessTrusted() }
+    var isTrusted: Bool { AccessibilityTrust.current() == .wholeMac }
 
     func menuBarRoot(for pid: pid_t, timeout: Float) -> (any LauncherAXMenuNode)? {
         guard timeout > 0 else { return nil }

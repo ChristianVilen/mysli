@@ -18,8 +18,24 @@ final class PermissionGuideTests: XCTestCase {
 
         guide.paneOpened(for: .inputMonitoring, required: required([.dictation]))
 
-        XCTAssertEqual(guide.instruction, .dragIntoList)
-        XCTAssertTrue(guide.canDrag)
+        XCTAssertEqual(guide.instruction(in: snapshot(granted: [])), .dragIntoList)
+    }
+
+    func testFromMacOS27_3TheAccessibilityPaneAsksForTheWholeMacAndToReplaceAccessForOnlySomeApps() {
+        let cases: [(minorVersion: Int, trust: AccessibilityTrust, expected: PermissionGuide.Instruction)] = [
+            (3, .off, .addForWholeMac), (3, .someApps, .replaceSomeApps), (3, .wholeMac, .addForWholeMac),
+            (2, .off, .dragIntoList), (2, .wholeMac, .dragIntoList)
+        ]
+        for (minorVersion, trust, expected) in cases {
+            var guide = PermissionGuide(osVersion: .init(majorVersion: 27, minorVersion: minorVersion, patchVersion: 0))
+            let snapshot = PermissionSnapshot(accessibilityTrust: trust, screenRecording: false, microphone: .denied,
+                                              calendar: .denied, notifications: .denied)
+            guide.paneOpened(for: .accessibility, required: required([.windows]))
+            XCTAssertEqual(guide.instruction(in: snapshot), expected, "27.\(minorVersion) \(trust)")
+            XCTAssertEqual(guide.instruction(in: snapshot)?.canDrag, expected == .dragIntoList, "27.\(minorVersion) \(trust)")
+            guide.paneOpened(for: .screenRecording, required: required([.windows]))
+            XCTAssertEqual(guide.instruction(in: snapshot), .dragIntoList, "27.\(minorVersion) \(trust)")
+        }
     }
 
     func testAPaneWithOnlyASwitchAsksToTurnItOnAndAllowsNoDrag() {
@@ -27,8 +43,8 @@ final class PermissionGuideTests: XCTestCase {
 
         guide.paneOpened(for: .microphone, required: required([.meetings]))
 
-        XCTAssertEqual(guide.instruction, .switchOn)
-        XCTAssertFalse(guide.canDrag)
+        XCTAssertEqual(guide.instruction(in: snapshot(granted: [])), .switchOn)
+        XCTAssertEqual(guide.instruction(in: snapshot(granted: []))?.canDrag, false)
     }
 
     func testNotificationsPaneUsesDedicatedInstructionAndAllowsNoDrag() {
@@ -36,8 +52,8 @@ final class PermissionGuideTests: XCTestCase {
 
         guide.paneOpened(for: .notifications, required: required([.meetings]))
 
-        XCTAssertEqual(guide.instruction, .notifications)
-        XCTAssertFalse(guide.canDrag)
+        XCTAssertEqual(guide.instruction(in: snapshot(granted: [])), .notifications)
+        XCTAssertEqual(guide.instruction(in: snapshot(granted: []))?.canDrag, false)
     }
 
     func testTheListShowsTheRequiredPermissionsAndTheSelectedOneEvenWhenItIsNotRequired() {
@@ -131,6 +147,14 @@ final class PermissionGuideTests: XCTestCase {
                                                           settingsWindowVisible: true), .screenRecording)
     }
 
+    func testAtLaunchTheGuideResumesForAccessForOnlySomeApps() {
+        let someApps = PermissionSnapshot(accessibilityTrust: .someApps, screenRecording: true, microphone: .granted,
+                                          calendar: .full, notifications: .granted)
+
+        XCTAssertEqual(PermissionGuide.permissionToResume(required: required([.windows]), snapshot: someApps,
+                                                          settingsWindowVisible: true), .accessibility)
+    }
+
     func testAtLaunchTheGuideDoesNotResumeWhenSettingsIsNotOpen() {
         let missing = snapshot(granted: [.accessibility])
 
@@ -152,6 +176,45 @@ final class PermissionGuideTests: XCTestCase {
 
         XCTAssertNil(PermissionGuide.permissionToResume(required: required([.meetings, .dictation]), snapshot: allowed,
                                                         settingsWindowVisible: true))
+    }
+
+    /// A 13-inch MacBook with larger text has about 795 points below the menu bar.
+    @MainActor
+    func testTheGuideWithEveryPermissionFitsASmallScreen() {
+        let view = PermissionGuideView(actions: .inert, onClose: {})
+        var guide = PermissionGuide(osVersion: .init(majorVersion: 27, minorVersion: 3, patchVersion: 0))
+        guide.paneOpened(for: .accessibility, required: everyPermission)
+
+        view.render(guide, in: snapshot(granted: []))
+
+        XCTAssertEqual(guide.shown, MysliPermission.allCases)
+        XCTAssertLessThanOrEqual(view.measuredSize().height, 760)
+    }
+
+    @MainActor
+    func testOnlyTheSelectedRowShowsItsExplanation() {
+        let view = PermissionGuideView(actions: .inert, onClose: {})
+        var guide = PermissionGuide()
+
+        for selected in [MysliPermission.accessibility, .screenRecording, .accessibility] {
+            guide.paneOpened(for: selected, required: everyPermission)
+            view.render(guide, in: snapshot(granted: []))
+
+            XCTAssertEqual(explained(in: view), [selected])
+        }
+    }
+
+    @MainActor
+    private func explained(in view: NSView) -> [MysliPermission] {
+        if let label = view as? NSTextField, !label.isHiddenOrHasHiddenAncestor,
+           let permission = MysliPermission.allCases.first(where: { $0.explanation == label.stringValue }) {
+            return [permission]
+        }
+        return view.subviews.flatMap { explained(in: $0) }
+    }
+
+    private var everyPermission: RequiredPermissions {
+        RequiredPermissions(tools: Set(MysliTool.allCases), calendarReminders: true)
     }
 
     private func required(_ tools: Set<MysliTool>) -> RequiredPermissions {
@@ -181,16 +244,21 @@ final class PermissionGuideTests: XCTestCase {
         let panel = PermissionGuidePanel(actions: .inert, onClose: {})
         defer { panel.close() }
         let margin: CGFloat = 24
-        let states: [(name: String, permission: MysliPermission, tools: Set<MysliTool>, granted: Set<MysliPermission>)] = [
-            ("permission-guide-drag", .accessibility, [.screenshots], [.screenRecording]),
-            ("permission-guide-switch", .microphone, [.meetings], [.screenRecording]),
-            ("permission-guide-notifications", .notifications, [.meetings], [.screenRecording, .microphone]),
+        let someApps = PermissionSnapshot(accessibilityTrust: .someApps, screenRecording: true, microphone: .granted,
+                                          calendar: .denied, notifications: .denied)
+        let states: [(name: String, permission: MysliPermission, tools: Set<MysliTool>, snapshot: PermissionSnapshot)] = [
+            ("permission-guide-drag", .screenRecording, [.screenshots], snapshot(granted: [])),
+            ("permission-guide-accessibility", .accessibility, [.screenshots, .windows], snapshot(granted: [.screenRecording])),
+            ("permission-guide-accessibility-some-apps", .accessibility, [.screenshots, .windows], someApps),
+            ("permission-guide-switch", .microphone, [.meetings], snapshot(granted: [.screenRecording])),
+            ("permission-guide-notifications", .notifications, [.meetings], snapshot(granted: [.screenRecording, .microphone])),
+            ("permission-guide-all", .accessibility, Set(MysliTool.allCases), snapshot(granted: [])),
         ]
         for state in states {
             var guide = PermissionGuide()
-            guide.paneOpened(for: state.permission, required: required(state.tools))
-            panel.guideView.show(guide)
-            panel.guideView.render(snapshot(granted: state.granted))
+            let needed = state.name == "permission-guide-all" ? everyPermission : required(state.tools)
+            guide.paneOpened(for: state.permission, required: needed)
+            panel.guideView.render(guide, in: state.snapshot)
             let size = panel.guideView.measuredSize()
             panel.setContentSize(size)
             try writePictures(
@@ -272,11 +340,12 @@ final class PermissionGuideControllerTests: XCTestCase {
         onFrameTickStop: @escaping () -> Void = {}
     ) -> PermissionGuideController {
         let permissions = PermissionsManager(
-            isAccessibilityTrusted: { false },
+            accessibilityTrust: { .off },
             hasScreenCaptureAccess: { false },
             startPollTimer: { _ in {} }
         )
         return PermissionGuideController(
+            guide: PermissionGuide(osVersion: .init(majorVersion: 27, minorVersion: 3, patchVersion: 0)),
             permissions: permissions,
             actions: .inert,
             required: { RequiredPermissions(tools: [.screenshots], calendarReminders: false) },
@@ -335,6 +404,18 @@ final class PermissionGuideControllerTests: XCTestCase {
         XCTAssertTrue(sut.isOpen)
         XCTAssertTrue(sut.isPanelVisible)
         XCTAssertEqual(sut.placedBeside, settingsFrame)
+    }
+
+    func testTheOpenGuideFollowsAChangeToAccessForOnlySomeApps() {
+        let sut = makeController(settings: { [settingsFrame] in .onScreen(settingsFrame) }, focused: { true })
+        defer { sut.close() }
+        sut.paneOpened(.accessibility)
+        XCTAssertEqual(sut.panel.guideView.shownInstruction, .addForWholeMac)
+
+        sut.render(.init(accessibilityTrust: .someApps, screenRecording: false, microphone: .denied,
+                         calendar: .denied, notifications: .denied))
+
+        XCTAssertEqual(sut.panel.guideView.shownInstruction, .replaceSomeApps)
     }
 
     func testPaneOpenedResetsManualDragOffset() {

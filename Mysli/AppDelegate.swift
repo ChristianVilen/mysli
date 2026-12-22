@@ -785,6 +785,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setupClipboardHistory() {
         clipboardPanel.bindController()
+        clipboardHistory.onPasteNotAllowed = { [weak self] in
+            self?.permissions.refresh()
+            self?.settingsWindow.show(.permissions)
+        }
 
         imageStore.onDeletedHash = { [weak self] hash in
             self?.clipboardHistory.removeItem(hash: hash)

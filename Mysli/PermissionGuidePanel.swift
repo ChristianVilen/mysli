@@ -35,6 +35,7 @@ final class PermissionGuideView: PanelDragView {
         static let initialHeight: CGFloat = 320
     }
 
+    /// Only the selected permission shows its explanation, so that the panel fits the screen.
     private let list: PermissionListView
     private let appName: String
     private let icon: PermissionGuideIconView
@@ -42,6 +43,7 @@ final class PermissionGuideView: PanelDragView {
     private let detail = SettingsLayout.label("", size: 12, secondary: true)
     private let background = SettingsGlass(radius: Layout.cornerRadius)
     private let onClose: () -> Void
+    private(set) var shownInstruction: PermissionGuide.Instruction?
     private var displayObserver: NSObjectProtocol?
 
     init(actions: PermissionActions, onClose: @escaping () -> Void) {
@@ -68,18 +70,37 @@ final class PermissionGuideView: PanelDragView {
         if let displayObserver { NSWorkspace.shared.notificationCenter.removeObserver(displayObserver) }
     }
 
-    func show(_ guide: PermissionGuide) {
-        list.show(guide.shown)
-        headline.stringValue = guide.instruction?.headline(appName: appName) ?? ""
-        let detailText = guide.instruction?.detail(appName: appName)
-        detail.stringValue = detailText ?? ""
+    /// The instruction can change with the status while the guide is open, for example after the user
+    /// allows only some apps.
+    func render(_ guide: PermissionGuide, in snapshot: PermissionSnapshot) {
+        list.show(guide.shown, explainingOnly: guide.selected)
+        list.render(snapshot)
+        let instruction = guide.instruction(in: snapshot)
+        guard instruction != shownInstruction else { return }
+        shownInstruction = instruction
+        headline.stringValue = instruction?.headline(appName: appName) ?? ""
+        let detailText = instruction?.detail(appName: appName)
+        detail.attributedStringValue = styledDetail(detailText ?? "")
         detail.isHidden = detailText == nil
-        icon.isHidden = !guide.canDrag
-        icon.isDragEnabled = guide.canDrag
+        icon.isHidden = instruction?.canDrag != true
+        icon.isDragEnabled = instruction?.canDrag == true
     }
 
-    func render(_ snapshot: PermissionSnapshot) {
-        list.render(snapshot)
+    /// The buttons to click stand out, because System Settings shows other buttons beside them.
+    private func styledDetail(_ text: String) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        let styled = NSMutableAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: paragraph
+        ])
+        for name in [PermissionGuide.Instruction.overrideButton, PermissionGuide.Instruction.allowOverrideButton] {
+            let button = (text as NSString).range(of: name)
+            if button.location != NSNotFound {
+                styled.addAttributes([.font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+                                      .foregroundColor: NSColor.labelColor], range: button)
+            }
+        }
+        return styled
     }
 
     /// The size for what the guide shows now.
@@ -150,9 +171,15 @@ final class PermissionGuideView: PanelDragView {
 }
 
 private extension PermissionGuide.Instruction {
+    /// The names of the buttons in System Settings.
+    static let overrideButton = "Override System Protections"
+    static let allowOverrideButton = "Allow System & App Protection Override"
+
     func headline(appName: String) -> String {
         switch self {
         case .dragIntoList: "Drag this icon into the list in System Settings"
+        case .addForWholeMac: "Click + in System Settings and select \(appName)"
+        case .replaceSomeApps: "\(appName) is allowed for only some apps"
         case .switchOn: "Set the \(appName) switch on in System Settings"
         case .notifications: "Allow notifications for \(appName) in System Settings"
         }
@@ -162,6 +189,10 @@ private extension PermissionGuide.Instruction {
         switch self {
         case .dragIntoList:
             "If \(appName) is already in the list, set its switch on. You can also click + and select \(appName)."
+        case .addForWholeMac:
+            "Then click \(Self.overrideButton). macOS warns you about everything that an app with this access could do. Click OK on each item, and then click \(Self.allowOverrideButton).\n\n\(appName) uses this access only for the tasks below.\n\nIf \(appName) is already in the list, click − to remove it first."
+        case .replaceSomeApps:
+            "\(appName) needs your entire Mac, because it pastes and moves windows in all your apps. Select \(appName) in the list and click − to remove it. Then click +, select \(appName) again, and click \(Self.overrideButton). Click OK on each item, and then click \(Self.allowOverrideButton)."
         case .switchOn: nil
         case .notifications:
             "Select \(appName) in the Notifications list and turn on Allow notifications."

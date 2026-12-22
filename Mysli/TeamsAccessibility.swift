@@ -122,7 +122,7 @@ private final class NativeTeamsAX: TeamsAXReading {
         func hash(into hasher: inout Hasher) { hasher.combine(CFHash(element)) }
     }
 
-    func isTrusted() -> Bool { AXIsProcessTrusted() }
+    func isTrusted() -> Bool { AccessibilityTrust.current() == .wholeMac }
 
     func windows(timeout: TimeInterval) throws -> [Node] {
         let deadline = ProcessInfo.processInfo.systemUptime + timeout

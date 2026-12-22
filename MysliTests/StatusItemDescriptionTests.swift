@@ -3,9 +3,10 @@ import XCTest
 
 final class StatusItemDescriptionTests: XCTestCase {
     func testTheProblemsFollowTheRecordingAndDictationParts() {
+        let accessibility = MysliPermission.accessibility.title
         XCTAssertEqual(describe(.idle, warning: [.shortcutsUnavailable, .accessibilityMissing, .screenRecordingMissing]),
-                       ["Mysli, shortcuts unavailable, Accessibility permission missing, Screen Recording permission missing",
-                        "Mysli: shortcuts unavailable, Accessibility permission missing, Screen Recording permission missing"])
+                       ["Mysli, shortcuts unavailable, \(accessibility) permission missing, Screen Recording permission missing",
+                        "Mysli: shortcuts unavailable, \(accessibility) permission missing, Screen Recording permission missing"])
         XCTAssertEqual(describe(.paused, dictationListening: true, warning: .screenRecordingMissing),
                        ["Mysli, recording paused, dictation listening, Screen Recording permission missing",
                         "Mysli: recording paused, Screen Recording permission missing"])

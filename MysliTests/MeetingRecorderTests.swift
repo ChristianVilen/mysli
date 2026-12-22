@@ -8,7 +8,7 @@ final class MeetingRecorderTests: XCTestCase {
     func testShutdownDuringCaptureStopsLateHandleAndPreservesANewerSession() async throws {
         let delayed = DelayedCapture()
         let recorder = MeetingRecorder(
-            permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+            permissions: PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                             microphoneAccess: { .granted }),
             root: { self.root }, capture: delayed, liveTranscriber: FakeLiveTranscriber(),
             notifier: FakeNotifier(), sleepPreventer: FakeSleepPreventer())
@@ -157,7 +157,7 @@ final class MeetingRecorderTests: XCTestCase {
     private func makeRecorder(displayTickInterval: TimeInterval = 1) -> MeetingRecorder {
         let recorder = MeetingRecorder(
             permissions: PermissionsManager(
-                isAccessibilityTrusted: { true },
+                accessibilityTrust: { .wholeMac },
                 hasScreenCaptureAccess: { true },
                 microphoneAccess: { [unowned self] in microphone },
                 requestMicrophoneAccess: { [unowned self] in await answerMicrophonePrompt() }),
@@ -366,7 +366,7 @@ final class MeetingRecorderTests: XCTestCase {
     func testAutomaticLanguageRoutesToAutomaticLiveTranscriberWhenProvided() async {
         let autoLive = FakeAutomaticLiveTranscriber()
         let recorder = MeetingRecorder(
-            permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+            permissions: PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                             microphoneAccess: { .granted }),
             root: { self.root }, language: { .automatic }, capture: capture,
             liveTranscriber: liveTranscriber, automaticLiveTranscriber: autoLive,
@@ -391,7 +391,7 @@ final class MeetingRecorderTests: XCTestCase {
         func makeFixedRecorder(language: MeetingLanguage, appleHasModel: Bool,
                                whisper: FakeAutomaticLiveTranscriber) -> MeetingRecorder {
             MeetingRecorder(
-                permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+                permissions: PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                                 microphoneAccess: { .granted }),
                 root: { self.root }, language: { language }, capture: capture,
                 liveTranscriber: FixedLanguageLiveTranscriber(apple: FakeLiveTranscriber(),
@@ -718,7 +718,7 @@ final class MeetingRecorderTests: XCTestCase {
 
         let deinitPreventer = FakeSleepPreventer()
         var ephemeral: MeetingRecorder? = MeetingRecorder(
-            permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+            permissions: PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                             microphoneAccess: { .granted }),
             root: { [unowned self] in root },
             capture: FakeMeetingAudioCapture(),
@@ -936,7 +936,7 @@ final class MeetingRecorderTests: XCTestCase {
             recorded.withLock { $0.append((line.level, line.message)) }
         }))
         let recorder = MeetingRecorder(
-            permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+            permissions: PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                             microphoneAccess: { .granted }),
             root: { self.root }, capture: capture, liveTranscriber: liveTranscriber,
             notifier: FakeNotifier(), sleepPreventer: sleepPreventer,

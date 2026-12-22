@@ -54,7 +54,7 @@ final class LauncherSettingsView: NSStackView {
 
         SettingsLayout.add(SettingsLayout.group([launcherRow, skinToneRow, historyRow]), to: self)
         SettingsLayout.add(conflictSection, to: self)
-        SettingsLayout.add(SettingsNote("Everything runs offline on this Mac. Local file search excludes your meetings folder by default and asks before opening Desktop, Documents, or Downloads. Direct emoji insertion and Search Menu Items use Accessibility when granted, otherwise emoji copies to the clipboard and Menu Search links to \(Bundle.main.appName) Permissions."), to: self)
+        SettingsLayout.add(SettingsNote("Everything runs offline on this Mac. Local file search excludes your meetings folder by default and asks before opening Desktop, Documents, or Downloads. Direct emoji insertion and Search Menu Items use \(MysliPermission.accessibility.title) when granted, otherwise emoji copies to the clipboard and Menu Search links to \(Bundle.main.appName) Permissions."), to: self)
 
         refresh()
     }

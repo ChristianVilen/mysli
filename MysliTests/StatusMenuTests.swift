@@ -21,7 +21,7 @@ final class StatusMenuTests: XCTestCase {
         try super.setUpWithError()
         meetingsRoot = try makeTemporaryDirectory()
         let recorder = MeetingRecorder(
-            permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+            permissions: PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                             microphoneAccess: { .granted }),
             root: { [unowned self] in meetingsRoot },
             capture: FakeMeetingAudioCapture(),

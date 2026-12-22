@@ -1,9 +1,14 @@
+import Foundation
+
 enum MysliPermission: CaseIterable {
     case accessibility, screenRecording, microphone, calendar, notifications, inputMonitoring, filesAndFolders
 
-    var title: String {
+    var title: String { title(on: ProcessInfo.processInfo.operatingSystemVersion) }
+
+    /// The name of the list in System Settings.
+    func title(on osVersion: OperatingSystemVersion) -> String {
         switch self {
-        case .accessibility: "Accessibility"
+        case .accessibility: osVersion.hasProtectionOverrideList ? "System & App Protection Override" : "Accessibility"
         case .screenRecording: "Screen Recording"
         case .microphone: "Microphone"
         case .calendar: "Calendar"
@@ -15,7 +20,7 @@ enum MysliPermission: CaseIterable {
 
     var explanation: String {
         switch self {
-        case .accessibility: "Move windows, paste clipboard items, emoji, and dictation, search front-app menus, and read text near the cursor for dictation."
+        case .accessibility: "Move windows, paste clipboard items, emoji, and dictation, search menus, read text near the cursor, and read Teams speaker names."
         case .screenRecording: "Take screenshots and record Mac audio for meeting notes. macOS may ask you to quit and reopen Mysli. Unfinished setup returns to its saved step."
         case .microphone: "Record your voice for meeting notes and dictation."
         case .calendar: "Read event titles and times for calendar reminders. Mysli never changes your calendar."
@@ -62,6 +67,8 @@ struct RequiredPermissions {
 struct PermissionSnapshot: Equatable {
     enum Status {
         case granted
+        /// macOS allows Mysli in only some apps, and Mysli needs the whole Mac.
+        case someApps
         /// macOS reports only that the permission is off, so the user can have refused it or never seen it.
         case missing
         /// The user refused the macOS prompt or turned the permission off.
@@ -69,7 +76,7 @@ struct PermissionSnapshot: Equatable {
         case notAsked
     }
 
-    let accessibility: Bool
+    let accessibilityTrust: AccessibilityTrust
     let screenRecording: Bool
     let microphone: MicrophoneAccess
     let calendar: CalendarAccess
@@ -77,9 +84,16 @@ struct PermissionSnapshot: Equatable {
     var inputMonitoring: Bool = false
     var filesAndFolders: ProtectedFolderAccess = .notDetermined
 
+    var accessibility: Bool { status(for: .accessibility) == .granted }
+
     func status(for permission: MysliPermission) -> Status {
         switch permission {
-        case .accessibility: return accessibility ? .granted : .missing
+        case .accessibility:
+            switch accessibilityTrust {
+            case .wholeMac: return .granted
+            case .someApps: return .someApps
+            case .off: return .missing
+            }
         case .screenRecording: return screenRecording ? .granted : .missing
         case .inputMonitoring: return inputMonitoring ? .granted : .missing
         case .microphone:
@@ -107,5 +121,15 @@ struct PermissionSnapshot: Equatable {
             case .notDetermined: return .notAsked
             }
         }
+    }
+}
+
+extension PermissionSnapshot {
+    init(accessibility: Bool, screenRecording: Bool, microphone: MicrophoneAccess, calendar: CalendarAccess,
+         notifications: NotificationAccess, inputMonitoring: Bool = false,
+         filesAndFolders: ProtectedFolderAccess = .notDetermined) {
+        self.init(accessibilityTrust: accessibility ? .wholeMac : .off, screenRecording: screenRecording,
+                  microphone: microphone, calendar: calendar, notifications: notifications,
+                  inputMonitoring: inputMonitoring, filesAndFolders: filesAndFolders)
     }
 }

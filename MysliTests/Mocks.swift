@@ -356,8 +356,10 @@ extension ClipboardItem {
 
 class FakeKeystrokeSender: KeystrokeSending {
     private(set) var sendCount = 0
+    var failure: Error?
 
-    func sendPasteKeystroke() {
+    func sendPasteKeystroke() throws {
+        if let failure { throw failure }
         sendCount += 1
     }
 }

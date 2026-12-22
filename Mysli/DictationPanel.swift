@@ -478,7 +478,7 @@ final class DictationPanel: FloatingPanel {
     static func focusedScreenFrame() -> NSRect? {
         let screens = NSScreen.screens
         // The pill appears at press time, so it waits less for a slow app than tiling does.
-        guard AXIsProcessTrusted(),
+        guard AccessibilityTrust.current() == .wholeMac,
               let window = AccessibilityWindowControl(messagingTimeout: 0.1).focusedWindow(),
               let index = ScreenCoordinates.bestScreenIndex(for: window.frame, screenFrames: screens.map(\.frame)) else {
             return NSScreen.main?.visibleFrame ?? screens.first?.visibleFrame

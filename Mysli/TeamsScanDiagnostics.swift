@@ -65,7 +65,7 @@ enum TeamsScanReason: Error, Hashable, Sendable, PublicLogValue {
     /// Completes "In N of M scans, …" in transcript.md.
     var clause: String {
         switch self {
-        case .notTrusted: return "Mysli had no Accessibility permission"
+        case .notTrusted: return "\(Bundle.main.appName) had no \(MysliPermission.accessibility.title) permission"
         case .noTeamsApp: return "the Teams app was not running"
         case .noMeetingWindow: return "no Teams window showed meeting controls with Hang up or Leave"
         case .multipleMeetingWindows: return "more than one Teams window showed meeting controls"

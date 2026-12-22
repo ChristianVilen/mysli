@@ -65,7 +65,7 @@ final class MeetingCombinedPanelTests: XCTestCase {
         let live = FakeLiveTranscriber()
         var expire: (() -> Void)?
         let recorder = MeetingRecorder(
-            permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+            permissions: PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                             microphoneAccess: { .granted }, requestMicrophoneAccess: { true }),
             root: { root }, capture: FakeMeetingAudioCapture(), liveTranscriber: live,
             notifier: FakeNotifier(), sleepPreventer: FakeSleepPreventer(), alertStartFailure: { _, _ in .dismiss },
@@ -149,7 +149,7 @@ final class MeetingCombinedPanelTests: XCTestCase {
         let root = try makeTemporaryDirectory()
         var expire: (() -> Void)?
         let recorder = MeetingRecorder(
-            permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+            permissions: PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                             microphoneAccess: { .granted }, requestMicrophoneAccess: { true }),
             root: { root }, capture: FakeMeetingAudioCapture(), liveTranscriber: FakeLiveTranscriber(),
             notifier: FakeNotifier(), sleepPreventer: FakeSleepPreventer(), alertStartFailure: { _, _ in .dismiss },
@@ -187,7 +187,7 @@ final class MeetingCombinedPanelTests: XCTestCase {
         -> (recorder: MeetingRecorder, panel: MeetingControlsPanel, notes: MeetingTypedNotesView) {
         let root = try makeTemporaryDirectory()
         let recorder = MeetingRecorder(
-            permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+            permissions: PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                             microphoneAccess: { .granted }, requestMicrophoneAccess: { true }),
             root: { root }, capture: capture, liveTranscriber: FakeLiveTranscriber(),
             notifier: FakeNotifier(), sleepPreventer: FakeSleepPreventer(),
@@ -270,7 +270,7 @@ final class MeetingCombinedPanelTests: XCTestCase {
         let root = try makeTemporaryDirectory()
         var expire: (() -> Void)?
         let recorder = MeetingRecorder(
-            permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+            permissions: PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                             microphoneAccess: { .granted }, requestMicrophoneAccess: { true }),
             root: { root }, capture: FakeMeetingAudioCapture(), liveTranscriber: FakeLiveTranscriber(),
             notifier: FakeNotifier(), sleepPreventer: FakeSleepPreventer(), alertStartFailure: { _, _ in .dismiss },

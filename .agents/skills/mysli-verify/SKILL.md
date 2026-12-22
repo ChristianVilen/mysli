@@ -43,6 +43,7 @@ Use `just snapshots <surface> <output-dir>` (wrapping `scripts/snapshots.sh`) to
 | `onboarding` | `MYSLI_ONBOARDING_SNAPSHOTS` | `OnboardingWindowTests/testPictures` |
 | `panel` | `MYSLI_PANEL_SNAPSHOTS` | `MeetingControlsPanelTests/testWritesAPictureOfEachState` |
 | `permission-guide` | `MYSLI_PERMISSION_GUIDE_SNAPSHOTS` | `PermissionGuideTests/testWritesAPictureOfEachGuideState` |
+| `permissions` | `MYSLI_PERMISSIONS_SNAPSHOTS` | `SettingsWindowControllerTests/testWritesPermissionsPictures` |
 | `settings-search` | `MYSLI_SETTINGS_SEARCH_SNAPSHOTS` | `SettingsWindowControllerTests/testWritesSearchPictures` |
 | `spotlights` | `MYSLI_SPOTLIGHT_SNAPSHOTS` | `FeatureSpotlightTests/testWritesSpotlightSnapshots` |
 | `thumbnail` | `MYSLI_THUMBNAIL_SNAPSHOTS` | `ThumbnailStackManagerTests/testWritesAPictureOfOneThumbnailAndAStack` |
@@ -72,7 +73,7 @@ Never treat a passing snapshot test as visual approval, and never inspect only t
 
 ## 4. Opt-in contract tests & `Real*Tests`
 
-- `just test-contract` runs every `MysliTests/*ContractTests.swift` class with `TEST_RUNNER_MYSLI_CONTRACT_TESTS=1` against both fakes and real macOS APIs (zero permission prompts, no macOS setting changes): `CoreAudioMicrophonesContractTests`, `SleepPreventingContractTests`, `FileWatcherContractTests`, `CarbonHotkeyContractTests`, and `DictationPasteboardContractTests`.
+- `just test-contract` runs every `MysliTests/*ContractTests.swift` class with `TEST_RUNNER_MYSLI_CONTRACT_TESTS=1` against both fakes and real macOS APIs (zero permission prompts, no macOS setting changes): `CoreAudioMicrophonesContractTests`, `SleepPreventingContractTests`, `FileWatcherContractTests`, `CarbonHotkeyContractTests`, `DictationPasteboardContractTests`, and `AccessibilityTrustContractTests`.
 - The `Real*Tests` classes skip unless their `TEST_RUNNER_MYSLI_*` env vars are set. Read the doc comment at the top of each file for the exact command:
   - `MysliTests/RealDictationPasteboardTests.swift`
   - `MysliTests/RealEarlyTranscriptTests.swift`

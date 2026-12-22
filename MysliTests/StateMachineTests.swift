@@ -242,7 +242,7 @@ final class StateMachineTests: XCTestCase {
             var dateMinute = 0
 
             let recorder = MeetingRecorder(
-                permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+                permissions: PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                                 microphoneAccess: { .granted }),
                 root: { root },
                 capture: capture,

@@ -1,20 +1,36 @@
+import Foundation
+
 struct PermissionGuide {
-    enum Instruction: Equatable { case dragIntoList, switchOn, notifications }
+    enum Instruction: Equatable {
+        case dragIntoList
+        /// From macOS 27.3, for the list System & App Protection Override.
+        case addForWholeMac
+        /// macOS cannot change an app from only some apps to the whole Mac. The user must remove it first.
+        case replaceSomeApps
+        case switchOn, notifications
+
+        /// The list System & App Protection Override takes no dropped app (seen on macOS 27.3, 2026-12-22).
+        var canDrag: Bool { self == .dragIntoList }
+    }
     enum Step: Equatable { case stay, closeAfterDelay, closeNow }
+
+    private let osVersion: OperatingSystemVersion
 
     /// nil means the guide is closed.
     private(set) var selected: MysliPermission?
     /// The checklist rows, in `MysliPermission.allCases` order.
     private(set) var shown: [MysliPermission] = []
     var isOpen: Bool { selected != nil }
-    var instruction: Instruction? { selected.map(Self.instruction(for:)) }
-    var canDrag: Bool { instruction == .dragIntoList }
 
     private var everSelected: Set<MysliPermission> = []
     private var closeReported = false
     /// System Settings can take a moment to show its window after Mysli asks for a pane,
     /// so an absent window means "closed by the user" only after the guide has seen it once.
     private var settingsWindowSeen = false
+
+    init(osVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) {
+        self.osVersion = osVersion
+    }
 
     /// A System Settings pane was opened for `permission`. A permission that was selected earlier
     /// stays in the checklist even when it is not required.
@@ -42,7 +58,21 @@ struct PermissionGuide {
     }
 
     mutating func close() {
-        self = PermissionGuide()
+        self = PermissionGuide(osVersion: osVersion)
+    }
+
+    /// What the user does in the selected pane. nil while the guide is closed.
+    /// Mysli opens the microphone, calendar, files and folders, and notifications panes only after the user
+    /// refused the macOS prompt. Mysli is already in those panes, so they have no list to drop into.
+    func instruction(in snapshot: PermissionSnapshot) -> Instruction? {
+        switch selected {
+        case .accessibility where osVersion.hasProtectionOverrideList:
+            snapshot.accessibilityTrust == .someApps ? .replaceSomeApps : .addForWholeMac
+        case .accessibility, .screenRecording, .inputMonitoring: .dragIntoList
+        case .microphone, .calendar, .filesAndFolders: .switchOn
+        case .notifications: .notifications
+        case nil: nil
+        }
     }
 
     /// After a Screen Recording grant, macOS asks the user to quit and reopen Mysli, and System Settings stays open.
@@ -51,16 +81,6 @@ struct PermissionGuide {
     static func permissionToResume(required: RequiredPermissions, snapshot: PermissionSnapshot,
                                    settingsWindowVisible: Bool) -> MysliPermission? {
         guard settingsWindowVisible else { return nil }
-        return required.permissions.first { [.missing, .denied].contains(snapshot.status(for: $0)) }
-    }
-
-    /// Mysli opens the microphone, calendar, files and folders, and notifications panes only after the user
-    /// refused the macOS prompt. Mysli is already in those panes, so they have no list to drop into.
-    private static func instruction(for permission: MysliPermission) -> Instruction {
-        switch permission {
-        case .accessibility, .screenRecording, .inputMonitoring: .dragIntoList
-        case .microphone, .calendar, .filesAndFolders: .switchOn
-        case .notifications: .notifications
-        }
+        return required.permissions.first { [.missing, .someApps, .denied].contains(snapshot.status(for: $0)) }
     }
 }

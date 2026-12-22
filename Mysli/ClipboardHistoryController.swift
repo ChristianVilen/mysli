@@ -109,6 +109,9 @@ final class ClipboardHistoryController {
     /// the panel can trigger a non-blocking tactile pulse without delaying
     /// focus hand-off or the synthetic Cmd+V.
     var onWillPaste: (@MainActor () -> Void)?
+    /// Fired when macOS does not allow the synthetic Cmd+V. The item stays on
+    /// the clipboard, so the user can still paste it.
+    var onPasteNotAllowed: (@MainActor () -> Void)?
 
     init(
         reader: PasteboardReading = SystemPasteboard(),
@@ -354,9 +357,12 @@ final class ClipboardHistoryController {
         // the delay elapses — the pasteboard write above already happened
         // and shouldn't be left half finished.
         let keystrokes = self.keystrokes
-        delay {
+        delay { [weak self] in
             do { try keystrokes.sendPasteKeystroke() }
-            catch { Log.clipboard.error("The paste keystroke failed: \(ErrorTag(error))") }
+            catch {
+                Log.clipboard.error("The paste keystroke failed: \(ErrorTag(error))")
+                if case CGEventKeystrokeSender.Failure.notAllowed = error { self?.onPasteNotAllowed?() }
+            }
         }
     }
 

@@ -104,7 +104,7 @@ struct FeatureSpotlight {
             priority: 400,
             makeTitle: { _ in "See who’s speaking in Teams" },
             makeBody: { appName in
-                "\(appName) can read Microsoft Teams speaker badges using Accessibility permission so your transcripts show who said what."
+                "\(appName) can read Microsoft Teams speaker badges using the \(MysliPermission.accessibility.title) permission so your transcripts show who said what."
             },
             primaryButtonTitle: "Enable",
             action: .enableTeamsSpeakerNames,

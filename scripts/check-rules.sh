@@ -95,6 +95,13 @@ if hits=$(grep -rn 'CGEvent\.tapEnable(' Mysli/*.swift 2>/dev/null | grep -vE '^
     failed=1
 fi
 
+# From macOS 27.3, AXIsProcessTrusted is also true when the user allows only some apps, and Mysli needs the whole Mac.
+if hits=$(grep -rn 'AXIsProcessTrusted' Mysli/*.swift MysliTests/*.swift 2>/dev/null | grep -vE '^(Mysli/AccessibilityTrust|MysliTests/AccessibilityTrustContractTests)\.swift:'); then
+    echo "AXIsProcessTrusted is allowed only in Mysli/AccessibilityTrust.swift (use AccessibilityTrust.current()):"
+    echo "$hits"
+    failed=1
+fi
+
 # SettingsLayout.add pins child.widthAnchor == stack.widthAnchor, which breaks stack.edgeInsets and slams text to 0 pt.
 if hits=$(python3 - Mysli/*.swift <<'PY'
 import bisect, re, sys

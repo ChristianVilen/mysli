@@ -238,7 +238,7 @@ class MeetingNotesTestCase: XCTestCase {
 
     func makeController() -> MeetingNotesController {
         let permissions = PermissionsManager(
-            isAccessibilityTrusted: { true },
+            accessibilityTrust: { .wholeMac },
             hasScreenCaptureAccess: { [unowned self] in screenRecording },
             microphoneAccess: { [unowned self] in microphone },
             requestMicrophoneAccess: { [unowned self] in await answerMicrophonePrompt() })

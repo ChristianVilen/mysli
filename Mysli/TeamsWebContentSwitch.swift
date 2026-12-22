@@ -69,7 +69,7 @@ final class TeamsWebContentSwitch {
 private struct NativeTeamsAppFlag: TeamsAppFlagPort {
     private static let attribute = "AXEnhancedUserInterface" as CFString
 
-    func isTrusted() -> Bool { AXIsProcessTrusted() }
+    func isTrusted() -> Bool { AccessibilityTrust.current() == .wholeMac }
 
     func teamsProcesses() -> [pid_t] {
         NSRunningApplication.runningApplications(withBundleIdentifier: TeamsAXRules.bundleIdentifier)

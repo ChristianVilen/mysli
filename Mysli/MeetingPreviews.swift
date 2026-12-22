@@ -92,7 +92,7 @@ private enum MeetingPreviews {
         let screenFrame = CGRect(x: 0, y: 0, width: 1440, height: 900)
         let recorder = MeetingRecorder(
             permissions: PermissionsManager(
-                isAccessibilityTrusted: { false }, hasScreenCaptureAccess: { false },
+                accessibilityTrust: { .off }, hasScreenCaptureAccess: { false },
                 microphoneAccess: { .denied }, inputMonitoringAccess: { false },
                 requestMicrophoneAccess: { false }, openURL: { _ in false }),
             root: { isolatedURL() }, capture: services, liveTranscriber: services,

@@ -11,7 +11,7 @@ final class DictationSetupTests: XCTestCase {
         let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
         var granted = false
         var prompts = 0
-        let permissions = PermissionsManager(isAccessibilityTrusted: { granted }, hasScreenCaptureAccess: { false },
+        let permissions = PermissionsManager(accessibilityTrust: { granted ? .wholeMac : .off }, hasScreenCaptureAccess: { false },
             microphoneAccess: { granted ? .granted : .notDetermined }, inputMonitoringAccess: { granted },
             requestMicrophoneAccess: { prompts += 1; return false }, openURL: { _ in prompts += 1; return true })
         let f = DictationFixture()
@@ -50,7 +50,7 @@ final class DictationSetupTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
         settings.dictationEnabled = true
-        let permissions = PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { false },
+        let permissions = PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { false },
             microphoneAccess: { .granted }, inputMonitoringAccess: { true })
         let f = DictationFixture()
         var modes: [DictationKeyMode] = []
@@ -81,7 +81,7 @@ final class DictationSetupTests: XCTestCase {
             settings.dictationEnabled = true
             settings.dictationKeyMode = mode
             var requests: [String] = []
-            let permissions = PermissionsManager(isAccessibilityTrusted: { false }, hasScreenCaptureAccess: { false },
+            let permissions = PermissionsManager(accessibilityTrust: { .off }, hasScreenCaptureAccess: { false },
                 microphoneAccess: { .notDetermined }, inputMonitoringAccess: { false },
                 requestMicrophoneAccess: { requests.append("mic"); return false },
                 openURL: { requests.append($0.absoluteString.hasSuffix("?Privacy_Accessibility") ? "ax" : $0.absoluteString)

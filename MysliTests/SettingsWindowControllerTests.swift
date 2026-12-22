@@ -116,6 +116,42 @@ final class SettingsWindowControllerTests: XCTestCase {
             }
         }
     }
+
+    // Set TEST_RUNNER_MYSLI_PERMISSIONS_SNAPSHOTS for the Permissions page and the Teams row that needs a permission.
+    func testWritesPermissionsPictures() throws {
+        guard let path = ProcessInfo.processInfo.environment["MYSLI_PERMISSIONS_SNAPSHOTS"] else {
+            throw XCTSkip("Set MYSLI_PERMISSIONS_SNAPSHOTS to write native renders.")
+        }
+        let folder = URL(fileURLWithPath: path)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        settings.teamsSpeakerNamesEnabled = true
+        let window = try XCTUnwrap(sut.window)
+        window.orderFront(nil)
+        for (name, page, trust) in [("off", SettingsPage.permissions, AccessibilityTrust.off),
+                                    ("some-apps", .permissions, .someApps), ("whole-mac", .permissions, .wholeMac),
+                                    ("teams-row", .meetings, .someApps)] {
+            sut.show(page)
+            sut.renderPermissions(.init(accessibilityTrust: trust, screenRecording: true, microphone: .granted,
+                                        calendar: .notDetermined, notifications: .denied, inputMonitoring: false,
+                                        filesAndFolders: .notDetermined))
+            for size in [NSSize(width: 760, height: 700), NSSize(width: 640, height: 420)] {
+                window.setContentSize(size)
+                for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                    window.appearance = NSAppearance(named: appearance)
+                    sut.applyDisplayOptions(.init(reduceTransparency: true, increaseContrast: false))
+                    let view = try XCTUnwrap(window.contentView)
+                    view.layoutSubtreeIfNeeded()
+                    if page == .meetings { sut.allowTeamsNames.scrollToVisible(sut.allowTeamsNames.bounds.insetBy(dx: 0, dy: -60)) }
+                    window.displayIfNeeded()
+                    let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                    view.cacheDisplay(in: view.bounds, to: bitmap)
+                    let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                    try data.write(to: folder.appendingPathComponent("permissions-\(name)-\(Int(size.width))-\(theme).png"))
+                }
+            }
+        }
+    }
+
     private var defaults: UserDefaults!
     private var settings: Settings!
     private var apiKeys: APIKeys!

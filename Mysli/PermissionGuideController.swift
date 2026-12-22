@@ -51,7 +51,7 @@ final class PermissionGuideController {
     private let schedule: Schedule
     private let frameTicks: FrameTicks
     private let observeWake: @MainActor (@escaping @MainActor () -> Void) -> () -> Void
-    private var guide = PermissionGuide()
+    private var guide: PermissionGuide
     private var session = Session()
     lazy var panel: PermissionGuidePanel = {
         let panel = PermissionGuidePanel(actions: actions, onClose: { [weak self] in self?.close() })
@@ -66,13 +66,14 @@ final class PermissionGuideController {
     var placedBeside: CGRect? { session.placedBeside }
     var placedFrame: CGRect? { session.placedFrame }
 
-    init(permissions: PermissionsManager, actions: PermissionActions,
+    init(guide: PermissionGuide = PermissionGuide(), permissions: PermissionsManager, actions: PermissionActions,
          required: @escaping @MainActor () -> RequiredPermissions,
          systemSettings: @escaping @MainActor () -> SystemSettingsWindow.State,
          isSettingsFocused: @escaping @MainActor () -> Bool = PermissionGuideController.systemSettingsIsFocused,
          screens: any Screens,
          schedule: @escaping Schedule, frameTicks: @escaping FrameTicks,
          observeWake: @escaping @MainActor (@escaping @MainActor () -> Void) -> () -> Void = PermissionGuideController.observeWorkspaceWake) {
+        self.guide = guide
         self.permissions = permissions
         self.actions = actions
         self.required = required
@@ -134,8 +135,7 @@ final class PermissionGuideController {
         let snapshot = permissions.snapshot
         let settings = systemSettings()
         guard update(snapshot: snapshot, settings: settings) else { return }
-        panel.guideView.show(guide)
-        panel.guideView.render(snapshot)
+        panel.guideView.render(guide, in: snapshot)
         session.panelSize = panel.guideView.measuredSize()
         if session.stopWakeObserver == nil {
             session.stopWakeObserver = observeWake { [weak self] in self?.workspaceDidWake() }
@@ -165,7 +165,7 @@ final class PermissionGuideController {
 
     func render(_ snapshot: PermissionSnapshot) {
         guard guide.isOpen, update(snapshot: snapshot, settings: systemSettings()) else { return }
-        panel.guideView.render(snapshot)
+        panel.guideView.render(guide, in: snapshot)
         session.panelSize = panel.guideView.measuredSize()
         if session.isPanelVisible { place(beside: session.placedBeside) }
     }

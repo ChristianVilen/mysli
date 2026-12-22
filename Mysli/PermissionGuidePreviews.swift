@@ -35,8 +35,7 @@ enum PermissionGuidePreviews {
         var guide = PermissionGuide()
         guide.paneOpened(for: selected, required: RequiredPermissions(tools: tools, calendarReminders: false))
         let view = PermissionGuideView(actions: .inert, onClose: {})
-        view.show(guide)
-        view.render(snapshot)
+        view.render(guide, in: snapshot)
         let backdrop = PermissionGuideBackdrop()
         view.translatesAutoresizingMaskIntoConstraints = false
         backdrop.addSubview(view)

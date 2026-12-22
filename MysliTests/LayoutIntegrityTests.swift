@@ -15,7 +15,7 @@ final class LayoutIntegrityTests: XCTestCase {
         let capture = FakeMeetingAudioCapture()
         let autoLive = StubAutomaticLiveTranscriber()
         let recorder = MeetingRecorder(
-            permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+            permissions: PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                             microphoneAccess: { .granted }),
             root: { root }, language: { settings.meetingLanguage }, capture: capture,
             liveTranscriber: FakeLiveTranscriber(), automaticLiveTranscriber: autoLive,

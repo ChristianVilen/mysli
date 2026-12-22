@@ -42,6 +42,7 @@ A fake that makes an untested assumption about macOS hides bugs. Contract tests 
   - `FileWatcherContractTests`: checks `FakeFileWatcher` and real `SystemFSEventsWatcher` against `LauncherFileWatching` (including empty-root rejection and restart) and verifies real FSEvents create delivery in a temporary directory.
   - `CarbonHotkeyContractTests`: checks `FakeHotkeySystem` and real `CarbonHotkeyAPI` using an unused key combination (`Control+Option+Shift+Command+F19`), including `CopySymbolicHotKeys`, handler install/remove, exclusive duplicate rejection across shortcuts, and re-registration after release.
   - `DictationPasteboardContractTests`: checks `DictationTestPasteboard` and real `NativeDictationPasteboard` (backed by a unique named `NSPasteboard`, never `NSPasteboard.general`) for multi-item round-trip, transient marker, first-read callback without changing `changeCount`, restore, and clear.
+  - `AccessibilityTrustContractTests`: checks that macOS 27.3 and later has both constants for "all apps", and that `AccessibilityTrust` agrees with `AXIsProcessTrusted()`. It passes with and without the permission.
 
 When to run: whenever you change a macOS adapter or its fake, and before cutting a release.
 

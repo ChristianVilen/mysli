@@ -87,6 +87,7 @@ final class LauncherControllerTests: XCTestCase {
         apps: [LauncherAppRecord]? = nil,
         refreshMeetings: LauncherController.MeetingsRefresh? = nil,
         emojiIndex: LauncherEmojiIndex? = nil,
+        canInsertEmoji: Bool = true,
         protectedFoldersAccess: @escaping () -> ProtectedFolderAccess = { .granted },
         requestProtectedFolders: @escaping () -> Void = {}
     ) -> LauncherController {
@@ -122,7 +123,7 @@ final class LauncherControllerTests: XCTestCase {
                 openMeeting: { [unowned self] in self.openedMeetings.append($0) }
             ),
             emojiIndex: emojiIndex ?? LauncherEmojiIndex(entries: LauncherEmojiFixtures.sampleEntries()),
-            emojiInserter: .inert(canInsert: true),
+            emojiInserter: .inert(canInsert: canInsertEmoji),
             protectedFoldersAccess: protectedFoldersAccess,
             requestProtectedFolders: requestProtectedFolders
         )
@@ -560,8 +561,9 @@ final class LauncherControllerTests: XCTestCase {
         defer { panel.close() }
         panel.bindController()
 
-        let content = try XCTUnwrap(panel.contentView)
-        func snap(_ name: String) throws {
+        func snap(_ name: String, of otherPanel: LauncherPanel? = nil) throws {
+            let panel = otherPanel ?? panel
+            let content = try XCTUnwrap(panel.contentView)
             content.layoutSubtreeIfNeeded()
             let size = panel.frame.size
             content.frame = NSRect(origin: .zero, size: size)
@@ -611,6 +613,16 @@ final class LauncherControllerTests: XCTestCase {
         controller.toggleActionMenu()
         panel.reload()
         try snap("08-emoji-action-menu")
+
+        let copyOnly = makeController(emojiIndex: LauncherEmojiIndex(), canInsertEmoji: false)
+        let copyOnlyPanel = LauncherPanel(controller: copyOnly, screens: FakeScreens(), iconCache: iconCache,
+                                          reduceMotion: { true }, reduceTransparency: { true }, increaseContrast: { false })
+        defer { copyOnlyPanel.close() }
+        copyOnlyPanel.bindController()
+        copyOnly.prepareForPresentation(initialMode: .emoji)
+        copyOnly.setQuery("smiling face with sunglasses")
+        copyOnlyPanel.reload()
+        try snap("08b-emoji-copy-only", of: copyOnlyPanel)
 
         controller.seedPreviewState(
             apps: [],

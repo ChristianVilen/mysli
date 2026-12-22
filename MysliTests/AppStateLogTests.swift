@@ -50,6 +50,20 @@ final class AppStateLogTests: XCTestCase {
         }
     }
 
+    func testLogsEachStateOfTheAccessibilityPermission() {
+        func snapshot(_ trust: AccessibilityTrust) -> PermissionSnapshot {
+            PermissionSnapshot(accessibilityTrust: trust, screenRecording: true, microphone: .granted,
+                               calendar: .full, notifications: .granted)
+        }
+        let log = makeLog()
+        log.permissionsAtLaunch(snapshot(.someApps))
+        XCTAssertTrue(messages.first?.hasPrefix("Permissions: accessibility=someApps, ") == true, "\(messages)")
+        for trust in [AccessibilityTrust.someApps, .off, .someApps, .wholeMac] { log.permissionsChanged(snapshot(trust)) }
+        XCTAssertEqual(messages.dropFirst(), ["Permission changed: accessibility=missing",
+                                              "Permission changed: accessibility=someApps",
+                                              "Permission changed: accessibility=granted"])
+    }
+
     func testReportsAPreviousRunWithoutAQuitLine() async throws {
         try put("Mysli-2026-12-20.log", """
             2026-12-20 08:00:00.000 +0000 [41] notice app: Mysli launched: version 1.0.0

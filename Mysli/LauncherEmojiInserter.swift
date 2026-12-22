@@ -50,7 +50,7 @@ final class LauncherEmojiInserter {
     private(set) var hasPendingInsertion = false
 
     init(
-        isAccessibilityTrusted: @escaping () -> Bool = { AXIsProcessTrusted() },
+        isAccessibilityTrusted: @escaping () -> Bool = { AccessibilityTrust.current() == .wholeMac },
         unicodeSender: any UnicodeKeystrokeSending = CGEventUnicodeSender(),
         pasteboard: any DictationPasting,
         copyToPasteboard: @escaping (String) -> Void,

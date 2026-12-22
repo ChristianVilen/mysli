@@ -25,7 +25,7 @@ Reopen Mysli after you run the command.
 - Mysli looks for English meeting controls and speaking indicators in Teams. The participant strip beside a shared screen is the layout checked in a real call.
 - Mysli tries to set the `AXEnhancedUserInterface` flag to show the call to Accessibility. It tries to clear its changes when observation ends at pause or Stop. A flag that already reads `true` stays on.
 - Moving or resizing the Teams window can be slow while the flag is on. The call can stay visible to Accessibility after the flag is cleared.
-- To get names, grant Mysli Accessibility access in macOS. The option adds no permission prompt and Mysli does not click controls or open chats in Teams.
+- To get names, grant Mysli Accessibility access in macOS (**System & App Protection Override** in macOS 27.3 and later). The option adds no permission prompt and Mysli does not click controls or open chats in Teams.
 - If Accessibility is not available or the layout is not supported, the recording continues and the remote lines stay "Them".
 
 ## When a line gets a name

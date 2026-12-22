@@ -329,9 +329,9 @@ final class LauncherControllerMenuTests: XCTestCase {
         XCTAssertFalse(controller.isMenuLoading)
         XCTAssertEqual(ax.rootRequestCount, 0)
         XCTAssertEqual(tree.root.readCount, 0)
-        XCTAssertEqual(controller.rows.first, .sectionHeader("Accessibility Required"))
+        XCTAssertEqual(controller.rows.first, .sectionHeader("\(MysliPermission.accessibility.title) Required"))
         let grantItem = try XCTUnwrap(controller.selectedItem)
-        XCTAssertEqual(grantItem.title, "Grant Accessibility for Menu Search")
+        XCTAssertEqual(grantItem.title, "Grant \(MysliPermission.accessibility.title) for Menu Search")
         XCTAssertEqual(grantItem.subtitle, "Open Mysli Permissions to search Xcode menus")
         XCTAssertEqual(grantItem.primaryAction, .runMysliAction(.openPermissions))
         XCTAssertFalse(grantItem.recordsFrecency)
@@ -358,8 +358,8 @@ final class LauncherControllerMenuTests: XCTestCase {
 
         XCTAssertFalse(controller.isMenuLoading)
         XCTAssertEqual(ax.rootRequestCount, 0)
-        XCTAssertEqual(controller.rows.first, .sectionHeader("Accessibility Required"))
-        XCTAssertEqual(controller.selectedItem?.title, "Grant Accessibility for Menu Search")
+        XCTAssertEqual(controller.rows.first, .sectionHeader("\(MysliPermission.accessibility.title) Required"))
+        XCTAssertEqual(controller.selectedItem?.title, "Grant \(MysliPermission.accessibility.title) for Menu Search")
         XCTAssertEqual(controller.selectedItem?.subtitle, "Open Mysli Permissions to search the frontmost app menus")
 
         controller.enterPressed()

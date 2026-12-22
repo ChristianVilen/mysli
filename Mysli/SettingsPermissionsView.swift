@@ -7,7 +7,9 @@ final class SettingsPermissionsView: NSStackView {
 
     var searchDestinations: [SettingsSearchDestination] {
         permissionList.rows.map { row in
-            SettingsSearchDestination(item: .init(page: .permissions, title: row.permission.title, detail: row.permission.explanation),
+            SettingsSearchDestination(item: .init(page: .permissions, title: row.permission.title, detail: row.permission.explanation,
+                                                  // The name before macOS 27.3, which many people still search for.
+                                                  keywords: row.permission == .accessibility ? ["Accessibility"] : []),
                                       view: row.view, control: row.view.grantButton, isAvailable: { !row.view.isHidden })
         }
     }

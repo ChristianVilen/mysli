@@ -289,6 +289,20 @@ final class ClipboardHistoryControllerTests: XCTestCase {
         XCTAssertEqual(controller.mode, .list)
     }
 
+    func testAPasteWithoutThePermissionIsReportedAndLeavesTheItemOnTheClipboard() {
+        keystrokeSender.failure = CGEventKeystrokeSender.Failure.notAllowed
+        var reports = 0
+        controller.onPasteNotAllowed = { reports += 1 }
+        controller.enable()
+        copyToPasteboard(text("hello"))
+        controller.pollNow()
+
+        controller.enterPressed()
+
+        XCTAssertEqual(reports, 1)
+        XCTAssertEqual(pasteboard.writes.count, 1)
+    }
+
     func testEnterInChooserConfirmsSelection() {
         controller.enable()
         let item = text("rich", rtf: Data([0x01]))

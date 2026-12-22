@@ -51,6 +51,16 @@ final class RequiredPermissionsTests: XCTestCase {
         for (permission, status) in expected { XCTAssertEqual(snapshot.status(for: permission), status, permission.title) }
     }
 
+    func testAccessForOnlySomeAppsCountsAsMissing() {
+        let snapshot = PermissionSnapshot(accessibilityTrust: .someApps, screenRecording: true, microphone: .granted,
+                                          calendar: .full, notifications: .granted)
+        let required = RequiredPermissions(tools: [.windows], calendarReminders: false)
+        XCTAssertEqual(snapshot.status(for: .accessibility), .someApps)
+        XCTAssertFalse(snapshot.accessibility)
+        XCTAssertFalse(required.allGranted(in: snapshot))
+        XCTAssertEqual(required.missing(in: snapshot), [.accessibility])
+    }
+
     func testMissingListsOnlyWhatATurnedOnToolNeeds() {
         let snapshot = PermissionSnapshot(accessibility: false, screenRecording: false, microphone: .denied,
                                           calendar: .denied, notifications: .notDetermined)

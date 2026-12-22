@@ -217,7 +217,7 @@ final class SystemPasteboard: PasteboardReading, PasteboardWriting {
 /// pasteboard gets pasted into whatever app is focused. Accessibility
 /// permission covers this; the app already requires it elsewhere.
 final class CGEventKeystrokeSender: KeystrokeSending {
-    enum Failure: Error { case eventCreation }
+    enum Failure: Error { case notAllowed, eventCreation }
 
     /// An app finds Paste by the character that the key gives with Command, not by the key code. On Dvorak, the
     /// key code of the US "v" key gives Cmd+K. `character` gives the lowercase character of a key with Command down.
@@ -247,6 +247,8 @@ final class CGEventKeystrokeSender: KeystrokeSending {
     }
 
     func sendPasteKeystroke() throws {
+        // Without the permission, macOS drops the events and reports no error.
+        guard AccessibilityTrust.current() == .wholeMac else { throw Failure.notAllowed }
         let keyCode = Self.pasteKeyCodeInCurrentLayout()
         guard let keyDown = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true),
               let keyUp = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: false) else { throw Failure.eventCreation }

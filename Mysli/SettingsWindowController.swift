@@ -34,7 +34,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     let keepScreenOn = NSSwitch()
     let calendarReminders = NSSwitch()
     let teamsSpeakerNames = NSSwitch()
-    let allowTeamsNames = NSButton(title: "Allow Accessibility…", target: nil, action: nil)
+    let allowTeamsNames = NSButton(title: "Allow…", target: nil, action: nil)
     let autoHidePillWhenSharing = NSSwitch()
     let actionItemsView = NSSwitch()
     let calendarReminderTime = CalendarReminderTimePopUp()
@@ -57,7 +57,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     let openKnowledgeBases = NSButton(title: "Open Knowledge Bases", target: nil, action: nil)
     private lazy var teamsAccess: NSView = {
         let row = SettingsLayout.row(
-            "⚠️ Needs Accessibility",
+            "⚠️ Needs \(MysliPermission.accessibility.title)",
             detail: "Until you allow it, \(Bundle.main.appName) records the meeting without Teams names.",
             control: allowTeamsNames)
         row.isHidden = true
@@ -724,7 +724,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             (dictationNearbyText, "Send text near the cursor"), (dictationKeyboard, "Open Keyboard Settings for Fn"),
             (dictationMicrophone, "Dictation microphone"), (keepScreenOn, "Keep screen on"),
             (calendarReminders, "Calendar recording reminders"), (teamsSpeakerNames, "Teams speaker names"),
-            (allowTeamsNames, "Allow Accessibility for Teams speaker names"),
+            (allowTeamsNames, "Allow \(MysliPermission.accessibility.title) for Teams speaker names"),
             (autoHidePillWhenSharing, "Hide controls while sharing screen"),
             (actionItemsView, "Action Items view"), (calendarReminderEvents, "Remind for"),
             (summaryStyle, "Summary style"), (summaryLanguage, "Summary language"), (liveTranslation, "Live translation"),
@@ -889,7 +889,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                 holdKey.value, dictationLang.value, microphone.value, nearbyText.value
             ]),
             dictationToolMissing,
-            SettingsNote("Fn needs Input Monitoring. Both options need Microphone and Accessibility. Allow them on the Permissions page."),
+            SettingsNote("Fn needs Input Monitoring. Both options need Microphone and \(MysliPermission.accessibility.title). Allow them on the Permissions page."),
             SettingsNote(dictationKeyboardHelp),
             SettingsLayout.trailing(dictationKeyboard)
         ] }

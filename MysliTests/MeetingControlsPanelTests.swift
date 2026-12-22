@@ -65,7 +65,7 @@ final class MeetingControlsPanelTests: XCTestCase {
         screens = TestScreens([primary])
         recorder = MeetingRecorder(
             permissions: PermissionsManager(
-                isAccessibilityTrusted: { true },
+                accessibilityTrust: { .wholeMac },
                 hasScreenCaptureAccess: { true },
                 microphoneAccess: { [unowned self] in microphone },
                 requestMicrophoneAccess: { [unowned self] in await answerMicrophonePrompt() }),
@@ -776,7 +776,7 @@ final class MeetingControlsPanelTests: XCTestCase {
                 wait: {}
             )
             let localRecorder = MeetingRecorder(
-                permissions: PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+                permissions: PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                                 microphoneAccess: { .granted }),
                 root: { [unowned self] in root },
                 language: { .locale(Locale(identifier: "fi")) },

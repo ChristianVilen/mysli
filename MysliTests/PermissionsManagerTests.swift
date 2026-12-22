@@ -5,7 +5,7 @@ import XCTest
 final class PermissionsManagerTests: XCTestCase {
     func testRefreshReadsProbesAndUpdatesStatuses() {
         let sut = PermissionsManager(
-            isAccessibilityTrusted: { true },
+            accessibilityTrust: { .wholeMac },
             hasScreenCaptureAccess: { false }
         )
 
@@ -15,10 +15,25 @@ final class PermissionsManagerTests: XCTestCase {
         XCTAssertFalse(sut.screenRecording)
     }
 
+    func testAccessForOnlySomeAppsIsMissingAndAChangeToTheWholeMacIsReported() {
+        var trust = AccessibilityTrust.someApps
+        let sut = PermissionsManager(accessibilityTrust: { trust }, hasScreenCaptureAccess: { true })
+        sut.refresh()
+        XCTAssertFalse(sut.accessibility)
+
+        var changeCount = 0
+        sut.onChange = { changeCount += 1 }
+        trust = .wholeMac
+        sut.refresh()
+
+        XCTAssertTrue(sut.accessibility)
+        XCTAssertEqual(changeCount, 1)
+    }
+
     func testOnChangeFiresWhenAStatusChanges() {
         var screenGranted = false
         let sut = PermissionsManager(
-            isAccessibilityTrusted: { true },
+            accessibilityTrust: { .wholeMac },
             hasScreenCaptureAccess: { screenGranted },
             calendarAccess: { .full }
         )
@@ -35,7 +50,7 @@ final class PermissionsManagerTests: XCTestCase {
 
     func testOnChangeDoesNotFireWhenNothingChanged() {
         let sut = PermissionsManager(
-            isAccessibilityTrusted: { true },
+            accessibilityTrust: { .wholeMac },
             hasScreenCaptureAccess: { true }
         )
         sut.refresh()
@@ -51,7 +66,7 @@ final class PermissionsManagerTests: XCTestCase {
     func testOpenSettingsFallsBackToLegacyURLWhenModernFails() {
         var opened: [URL] = []
         let sut = PermissionsManager(
-            isAccessibilityTrusted: { false },
+            accessibilityTrust: { .off },
             hasScreenCaptureAccess: { false },
             openURL: { url in
                 opened.append(url)
@@ -86,7 +101,7 @@ final class PermissionsManagerTests: XCTestCase {
 
         var opened: [String] = []
         let sut = PermissionsManager(
-            isAccessibilityTrusted: { false },
+            accessibilityTrust: { .off },
             hasScreenCaptureAccess: { false },
             openURL: { url in
                 opened.append(url.absoluteString)
@@ -102,7 +117,7 @@ final class PermissionsManagerTests: XCTestCase {
     func testOpenSettingsStopsAfterModernURLSucceeds() {
         var opened: [URL] = []
         let sut = PermissionsManager(
-            isAccessibilityTrusted: { false },
+            accessibilityTrust: { .off },
             hasScreenCaptureAccess: { false },
             openURL: { opened.append($0); return true }
         )
@@ -116,7 +131,7 @@ final class PermissionsManagerTests: XCTestCase {
     func testMonitoringRefreshesWhenAppBecomesActive() {
         var axGranted = false
         let sut = PermissionsManager(
-            isAccessibilityTrusted: { axGranted },
+            accessibilityTrust: { axGranted ? .wholeMac : .off },
             hasScreenCaptureAccess: { true }
         )
         sut.refresh()
@@ -153,7 +168,7 @@ final class PermissionsManagerTests: XCTestCase {
         var axGranted = false
         let timer = FakePollTimer()
         let sut = PermissionsManager(
-            isAccessibilityTrusted: { axGranted },
+            accessibilityTrust: { axGranted ? .wholeMac : .off },
             hasScreenCaptureAccess: { true },
             startPollTimer: timer.start
         )
@@ -173,7 +188,7 @@ final class PermissionsManagerTests: XCTestCase {
     func testPollingStopsOnlyWhenEveryNeedHasStopped() {
         let timer = FakePollTimer()
         let sut = PermissionsManager(
-            isAccessibilityTrusted: { true },
+            accessibilityTrust: { .wholeMac },
             hasScreenCaptureAccess: { true },
             startPollTimer: timer.start
         )
@@ -190,7 +205,7 @@ final class PermissionsManagerTests: XCTestCase {
 
     func testRefreshReadsTheMicrophoneAndReportsAChange() {
         var microphone = MicrophoneAccess.notDetermined
-        let sut = PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+        let sut = PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                      microphoneAccess: { microphone })
         sut.refresh()
         var changeCount = 0
@@ -206,7 +221,7 @@ final class PermissionsManagerTests: XCTestCase {
     func testNotificationRefreshReadsStatusWithoutPrompting() async {
         var access = NotificationAccess.notDetermined
         var prompts = 0
-        let sut = PermissionsManager(isAccessibilityTrusted: { false }, hasScreenCaptureAccess: { false },
+        let sut = PermissionsManager(accessibilityTrust: { .off }, hasScreenCaptureAccess: { false },
                                      microphoneAccess: { .notDetermined }, notificationAccess: { access },
                                      requestNotificationAccess: { prompts += 1; return true })
         var changes = 0
@@ -223,7 +238,7 @@ final class PermissionsManagerTests: XCTestCase {
     func testRoutineRefreshIncludesNotificationsWithoutPrompting() async {
         var prompts = 0
         let sut = PermissionsManager(
-            isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+            accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
             microphoneAccess: { .granted }, calendarAccess: { .full },
             notificationAccess: { .granted }, requestNotificationAccess: { prompts += 1; return true })
         sut.refresh()
@@ -236,7 +251,7 @@ final class PermissionsManagerTests: XCTestCase {
     func testOlderNotificationReadCannotReplaceANewerGrant() async throws {
         var replies: [CheckedContinuation<NotificationAccess, Never>] = []
         let sut = PermissionsManager(
-            isAccessibilityTrusted: { false }, hasScreenCaptureAccess: { false },
+            accessibilityTrust: { .off }, hasScreenCaptureAccess: { false },
             microphoneAccess: { .notDetermined }, notificationAccess: {
                 await withCheckedContinuation { replies.append($0) }
             })
@@ -264,7 +279,7 @@ final class PermissionsManagerTests: XCTestCase {
         var access = NotificationAccess.notDetermined
         var prompts = 0
         var opened: [String] = []
-        let sut = PermissionsManager(isAccessibilityTrusted: { false }, hasScreenCaptureAccess: { false },
+        let sut = PermissionsManager(accessibilityTrust: { .off }, hasScreenCaptureAccess: { false },
                                      microphoneAccess: { .notDetermined }, notificationAccess: { access }, requestNotificationAccess: {
             prompts += 1
             access = .denied
@@ -286,7 +301,7 @@ final class PermissionsManagerTests: XCTestCase {
         var prompts = 0
         var opened: [String] = []
         var announced: [MysliPermission] = []
-        let sut = PermissionsManager(isAccessibilityTrusted: { false }, hasScreenCaptureAccess: { false },
+        let sut = PermissionsManager(accessibilityTrust: { .off }, hasScreenCaptureAccess: { false },
                                      microphoneAccess: { .notDetermined }, notificationAccess: { .notDetermined },
                                      requestNotificationAccess: { prompts += 1; return false },
                                      openURL: { opened.append($0.absoluteString); return true })
@@ -304,7 +319,7 @@ final class PermissionsManagerTests: XCTestCase {
         var calendar = CalendarAccess.notDetermined
         var prompts = 0
         var opened: [String] = []
-        let sut = PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+        let sut = PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                      calendarAccess: { calendar },
                                      requestCalendarAccess: { prompts += 1; calendar = .denied; return false },
                                      openURL: { opened.append($0.absoluteString); return true })
@@ -323,7 +338,7 @@ final class PermissionsManagerTests: XCTestCase {
     func testRequestMicrophoneShowsTheSystemPromptWhenNeverAsked() async {
         var microphone = MicrophoneAccess.notDetermined
         var prompts = 0
-        let sut = PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+        let sut = PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                      microphoneAccess: { microphone },
                                      requestMicrophoneAccess: { prompts += 1; microphone = .granted; return true })
         sut.refresh()
@@ -337,7 +352,7 @@ final class PermissionsManagerTests: XCTestCase {
 
     func testOnPaneOpenedFiresOnlyWhenAPaneOpensForAPermission() async {
         var urlOpens = true
-        let sut = PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+        let sut = PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                      microphoneAccess: { .notDetermined },
                                      requestMicrophoneAccess: { true },
                                      openURL: { _ in urlOpens })
@@ -363,7 +378,7 @@ final class PermissionsManagerTests: XCTestCase {
     func testRequestMicrophoneOpensItsSettingsPaneWhenDenied() async {
         var opened: [String] = []
         var prompts = 0
-        let sut = PermissionsManager(isAccessibilityTrusted: { true }, hasScreenCaptureAccess: { true },
+        let sut = PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                      microphoneAccess: { .denied },
                                      requestMicrophoneAccess: { prompts += 1; return false },
                                      openURL: { opened.append($0.absoluteString); return true })
@@ -394,7 +409,7 @@ final class PermissionsManagerTests: XCTestCase {
         var opened: [String] = []
         var panes: [MysliPermission] = []
         let sut = PermissionsManager(
-            isAccessibilityTrusted: { true },
+            accessibilityTrust: { .wholeMac },
             hasScreenCaptureAccess: { true },
             filesAndFoldersAccess: { current },
             requestFilesAndFoldersAccess: {
@@ -421,7 +436,7 @@ final class PermissionsManagerTests: XCTestCase {
         var prompts = 0
         var opened: [String] = []
         let sut = PermissionsManager(
-            isAccessibilityTrusted: { true },
+            accessibilityTrust: { .wholeMac },
             hasScreenCaptureAccess: { true },
             calendarAccess: { .full },
             requestCalendarAccess: { prompts += 1; return true },

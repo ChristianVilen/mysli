@@ -24,6 +24,7 @@ Available snapshot surfaces:
   onboarding        MYSLI_ONBOARDING_SNAPSHOTS       OnboardingWindowTests/testPictures
   panel             MYSLI_PANEL_SNAPSHOTS            MeetingControlsPanelTests/testWritesAPictureOfEachState
   permission-guide  MYSLI_PERMISSION_GUIDE_SNAPSHOTS PermissionGuideTests/testWritesAPictureOfEachGuideState
+  permissions       MYSLI_PERMISSIONS_SNAPSHOTS      SettingsWindowControllerTests/testWritesPermissionsPictures
   report-problem    MYSLI_REPORT_PROBLEM_SNAPSHOTS   ProblemReportTests/testWritesReportProblemPictures
   settings-search   MYSLI_SETTINGS_SEARCH_SNAPSHOTS  SettingsWindowControllerTests/testWritesSearchPictures
   spotlights        MYSLI_SPOTLIGHT_SNAPSHOTS        FeatureSpotlightTests/testWritesSpotlightSnapshots
@@ -103,6 +104,10 @@ case "$surface" in
     permission-guide)
         var=TEST_RUNNER_MYSLI_PERMISSION_GUIDE_SNAPSHOTS
         targets=(-only-testing:MysliTests/PermissionGuideTests/testWritesAPictureOfEachGuideState)
+        ;;
+    permissions)
+        var=TEST_RUNNER_MYSLI_PERMISSIONS_SNAPSHOTS
+        targets=(-only-testing:MysliTests/SettingsWindowControllerTests/testWritesPermissionsPictures)
         ;;
     report-problem)
         var=TEST_RUNNER_MYSLI_REPORT_PROBLEM_SNAPSHOTS

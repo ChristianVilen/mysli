@@ -24,7 +24,7 @@ final class TeamsSpeakerLifecycleTests: XCTestCase {
     override func tearDown() { recorder?.shutDown() }
 
     private func makeRecorder(capture: MeetingAudioCapturing, accessibilityGranted: Bool = false) -> MeetingRecorder {
-        MeetingRecorder(permissions: PermissionsManager(isAccessibilityTrusted: { accessibilityGranted },
+        MeetingRecorder(permissions: PermissionsManager(accessibilityTrust: { accessibilityGranted ? .wholeMac : .off },
                                                         hasScreenCaptureAccess: { true },
                                                         microphoneAccess: { .granted }, requestMicrophoneAccess: { true }),
                         root: { [unowned self] in root }, capture: capture, liveTranscriber: liveTranscriber,

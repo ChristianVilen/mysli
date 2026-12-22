@@ -165,7 +165,7 @@ extension DictationContext: DictationTargeting {
 }
 
 private struct DictationAXContext: DictationContextAccessibility {
-    var trusted: Bool { AXIsProcessTrusted() }
+    var trusted: Bool { AccessibilityTrust.current() == .wholeMac }
 
     func focus(pid: Int32) -> (field: DictationField?, node: any DictationContextNode)? {
         let deadline = ContinuousClock.now + .milliseconds(100)

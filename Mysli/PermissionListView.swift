@@ -29,20 +29,30 @@ struct PermissionActions {
 final class PermissionRowView: NSView {
     let grantButton = NSButton(title: "Allow", target: nil, action: nil)
     private let statusIcon = NSImageView()
+    private let someAppsNote = SettingsLayout.label("Allowed for only some apps. \(Bundle.main.appName) needs your entire Mac.")
     private let name: String
     private let grant: () -> Void
     private var shownStatus: PermissionSnapshot.Status?
     private var pictures: [CALayer] = []
+    private let explanationLabel: NSTextField
+    var showsExplanation: Bool {
+        get { !explanationLabel.isHidden }
+        set { explanationLabel.isHidden = !newValue }
+    }
 
     init(title: String, explanation: String, grant: @escaping () -> Void) {
         name = title
         self.grant = grant
+        explanationLabel = SettingsLayout.label(explanation, size: 12, secondary: true)
         super.init(frame: .zero)
         let copy = SettingsLayout.stack(spacing: 4)
         let heading = SettingsLayout.label(title)
         heading.font = .systemFont(ofSize: 13, weight: .semibold)
         SettingsLayout.add(heading, to: copy)
-        SettingsLayout.add(SettingsLayout.label(explanation, size: 12, secondary: true), to: copy)
+        someAppsNote.font = .systemFont(ofSize: 12, weight: .medium)
+        someAppsNote.textColor = ReadableColor.text(.systemOrange, onFillAlpha: 0)
+        SettingsLayout.add(someAppsNote, to: copy)
+        SettingsLayout.add(explanationLabel, to: copy)
         copy.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         copy.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
         statusIcon.widthAnchor.constraint(equalToConstant: 18).isActive = true
@@ -92,6 +102,10 @@ final class PermissionRowView: NSView {
             symbol = "checkmark.circle.fill"
             statusIcon.contentTintColor = .systemGreen
             text = "Allowed"
+        case .someApps:
+            symbol = "circle.lefthalf.filled"
+            statusIcon.contentTintColor = .systemOrange
+            text = "Allowed for only some apps"
         case .denied:
             symbol = "xmark.circle"
             statusIcon.contentTintColor = .systemRed
@@ -103,6 +117,7 @@ final class PermissionRowView: NSView {
         }
         statusIcon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "\(name): \(text)")
         statusIcon.toolTip = text
+        someAppsNote.isHidden = status != .someApps
         grantButton.isEnabled = status != .granted
         grantButton.isHidden = status == .granted
         guard becomesAllowed else { return }
@@ -156,11 +171,13 @@ final class PermissionListView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func show(_ permissions: [MysliPermission]) {
+    /// With `explained`, only that row shows its explanation. With nil, every row does.
+    func show(_ permissions: [MysliPermission], explainingOnly explained: MysliPermission? = nil) {
         var shownAbove = false
         for (row, separator) in zip(rows, separators) {
             let shown = permissions.contains(row.permission)
             row.view.isHidden = !shown
+            row.view.showsExplanation = explained == nil || explained == row.permission
             separator?.isHidden = !(shown && shownAbove)
             shownAbove = shownAbove || shown
         }

@@ -121,6 +121,14 @@ final class SettingsPermissionsTests: XCTestCase {
         XCTAssertTrue(button.isHiddenOrHasHiddenAncestor)
     }
 
+    func testSearchForAccessibilityFindsThePermissionUnderEachOfItsNames() {
+        let items = SettingsPermissionsView(actions: .inert).searchDestinations.map(\.item)
+        for query in ["Accessibility", MysliPermission.accessibility.title] {
+            XCTAssertEqual(SettingsSearch.matches(query, in: items).first.map { items[$0].title },
+                           MysliPermission.accessibility.title, query)
+        }
+    }
+
     func testPermissionRefreshRemovesHiddenRowsFromTheKeyboardOrder() throws {
         settings.screenshotShortcutsEnabled = true
         settings.dictationEnabled = false

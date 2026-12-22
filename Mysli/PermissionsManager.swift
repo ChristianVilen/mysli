@@ -97,7 +97,7 @@ final class PermissionsManager {
     /// Starts a repeating timer that runs `tick` on the main actor. The returned closure stops it.
     typealias PollTimer = @MainActor (_ tick: @escaping @MainActor () -> Void) -> () -> Void
 
-    private(set) var accessibility = false
+    private(set) var accessibilityTrust = AccessibilityTrust.off
     private(set) var screenRecording = false
     private(set) var microphone = MicrophoneAccess.notDetermined
     private(set) var calendar = CalendarAccess.notDetermined
@@ -111,7 +111,7 @@ final class PermissionsManager {
     /// and not for the keyboard panes.
     var onPaneOpened: (@MainActor (MysliPermission) -> Void)?
 
-    private let isAccessibilityTrusted: () -> Bool
+    private let readAccessibilityTrust: () -> AccessibilityTrust
     private let hasScreenCaptureAccess: () -> Bool
     private let microphoneAccess: () -> MicrophoneAccess
     private let inputMonitoringAccess: () -> Bool
@@ -130,8 +130,10 @@ final class PermissionsManager {
     private var notificationRefresh: Task<Void, Never>?
     private var activationObserver: NSObjectProtocol?
 
+    var accessibility: Bool { snapshot.accessibility }
+
     var snapshot: PermissionSnapshot {
-        PermissionSnapshot(accessibility: accessibility, screenRecording: screenRecording,
+        PermissionSnapshot(accessibilityTrust: accessibilityTrust, screenRecording: screenRecording,
                            microphone: microphone, calendar: calendar, notifications: notifications,
                            inputMonitoring: inputMonitoring, filesAndFolders: filesAndFolders)
     }
@@ -140,7 +142,7 @@ final class PermissionsManager {
     /// Calendar, notification, and Files and Folders probes are supplied by the app, so their defaults
     /// never reach EventKit, the notification center, or a protected home folder.
     init(
-        isAccessibilityTrusted: @escaping () -> Bool = { AXIsProcessTrusted() },
+        accessibilityTrust: @escaping () -> AccessibilityTrust = { .current() },
         hasScreenCaptureAccess: @escaping () -> Bool = { CGPreflightScreenCaptureAccess() },
         microphoneAccess: @escaping () -> MicrophoneAccess = { MicrophoneAccess(AVCaptureDevice.authorizationStatus(for: .audio)) },
         inputMonitoringAccess: @escaping () -> Bool = { CGPreflightListenEventAccess() },
@@ -154,7 +156,7 @@ final class PermissionsManager {
         openURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
         startPollTimer: @escaping PollTimer = PermissionsManager.everyHalfSecond
     ) {
-        self.isAccessibilityTrusted = isAccessibilityTrusted
+        readAccessibilityTrust = accessibilityTrust
         self.hasScreenCaptureAccess = hasScreenCaptureAccess
         self.microphoneAccess = microphoneAccess
         self.inputMonitoringAccess = inputMonitoringAccess
@@ -178,7 +180,7 @@ final class PermissionsManager {
     /// Re-read every status without prompting the user.
     func refresh() {
         let before = snapshot
-        accessibility = isAccessibilityTrusted()
+        accessibilityTrust = readAccessibilityTrust()
         screenRecording = hasScreenCaptureAccess()
         microphone = microphoneAccess()
         inputMonitoring = inputMonitoringAccess()

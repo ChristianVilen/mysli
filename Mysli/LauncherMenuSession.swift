@@ -190,7 +190,7 @@ enum LauncherMenuSessionState: Sendable {
             let grantItem = LauncherItem(
                 id: "mysli.menu.grantAccessibility",
                 category: .mysliAction,
-                title: "Grant Accessibility for Menu Search",
+                title: "Grant \(MysliPermission.accessibility.title) for Menu Search",
                 subtitle: "Open \(appName) Permissions to search \(frontAppName) menus",
                 symbolName: "lock.shield",
                 primaryAction: .runMysliAction(.openPermissions),
@@ -198,7 +198,7 @@ enum LauncherMenuSessionState: Sendable {
                 recordsFrecency: false
             )
             return [
-                .sectionHeader("Accessibility Required"),
+                .sectionHeader("\(MysliPermission.accessibility.title) Required"),
                 .item(LauncherMatchedItem(item: grantItem, matchedUTF16Ranges: [], score: 0)),
             ]
         case .idle, .loading, .unavailable:
