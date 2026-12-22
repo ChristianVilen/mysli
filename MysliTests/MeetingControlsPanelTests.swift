@@ -1075,26 +1075,28 @@ final class MeetingControlsPanelTests: XCTestCase {
     }
 
     func testATranscriptThatClosesIsGoneBeforeTheNotesShowInItsPlace() async throws {
-        for above in [false, true] {
-            let notes = try await openTranscriptAndNotes(above: above)
-            let place = notes.frame
-            try XCTUnwrap(button("Hide live transcript")).performClick(nil)
-
-            XCTAssertEqual(opacity(of: transcript), 1)
-            XCTAssertEqual(opacity(of: notes), 0)
-            XCTAssertEqual(picturesOfNotes.map(\.frame), [place], "the notes stay readable in their old place")
-            motions.finish()
-
-            XCTAssertEqual(opacity(of: notes), 1)
-            XCTAssertTrue(nothingIsLeftOfAMotion)
-            reduceMotion = true
-            sut.detachNotes()
-            recorder.stopRecording()
-            recorder.dismissControls()
-        }
+        try await theTranscriptLeavesBeforeTheNotesShow(above: false)
     }
 
-    func testAPartThatOpensWaitsUntilTheOldTextOfTheOtherIsGone() async throws {
+    func testATranscriptAboveThePillThatClosesIsGoneBeforeTheNotesShowInItsPlace() async throws {
+        try await theTranscriptLeavesBeforeTheNotesShow(above: true)
+    }
+
+    private func theTranscriptLeavesBeforeTheNotesShow(above: Bool) async throws {
+        let notes = try await openTranscriptAndNotes(above: above)
+        let place = notes.frame
+        try XCTUnwrap(button("Hide live transcript")).performClick(nil)
+
+        XCTAssertEqual(opacity(of: transcript), 1)
+        XCTAssertEqual(opacity(of: notes), 0)
+        XCTAssertEqual(picturesOfNotes.map(\.frame), [place], "the notes stay readable in their old place")
+        motions.finish()
+
+        XCTAssertEqual(opacity(of: notes), 1)
+        XCTAssertTrue(nothingIsLeftOfAMotion)
+    }
+
+    func testNotesThatOpenWaitUntilTheOldTranscriptTextIsGone() async throws {
         await startMeetingWithMotion()
         sut.openTranscript()
         motions.finish()
@@ -1105,8 +1107,11 @@ final class MeetingControlsPanelTests: XCTestCase {
         motions.finish()
         XCTAssertEqual(opacity(of: notes), 1)
         XCTAssertTrue(nothingIsLeftOfAMotion)
+    }
 
-        try XCTUnwrap(button("Hide live transcript")).performClick(nil)
+    func testATranscriptThatOpensWaitsUntilTheOldNotesTextIsGone() async throws {
+        await startMeetingWithMotion()
+        let notes = try attachNotes()
         motions.finish()
         sut.openTranscript()
         XCTAssertEqual(opacity(of: notes), 0)
