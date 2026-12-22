@@ -33,27 +33,31 @@ struct TilingSnapOutlinePlacement: Equatable {
         return TilingSnapOutlinePlacement(frame: finalFrame.integral, screenIndex: screenIndex)
     }
 
-    /// Where a glide to this placement starts, or nil when the outline shows at the target only.
-    /// An outline that is still visible continues from its own frame. A glide never crosses displays,
-    /// because a window cannot span them when each display has its own Space.
-    func startFrame(
+    enum Start: Equatable {
+        case target
+        case windowFrame(CGRect)
+        case visibleOutline
+    }
+
+    /// `visibleOutlineTarget` is the last target of an outline that is still on screen. That outline belongs to
+    /// this window only when the window was at that target before the move.
+    /// A glide never crosses displays, because a window cannot span them when each display has its own Space.
+    func start(
         from previousFrame: CGRect?,
-        outlineOnScreen: CGRect?,
+        visibleOutlineTarget: CGRect?,
         in screens: [ScreenGeometry],
-        inset: CGFloat = 4
-    ) -> CGRect? {
-        let start: CGRect
-        if let outlineOnScreen,
-           ScreenCoordinates.bestScreenIndex(for: outlineOnScreen, screenFrames: screens.map(\.frame)) == screenIndex {
-            start = outlineOnScreen
-        } else if let previousFrame,
-                  let previous = Self.resolve(for: previousFrame, in: screens, inset: inset),
-                  previous.screenIndex == screenIndex {
-            start = previous.frame
-        } else {
-            return nil
+        inset: CGFloat
+    ) -> Start {
+        guard let previousFrame,
+              let previous = Self.resolve(for: previousFrame, in: screens, inset: inset),
+              previous.screenIndex == screenIndex,
+              !TilingLayoutEngine.isWithinTolerance(previous.frame, frame) else {
+            return .target
         }
-        return TilingLayoutEngine.isWithinTolerance(start, frame) ? nil : start
+        if let visibleOutlineTarget, TilingLayoutEngine.isWithinTolerance(visibleOutlineTarget, previousFrame) {
+            return .visibleOutline
+        }
+        return .windowFrame(previous.frame)
     }
 }
 
@@ -63,8 +67,8 @@ protocol TilingSnapOutlining {
     func flash(targetFrame: CGRect, from previousFrame: CGRect?, screens: [ScreenGeometry])
 }
 
-/// Mouse-ignoring, non-focusing translucent Liquid Glass outline flashed briefly
-/// at the destination frame when a window tiles or hops across displays.
+/// Mouse-ignoring, non-focusing translucent Liquid Glass outline that glides from the old frame
+/// of a tiled window to the new one, or flashes at the new frame when there is no glide.
 @MainActor
 final class TilingSnapOutlinePanel: FloatingPanel, TilingSnapOutlining {
     enum Layout {
@@ -87,7 +91,6 @@ final class TilingSnapOutlinePanel: FloatingPanel, TilingSnapOutlining {
     typealias GlideRunner = @MainActor (
         _ panel: TilingSnapOutlinePanel,
         _ targetFrame: CGRect,
-        _ duration: TimeInterval,
         _ completion: @escaping @MainActor () -> Void
     ) -> Void
 
@@ -98,6 +101,7 @@ final class TilingSnapOutlinePanel: FloatingPanel, TilingSnapOutlining {
     private let borderView = TilingSnapOutlineBorderView(cornerRadius: Layout.cornerRadius)
     private var solid: Bool?
     private var generation: UInt64 = 0
+    private var lastTarget: CGRect?
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -126,7 +130,7 @@ final class TilingSnapOutlinePanel: FloatingPanel, TilingSnapOutlining {
         setAccessibilityElement(false)
     }
 
-    func flash(targetFrame: CGRect, from previousFrame: CGRect? = nil, screens: [ScreenGeometry]) {
+    func flash(targetFrame: CGRect, from previousFrame: CGRect?, screens: [ScreenGeometry]) {
         guard let placement = TilingSnapOutlinePlacement.resolve(
             for: targetFrame,
             in: screens,
@@ -138,42 +142,47 @@ final class TilingSnapOutlinePanel: FloatingPanel, TilingSnapOutlining {
         generation &+= 1
         let token = generation
         let reduced = reduceMotion()
-        let duration = reduced ? Layout.reducedMotionDuration : Layout.normalDuration
-        let wasVisible = isVisible
         let hideWhenDone: @MainActor () -> Void = { [weak self] in
             guard let self, self.generation == token else { return }
             self.orderOut(nil)
         }
+        let start = reduced ? .target : placement.start(
+            from: previousFrame,
+            visibleOutlineTarget: isVisible ? lastTarget : nil,
+            in: screens,
+            inset: Layout.inset
+        )
+        lastTarget = targetFrame
 
         applyMaterial()
         contentView?.layer?.removeMotion()
 
-        let glideStart = reduced ? nil : placement.startFrame(
-            from: previousFrame,
-            outlineOnScreen: wasVisible ? frame : nil,
-            in: screens,
-            inset: Layout.inset
-        )
-        if let glideStart {
-            let continues = wasVisible && glideStart == frame
-            placeImmediately(at: glideStart)
-            setAlphaImmediately(continues ? alphaValue : Layout.initialAlpha)
+        switch start {
+        case .target:
+            fadeInPlace(at: placement.frame, reduced: reduced, completion: hideWhenDone)
+        case .windowFrame(let windowFrame):
+            placeImmediately(at: windowFrame)
+            setAlphaImmediately(Layout.initialAlpha)
             orderFrontRegardless()
-            runGlide(self, placement.frame, Layout.glideDuration, hideWhenDone)
-            return
+            runGlide(self, placement.frame, hideWhenDone)
+        case .visibleOutline:
+            runGlide(self, placement.frame, hideWhenDone)
         }
+    }
 
-        placeImmediately(at: placement.frame)
+    private func fadeInPlace(at frame: CGRect, reduced: Bool, completion: @escaping @MainActor () -> Void) {
+        let duration = reduced ? Layout.reducedMotionDuration : Layout.normalDuration
+        placeImmediately(at: frame)
         setAlphaImmediately(reduced ? Layout.reducedMotionAlpha : Layout.initialAlpha)
         orderFrontRegardless()
 
         if !reduced, let layer = contentView?.layer {
-            let fromTransform = layer.scaledAboutCenter(Layout.initialScale, size: placement.frame.size)
+            let fromTransform = layer.scaledAboutCenter(Layout.initialScale, size: frame.size)
             layer.transform = CATransform3DIdentity
             layer.animate("transform", from: fromTransform, duration: duration, timing: Motion.easeOut)
         }
 
-        runFade(self, duration, hideWhenDone)
+        runFade(self, duration, completion)
     }
 
     /// A plain `setFrame` during a glide is lost, because the running animation writes its own frame on the next tick.
@@ -229,19 +238,19 @@ final class TilingSnapOutlinePanel: FloatingPanel, TilingSnapOutlining {
     private static func defaultGlideRunner(
         panel: TilingSnapOutlinePanel,
         targetFrame: CGRect,
-        duration: TimeInterval,
         completion: @escaping @MainActor () -> Void
     ) {
         // Full opacity while the outline travels, then a fade near the end.
         let opacity = CAKeyframeAnimation(keyPath: "alphaValue")
         opacity.values = [panel.alphaValue, Layout.initialAlpha, Layout.initialAlpha, 0]
         opacity.keyTimes = [0, 0.2, 0.7, 1]
-        opacity.duration = duration
+        opacity.duration = Layout.glideDuration
 
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = duration
+            context.duration = Layout.glideDuration
             context.timingFunction = Motion.easeInOut
             panel.animator().setFrame(targetFrame, display: true)
+            // `animations` applies to every later change of the property, so clear it after this one.
             panel.animations = ["alphaValue": opacity]
             panel.animator().alphaValue = 0
             panel.animations = [:]

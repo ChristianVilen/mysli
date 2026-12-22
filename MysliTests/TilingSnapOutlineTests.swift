@@ -73,9 +73,9 @@ final class TilingSnapOutlineTests: XCTestCase {
         XCTAssertEqual(tinyPlacement, TilingSnapOutlinePlacement(frame: tiny, screenIndex: 0))
     }
 
-    // MARK: - Start frame of the glide
+    // MARK: - Start of the glide
 
-    func testStartFrameIsTheOldFrameOnlyForARealMoveOnTheSameDisplay() throws {
+    func testGlideStartsAtTheOldFrameOnlyForARealMoveOnTheSameDisplay() throws {
         let primary = ScreenGeometry(
             frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
             visibleFrame: CGRect(x: 0, y: 25, width: 1920, height: 1030)
@@ -87,27 +87,28 @@ final class TilingSnapOutlineTests: XCTestCase {
         let screens = [primary, right]
         let target = CGRect(x: 0, y: 25, width: 960, height: 1030)
         let placement = try XCTUnwrap(TilingSnapOutlinePlacement.resolve(for: target, in: screens, inset: 4))
-        func start(from previous: CGRect?, outline: CGRect? = nil) -> CGRect? {
-            placement.startFrame(from: previous, outlineOnScreen: outline, in: screens, inset: 4)
+        func start(from previous: CGRect?, outlineTarget: CGRect? = nil) -> TilingSnapOutlinePlacement.Start {
+            placement.start(from: previous, visibleOutlineTarget: outlineTarget, in: screens, inset: 4)
         }
 
         let sameDisplay = CGRect(x: 700, y: 200, width: 600, height: 400)
-        XCTAssertEqual(start(from: sameDisplay), sameDisplay.insetBy(dx: 4, dy: 4))
+        XCTAssertEqual(start(from: sameDisplay), .windowFrame(sameDisplay.insetBy(dx: 4, dy: 4)))
 
         // Mostly on the display of the target: the part on the other display is cut off.
         let straddling = CGRect(x: 1500, y: 200, width: 600, height: 400)
-        XCTAssertEqual(start(from: straddling), CGRect(x: 1504, y: 204, width: 412, height: 392))
+        XCTAssertEqual(start(from: straddling), .windowFrame(CGRect(x: 1504, y: 204, width: 412, height: 392)))
 
-        XCTAssertNil(start(from: CGRect(x: 2000, y: 200, width: 600, height: 400)))
-        XCTAssertNil(start(from: target.offsetBy(dx: 1, dy: -1)))
-        XCTAssertNil(start(from: nil))
+        let otherDisplay = CGRect(x: 2000, y: 200, width: 600, height: 400)
+        XCTAssertEqual(start(from: otherDisplay), .target)
+        XCTAssertEqual(start(from: otherDisplay, outlineTarget: otherDisplay), .target)
+        XCTAssertEqual(start(from: target.offsetBy(dx: 1, dy: -1)), .target)
+        XCTAssertEqual(start(from: nil), .target)
 
-        // An outline that is still on the display wins over the window, exactly where it is.
-        let outline = CGRect(x: 301.5, y: 120, width: 700, height: 500)
-        XCTAssertEqual(start(from: sameDisplay, outline: outline), outline)
+        XCTAssertEqual(start(from: sameDisplay, outlineTarget: sameDisplay.offsetBy(dx: 1, dy: -1)), .visibleOutline)
+        let targetOfAnotherWindow = CGRect(x: 960, y: 25, width: 960, height: 1030)
         XCTAssertEqual(
-            start(from: sameDisplay, outline: outline.offsetBy(dx: 1920, dy: 0)),
-            sameDisplay.insetBy(dx: 4, dy: 4)
+            start(from: sameDisplay, outlineTarget: targetOfAnotherWindow),
+            .windowFrame(sameDisplay.insetBy(dx: 4, dy: 4))
         )
     }
 
@@ -145,7 +146,7 @@ final class TilingSnapOutlineTests: XCTestCase {
             }
         )
 
-        panel.flash(targetFrame: target, screens: [upper])
+        panel.flash(targetFrame: target, from: nil, screens: [upper])
         XCTAssertTrue(panel.isVisible)
         XCTAssertEqual(fadeDurations, [0.18])
         XCTAssertEqual(panel.frame, target.insetBy(dx: 4, dy: 4).integral)
@@ -156,7 +157,7 @@ final class TilingSnapOutlineTests: XCTestCase {
         XCTAssertFalse(panel.isVisible)
 
         reduced = true
-        panel.flash(targetFrame: target, screens: [upper])
+        panel.flash(targetFrame: target, from: nil, screens: [upper])
         XCTAssertTrue(panel.isVisible)
         XCTAssertEqual(fadeDurations, [0.18, Motion.quick])
         XCTAssertNil(panel.contentView?.layer?.animation(forKey: "motion.transform"))
@@ -183,8 +184,8 @@ final class TilingSnapOutlineTests: XCTestCase {
         let firstTarget = TilingLayoutEngine.halfFrame(.left, of: screenA.visibleFrame)
         let secondTarget = TilingLayoutEngine.halfFrame(.left, of: screenB.visibleFrame)
 
-        panel.flash(targetFrame: firstTarget, screens: [screenA, screenB])
-        panel.flash(targetFrame: secondTarget, screens: [screenA, screenB])
+        panel.flash(targetFrame: firstTarget, from: nil, screens: [screenA, screenB])
+        panel.flash(targetFrame: secondTarget, from: nil, screens: [screenA, screenB])
 
         XCTAssertEqual(completions.count, 2)
         XCTAssertEqual(panel.frame, secondTarget.insetBy(dx: 4, dy: 4))
@@ -210,7 +211,7 @@ final class TilingSnapOutlineTests: XCTestCase {
         let panel = TilingSnapOutlinePanel(
             reduceMotion: { false },
             runFade: { _, _, _ in },
-            runGlide: { _, target, _, completion in
+            runGlide: { _, target, completion in
                 glideTargets.append(target)
                 completions.append(completion)
             }
@@ -248,7 +249,7 @@ final class TilingSnapOutlineTests: XCTestCase {
         let panel = TilingSnapOutlinePanel(
             reduceMotion: { true },
             runFade: { _, _, _ in fades += 1 },
-            runGlide: { _, _, _, _ in glides += 1 }
+            runGlide: { _, _, _ in glides += 1 }
         )
 
         panel.flash(targetFrame: leftHalf, from: CGRect(x: 700, y: 200, width: 600, height: 400), screens: [screen])
@@ -271,11 +272,11 @@ final class TilingSnapOutlineTests: XCTestCase {
             runFade: { _, _, completion in completion() }
         )
 
-        panel.flash(targetFrame: screen.visibleFrame, screens: [screen])
+        panel.flash(targetFrame: screen.visibleFrame, from: nil, screens: [screen])
         XCTAssertFalse(panel.contentView is NSGlassEffectView)
 
         reduceTransparency = false
-        panel.flash(targetFrame: screen.visibleFrame, screens: [screen])
+        panel.flash(targetFrame: screen.visibleFrame, from: nil, screens: [screen])
         XCTAssertTrue(panel.contentView is NSGlassEffectView)
     }
 }
