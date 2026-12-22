@@ -120,6 +120,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 - Mysli reads the Teams Accessibility tree. Its only write is `AXEnhancedUserInterface` on the Teams app, through `TeamsWebContentSwitch` (decided by the user, 2026-11-09). Never write other attributes, perform actions, or ask for permission. Missing permission never stops a recording. Never guess a name from chat, a roster, or nearby text.
 - Only validated names reach the in-memory live transcript. Only validated final names reach the saved transcript and the summary tool. Never save AX trees, observations, rosters, or voice profiles.
 - A Teams name alone never makes someone an action owner. It can do so only with a first-person promise in the same line (decided by the user, 2026-12-02). Keep the evidence rule and `Unclear`. Never split or stretch a segment without word times.
+- Never put the user's name in place of "Me" or a Room label. The user's Mac is often the shared microphone of a team room, so the one voice on it can be anyone (decided by the user, 2026-12-22).
 
 ## Docs
 

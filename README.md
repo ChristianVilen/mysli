@@ -202,7 +202,7 @@ In the transcript, "Them" is everyone else on the call, taken from the sound tha
 
 - With one voice in the room, the microphone lines say "Me".
 - With more voices, Mysli labels them "Room 1", "Room 2", and so on, in the order that they first speak. It never guesses which voice is you.
-- Two similar voices can share a label, and one person can get two. A voice with fewer than 5 words takes the label of the nearest voice in time.
+- Two similar voices can share a label, and one person can get two. When there are Room labels, a voice with fewer than 5 words takes the label of the nearest voice in time.
 - Mysli does not separate the voices on a microphone track longer than 3 hours.
 
 Use headphones for the cleanest transcript. On speakers, your microphone also hears the other people. Mysli removes those repeated lines when it finds them.
