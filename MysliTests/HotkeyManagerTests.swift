@@ -609,6 +609,8 @@ final class HotkeyManagerTests: XCTestCase {
     }
 }
 
+/// Fake of `CarbonHotkeyAPI`.
+/// Contract checked against real `CarbonHotkeyAPI` in `CarbonHotkeyContractTests` (real run).
 @MainActor
 final class FakeHotkeySystem {
     private struct Registered {
@@ -647,7 +649,10 @@ final class FakeHotkeySystem {
             register: { shortcut, combination, id, reference in
                 self.attempts[shortcut, default: 0] += 1
                 if let failure = self.failures[shortcut] { return failure }
-                guard self.active[shortcut] == nil else { return OSStatus(eventHotKeyExistsErr) }
+                guard self.active[shortcut] == nil,
+                      !self.active.values.contains(where: { $0.combination == combination }) else {
+                    return OSStatus(eventHotKeyExistsErr)
+                }
                 let ref = EventHotKeyRef(bitPattern: Int(id.id))!
                 reference = ref
                 self.active[shortcut] = Registered(id: id, combination: combination, reference: ref)

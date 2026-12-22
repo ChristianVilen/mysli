@@ -200,6 +200,8 @@ class MockStageManagerDetecting: StageManagerDetecting {
     var isStageManagerEnabled: Bool = false
 }
 
+/// Fake of `IOKitSleepPreventer` (`SleepPreventing`).
+/// Contract checked against real `IOKitSleepPreventer` in `SleepPreventingContractTests` (real run).
 class FakeSleepPreventer: SleepPreventing {
     private(set) var beginCount = 0
     private(set) var endCount = 0

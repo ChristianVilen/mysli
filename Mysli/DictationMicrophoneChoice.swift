@@ -23,6 +23,7 @@ protocol DictationMicrophoneListing {
 }
 
 /// A fixed list that never reads CoreAudio, for previews and the isolated Settings preview.
+/// Contract checked against real `CoreAudioMicrophones` in `CoreAudioMicrophonesContractTests` (real run).
 struct FixedMicrophones: DictationMicrophoneListing {
     var devices = DictationInputDevices(all: [], systemDefault: nil)
     func inputDevices() -> DictationInputDevices { devices }

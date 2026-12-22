@@ -4,7 +4,9 @@ import os
 import XCTest
 @testable import Mysli
 
-private final class FakeFileWatcher: LauncherFileWatching {
+/// Fake of `SystemFSEventsWatcher` (`LauncherFileWatching`).
+/// Contract checked against real `SystemFSEventsWatcher` in `FileWatcherContractTests` (real run).
+final class FakeFileWatcher: LauncherFileWatching {
     private struct State: Sendable {
         var isStarted = false
         var startCount = 0
@@ -21,12 +23,16 @@ private final class FakeFileWatcher: LauncherFileWatching {
 
     func start(roots: [URL], onEvents: @escaping @Sendable ([LauncherFileEvent]) -> Void) -> Bool {
         lock.withLock { state in
+            state.isStarted = false
+            state.roots = []
+            state.onEvents = nil
+            guard !roots.isEmpty else { return false }
             state.isStarted = true
             state.startCount += 1
             state.roots = roots
             state.onEvents = onEvents
+            return true
         }
-        return true
     }
 
     func stop() {

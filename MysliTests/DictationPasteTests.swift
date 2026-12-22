@@ -289,6 +289,8 @@ final class DictationPasteTests: XCTestCase {
     }
 }
 
+/// Fake of `NativeDictationPasteboard` (`DictationPasteboardAccess`).
+/// Contract checked against real `NativeDictationPasteboard` in `DictationPasteboardContractTests` (real run).
 @MainActor
 final class DictationTestPasteboard: DictationPasteboardAccess, @MainActor PasteboardReading, @MainActor PasteboardWriting {
     var changeCount = 0

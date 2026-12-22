@@ -111,6 +111,8 @@ final class DictationTestRecorder: DictationCapturing {
     }
 }
 
+/// Fake of `CoreAudioMicrophones` (`DictationMicrophoneListing`).
+/// Contract checked against real `CoreAudioMicrophones` in `CoreAudioMicrophonesContractTests` (real run).
 @MainActor
 final class DictationTestMicrophones: DictationMicrophoneListing {
     static let builtIn = DictationInputDevice(uid: "built-in", name: "MacBook Pro Microphone")
