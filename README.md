@@ -478,6 +478,8 @@ A thumbnail then appears in the bottom-right corner for 5 seconds. **Show thumbn
 - While a meeting is recording or paused, **Attach to Meeting** appears on the thumbnail and in the editor toolbar. Clicking it saves the screenshot (or the current edited and cropped image in the editor) into the active meeting's `attachments` folder and adds a timestamped row to `notes.md`.
 - The trash button, on the thumbnail or in the editor, moves the file to the Trash and removes its clipboard entry. If macOS refuses, the thumbnail or the editor stays open and Mysli shows the reason.
 
+The shortcuts also work while Mysli's own menu is open. The screenshot then includes the menu.
+
 If a capture fails, Mysli shows a message. A capture that you cancel shows nothing.
 
 Up to five thumbnails stay in a stack. They become smaller when the stack is taller than the screen. Click **Combine** between two adjacent thumbnails to join those screenshots into one image. Active thumbnails and **Combine** buttons are excluded from new screenshots, so back-to-back captures never include the corner stack.

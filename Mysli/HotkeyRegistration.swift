@@ -155,12 +155,16 @@ final class CarbonHotkeyRegistrar {
             if pressed { Log.hotkeys.notice("Shortcut press ignored: its registration ended") }
             return OSStatus(eventNotHandledErr)
         }
+        deliver(shortcut, pressed: pressed)
+        return noErr
+    }
+
+    func deliver(_ shortcut: HotkeyShortcut, pressed: Bool) {
         if pressed { Log.hotkeys.info("Shortcut pressed: \(shortcut.shortDescription, privacy: .public)") }
         switch shortcut.binding {
         case .dictationHold: onDictation?(pressed ? .pressed : .released)
         case .dictationCancel: if pressed { onDictation?(.cancelled) }
         case .action(let action): if pressed { onAction?(action) }
         }
-        return noErr
     }
 }

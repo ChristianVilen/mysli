@@ -209,11 +209,14 @@ final class CaptureFlow {
     private func savedCapture(_ produce: () async throws -> CaptureResult?) async -> CaptureResult? {
         do {
             if let result = try await produce() { return result }
+            await endMenuTracking()
             alertCaptureFailure()
         } catch is CaptureTimedOut {
+            await endMenuTracking()
             alertCaptureFailure()
         } catch {
             Log.capture.error("Screenshot not saved: \(ErrorTag(error))")
+            await endMenuTracking()
             alertSaveFailure(error)
         }
         return nil

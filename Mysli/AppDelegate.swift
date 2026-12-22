@@ -526,10 +526,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Settings would leave the warning badge stale until Permissions opens.
         statusMenu.onMenuWillOpen = { [weak self] in
             self?.permissions.refresh()
-            self?.hotkeyManager.refresh()
+            self?.hotkeyManager.isStatusMenuOpen = true
             self?.updateStatus()
             self?.featureSpotlights.refreshMenuAvailability()
         }
+        statusMenu.onMenuDidClose = { [weak self] in self?.hotkeyManager.isStatusMenuOpen = false }
         Task {
             await permissions.refreshAndWait()
             stateLog.permissionsAtLaunch(permissions.snapshot)
@@ -985,6 +986,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         permissions.refresh()
         guard permissions.screenRecording else {
             Log.capture.notice("Capture ignored: Screen Recording is not allowed")
+            // A press can come from inside the open menu, which would cover the window.
+            statusMenu.menu.cancelTracking()
             settingsWindow.show(.permissions)
             return
         }

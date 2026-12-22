@@ -11,14 +11,29 @@ enum HotkeyAction: Equatable {
     case toggleFileSearch
 }
 
+/// Key presses that reach Mysli itself. This is not an event tap: it never sees the keys of other apps.
+struct LocalKeyMonitorAPI {
+    /// The handler returns nil to stop an event.
+    var install: (@escaping (NSEvent) -> NSEvent?) -> Any? = {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: $0)
+    }
+    var remove: (Any) -> Void = { NSEvent.removeMonitor($0) }
+}
+
 @MainActor
 final class HotkeyManager {
     private let registrar: CarbonHotkeyRegistrar
     private let combinations: () -> [HotkeyShortcut: KeyCombination]
+    private let keyMonitor: LocalKeyMonitorAPI
     private let pollInterval: TimeInterval
     private let workspaceNotifications: NotificationCenter
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
+    /// The screenshot shortcuts that the open status menu keeps out of Carbon. macOS does not deliver a registered
+    /// hotkey while the app's own NSMenu is open, but the press of an unregistered key reaches a local monitor at
+    /// once (seen on macOS 27.3, 2026-12-22).
+    private var menuShortcuts: [HotkeyShortcut: KeyCombination] = [:] { didSet { updateMenuKeyMonitor() } }
+    private var menuKeyMonitor: Any?
     private(set) var isRunning = false
     private(set) var issues: [HotkeyRegistrationIssue] = []
     var onChange: (() -> Void)?
@@ -37,6 +52,7 @@ final class HotkeyManager {
     var dictationEnabled = false { didSet { refresh() } }
     var dictationCancellable = false { didSet { refresh() } }
     var launcherEnabled = false { didSet { refresh() } }
+    var isStatusMenuOpen = false { didSet { refresh() } }
     var onDictationAvailabilityChange: (() -> Void)?
     var onDictation: ((DictationKeyEvent) -> Void)? {
         get { registrar.onDictation }
@@ -49,10 +65,12 @@ final class HotkeyManager {
 
     init(registrar: CarbonHotkeyRegistrar = CarbonHotkeyRegistrar(),
          combinations: @escaping () -> [HotkeyShortcut: KeyCombination] = { HotkeyShortcut.defaultCombinations },
+         keyMonitor: LocalKeyMonitorAPI = LocalKeyMonitorAPI(),
          pollInterval: TimeInterval = 5,
          workspaceNotifications: NotificationCenter = NSWorkspace.shared.notificationCenter) {
         self.registrar = registrar
         self.combinations = combinations
+        self.keyMonitor = keyMonitor
         self.pollInterval = pollInterval
         self.workspaceNotifications = workspaceNotifications
     }
@@ -60,6 +78,7 @@ final class HotkeyManager {
     isolated deinit {
         timer?.invalidate()
         for observer in observers { workspaceNotifications.removeObserver(observer) }
+        menuKeyMonitor.map(keyMonitor.remove)
         registrar.stop()
     }
 
@@ -88,6 +107,7 @@ final class HotkeyManager {
     func refresh() {
         guard isRunning else { return }
         if isSuspended {
+            menuShortcuts = [:]
             _ = registrar.reconcile(desired: [:])
             onDictationAvailabilityChange?()
             return
@@ -107,8 +127,40 @@ final class HotkeyManager {
                 desired[shortcut] = combination
             }
         }
-        setIssues(registrar.reconcile(desired: desired))
+        setIssues(reconcile(desired))
         onDictationAvailabilityChange?()
+    }
+
+    private func reconcile(_ desired: [HotkeyShortcut: KeyCombination]) -> [HotkeyRegistrationIssue] {
+        menuShortcuts = isStatusMenuOpen ? menuShortcuts.filter { desired[$0.key] == $0.value } : [:]
+        let issues = registrar.reconcile(desired: desired.filter { menuShortcuts[$0.key] == nil })
+        guard isStatusMenuOpen else { return issues }
+        // Release only a shortcut without a problem. One that macOS cannot check now could not be registered again.
+        let released = desired.filter { shortcut, _ in
+            shortcut.isScreenshot && registrar.isRegistered(shortcut) && !issues.contains { $0.shortcut == shortcut }
+        }
+        guard !released.isEmpty else { return issues }
+        menuShortcuts.merge(released) { $1 }
+        return registrar.reconcile(desired: desired.filter { menuShortcuts[$0.key] == nil })
+    }
+
+    private func updateMenuKeyMonitor() {
+        if menuShortcuts.isEmpty {
+            menuKeyMonitor.map(keyMonitor.remove)
+            menuKeyMonitor = nil
+        } else if menuKeyMonitor == nil {
+            menuKeyMonitor = keyMonitor.install { [weak self] event in
+                let consumed = MainActor.assumeIsolated { self?.handleMenuKey(event) ?? false }
+                return consumed ? nil : event
+            }
+        }
+    }
+
+    private func handleMenuKey(_ event: NSEvent) -> Bool {
+        guard !event.isARepeat, let combination = KeyCombination.from(event: event),
+              let shortcut = menuShortcuts.first(where: { $0.value == combination })?.key else { return false }
+        registrar.deliver(shortcut, pressed: true)
+        return true
     }
 
     /// Asks macOS now, also for shortcuts that a tool switched off does not register.
@@ -126,6 +178,7 @@ final class HotkeyManager {
         timer = nil
         for observer in observers { workspaceNotifications.removeObserver(observer) }
         observers = []
+        menuShortcuts = [:]
         setIssues(registrar.stop())
         onDictationAvailabilityChange?()
     }

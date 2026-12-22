@@ -89,6 +89,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var onShowLauncherShortcuts: (() -> Void)?
     /// Fired every time the menu opens, before it is shown.
     var onMenuWillOpen: (() -> Void)?
+    var onMenuDidClose: (() -> Void)?
 
     private let sections: [MenuSection]
     private var refreshTimer: Timer?
@@ -396,5 +397,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         refreshTimer?.invalidate()
         refreshTimer = nil
         for section in sections { section.menuDidClose() }
+        onMenuDidClose?()
     }
 }

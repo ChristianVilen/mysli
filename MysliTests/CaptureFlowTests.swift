@@ -346,6 +346,20 @@ struct CaptureFlowTests {
         #expect(f.thumbnails.added.isEmpty)
     }
 
+    @Test func `A failed full screen capture closes the menu before its message`() async {
+        for saveError in [nil, CaptureTimedOut(), diskFull] as [Error?] {
+            let alertsAtMenuEnd = Box<[Int]>([])
+            let alerts = Box<Box<[String]>?>(nil)
+            let f = makeFixture(endMenuTracking: { alertsAtMenuEnd.value.append(alerts.value?.value.count ?? -1) })
+            alerts.value = f.alerts
+            f.capture.result = nil
+            f.capture.saveError = saveError
+            await f.flow.start(.fullScreen, layout: [screen], mouseLocation: mouseOnScreen)
+            #expect(alertsAtMenuEnd.value == [0])
+            #expect(f.alerts.value.count == 1)
+        }
+    }
+
     @Test func `Interactive freeze excludes press-time windows and live fallback refreshes them`() async {
         let f = makeFixture(extraExcludedWindowIDs: { [999] })
         f.capture.frozenImages = [nil]
