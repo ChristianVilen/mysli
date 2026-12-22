@@ -124,6 +124,15 @@ final class MeetingPrepSheetController: NSWindowController, NSTextViewDelegate {
         doneClicked()
     }
 
+    /// Escape closes the sheet while the notes editor has focus; otherwise NSTextView
+    /// consumes cancelOperation: for word completion.
+    func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard textView === notesTextView,
+              commandSelector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+        doneClicked()
+        return true
+    }
+
     func textDidChange(_ notification: Notification) {
         guard (notification.object as? NSTextView) === notesTextView else { return }
         notesDirty = true

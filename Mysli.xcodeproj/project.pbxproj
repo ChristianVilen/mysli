@@ -21,11 +21,19 @@
 			remoteGlobalIDString = A10000040;
 			remoteInfo = Mysli;
 		};
+		C40000020 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000050 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A10000040;
+			remoteInfo = Mysli;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		A10000010 /* Mysli.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Mysli.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B20000010 /* MysliTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MysliTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		C40000010 /* MysliUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MysliUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -42,6 +50,11 @@
 		2D9B47F0E1A6C38254FD7B09 /* MysliTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = MysliTests;
+			sourceTree = "<group>";
+		};
+		C40000001 /* MysliUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = MysliUITests;
 			sourceTree = "<group>";
 		};
 		7A3E1C4B98D2F05617BE0C31 /* Mysli */ = {
@@ -73,6 +86,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C40000030 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -81,6 +101,7 @@
 			children = (
 				7A3E1C4B98D2F05617BE0C31 /* Mysli */,
 				2D9B47F0E1A6C38254FD7B09 /* MysliTests */,
+				C40000001 /* MysliUITests */,
 				A10000032 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -90,6 +111,7 @@
 			children = (
 				A10000010 /* Mysli.app */,
 				B20000010 /* MysliTests.xctest */,
+				C40000010 /* MysliUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -144,6 +166,26 @@
 			productReference = B20000010 /* MysliTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		C40000040 /* MysliUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C40000060 /* Build configuration list for PBXNativeTarget "MysliUITests" */;
+			buildPhases = (
+				C40000041 /* Sources */,
+				C40000030 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C40000021 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				C40000001 /* MysliUITests */,
+			);
+			name = MysliUITests;
+			productName = MysliUITests;
+			productReference = C40000010 /* MysliUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -175,6 +217,7 @@
 			targets = (
 				A10000040 /* Mysli */,
 				B20000040 /* MysliTests */,
+				C40000040 /* MysliUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -227,6 +270,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C40000041 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -234,6 +284,11 @@
 			isa = PBXTargetDependency;
 			target = A10000040 /* Mysli */;
 			targetProxy = B20000020 /* PBXContainerItemProxy */;
+		};
+		C40000021 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A10000040 /* Mysli */;
+			targetProxy = C40000020 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -416,6 +471,34 @@
 			};
 			name = Release;
 		};
+		C40000061 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEAD_CODE_STRIPPING = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.christianvilen.mysli.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = Mysli;
+			};
+			name = Debug;
+		};
+		C40000062 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEAD_CODE_STRIPPING = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.christianvilen.mysli.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = Mysli;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -442,6 +525,15 @@
 			buildConfigurations = (
 				B20000061 /* Debug */,
 				B20000062 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C40000060 /* Build configuration list for PBXNativeTarget "MysliUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C40000061 /* Debug */,
+				C40000062 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

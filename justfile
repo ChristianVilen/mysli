@@ -43,6 +43,18 @@ snapshots surface out:
 test-real:
     scripts/test-real.sh
 
+# Run opt-in macOS contract tests (fake + real macOS adapters, no permission prompts)
+test-contract:
+    scripts/test-contract.sh
+
+# Build the XCUITest target without running it (safe while the desktop is in use)
+build-ui-tests:
+    xcodebuild -project Mysli.xcodeproj -scheme MysliUITests build-for-testing
+
+# Run XCUITest smoke flows against the isolated --uitesting host (takes over mouse and keyboard)
+test-ui:
+    scripts/test-ui.sh
+
 # Render core UI snapshots into one HTML contact sheet for visual verification
 verify-ui out="/tmp/mysli-verify":
     scripts/verify-ui.sh {{out}} --open
