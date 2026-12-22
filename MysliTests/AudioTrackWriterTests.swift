@@ -591,8 +591,12 @@ final class AudioTrackWriterTests: XCTestCase {
     }
 
     private func tone(frequency: Double, amplitude: Double, count: Int) -> [Int16] {
+        Self.tone(frequency: frequency, amplitude: amplitude, count: count, sampleRate: 16_000)
+    }
+
+    static func tone(frequency: Double, amplitude: Double, count: Int, sampleRate: Double = 16_000) -> [Int16] {
         (0..<count).map { index in
-            let sample = amplitude * sin(2 * .pi * frequency * Double(index) / 16_000)
+            let sample = amplitude * sin(2 * .pi * frequency * Double(index) / sampleRate)
             return Int16(clamping: Int32(sample.rounded()))
         }
     }
@@ -698,29 +702,91 @@ final class AudioTrackWriterTests: XCTestCase {
     }
 
     private func buffer(_ samples: [Int16], at seconds: Double, sampleRate: Double = 16_000) throws -> CMSampleBuffer {
-        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: sampleRate,
-                                                 channels: 1, interleaved: true))
-        return try sampleBuffer(samples, frameCount: samples.count, format: format, at: seconds)
+        try Self.sampleBuffer(channels: [samples], at: seconds, sampleRate: sampleRate,
+                              commonFormat: .pcmFormatInt16, interleaved: true)
     }
 
     /// Every channel must have the same number of samples.
     private func buffer(channels: [[Int16]], at seconds: Double, isFloat: Bool = true,
                         interleaved: Bool = true) throws -> CMSampleBuffer {
-        let layout = try XCTUnwrap(AVAudioChannelLayout(
-            layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | AudioChannelLayoutTag(channels.count)))
-        let format = AVAudioFormat(commonFormat: isFloat ? .pcmFormatFloat32 : .pcmFormatInt16, sampleRate: 16_000,
-                                   interleaved: interleaved, channelLayout: layout)
+        try Self.sampleBuffer(channels: channels, at: seconds, sampleRate: 16_000,
+                              commonFormat: isFloat ? .pcmFormatFloat32 : .pcmFormatInt16, interleaved: interleaved)
+    }
+
+    static func audioFormat(channels: Int, sampleRate: Double, commonFormat: AVAudioCommonFormat,
+                            interleaved: Bool) throws -> AVAudioFormat {
+        if channels > 2 {
+            let layout = try XCTUnwrap(AVAudioChannelLayout(
+                layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | AudioChannelLayoutTag(channels)))
+            return AVAudioFormat(commonFormat: commonFormat, sampleRate: sampleRate,
+                                 interleaved: interleaved, channelLayout: layout)
+        }
+        return try XCTUnwrap(AVAudioFormat(commonFormat: commonFormat, sampleRate: sampleRate,
+                                           channels: AVAudioChannelCount(channels), interleaved: interleaved))
+    }
+
+    static func pcmBuffer(channels: [[Int16]], sampleRate: Double = 16_000,
+                          commonFormat: AVAudioCommonFormat = .pcmFormatFloat32,
+                          interleaved: Bool = true) throws -> AVAudioPCMBuffer {
+        let format = try audioFormat(channels: channels.count, sampleRate: sampleRate,
+                                     commonFormat: commonFormat, interleaved: interleaved)
+        let frameCount = channels[0].count
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frameCount)))
+        buffer.frameLength = AVAudioFrameCount(frameCount)
+        let list = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
+
+        func fill<Sample>(_ convert: (Int16) -> Sample) throws {
+            if interleaved {
+                let packed = (0..<frameCount).flatMap { frame in channels.map { convert($0[frame]) } }
+                let dest = try XCTUnwrap(list[0].mData)
+                packed.withUnsafeBytes { bytes in
+                    if let base = bytes.baseAddress { memcpy(dest, base, bytes.count) }
+                }
+            } else {
+                for (index, channel) in channels.enumerated() {
+                    let converted = channel.map(convert)
+                    let dest = try XCTUnwrap(list[index].mData)
+                    converted.withUnsafeBytes { bytes in
+                        if let base = bytes.baseAddress { memcpy(dest, base, bytes.count) }
+                    }
+                }
+            }
+        }
+
+        switch commonFormat {
+        case .pcmFormatFloat32: try fill { Float($0) / 32_768 }
+        case .pcmFormatInt16: try fill { $0 }
+        case .pcmFormatInt32: try fill { Int32($0) << 16 }
+        default: XCTFail("Unsupported test commonFormat: \(commonFormat)")
+        }
+        return buffer
+    }
+
+    /// Every channel must have the same number of samples.
+    static func sampleBuffer(channels: [[Int16]], at seconds: Double, sampleRate: Double = 16_000,
+                             commonFormat: AVAudioCommonFormat = .pcmFormatFloat32,
+                             interleaved: Bool = true) throws -> CMSampleBuffer {
+        let format = try audioFormat(channels: channels.count, sampleRate: sampleRate,
+                                     commonFormat: commonFormat, interleaved: interleaved)
         let frameCount = channels[0].count
         let samples = interleaved
             ? (0..<frameCount).flatMap { frame in channels.map { $0[frame] } }
             : channels.flatMap { $0 }
-        return isFloat
-            ? try sampleBuffer(samples.map { Float($0) / 32_768 }, frameCount: frameCount, format: format, at: seconds)
-            : try sampleBuffer(samples, frameCount: frameCount, format: format, at: seconds)
+        switch commonFormat {
+        case .pcmFormatFloat32:
+            return try sampleBuffer(samples.map { Float($0) / 32_768 }, frameCount: frameCount, format: format, at: seconds)
+        case .pcmFormatInt16:
+            return try sampleBuffer(samples, frameCount: frameCount, format: format, at: seconds)
+        case .pcmFormatInt32:
+            return try sampleBuffer(samples.map { Int32($0) << 16 }, frameCount: frameCount, format: format, at: seconds)
+        default:
+            XCTFail("Unsupported test commonFormat: \(commonFormat)")
+            return try sampleBuffer(samples, frameCount: frameCount, format: format, at: seconds)
+        }
     }
 
-    private func sampleBuffer<Sample>(_ samples: [Sample], frameCount: Int, format: AVAudioFormat,
-                                      at seconds: Double) throws -> CMSampleBuffer {
+    private static func sampleBuffer<Sample>(_ samples: [Sample], frameCount: Int, format: AVAudioFormat,
+                                             at seconds: Double) throws -> CMSampleBuffer {
         var description: CMAudioFormatDescription?
         XCTAssertEqual(CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault,
             asbd: format.streamDescription, layoutSize: 0, layout: nil,

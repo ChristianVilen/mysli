@@ -687,6 +687,7 @@ final class AudioTrackWriter {
     private func convertBuffer(_ input: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer? {
         if converter?.inputFormat != input.format {
             converter = AVAudioConverter(from: input.format, to: Self.fileFormat)
+            converter?.downmix = true
         }
         guard let converter else { throw MeetingCaptureError.unsupportedAudioFormat }
 
