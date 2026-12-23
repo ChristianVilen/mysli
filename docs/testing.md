@@ -24,6 +24,7 @@ Mysli splits verification into separate layers so that fast checks stay fast whi
 
 - Every test must stay under `0.1 s` (`scripts/check-tests.sh` fails above `0.15 s` unless the test is justified in `scripts/slow-tests-allowed.txt`). On a busy Mac (load average above the number of cores), a slow test is only a warning.
 - Tests in `just test` use fakes, temporary folders, and isolated defaults. They never touch the Keychain, the network, the login shell, real capture, EventKit, Teams Accessibility, notification delivery, permission prompts, model downloads, the log folder, or `~/mysli-meetings`.
+- The test host never comes to the front and shows no window (`Mysli/UnitTestApplication.swift`). After a change to that host, or if a test takes the focus, run `scripts/check-test-focus.sh just test`.
 - `MysliTests/AudioFormatMatrixTests.swift` runs synthetic buffers (`1, 2, 3, 4, 5, 8, 9` channels, `8` to `96` kHz, Float32, Int16, and Int32, interleaved and non-interleaved) through `MultichannelMixer`, `AudioTrackWriter`, `ScreenCaptureRecording`, `DictationPCMAccumulator`, and `DictationMicrophone` without audio hardware or permissions.
 - `MysliTests/StateMachineTests.swift` runs deterministic seeded random action sequences against `RecordingClock`, `OrdinaryWindowActivation`, `MeetingRecorder`, and `DictationController` to catch ordering, sleep-assertion, folder-lock, and cleanup bugs.
 
