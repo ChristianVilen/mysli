@@ -54,7 +54,7 @@ final class OnDeviceSummaryTests: XCTestCase {
         func remove(for provider: LLMProvider) throws {}
     }
 
-    func testToolEnginesAndReadinessNeverIncludeOnDeviceInAutomatic() {
+    func testToolEnginesNeverIncludeOnDeviceInAutomatic() {
         let model: (LLMProvider) -> LLMModel = { $0 == .anthropic ? .anthropic(.sonnet) : .google(.hydrogen) }
 
         XCTAssertEqual(SummaryTool.automatic.engines(model: model), [.cli(.antigravity), .cli(.claude)])
@@ -65,8 +65,6 @@ final class OnDeviceSummaryTests: XCTestCase {
         XCTAssertEqual(SummaryTool.appleOnDevice.matchingPolishTool, .appleOnDevice)
         XCTAssertFalse(SummaryTool.appleOnDevice.isOffered(onDeviceAvailable: false))
         XCTAssertTrue(SummaryTool.appleOnDevice.isOffered(onDeviceAvailable: true))
-        XCTAssertFalse(SummaryTool.appleOnDevice.isReady(hasKey: { _ in true }, isExecutable: { _ in true }, onDeviceAvailable: false))
-        XCTAssertTrue(SummaryTool.appleOnDevice.isReady(hasKey: { _ in false }, isExecutable: { _ in false }, onDeviceAvailable: true))
     }
 
     func testShortMeetingRunsSinglePassWithEvidenceSanitizationAndOutputCleanup() async {

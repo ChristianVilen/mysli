@@ -234,14 +234,6 @@ enum SummaryTool: String, CaseIterable, Sendable {
         }
     }
 
-    func isReady(hasKey: (LLMProvider) -> Bool, home: URL = FileManager.default.homeDirectoryForCurrentUser,
-                 isExecutable: (String) -> Bool = SummaryCLI.isExecutable,
-                 onDeviceAvailable: Bool = false) -> Bool {
-        if self == .appleOnDevice { return onDeviceAvailable }
-        if let provider { return hasKey(provider) }
-        return clis.contains { $0.installedPath(home: home, isExecutable: isExecutable) != nil }
-    }
-
     var backgroundToolSummary: String {
         switch self {
         case .automatic:

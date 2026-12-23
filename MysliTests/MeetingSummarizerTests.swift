@@ -184,26 +184,6 @@ final class MeetingSummarizerTests: XCTestCase {
         XCTAssertEqual(SummaryTool.geminiAPI.engines(model: model), [.api(.google(.carbon))])
     }
 
-    func testACLIToolIsReadyWhenOneOfItsCLIsIsInstalled() {
-        let home = URL(fileURLWithPath: "/Users/test", isDirectory: true)
-        let onlyAgy: (String) -> Bool = { $0.hasSuffix("/agy") }
-        let noKey: (LLMProvider) -> Bool = { _ in false }
-
-        XCTAssertTrue(SummaryTool.automatic.isReady(hasKey: noKey, home: home, isExecutable: onlyAgy))
-        XCTAssertTrue(SummaryTool.antigravity.isReady(hasKey: noKey, home: home, isExecutable: onlyAgy))
-        XCTAssertFalse(SummaryTool.claude.isReady(hasKey: noKey, home: home, isExecutable: onlyAgy))
-        XCTAssertFalse(SummaryTool.automatic.isReady(hasKey: noKey, home: home, isExecutable: { _ in false }))
-    }
-
-    func testAnAPIToolIsReadyOnlyWithItsOwnKeyAndNeverThroughACLI() {
-        let home = URL(fileURLWithPath: "/Users/test", isDirectory: true)
-
-        for (tool, provider) in [(SummaryTool.claudeAPI, LLMProvider.anthropic), (.geminiAPI, .google)] {
-            XCTAssertTrue(tool.isReady(hasKey: { $0 == provider }, home: home, isExecutable: { _ in false }), tool.rawValue)
-            XCTAssertFalse(tool.isReady(hasKey: { $0 != provider }, home: home, isExecutable: { _ in true }), tool.rawValue)
-        }
-    }
-
     func testAnAPITimeoutFailsAsTimedOut() async {
         let transport = FakeHTTPTransport()
         transport.fail(with: URLError(.timedOut))
