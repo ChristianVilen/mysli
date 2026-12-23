@@ -4,51 +4,133 @@ import XCTest
 @testable import Mysli
 
 #if DEBUG
-/// Pictures of a screenshot flight, stopped at points of its real animation. Each part shows one whole flight window,
-/// with a ring where the Notes button is. They do not show how smooth the motion is.
+/// Pictures of the screenshot flight and of the flight of the saved pill, stopped at points of their real animation.
+/// Each part shows one whole flight window, with a ring where the flight ends. They do not show how smooth the motion is.
 ///
 ///     just snapshots flight "$HOME/flight-snapshots"
 @MainActor
 final class ScreenshotFlightPictureTests: XCTestCase {
-    private let screen = ScreenGeometry(frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
-                                        visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 875))
+    private let looks = [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)]
+
+    private func folder() throws -> URL {
+        try pictureFolder("MYSLI_FLIGHT_SNAPSHOTS",
+                          skipMessage: "Set MYSLI_FLIGHT_SNAPSHOTS to a folder to write pictures of the flights.")
+    }
 
     func testWritesPicturesOfAFlight() throws {
-        let folder = try pictureFolder("MYSLI_FLIGHT_SNAPSHOTS",
-                                       skipMessage: "Set MYSLI_FLIGHT_SNAPSHOTS to a folder to write pictures of a screenshot flight.")
+        let folder = try folder()
+        let screen = ScreenGeometry(frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+                                    visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 875))
         let image = CapturePreview.sampleImage()
         let path = try XCTUnwrap(FlightPath.resolve(
             imageSize: image.size, from: CGRect(x: 1200, y: 100, width: 200, height: 124),
             to: CGRect(x: 1330, y: 500, width: 28, height: 28), in: [screen], reduceMotion: false, hidesMeetingText: false))
 
-        for (look, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            var desktop = pictureDesktop.cgColor
-            NSAppearance(named: name)?.performAsCurrentDrawingAppearance { desktop = pictureDesktop.cgColor }
+        for (look, name) in looks {
+            func write(_ picture: String, _ points: [Double]) throws {
+                try writeFlight(to: folder.appendingPathComponent("\(picture)-\(look).png"), at: points, look: name) {
+                    FlightPanel(screenshot: image, along: path)
+                }
+            }
+            try write("01-flight", points)
+            try write("02-start-large", [0])
+        }
+    }
 
-            let sheet = CALayer()
-            sheet.backgroundColor = desktop
-            for (index, progress) in [0, 0.25, 0.5, 0.75, 0.9].enumerated() {
-                let window = try stoppedFlight(FlightPanel(screenshot: image, along: path), at: progress)
-                window.frame.origin = CGPoint(x: CGFloat(index) * window.frame.width, y: 0)
-                sheet.addSublayer(window)
+    /// The start of the flight must look like the panel that it replaces, so the last picture shows that panel.
+    func testWritesPicturesOfTheSavedPill() async throws {
+        let folder = try folder()
+        let root = try makeTemporaryDirectory()
+        // Far outside every real screen, so that nobody sees the panel.
+        let screen = ScreenGeometry(frame: CGRect(x: 40_000, y: 40_000, width: 1440, height: 900),
+                                    visibleFrame: CGRect(x: 40_000, y: 40_000, width: 1440, height: 875))
+        let settings = Settings(defaults: UserDefaults(suiteName: UUID().uuidString)!, loginItem: FakeLoginItem())
+        settings.meetingControlsTopRight = CGPoint(x: 40_700, y: 40_600)
+        let recorder = MeetingRecorder(
+            permissions: PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
+                                            microphoneAccess: { .granted }, requestMicrophoneAccess: { true }),
+            root: { root }, capture: FakeMeetingAudioCapture(), liveTranscriber: FakeLiveTranscriber(), notifier: FakeNotifier(),
+            sleepPreventer: FakeSleepPreventer(), alertStartFailure: { _, _ in .dismiss },
+            hostNow: { HostTime(seconds: 1_030) }, closeSavedNoticeLater: { _ in })
+        let panel = MeetingControlsPanel(
+            recorder: recorder, settings: settings, screens: FakeScreens(all: [screen], mainIndex: 0),
+            liveTranslator: FixedLiveTranslator.sample, announce: { _, _ in }, displayOptions: { (true, false) },
+            constrainFrame: { $0 })
+        panel.bindRecorder()
+        defer {
+            panel.close()
+            recorder.shutDown()
+        }
+        await recorder.toggleRecording()
+        recorder.stopRecording()
+        let view = try XCTUnwrap(panel.contentView as? MeetingPanelView)
+        let path = try XCTUnwrap(FlightPath.resolve(
+            from: panel.frame, to: CGRect(x: 40_760, y: 40_876, width: 22, height: 23), in: [screen]))
+
+        for (look, name) in looks {
+            panel.appearance = NSAppearance(named: name)
+            // The glass gives its content the new look only after it was drawn, so this comes before the flights.
+            try writePanel(view, look: name, to: folder.appendingPathComponent("05-saved-panel-large-\(look).png"))
+            func write(_ picture: String, _ points: [Double]) throws {
+                try writeFlight(to: folder.appendingPathComponent("\(picture)-\(look).png"), at: points, look: name) {
+                    FlightPanel(carrying: view.makePillCopy(), along: path,
+                                cornerRadius: MeetingControlsPanel.Layout.cornerRadius, level: .floating)
+                }
+            }
+            try write("03-saved-pill", points)
+            try write("04-saved-pill-start-large", [0])
+        }
+    }
+
+    private func writePanel(_ view: NSView, look: NSAppearance.Name, to url: URL) throws {
+        view.window?.displayIfNeeded()
+        let layer = try XCTUnwrap(view.layer)
+        let host = layer.superlayer
+        let place = CALayer()
+        place.frame.origin = CGPoint(x: 40, y: 40)
+        place.addSublayer(layer)
+        let sheet = desktop(look)
+        sheet.frame.size = CGSize(width: view.frame.width + 80, height: view.frame.height + 80)
+        sheet.addSublayer(place)
+        try write(sheet, scale: 4, to: url)
+        host?.addSublayer(layer)
+    }
+
+    private func desktop(_ look: NSAppearance.Name) -> CALayer {
+        let layer = CALayer()
+        NSAppearance(named: look)?.performAsCurrentDrawingAppearance { layer.backgroundColor = pictureDesktop.cgColor }
+        return layer
+    }
+
+    private let points = [0, 0.25, 0.5, 0.75, 0.9]
+
+    /// One point gives a large picture of the start of the flight, and more points give a row of windows.
+    private func writeFlight(to url: URL, at points: [Double], look: NSAppearance.Name,
+                             _ makeFlight: () -> FlightPanel) throws {
+        let sheet = desktop(look)
+        // Keeps the views, which own what their layers show.
+        var flights: [FlightPanel] = []
+        for progress in points {
+            let flight = makeFlight()
+            flights.append(flight)
+            let window = try stoppedFlight(flight, at: progress)
+            if points.count == 1 {
+                // Shows some desktop below and beside the window, so that a cut shadow shows as a line.
+                window.frame.origin = CGPoint(x: 20, y: 20)
+                let top = flight.path.start.maxY - flight.frame.minY + 40
+                sheet.frame.size = CGSize(width: window.frame.width + 40, height: top + 20)
+            } else {
+                window.frame.origin = CGPoint(x: sheet.frame.width, y: 0)
                 sheet.frame.size = CGSize(width: window.frame.maxX, height: window.frame.height)
             }
-            try write(sheet, scale: 2, to: folder.appendingPathComponent("01-flight-\(look).png"))
-
-            let start = CALayer()
-            start.backgroundColor = desktop
-            let window = try stoppedFlight(FlightPanel(screenshot: image, along: path), at: 0)
-            // Shows some desktop below and beside the window, so that a cut shadow shows as a line.
-            window.frame.origin = CGPoint(x: 20, y: 20)
-            start.addSublayer(window)
-            start.frame.size = CGSize(width: window.frame.width + 40, height: 230)
-            try write(start, scale: 5, to: folder.appendingPathComponent("02-start-large-\(look).png"))
+            sheet.addSublayer(window)
         }
+        try write(sheet, scale: points.count == 1 ? 4 : 2, to: url)
+        for flight in flights { flight.close() }
     }
 
     /// The layers of a real flight panel, in a layer that cuts at the edge of the window as the window does.
     private func stoppedFlight(_ panel: FlightPanel, at progress: Double) throws -> CALayer {
-        defer { panel.close() }
         // AppKit connects the layers of the views only now.
         panel.displayIfNeeded()
         let picture = try XCTUnwrap(panel.contentView?.layer?.sublayers?.first)

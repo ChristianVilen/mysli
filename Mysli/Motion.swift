@@ -90,17 +90,21 @@ extension NSView {
     /// Puts a picture of the view over it, in the layer of its superview. The view can then change or hide at once
     /// while the picture animates away.
     func coveringPicture() -> CALayer? {
-        guard !isHiddenOrHasHiddenAncestor, let host = superview?.layer,
-              let bitmap = bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
-        effectiveAppearance.performAsCurrentDrawingAppearance { cacheDisplay(in: bounds, to: bitmap) }
+        guard !isHiddenOrHasHiddenAncestor, let host = superview?.layer, let image = pictureNow() else { return nil }
         let picture = CALayer()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        picture.contents = bitmap.cgImage
+        picture.contents = image
         // AppKit gives the layer of a superview the coordinates of that view, flipped or not.
         picture.frame = frame
         host.addSublayer(picture)
         CATransaction.commit()
         return picture
+    }
+
+    func pictureNow() -> CGImage? {
+        guard let bitmap = bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
+        effectiveAppearance.performAsCurrentDrawingAppearance { cacheDisplay(in: bounds, to: bitmap) }
+        return bitmap.cgImage
     }
 }

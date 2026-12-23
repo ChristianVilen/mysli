@@ -62,12 +62,10 @@ final class MeetingPanelView: NSView {
         (pillBackground as? NSGlassEffectView)?.contentView = nil
         pill.removeFromSuperview()
         pillBackground.removeFromSuperview()
-        let glass = NSGlassEffectView()
-        glass.style = .regular
-        let background = solid ? MeetingPanelFill(color: MeetingControlsPanel.Colors.solid, radius: MeetingControlsPanel.Layout.cornerRadius) : glass
+        let background = Self.makePillBackground(solid: solid)
         // The pill needs its room before the first layout.
         background.frame = NSRect(x: 0, y: 0, width: bounds.width, height: body.place.pillHeight)
-        if solid { background.addSubview(pill) } else { glass.contentView = pill }
+        if let glass = background as? NSGlassEffectView { glass.contentView = pill } else { background.addSubview(pill) }
         addSubview(background, positioned: .below, relativeTo: auroraRim)
         pillBackground = background
         shapePill()
@@ -78,6 +76,35 @@ final class MeetingPanelView: NSView {
             pill.bottomAnchor.constraint(equalTo: background.bottomAnchor),
         ])
         needsLayout = true
+    }
+
+    private static func makePillBackground(solid: Bool) -> NSView {
+        let radius = MeetingControlsPanel.Layout.cornerRadius
+        if solid { return MeetingPanelFill(color: MeetingControlsPanel.Colors.solid, radius: radius) }
+        let glass = NSGlassEffectView()
+        glass.style = .regular
+        glass.cornerRadius = radius
+        return glass
+    }
+
+    /// A new view that looks like the pill. It has its own glass, because a picture of glass is not see-through.
+    func makePillCopy() -> NSView {
+        let copy = NSView(frame: NSRect(origin: .zero, size: pillBackground.frame.size))
+        copy.appearance = effectiveAppearance
+        // As in this view, or the edge of the glass shows outside the rim.
+        copy.wantsLayer = true
+        copy.layer?.cornerRadius = MeetingControlsPanel.Layout.cornerRadius
+        copy.layer?.cornerCurve = .continuous
+        copy.clipsToBounds = true
+        let picture = NSImageView()
+        picture.image = pill.pictureNow().map { NSImage(cgImage: $0, size: pill.bounds.size) }
+        let rim = MeetingAuroraRimView()
+        rim.setMode(auroraRim.mode, reducedMotion: true)
+        for view in [Self.makePillBackground(solid: pillBackground is MeetingPanelFill), picture, rim] {
+            view.frame = copy.bounds
+            copy.addSubview(view)
+        }
+        return copy
     }
 
     /// A pill with the body next to it has square corners. The mask of this view rounds the ones at the window's edge.

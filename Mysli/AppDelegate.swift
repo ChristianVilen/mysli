@@ -1061,6 +1061,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         meetingControlsPanel.onSnapScreenshot = { [weak self] in self?.snapScreenshotToActiveMeeting() }
         meetingControlsPanel.onOpenUnsavedNotes = { [weak self] in self?.openTypedNotes($0) }
         meetingControlsPanel.onReportProblem = { [weak self] in self?.showProblemReport(from: .recordingInterrupted) }
+        meetingControlsPanel.statusIconFrame = { [weak self] in self?.statusItem?.buttonScreenFrame }
         meetingControlsPanel.bindRecorder()
         wordReviewWindow.bindController()
         screenShareObserver.reconcile()

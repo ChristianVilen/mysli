@@ -37,7 +37,7 @@ Use `just snapshots <surface> <output-dir>` (wrapping `scripts/snapshots.sh`) to
 | `combined` | `MYSLI_COMBINED_SNAPSHOTS` | `MeetingCombinedPanelTests` |
 | `dictation` | `MYSLI_DICTATION_SNAPSHOTS` | `DictationPanelTests/testWritesPictures` + `SettingsWindowControllerTests/testWritesDictationSettingsPictures` |
 | `editor` | `MYSLI_EDITOR_SNAPSHOTS` | `EditorWindowTests/testWritesAPictureOfEachEditorState` |
-| `flight` | `MYSLI_FLIGHT_SNAPSHOTS` | `ScreenshotFlightPictureTests` (points of the flight to the Notes button; not how smooth it is) |
+| `flight` | `MYSLI_FLIGHT_SNAPSHOTS` | `ScreenshotFlightPictureTests` (points of the flight of a screenshot to the Notes button and of the saved pill to the menu bar icon; not how smooth they are) |
 | `keep-awake` | `MYSLI_KEEP_AWAKE_SNAPSHOTS` | `KeepAwakeControllerTests/testWritesAPictureOfIdleAndRunning` |
 | `log` | `MYSLI_LOG_SNAPSHOTS` | `LogWindowControllerTests/testRendersLogWindowStates` |
 | `meeting-viewer` | `MYSLI_MEETING_VIEWER_SNAPSHOTS` | `MeetingViewerPictureTests` |

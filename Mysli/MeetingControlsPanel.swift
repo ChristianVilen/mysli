@@ -40,6 +40,8 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     var onSnapScreenshot: (() -> Void)?
     var onOpenUnsavedNotes: ((MeetingFolder) -> Void)?
     var onReportProblem: (() -> Void)?
+    /// Where the menu bar icon of the app is, in screen coordinates. Nil when it is not on screen.
+    var statusIconFrame: (() -> CGRect?)?
     /// Written only when a user drag, resize, or translation choice ends, or by Restore Default
     /// Position, so a launch or the panel's own move never rewrites the saved preferences.
     private let settings: Settings
@@ -63,6 +65,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
     private let root: MeetingPanelView
     private var motion: MeetingPanelMotion!
+    private let savedPillFlight: SavedPillFlight
     var auroraRim: MeetingAuroraRimView { root.auroraRim }
     private let pill = MeetingPillView()
     private let spinner = NSProgressIndicator()
@@ -162,7 +165,8 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
          displayOptions: @escaping () -> (reduceMotion: Bool, reduceTransparency: Bool) = MeetingControlsPanel.systemDisplayOptions,
          mouseLocation: @escaping () -> CGPoint = { NSEvent.mouseLocation },
          constrainFrame: ((NSRect) -> NSRect)? = nil,
-         runMotion: @escaping MeetingPanelMotion.Runner = MeetingPanelMotion.runAnimation) {
+         runMotion: @escaping MeetingPanelMotion.Runner = MeetingPanelMotion.runAnimation,
+         runFlight: @escaping FlightPanel.Runner = FlightPanel.runAnimation) {
         self.recorder = recorder
         self.settings = settings
         self.screens = screens
@@ -172,6 +176,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         self.announce = announce
         self.displayOptions = displayOptions
         self.constrainFrame = constrainFrame
+        savedPillFlight = SavedPillFlight(run: runFlight)
         drawer = MeetingTranscriptDrawer(mouseLocation: mouseLocation, reduceMotion: { displayOptions().reduceMotion })
         root = MeetingPanelView(pill: pill, body: MeetingPanelBody(drawer: drawer))
         super.init(contentRect: root.frame)
@@ -342,7 +347,10 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
             isRecording: isRecording)
         let isAppearing = !isVisible || motion.isLeaving
         draw(controls, preview: preview, isAppearing: isAppearing)
-        if isAppearing { motion.appear() }
+        if isAppearing {
+            savedPillFlight.end()
+            motion.appear()
+        }
     }
 
     /// Only a new `Shape` needs layout; ticks and new text update their views directly.
@@ -518,13 +526,28 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     }
 
     private func disappear() {
+        if changesAtOnce { savedPillFlight.end() }
         guard isVisible else { return }
         dragStart = nil
         dragCorner = nil
         resizeStart = nil
         resizeHeight = nil
-        motion.leave(animated: !changesAtOnce)
+        if let path = pathToStatusIcon {
+            // The copy comes first, so that no frame is without a pill.
+            savedPillFlight.start(root.makePillCopy(), along: path)
+            motion.leave(animated: false)
+        } else {
+            motion.leave(animated: !changesAtOnce)
+        }
         if recorder.hidesMeetingText { drawer.clear() }
+    }
+
+    /// The way of a pill that says that the meeting is saved. Nil when the panel must leave without a flight.
+    private var pathToStatusIcon: FlightPath? {
+        guard let drawnShape, drawnShape.status == .saved, !drawnShape.isOpen,
+              !motion.isResizing, !motion.isLeaving, !changesAtOnce,
+              let icon = statusIconFrame?(), screens.all.contains(where: { $0.hasInMenuBar(icon) }) else { return nil }
+        return FlightPath.resolve(from: frame, to: icon, in: screens.all)
     }
 
     private func handle(_ request: MeetingControlsRequest) {
@@ -660,11 +683,13 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     }
 
     @objc private func screensChanged() {
+        savedPillFlight.end()
         guard isVisible, let drawnShape else { return }
         relayout(drawnShape, animated: false)
     }
 
     @objc private func displayOptionsChanged() {
+        if changesAtOnce { savedPillFlight.end() }
         motion.finish()
         root.setReduceTransparency(displayOptions().reduceTransparency)
         guard isVisible else { return }

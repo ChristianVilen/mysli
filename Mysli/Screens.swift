@@ -6,6 +6,8 @@ import Cocoa
 struct ScreenGeometry: Equatable {
     let frame: CGRect
     let visibleFrame: CGRect
+    /// Zero on a display without a notch.
+    var cameraHousingHeight: CGFloat = 0
 }
 
 extension ScreenGeometry {
@@ -24,6 +26,13 @@ extension ScreenGeometry {
                     && point.x < $0.frame.maxX
                     && abs(point.y - $0.frame.maxY) < 1
             }
+    }
+
+    /// Whether `icon` is in a menu bar that shows on this screen. An icon keeps its frame when the menu bar hides, and
+    /// `visibleFrame` then still leaves out the area beside the notch.
+    func hasInMenuBar(_ icon: CGRect) -> Bool {
+        let showsMenuBar = visibleFrame.maxY < frame.maxY - cameraHousingHeight
+        return showsMenuBar && frame.contains(icon) && icon.minY >= visibleFrame.maxY
     }
 }
 
@@ -51,7 +60,9 @@ extension Screens {
 
 struct SystemScreens: Screens {
     var all: [ScreenGeometry] {
-        NSScreen.screens.map { ScreenGeometry(frame: $0.frame, visibleFrame: $0.visibleFrame) }
+        NSScreen.screens.map {
+            ScreenGeometry(frame: $0.frame, visibleFrame: $0.visibleFrame, cameraHousingHeight: $0.safeAreaInsets.top)
+        }
     }
 
     var mainIndex: Int? {
