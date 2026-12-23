@@ -117,6 +117,32 @@ final class SettingsWindowControllerTests: XCTestCase {
         }
     }
 
+    // Set TEST_RUNNER_MYSLI_SETTINGS_SNAPSHOTS for the General and Keep Awake pages.
+    func testWritesSettingsPictures() throws {
+        let folder = try pictureFolder("MYSLI_SETTINGS_SNAPSHOTS",
+                                       skipMessage: "Set MYSLI_SETTINGS_SNAPSHOTS to write native renders.")
+        settings.keepAwakeEnabled = true
+        let window = try XCTUnwrap(sut.window)
+        window.orderFront(nil)
+        for (name, page) in [("general", SettingsPage.general), ("keep-awake", .keepAwake)] {
+            sut.show(page)
+            for size in [NSSize(width: 760, height: 700), NSSize(width: 640, height: 420)] {
+                window.setContentSize(size)
+                for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                    window.appearance = NSAppearance(named: appearance)
+                    sut.applyDisplayOptions(.init(reduceTransparency: true, increaseContrast: false))
+                    let view = try XCTUnwrap(window.contentView)
+                    view.layoutSubtreeIfNeeded()
+                    window.displayIfNeeded()
+                    let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                    view.cacheDisplay(in: view.bounds, to: bitmap)
+                    let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                    try data.write(to: folder.appendingPathComponent("\(name)-\(Int(size.width))-\(theme).png"))
+                }
+            }
+        }
+    }
+
     // Set TEST_RUNNER_MYSLI_PERMISSIONS_SNAPSHOTS for the Permissions page and the Teams row that needs a permission.
     func testWritesPermissionsPictures() throws {
         guard let path = ProcessInfo.processInfo.environment["MYSLI_PERMISSIONS_SNAPSHOTS"] else {

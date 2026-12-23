@@ -79,7 +79,9 @@ final class CaptureFlow {
         self.reclaimMemory = reclaimMemory
     }
 
+    /// `menuWindowIDs` are the windows of Mysli's own menu, for a capture that a click on a menu row starts.
     func start(_ mode: Mode, layout: [ScreenGeometry], mouseLocation: CGPoint,
+               menuWindowIDs: Set<CGWindowID> = [],
                onCaptured: ((CaptureResult) -> Void)? = nil) async {
         guard let primaryHeight = layout.first?.frame.height else {
             Log.capture.info("Capture press ignored: no screen")
@@ -98,7 +100,7 @@ final class CaptureFlow {
                     frozen = try await capture.freeze(
                         screenFrames: layout.map(\.frame),
                         primaryHeight: primaryHeight,
-                        excludingWindowIDs: excludedWindowIDs()
+                        excludingWindowIDs: excludedWindowIDs(and: menuWindowIDs)
                     )
                 } catch {
                     Log.capture.error("Screenshot not started, the still image failed: \(ErrorTag(error))")
@@ -133,7 +135,7 @@ final class CaptureFlow {
                             rect: rect,
                             screenFrame: screen.frame,
                             primaryHeight: primaryHeight,
-                            excludingWindowIDs: self.excludedWindowIDs()
+                            excludingWindowIDs: self.excludedWindowIDs(and: menuWindowIDs)
                         )
                     }
                 }
@@ -156,7 +158,7 @@ final class CaptureFlow {
                 try await self.capture.captureFullScreen(
                     screenFrame: screen.frame,
                     primaryHeight: primaryHeight,
-                    excludingWindowIDs: self.excludedWindowIDs()
+                    excludingWindowIDs: self.excludedWindowIDs(and: menuWindowIDs)
                 )
             }) else { return }
             flash(screen)
@@ -175,8 +177,8 @@ final class CaptureFlow {
         return isInteractiveInFlight
     }
 
-    private func excludedWindowIDs() -> Set<CGWindowID> {
-        thumbnails.activeWindowIDs.union(extraExcludedWindowIDs())
+    private func excludedWindowIDs(and menuWindowIDs: Set<CGWindowID>) -> Set<CGWindowID> {
+        thumbnails.activeWindowIDs.union(extraExcludedWindowIDs()).union(menuWindowIDs)
     }
 
     @discardableResult

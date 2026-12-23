@@ -113,7 +113,7 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
     }
 
     func testTheIdleMenuOffersToStartRecording() {
-        XCTAssertEqual(visibleTitles, ["Meeting Notes", "Start Recording Meeting", "Meetings…", "Open Meetings Folder", ""])
+        XCTAssertEqual(visibleTitles, ["Start Recording Meeting", "Recent Meeting Notes", "Meetings…"])
         XCTAssertEqual(recorder.phase, .idle)
     }
 
@@ -178,16 +178,16 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
 
     func testTheMenuOffersPauseWhileRecordingAndResumeWhilePaused() async throws {
         await recorder.toggleRecording()
-        XCTAssertEqual(visibleTitles, ["Meeting Notes", "● Recording · 0:00", "Stop Recording Meeting", "Pause Recording",
-                                       "Write Meeting Notes…", "Hide Meeting Controls", "Restore Default Position", "Meetings…", "Recent Meeting Notes", "Open Meetings Folder", ""])
+        XCTAssertEqual(visibleTitles, ["● Recording · 0:00", "Pause Recording", "Stop Recording Meeting", "Write Meeting Notes…",
+                                       "Hide Meeting Controls", "Restore Default Position", "Recent Meeting Notes", "Meetings…"])
 
         hostTime = HostTime(seconds: 1_010)
         let pause = try XCTUnwrap(item(titled: "Pause Recording"))
         _ = (pause.target as? NSObject)?.perform(pause.action, with: pause)
 
         XCTAssertEqual(recorder.phase, .paused)
-        XCTAssertEqual(visibleTitles, ["Meeting Notes", "Paused · 0:10", "Stop Recording Meeting", "Resume Recording",
-                                       "Write Meeting Notes…", "Hide Meeting Controls", "Restore Default Position", "Meetings…", "Recent Meeting Notes", "Open Meetings Folder", ""])
+        XCTAssertEqual(visibleTitles, ["Paused · 0:10", "Resume Recording", "Stop Recording Meeting", "Write Meeting Notes…",
+                                       "Hide Meeting Controls", "Restore Default Position", "Recent Meeting Notes", "Meetings…"])
 
         hostTime = HostTime(seconds: 1_040)
         let resume = try XCTUnwrap(item(titled: "Resume Recording"))
@@ -269,7 +269,8 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
         XCTAssertEqual(meeting.stage(), .done)
         XCTAssertEqual(notifier.posted.last?.click, .viewMeeting(meeting), "a click shows the meeting in the viewer")
         XCTAssertEqual(notifier.permissionRequests, 1, "asked at Start, not at the first notice")
-        XCTAssertEqual(visibleTitles, ["Meeting Notes", "Start Recording Meeting", "Meetings…", "Recent Meeting Notes", "Open Meetings Folder", ""])
+        XCTAssertEqual(visibleTitles, ["Start Recording Meeting", "Latest Notes", "Meeting on 2026-10-23 at 14:02 · summary ready",
+                                       "Recent Meeting Notes", "Meetings…"])
     }
 
     func testCaptureEndingOnItsOwnSaysSoAtOnceAndProcessesWhatWasRecorded() async throws {
@@ -402,7 +403,7 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
     func testRetryRunsFailedMeetingsFromTheStepThatFailed() async throws {
         let failed = try leftoverMeeting(at: localDate(2026, 10, 22, 10, 0), failure: "agy exited with status 1", transcript: true)
         sut.menuWillOpen()
-        XCTAssertEqual(visibleTitles, ["Meeting Notes", "Start Recording Meeting", "Retry Failed Meeting", "Meetings…", "Recent Meeting Notes", "Open Meetings Folder", ""])
+        XCTAssertEqual(visibleTitles, ["Start Recording Meeting", "Retry Failed Meeting", "Recent Meeting Notes", "Meetings…"])
 
         let retry = try XCTUnwrap(item(titled: "Retry Failed Meeting"))
         _ = (retry.target as? NSObject)?.perform(retry.action, with: retry)
@@ -410,7 +411,8 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
 
         XCTAssertEqual(failed.stage(), .done)
         XCTAssertEqual(notifications, ["Meeting Notes Ready: Meeting on 2026-10-22 at 10:00. Click to open the summary."])
-        XCTAssertEqual(visibleTitles, ["Meeting Notes", "Start Recording Meeting", "Meetings…", "Recent Meeting Notes", "Open Meetings Folder", ""])
+        XCTAssertEqual(visibleTitles, ["Start Recording Meeting", "Latest Notes", "Meeting on 2026-10-22 at 10:00 · summary ready",
+                                       "Recent Meeting Notes", "Meetings…"])
     }
 
     /// Recovery leaves a folder with another name, so only Retry can process it.
@@ -466,9 +468,9 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
         sut.resumeUnfinished()
         await waitUntil { visibleTitles.contains("Transcribing: Meeting on 2026-10-22 at 09:00") }
 
-        XCTAssertEqual(visibleTitles, ["Meeting Notes", "Start Recording Meeting",
+        XCTAssertEqual(visibleTitles, ["Start Recording Meeting",
                                        "Transcribing: Meeting on 2026-10-22 at 09:00", "1 more meeting waiting",
-                                       "Meetings…", "Open Meetings Folder", ""])
+                                       "Recent Meeting Notes", "Meetings…"])
     }
 
     func testQuittingWhileRecordingClosesTheFilesAndLeavesTheMeetingForTheNextLaunch() async throws {

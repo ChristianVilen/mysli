@@ -1,12 +1,14 @@
 import Foundation
 
-/// What the Meeting Notes menu shows from the meetings folder. One pass over the folder gives all
+/// What the meeting rows of the menu show from the meetings folder. One pass over the folder gives all
 /// of it, and the stage of each meeting comes from its files at that pass.
 struct MeetingListing: Equatable, Sendable {
     static let newestLimit = 5
 
     /// Newest first, at most `newestLimit`.
     var newest: [MeetingFolder] = []
+    /// The newest meeting that is done, also when it is not in `newest`.
+    var latestDone: MeetingFolder?
     var failedCount = 0
     /// The open questions of every done meeting: the number that Check Words shows.
     var openQuestionCount = 0
@@ -20,7 +22,9 @@ extension MeetingListing {
         for (meeting, stage) in meetings {
             switch stage {
             case .failed: failedCount += 1
-            case .done: openQuestionCount += WordReview.openQuestionCount(of: meeting, knownWords: knownWords)
+            case .done:
+                latestDone = meeting
+                openQuestionCount += WordReview.openQuestionCount(of: meeting, knownWords: knownWords)
             case .pending: break
             }
         }

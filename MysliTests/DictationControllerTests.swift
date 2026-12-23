@@ -57,23 +57,12 @@ final class DictationControllerTests: XCTestCase {
     }
     func testReplayAvailabilitySeparatesStartupErrorFromReadyNoticeAndCleanup() async {
         let f = DictationFixture()
-        let menu = NSMenu()
-        let defaults = UserDefaults(suiteName: "DictationControllerTests.menu")!
-        defer { defaults.removePersistentDomain(forName: "DictationControllerTests.menu") }
-        let section = DictationMenuSection(controller: f.controller, settings: Settings(defaults: defaults, loginItem: FakeLoginItem()),
-                                           microphones: TestMicrophones(), keyState: { _ in .missing },
-                                           onMicrophoneChanged: {})
-        section.buildMenuSection(into: menu)
-        menu.update()
-        XCTAssertFalse(section.replay.isEnabled)
         XCTAssertFalse(f.controller.canPasteLast)
         await f.enable()
         f.paste.failure = DictationPasteError.write
         f.hold()
         await f.waitFor(.error(.paste))
         XCTAssertTrue(f.controller.canPasteLast)
-        menu.update()
-        XCTAssertTrue(section.replay.isEnabled)
         f.controller.setEnabled(false)
         f.keys.fails = true
         f.controller.setEnabled(true)

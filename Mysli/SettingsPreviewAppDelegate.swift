@@ -82,9 +82,8 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
         workspaceWindow.attachSettings(settingsWindow)
 
         statusMenu = StatusMenu(sections: [
-            EnabledMenuSection(ScreenshotsMenuSection(settings: settings,
-                                                      onDurationChanged: { [weak settingsWindow] in settingsWindow?.refresh() }),
-                               isEnabled: { settings.screenshotShortcutsEnabled }),
+            ToolsMenuSection(isOn: { settings.enabledTools.contains($0) }, combinations: { settings.shortcutCombinations },
+                             start: { _ in }),
             EnabledMenuSection(keepAwake, isEnabled: { settings.keepAwakeEnabled })
         ])
         super.init()
@@ -109,7 +108,6 @@ final class SettingsPreviewAppDelegate: NSObject, NSApplicationDelegate {
             self?.problemReportWindow.show(entryPoint: .settingsHelp, context: .sample())
         }
         keepAwake.onStateChange = { [weak self] in self?.renderPreviewHome() }
-        keepAwake.onDisplayAwakeChanged = { settings.keepDisplayAwake = $0 }
         settingsWindow.onKeepScreenOnChanged = { [keepAwake] in keepAwake.setDisplayAwake($0) }
         settingsWindow.renderPermissions(.init(accessibility: true, screenRecording: false, microphone: .notDetermined,
                                                calendar: .notDetermined, notifications: .notDetermined))

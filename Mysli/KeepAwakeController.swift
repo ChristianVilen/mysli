@@ -19,9 +19,7 @@ final class KeepAwakeController: NSObject {
     private var observingWake = false
 
     let panelView: KeepAwakePanelView
-    private let headerItem: NSMenuItem
     private let turnOffItem: NSMenuItem
-    private let displayAwakeItem: NSMenuItem
     private let rekkuStatusItem: NSMenuItem
     private let cancelRekkuTimerItem: NSMenuItem
     private var lastReportedActive = false
@@ -29,7 +27,6 @@ final class KeepAwakeController: NSObject {
     /// Fired whenever the active/inactive state changes, so the owner can
     /// refresh anything outside this section (e.g. the status-bar icon).
     var onStateChange: (() -> Void)?
-    var onDisplayAwakeChanged: ((Bool) -> Void)?
 
     var isActive: Bool {
         wakeManager.isActive || (rekku?.state.isActive(now: now()) ?? false)
@@ -55,14 +52,11 @@ final class KeepAwakeController: NSObject {
         self.appName = appName
         self.workspaceNotificationCenter = workspaceNotificationCenter
         panelView = KeepAwakePanelView(presets: Self.presets)
-        headerItem = .toolHeader(.keepAwake)
         turnOffItem = NSMenuItem(title: "Turn Off", action: #selector(turnOff(_:)), keyEquivalent: "")
-        displayAwakeItem = NSMenuItem(title: "Keep screen on", action: #selector(toggleDisplayAwake), keyEquivalent: "")
         rekkuStatusItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         cancelRekkuTimerItem = NSMenuItem(title: "Cancel Rekku Timer", action: #selector(cancelRekkuTimer(_:)), keyEquivalent: "")
         super.init()
         turnOffItem.target = self
-        displayAwakeItem.target = self
         cancelRekkuTimerItem.target = self
         turnOffItem.isHidden = true
         rekkuStatusItem.isEnabled = false
@@ -120,22 +114,12 @@ final class KeepAwakeController: NSObject {
     }
 
     func buildMenuSection(into menu: NSMenu) {
-        menu.addItem(headerItem)
         let panelItem = NSMenuItem()
         panelItem.view = panelView
         menu.addItem(panelItem)
-        menu.addItem(displayAwakeItem)
         menu.addItem(turnOffItem)
         menu.addItem(rekkuStatusItem)
         menu.addItem(cancelRekkuTimerItem)
-
-        let hint = NSMenuItem(title: "Closing the lid still sleeps your Mac", action: nil, keyEquivalent: "")
-        hint.isEnabled = false
-        hint.indentationLevel = 1
-        menu.addItem(hint)
-
-        menu.addItem(.separator())
-
         updateMenu()
     }
 
@@ -174,13 +158,6 @@ final class KeepAwakeController: NSObject {
 
     func setDisplayAwake(_ isOn: Bool) {
         wakeManager.keepDisplayAwake = isOn
-        updateMenu()
-    }
-
-    @objc private func toggleDisplayAwake() {
-        let enabled = !wakeManager.keepDisplayAwake
-        setDisplayAwake(enabled)
-        onDisplayAwakeChanged?(enabled)
     }
 
     @objc private func turnOff(_ sender: NSMenuItem) {
@@ -199,15 +176,9 @@ final class KeepAwakeController: NSObject {
 
     private func updateMenu() {
         let currentTime = now()
-        displayAwakeItem.state = wakeManager.keepDisplayAwake ? .on : .off
         let session = wakeManager.session
         turnOffItem.isHidden = session == nil
-
-        if let label = sessionLabel(at: currentTime) {
-            headerItem.title = "Awake · \(label)"
-        } else {
-            headerItem.title = "Keep Awake"
-        }
+        panelView.show(sessionLabel(at: currentTime).map { "Awake · \($0)" } ?? "Keep Awake", duration: session?.duration)
 
         if let rekkuState = rekku?.state, let statusText = Self.formatRekkuStatus(rekkuState, now: currentTime) {
             rekkuStatusItem.title = statusText
@@ -217,8 +188,6 @@ final class KeepAwakeController: NSObject {
             rekkuStatusItem.isHidden = true
             cancelRekkuTimerItem.isHidden = true
         }
-
-        panelView.showSelection(session?.duration)
     }
 
     private func sessionLabel(at time: Date) -> String? {

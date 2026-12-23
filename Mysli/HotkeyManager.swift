@@ -29,7 +29,7 @@ final class HotkeyManager {
     private let workspaceNotifications: NotificationCenter
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
-    /// The screenshot shortcuts that the open status menu keeps out of Carbon. macOS does not deliver a registered
+    /// The shortcuts of the menu rows that the open status menu keeps out of Carbon. macOS does not deliver a registered
     /// hotkey while the app's own NSMenu is open, but the press of an unregistered key reaches a local monitor at
     /// once (seen on macOS 27.3, 2026-12-22).
     private var menuShortcuts: [HotkeyShortcut: KeyCombination] = [:] { didSet { updateMenuKeyMonitor() } }
@@ -137,7 +137,7 @@ final class HotkeyManager {
         guard isStatusMenuOpen else { return issues }
         // Release only a shortcut without a problem. One that macOS cannot check now could not be registered again.
         let released = desired.filter { shortcut, _ in
-            shortcut.isScreenshot && registrar.isRegistered(shortcut) && !issues.contains { $0.shortcut == shortcut }
+            shortcut.showsInStatusMenu && registrar.isRegistered(shortcut) && !issues.contains { $0.shortcut == shortcut }
         }
         guard !released.isEmpty else { return issues }
         menuShortcuts.merge(released) { $1 }
@@ -156,10 +156,12 @@ final class HotkeyManager {
         }
     }
 
+    /// Returns true for every event of a released shortcut. A menu row has the same key equivalent, so an event that
+    /// goes on to the menu, also the repeat of a held key, would start the action a second time.
     private func handleMenuKey(_ event: NSEvent) -> Bool {
-        guard !event.isARepeat, let combination = KeyCombination.from(event: event),
+        guard let combination = KeyCombination.from(event: event),
               let shortcut = menuShortcuts.first(where: { $0.value == combination })?.key else { return false }
-        registrar.deliver(shortcut, pressed: true)
+        if !event.isARepeat { registrar.deliver(shortcut, pressed: true) }
         return true
     }
 

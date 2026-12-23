@@ -34,6 +34,7 @@ final class StatusMenuTests: XCTestCase {
             wordsToCheck: { WordReview.openQuestionCount(of: $0, knownWords: .empty) },
             listMeetings: MeetingListing.atOnce(),
             summaryEngines: { .automatic },
+            isScreenShared: { false },
             notifier: FakeNotifier(),
             sleepPreventer: FakeSleepPreventer())
         let keepAwake = KeepAwakeController(wakeManager: WakeManager(preventer: FakeSleepPreventer()),
@@ -112,9 +113,9 @@ final class StatusMenuTests: XCTestCase {
         XCTAssertEqual(menuItems.map(\.title), quiet)
     }
 
-    func testMenuEndsWithOpenHomeSettingsLogAndQuitAfterTheTools() throws {
-        XCTAssertEqual(menuItems.suffix(7).map { $0.isSeparatorItem ? "-" : $0.title },
-                       ["Open Mysli", "Settings…", "Check for Updates…", "Show Log…", "Report a Problem…", "-", "Quit Mysli"])
+    func testMenuEndsWithOpenHomeSettingsHelpAndQuitAfterTheTools() throws {
+        XCTAssertEqual(menuItems.suffix(5).map { $0.isSeparatorItem ? "-" : $0.title },
+                       ["-", "Open Mysli", "Settings…", "Help", "Quit Mysli"])
         XCTAssertNil(item(titled: "Mysli…"))
         XCTAssertNil(item(titled: "Permissions…"))
         XCTAssertNotNil(item(titled: "Start Recording Meeting"))
@@ -128,27 +129,21 @@ final class StatusMenuTests: XCTestCase {
         XCTAssertEqual(shown, 1)
     }
 
-    func testWhatsNewItemTogglesIdempotentlyBeforeUpdatesEvenWithHotkeyWarnings() throws {
-        XCTAssertNil(item(titled: "What’s New…"))
-        sut.setWhatsNewVisible(false)
-        XCTAssertNil(item(titled: "What’s New…"))
+    func testHelpShowsWhatsNewOnlyWhileThereIsSomethingNew() throws {
+        let help = try XCTUnwrap(item(titled: "Help")?.submenu)
+        func titles() -> [String] { help.items.filter { !$0.isHidden }.map(\.title) }
+        let always = ["Check for Updates…", "Show Log…", "Report a Problem…"]
+        XCTAssertEqual(titles(), always)
 
-        sut.updateHotkeyHealth(.init(issues: [.init(shortcut: .captureArea, failure: .systemConflict)]))
         var opened = 0
         sut.onShowWhatsNew = { opened += 1 }
         sut.setWhatsNewVisible(true)
-        sut.setWhatsNewVisible(true)
-
-        XCTAssertEqual(menuItems.filter { $0.title == "What’s New…" }.count, 1)
-        let whatsNewIndex = try XCTUnwrap(menuItems.firstIndex { $0.title == "What’s New…" })
-        let updatesIndex = try XCTUnwrap(menuItems.firstIndex { $0.title == "Check for Updates…" })
-        XCTAssertEqual(whatsNewIndex + 1, updatesIndex)
-
-        click(menuItems[whatsNewIndex])
+        XCTAssertEqual(titles(), ["What’s New…"] + always)
+        click(help.items[0])
         XCTAssertEqual(opened, 1)
 
         sut.setWhatsNewVisible(false)
-        XCTAssertNil(item(titled: "What’s New…"))
+        XCTAssertEqual(titles(), always)
     }
 
     func testCommandCommaInApplicationMenuOpensSettings() throws {
@@ -187,53 +182,6 @@ final class StatusMenuTests: XCTestCase {
         let cmdY = try XCTUnwrap(editItems.first { $0.keyEquivalent == "y" && $0.keyEquivalentModifierMask == .command })
         XCTAssertEqual(cmdY.title, "Quick Look")
         XCTAssertEqual(cmdY.action, #selector(LauncherCommandHandling.toggleLauncherQuickLook(_:)))
-    }
-
-    func testMeetingNotesSectionFollowsKeepAwake() throws {
-        let keepAwake = try XCTUnwrap(menuItems.firstIndex { $0.view is KeepAwakePanelView })
-        let meetingNotes = try XCTUnwrap(menuItems.firstIndex { $0.title == "Meeting Notes" })
-        let settings = try XCTUnwrap(menuItems.firstIndex { $0.title == "Settings…" })
-
-        XCTAssertLessThan(keepAwake, meetingNotes)
-        XCTAssertLessThan(meetingNotes, settings)
-    }
-
-    func testEnabledScreenshotsAndKeepAwakeStayAtTopLevelOfStatusMenu() throws {
-        let suite = "StatusMenuTests.Utilities.\(UUID())"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
-        let keepAwake = KeepAwakeController(
-            wakeManager: WakeManager(preventer: FakeSleepPreventer(), now: { Date(timeIntervalSinceReferenceDate: 1000) }),
-            now: { Date(timeIntervalSinceReferenceDate: 1000) },
-            keepDisplayAwake: true,
-            notifier: FakeNotifier()
-        )
-        let screenshots = ScreenshotsMenuSection(settings: settings, onDurationChanged: {})
-        var screenshotsOn = false
-        var keepAwakeOn = false
-        let menu = StatusMenu(sections: [
-            EnabledMenuSection(screenshots, isEnabled: { screenshotsOn }),
-            EnabledMenuSection(keepAwake, isEnabled: { keepAwakeOn })
-        ])
-
-        menu.menuWillOpen(menu.menu)
-        XCTAssertTrue(menu.isOpen)
-        XCTAssertNil(menu.menu.item(withTitle: "Show thumbnail for"))
-        XCTAssertFalse(menu.menu.items.contains { $0.view is KeepAwakePanelView })
-
-        menu.menuDidClose(menu.menu)
-        XCTAssertFalse(menu.isOpen)
-
-        screenshotsOn = true
-        keepAwakeOn = true
-        menu.menuWillOpen(menu.menu)
-        XCTAssertTrue(menu.isOpen)
-        XCTAssertNotNil(menu.menu.item(withTitle: "Show thumbnail for"))
-        XCTAssertTrue(menu.menu.items.contains { $0.view is KeepAwakePanelView })
-        XCTAssertNil(menu.menu.item(withTitle: "Utilities"))
-        menu.menuDidClose(menu.menu)
-        XCTAssertFalse(menu.isOpen)
     }
 
     func testIconDiffersWhenKeepAwakeIsActive() {

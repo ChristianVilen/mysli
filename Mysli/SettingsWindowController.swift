@@ -830,7 +830,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         let keepScreen = row(.keepAwake, "Keep screen on", detail: "The display stays awake too while a session runs.",
                              control: keepScreenOn, keywords: ["display sleep"])
         destinations += registerToolPage(.keepAwake) {
-            [SettingsLayout.group([keepAwake.value, keepScreen.value]), SettingsNote("Start a session from the \(Bundle.main.appName) menu.")]
+            [SettingsLayout.group([keepAwake.value, keepScreen.value]), SettingsNote("Start a session from the \(Bundle.main.appName) menu. Closing the lid still sleeps your Mac.")]
         }
         let meetings = row(.meetings, "Meetings", control: meetingsEnabled, keywords: ["recording call audio transcript"])
         let folder = pathRow(.meetings, "Meetings folder", path: folderPath, buttons: [chooseMeetingsFolder], keywords: ["save location path directory"])

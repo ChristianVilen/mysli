@@ -35,18 +35,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         capture: CaptureManager(store: imageStore),
         thumbnails: thumbnailStack,
         thumbnailDuration: { [settings] in settings.thumbnailDuration },
-        endMenuTracking: { [weak self] in
-            guard let self, self.statusMenu.isOpen else { return }
-            self.statusMenu.menu.cancelTrackingWithoutAnimation()
-            CFRunLoopWakeUp(CFRunLoopGetMain())
-            // Wait for NSMenu tracking to unwind to default mode before
-            // overlays push the crosshair cursor, activate, and take focus.
-            await withCheckedContinuation { continuation in
-                RunLoop.main.perform(inModes: [.default]) {
-                    continuation.resume()
-                }
-            }
-        },
+        endMenuTracking: { [weak self] in await self?.endMenuTracking() },
         extraExcludedWindowIDs: { [weak self] in
             guard let windowNumber = self?.launcherPanel?.windowNumber, windowNumber > 0 else { return [] }
             return [CGWindowID(windowNumber)]
@@ -107,11 +96,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         recorder: DictationMicrophone(microphones: microphones,
                                       selectedMicrophone: { [settings] in settings.microphone }),
         microphones: microphones,
-        selectMicrophone: { [weak self] device in
-            guard let self else { return }
-            self.settings.microphone = device
-            self.microphoneChoiceChanged()
-        },
+        selectMicrophone: { [weak self] in self?.chooseMicrophone($0) },
         speech: DictationSpeech(transcriber: whisperTranscriber,
                                 language: { [settings] in settings.dictationLanguage }),
         polisher: dictationPolisher, paster: dictationPasteboard, targeting: dictationContext,
@@ -169,6 +154,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         summaryEngines: { [settings] in settings.summaryTool.engines(model: settings.summaryModel(for:)) },
         summaryStyle: { [settings] in settings.summaryStyle },
         summaryLanguage: { [settings] in settings.summaryLanguage },
+        isScreenShared: { ScreenShareObserver.isSharingNow() },
+        upcomingOccurrences: { [weak self] in self?.calendarReminders?.upcomingOccurrences ?? [] },
         sleepPreventer: IOKitSleepPreventer(log: .meeting)
     )
     private lazy var meetingControlsPanel = MeetingControlsPanel(
@@ -291,14 +278,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var wordReviewWindow = WordReviewWindowController(controller: wordReview)
     private lazy var statusMenu = StatusMenu(sections: [
         EnabledMenuSection(meetingNotes, isEnabled: { [settings] in settings.meetingsEnabled }),
-        EnabledMenuSection(DictationMenuSection(controller: dictation, settings: settings, microphones: microphones,
-                                                keyState: { [apiKeys] in apiKeys.keyState(for: $0) },
-                                                onDeviceAvailable: { [onDevicePolisher] in onDevicePolisher.isAvailable },
-                                                onMicrophoneChanged: { [weak self] in self?.microphoneChoiceChanged() }),
-                           isEnabled: { [settings] in settings.dictationEnabled }),
-        EnabledMenuSection(ScreenshotsMenuSection(settings: settings,
-                                                  onDurationChanged: { [weak self] in self?.settingsWindow.refresh() }),
-                           isEnabled: { [settings] in settings.screenshotShortcutsEnabled }),
+        ToolsMenuSection(isOn: { [settings] in settings.enabledTools.contains($0) },
+                         combinations: { [settings] in settings.shortcutCombinations },
+                         start: { [weak self] in self?.startFromMenuRow($0) }),
+        EnabledMenuSection(MicrophoneMenuSection(microphones: microphones,
+                                                 selected: { [settings] in settings.microphone },
+                                                 choose: { [weak self] in self?.chooseMicrophone($0) }),
+                           isEnabled: { [settings] in settings.meetingsEnabled || settings.dictationEnabled }),
         EnabledMenuSection(keepAwake, isEnabled: { [settings] in settings.keepAwakeEnabled })
     ])
     private lazy var onboarding = Onboarding(settings: settings, defaults: .standard, screenshotConflicts: { [hotkeyManager] in
@@ -802,24 +788,56 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setupHotkey() {
         hotkeyManager.onChange = { [weak self] in self?.updateStatus() }
-        hotkeyManager.onAction = { [weak self] action in
-            guard let self else { return }
-            switch action {
-            case .captureArea: self.startCapture(.interactive)
-            case .captureFullScreen: self.startCapture(.fullScreen)
-            case .tile(let tilingAction): self.tile(tilingAction)
-            case .showClipboardHistory: self.toggleClipboardPanel()
-            case .toggleLauncher: self.toggleLauncherPanel()
-            case .toggleEmojiPicker: self.toggleEmojiPickerPanel()
-            case .toggleMenuSearch: self.toggleMenuSearchPanel()
-            case .toggleFileSearch: self.toggleFileSearchPanel()
-            }
-        }
+        hotkeyManager.onAction = { [weak self] in self?.perform($0) }
         hotkeyManager.screenshotsEnabled = settings.screenshotShortcutsEnabled
         hotkeyManager.tilingEnabled = settings.windowTilingEnabled
         hotkeyManager.clipboardHistoryEnabled = settings.clipboardHistoryEnabled
         hotkeyManager.launcherEnabled = settings.launcherEnabled
         hotkeyManager.start()
+    }
+
+    private func perform(_ action: HotkeyAction) {
+        switch action {
+        case .captureArea: startCapture(.interactive)
+        case .captureFullScreen: startCapture(.fullScreen)
+        case .tile(let tilingAction): tile(tilingAction)
+        case .showClipboardHistory: afterMenuTracking { [weak self] in self?.toggleClipboardPanel() }
+        case .toggleLauncher: afterMenuTracking { [weak self] in self?.toggleLauncherPanel() }
+        case .toggleEmojiPicker: toggleEmojiPickerPanel()
+        case .toggleMenuSearch: toggleMenuSearchPanel()
+        case .toggleFileSearch: toggleFileSearchPanel()
+        }
+    }
+
+    private func startFromMenuRow(_ shortcut: HotkeyShortcut) {
+        guard case .action(let action) = shortcut.binding else { return }
+        switch action {
+        case .captureArea: startCapture(.interactive, fromMenuRow: true)
+        case .captureFullScreen: startCapture(.fullScreen, fromMenuRow: true)
+        default: perform(action)
+        }
+    }
+
+    /// A panel that opens while the menu tracks the mouse and the keys gets no keys, so the menu ends first.
+    private func afterMenuTracking(_ action: @escaping @MainActor () -> Void) {
+        guard statusMenu.isOpen else { return action() }
+        Task {
+            await endMenuTracking()
+            action()
+        }
+    }
+
+    private func endMenuTracking() async {
+        guard statusMenu.isOpen else { return }
+        statusMenu.menu.cancelTrackingWithoutAnimation()
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+        // Wait for NSMenu tracking to unwind to default mode before
+        // overlays push the crosshair cursor, activate, and take focus.
+        await withCheckedContinuation { continuation in
+            RunLoop.main.perform(inModes: [.default]) {
+                continuation.resume()
+            }
+        }
     }
 
     private func enableLauncher() {
@@ -980,7 +998,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         windowTiling.tile(action)
     }
 
-    private func startCapture(_ mode: CaptureFlow.Mode, onCaptured: ((CaptureResult) -> Void)? = nil) {
+    /// A shortcut can take a picture of the open menu on purpose. A click on a menu row must not show the menu.
+    private func startCapture(_ mode: CaptureFlow.Mode, fromMenuRow: Bool = false,
+                              onCaptured: ((CaptureResult) -> Void)? = nil) {
         guard NSApp.modalWindow == nil, !CaptureFlow.isShowingSaveFailureAlert else {
             Log.capture.notice("Capture ignored: a message is open")
             return
@@ -998,8 +1018,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Read the ambient state at press time, before the Task hop
         let layout = SystemScreens().all
         let mouseLocation = NSEvent.mouseLocation
+        let menuWindowIDs = fromMenuRow ? CGWindowListProvider.ownMenuWindowIDs() : []
         Task { @MainActor in
-            await self.captureFlow.start(mode, layout: layout, mouseLocation: mouseLocation, onCaptured: onCaptured)
+            if fromMenuRow { await self.endMenuTracking() }
+            await self.captureFlow.start(mode, layout: layout, mouseLocation: mouseLocation,
+                                         menuWindowIDs: menuWindowIDs, onCaptured: onCaptured)
         }
     }
 
@@ -1016,10 +1039,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         keepAwake.onStateChange = { [weak self] in
             self?.updateStatus()
             self?.homeCoordinator.renderSnapshot()
-        }
-        keepAwake.onDisplayAwakeChanged = { [weak self] enabled in
-            self?.settings.keepDisplayAwake = enabled
-            self?.settingsWindow.refresh()
         }
         settingsWindow.onKeepScreenOnChanged = { [weak self] in self?.keepAwake.setDisplayAwake($0) }
         keepAwake.startObserving()
@@ -1065,6 +1084,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.homeCoordinator.refresh(reloadMeetings: self?.homeCoordinator.isHomeVisible == true)
         }
         meetingNotes.onShowMeetings = { [weak self] in self?.showMeetings() }
+        meetingNotes.onViewMeeting = { [weak self] in self?.viewMeeting($0) }
+        meetingNotes.onRecordOccurrence = { [weak self] occurrence in
+            Task { _ = await self?.calendarReminders?.startRecording(for: occurrence, source: .menu) }
+        }
         notesHosting.onPanelReleasedNotes = { [weak self] in self?.workspaceWindow.refreshMeetings() }
         meetingControlsPanel.onWriteNotes = { [weak self] in self?.meetingNotes.openCurrentTypedNotes() }
         meetingControlsPanel.onSnapScreenshot = { [weak self] in self?.snapScreenshotToActiveMeeting() }
@@ -1074,6 +1097,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         meetingControlsPanel.bindRecorder()
         wordReviewWindow.bindController()
         screenShareObserver.reconcile()
+    }
+
+    private func chooseMicrophone(_ device: MicrophoneDevice?) {
+        settings.microphone = device
+        microphoneChoiceChanged()
     }
 
     /// Call after every change of the setting.

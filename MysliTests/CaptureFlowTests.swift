@@ -380,6 +380,19 @@ struct CaptureFlowTests {
         #expect(f.capture.lastExcludedWindowIDs == [303, 404, 999])
     }
 
+    @Test func `A capture from a menu row leaves the menu out, and a capture from a shortcut keeps it`() async {
+        let f = makeFixture()
+        f.capture.frozenImages = [nil]
+        f.selection.result = .rect(CGRect(x: 1, y: 2, width: 300, height: 200), on: screen)
+        for menu in [[77], []] as [Set<CGWindowID>] {
+            await f.flow.start(.interactive, layout: [screen], mouseLocation: mouseOnScreen, menuWindowIDs: menu)
+            #expect(f.capture.lastFreezeExcludedWindowIDs == menu)
+            #expect(f.capture.lastExcludedWindowIDs == menu)
+            await f.flow.start(.fullScreen, layout: [screen], mouseLocation: mouseOnScreen, menuWindowIDs: menu)
+            #expect(f.capture.lastExcludedWindowIDs == menu)
+        }
+    }
+
     @Test func `onCaptured override bypasses thumbnails for interactive and full screen`() async {
         let interactive = makeFixture()
         interactive.selection.result = .rect(CGRect(x: 1, y: 2, width: 30, height: 40), on: screen)

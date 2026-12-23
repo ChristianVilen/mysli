@@ -14,7 +14,7 @@ Feature spotlights are in-window modals inside the Mysli workspace window (`Work
   5. `ScreenShareObserver.isSharingNow()` detects an active screen share.
   6. A spotlight was already shown or closed during the current app session.
 - **On-demand access:**
-  - **What’s New…** appears in `StatusMenu` (directly above **Check for Updates…**) only while at least one eligible uncompleted/undismissed spotlight exists, presenting the spotlight over **Home** in the workspace window.
+  - **What’s New…** appears in the **Help** submenu of `StatusMenu` (directly above **Check for Updates…**) only while at least one eligible uncompleted/undismissed spotlight exists, presenting the spotlight over **Home** in the workspace window.
   - **Settings → General → What’s new → Show Highlights** opens a feature-eligible spotlight in place inside the Settings window, and is disabled when no spotlight applies to the current configuration.
 
 ## Eligibility, pacing, and state

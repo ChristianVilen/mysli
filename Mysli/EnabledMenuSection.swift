@@ -5,7 +5,8 @@ final class EnabledMenuSection: MenuSection {
     private let section: MenuSection
     private let isEnabled: () -> Bool
     private weak var menu: NSMenu?
-    private let anchor = NSMenuItem.separator()
+    /// Marks the place of the items in the menu, and never shows.
+    private let anchor = NSMenuItem()
     private var items: [NSMenuItem] = []
     private var visible = true
 

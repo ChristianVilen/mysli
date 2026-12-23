@@ -28,6 +28,19 @@ class CGWindowListProvider: WindowListProvider {
         window.styleMask.contains(.titled) && !(window is NSPanel)
     }
 
+    /// The windows of Mysli's open menu and its submenus, which can still fade out when a row starts its action.
+    /// Not verified in the real app: that a menu window has the pop-up menu level, and that a capture without
+    /// these windows shows no part of the menu.
+    static func ownMenuWindowIDs() -> Set<CGWindowID> {
+        guard let list = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[CFString: Any]] else { return [] }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let menuLevel = Int(CGWindowLevelForKey(.popUpMenuWindow))
+        return Set(list.compactMap { window in
+            guard window[kCGWindowOwnerPID] as? Int32 == ownPID, window[kCGWindowLayer] as? Int == menuLevel else { return nil }
+            return window[kCGWindowNumber] as? CGWindowID
+        })
+    }
+
     static func windows(in list: [[CFString: Any]], ownPID: pid_t, ownOrdinaryWindowIDs: Set<CGWindowID>,
                         primaryHeight: CGFloat) -> [WindowInfo] {
         list.compactMap { dict -> WindowInfo? in

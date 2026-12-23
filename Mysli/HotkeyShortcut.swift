@@ -281,6 +281,9 @@ enum HotkeyShortcut: String, CaseIterable {
 
     var isScreenshot: Bool { self == .captureFullScreen || self == .captureArea }
 
+    /// `HotkeyManager` takes these shortcuts from Carbon while the menu is open, because macOS would not deliver them.
+    var showsInStatusMenu: Bool { ToolsMenuSection.rows.contains { $0.shortcut == self } }
+
     var isLauncher: Bool { self == .openLauncher || self == .openEmojiPicker || self == .openMenuSearch || self == .openFileSearch }
 
     /// Short description used in parenthetical menu warnings and logs.

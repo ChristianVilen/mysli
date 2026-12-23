@@ -353,7 +353,7 @@ enum DictationProblem: String, CaseIterable, PublicLogValue {
         case .shortcut: "The dictation key is not available"
         case .speechModel: "The speech model did not load. Hold the key to try again"
         case .transcription: "The speech could not be turned into text"
-        case .paste: "Not pasted. Use “Paste last dictation again” in the menu"
+        case .paste: "Not pasted. Copy the text from Home in \(Bundle.main.appName)"
         case .clipboardNotSaved: "Not pasted: the clipboard cannot be saved. Copy some text first"
         case .clipboardNotRestored: "Pasted, but the old clipboard is lost"
         }

@@ -9,7 +9,7 @@ enum MeetingJobStatus: Equatable {
     case failed(String)
 }
 
-/// Owns the Meeting Notes menu and serial processing queue.
+/// Owns the meeting rows of the menu and the serial processing queue.
 @MainActor
 final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection {
     private enum Job: Equatable {
@@ -57,6 +57,11 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     private let openURL: (URL) -> Void
     private let trashItem: MeetingTrash.Mover
     private let meterInterval: TimeInterval
+    private let isScreenShared: () -> Bool
+    private let upcomingOccurrences: () -> [CalendarOccurrence]
+    private let now: () -> Date
+    private let calendar: Calendar
+    private let locale: Locale
 
     private var queue: [Job] = []
     private var current: (job: Job, activity: String, snapshot: String?)?
@@ -72,7 +77,24 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     /// The last listing that arrived. The menu shows it at once when it opens.
     private var listing = MeetingListing()
     private var listingRequest = 0
+    /// macOS cannot hide a menu from screen sharing. Read one time at each opening, before a title is set, so a
+    /// listing or a recorder change that arrives while the menu is open obeys it too.
+    private var hidesTitles = false
+    private var nextMeeting: NextMeeting?
+    private var shownRecentNotes: RecentNotes?
 
+    private struct RecentNotes: Equatable {
+        struct Entry: Equatable {
+            let meeting: MeetingFolder
+            let title: String
+        }
+        let hidesTitles: Bool
+        let entries: [Entry]
+    }
+
+    private let nextMeetingItem: NSMenuItem
+    private let latestNotesHeader = NSMenuItem.sectionHeader(title: "Latest Notes")
+    private let latestNotesItem: NSMenuItem
     private let statusLineItem: NSMenuItem
     private let meterItem: NSMenuItem
     private let meterView = RecordingAudioMeterView()
@@ -98,6 +120,8 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     /// Fires when the queue changes, and when a job starts, goes to its next step, or ends.
     var onMeetingsChanged: (() -> Void)?
     var onShowMeetings: (() -> Void)?
+    var onRecordOccurrence: ((CalendarOccurrence) -> Void)?
+    var onViewMeeting: ((MeetingFolder) -> Void)?
     /// Fires after the folder and the notes session of the meeting are gone, before `onMeetingsChanged`.
     var onMovedToTrash: ((MeetingFolder) -> Void)?
 
@@ -111,11 +135,16 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
          summaryEngines: @escaping () -> [SummaryEngine],
          summaryStyle: @escaping () -> SummaryStyle = { .automatic },
          summaryLanguage: @escaping () -> SummaryLanguage = { .matchTranscript },
+         isScreenShared: @escaping () -> Bool,
+         upcomingOccurrences: @escaping () -> [CalendarOccurrence] = { [] },
          notifier: Notifying = SystemNotifier.shared,
          sleepPreventer: SleepPreventing,
          openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
          trashItem: @escaping MeetingTrash.Mover = MeetingTrash.trashItem,
-         meterInterval: TimeInterval = 0.1) {
+         meterInterval: TimeInterval = 0.1,
+         now: @escaping () -> Date = Date.init,
+         calendar: Calendar = .autoupdatingCurrent,
+         locale: Locale = .autoupdatingCurrent) {
         self.recorder = recorder
         self.root = root
         self.processor = processor
@@ -129,6 +158,13 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         self.openURL = openURL
         self.trashItem = trashItem
         self.meterInterval = meterInterval
+        self.isScreenShared = isScreenShared
+        self.upcomingOccurrences = upcomingOccurrences
+        self.now = now
+        self.calendar = calendar
+        self.locale = locale
+        nextMeetingItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        latestNotesItem = NSMenuItem(title: "", action: #selector(latestNotesClicked), keyEquivalent: "")
         statusLineItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         meterItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         recordItem = NSMenuItem(title: "", action: #selector(recordClicked), keyEquivalent: "")
@@ -147,11 +183,11 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         meterItem.view = meterView
         recentNotesItem.submenu = recentNotesMenu
         for item in [recordItem, pauseItem, showControlsItem, restorePositionItem, checkWordsItem, retryItem, openFolderItem, writeNotesItem,
-                     showMeetingsItem] {
+                     showMeetingsItem, nextMeetingItem, latestNotesItem] {
             item.target = self
         }
         for item in [statusLineItem, meterItem, pauseItem, showControlsItem, restorePositionItem, progressItem, waitingItem,
-                     checkWordsItem, retryItem] {
+                     checkWordsItem, retryItem, nextMeetingItem, latestNotesHeader, latestNotesItem] {
             item.isHidden = true
         }
         recorder.onChange = { [weak self] in
@@ -168,12 +204,11 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     }
 
     func buildMenuSection(into menu: NSMenu) {
-        menu.addItem(.toolHeader(.meetings, title: "Meeting Notes"))
-        for item in [statusLineItem, meterItem, recordItem, pauseItem, writeNotesItem, showControlsItem, restorePositionItem, progressItem,
-                     waitingItem, checkWordsItem, retryItem, showMeetingsItem, recentNotesItem, openFolderItem] {
+        for item in [statusLineItem, meterItem, nextMeetingItem, pauseItem, recordItem, writeNotesItem, showControlsItem,
+                     restorePositionItem, progressItem, waitingItem, checkWordsItem, retryItem, latestNotesHeader,
+                     latestNotesItem, recentNotesItem, showMeetingsItem] {
             menu.addItem(item)
         }
-        menu.addItem(.separator())
         updateMenu()
         rebuildRecentNotesMenu()
         reloadFromDisk()
@@ -181,7 +216,10 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
 
     func menuWillOpen() {
         menuIsOpen = true
+        hidesTitles = isScreenShared()
         updateMenu()
+        updateLatestNotes()
+        rebuildRecentNotesMenu()
         reloadFromDisk()
     }
 
@@ -393,6 +431,14 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
 
     @objc private func showMeetingsClicked() { onShowMeetings?() }
 
+    @objc private func nextMeetingClicked() {
+        if let nextMeeting { onRecordOccurrence?(nextMeeting.occurrence) }
+    }
+
+    @objc private func latestNotesClicked() {
+        if let meeting = listing.latestDone { onViewMeeting?(meeting) }
+    }
+
     @objc private func recentNotesClicked(_ sender: NSMenuItem) {
         guard let meeting = sender.representedObject as? MeetingFolder else { return }
         onOpenTypedNotes?(meeting)
@@ -445,17 +491,49 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     /// arrive while the menu is open.
     private func rebuildRecentNotesMenu() {
         let unsaved = unsavedNotesMeetings.filter { !recentNotesMeetings.contains($0) }.sorted { $0.name > $1.name }
-        let entries = (recentNotesMeetings + unsaved).map { (meeting: $0, title: $0.title) }
-        recentNotesItem.isHidden = entries.isEmpty
-        let shown = recentNotesMenu.items.map { (meeting: $0.representedObject as? MeetingFolder, title: $0.title) }
-        guard !entries.elementsEqual(shown, by: { $0.meeting == $1.meeting && $0.title == $1.title }) else { return }
+        let entries = (recentNotesMeetings + unsaved).map { RecentNotes.Entry(meeting: $0, title: $0.title) }
+        let recentNotes = RecentNotes(hidesTitles: hidesTitles, entries: entries)
+        guard recentNotes != shownRecentNotes else { return }
+        shownRecentNotes = recentNotes
         recentNotesMenu.removeAllItems()
-        for entry in entries {
-            let item = NSMenuItem(title: entry.title, action: #selector(recentNotesClicked(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = entry.meeting
-            recentNotesMenu.addItem(item)
+        if !entries.isEmpty {
+            if hidesTitles {
+                recentNotesMenu.addItem(withTitle: "Titles hidden while screen sharing", action: nil, keyEquivalent: "")
+            } else {
+                entries.map(makeRecentNotesEntry).forEach(recentNotesMenu.addItem)
+            }
+            recentNotesMenu.addItem(.separator())
         }
+        recentNotesMenu.addItem(openFolderItem)
+    }
+
+    private func makeRecentNotesEntry(_ entry: RecentNotes.Entry) -> NSMenuItem {
+        let item = NSMenuItem(title: "", action: #selector(recentNotesClicked(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = entry.meeting
+        MeetingMenuText(title: entry.title, isHidden: hidesTitles, neutral: "") { $0 }.show(in: item)
+        return item
+    }
+
+    private func updateLatestNotes() {
+        let latest = listing.latestDone
+        latestNotesHeader.isHidden = latest == nil
+        latestNotesItem.isHidden = latest == nil
+        guard let latest else { return }
+        MeetingMenuText(title: latest.title, isHidden: hidesTitles, neutral: "Latest Notes · summary ready") {
+            "\($0) · summary ready"
+        }.show(in: latestNotesItem)
+    }
+
+    private func updateNextMeeting() {
+        nextMeeting = recorder.phase != .idle ? nil
+            : NextMeeting(in: upcomingOccurrences(), now: now(), calendar: calendar, locale: locale)
+        nextMeetingItem.isHidden = nextMeeting == nil
+        guard let nextMeeting else { return }
+        nextMeeting.text(hidesTitle: hidesTitles).show(in: nextMeetingItem)
+        // Without an action, the menu also keeps the row off when it validates its items again.
+        nextMeetingItem.action = nextMeeting.canRecord ? #selector(nextMeetingClicked) : nil
+        nextMeetingItem.isEnabled = nextMeeting.canRecord
     }
 
     /// Only a listing that just arrived may decide. The last listing can be older than the folder
@@ -710,17 +788,11 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         let statusLine = statusLine
         statusLineItem.isHidden = statusLine == nil
         if let statusLine {
-            if let title = recorder.displayTitle {
-                let shortTitle = title.count > 48 ? String(title.prefix(47)) + "…" : title
-                statusLineItem.title = "\(statusLine) · \(shortTitle)"
-                statusLineItem.toolTip = title
-                statusLineItem.setAccessibilityLabel("\(statusLine) · \(title)")
-            } else {
-                statusLineItem.title = statusLine
-                statusLineItem.toolTip = nil
-                statusLineItem.setAccessibilityLabel(nil)
-            }
+            MeetingMenuText(title: recorder.displayTitle, isHidden: hidesTitles, neutral: statusLine) {
+                "\(statusLine) · \($0)"
+            }.show(in: statusLineItem)
         }
+        updateNextMeeting()
         recordItem.title = phase.isCapturing ? "Stop Recording Meeting" : "Start Recording Meeting"
         writeNotesItem.isHidden = !phase.isCapturing
         pauseItem.title = phase == .paused ? "Resume Recording" : "Pause Recording"
@@ -730,7 +802,9 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         progressItem.isHidden = current == nil
         waitingItem.isHidden = current == nil || queue.isEmpty
         if let current {
-            progressItem.title = "\(current.activity): \(current.job.meeting.title)"
+            MeetingMenuText(title: current.job.meeting.title, isHidden: hidesTitles, neutral: current.activity) {
+                "\(current.activity): \($0)"
+            }.show(in: progressItem)
             waitingItem.title = queue.count == 1 ? "1 more meeting waiting" : "\(queue.count) more meetings waiting"
         }
     }
@@ -772,6 +846,7 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     private func show(_ listing: MeetingListing) {
         self.listing = listing
         pruneSummaryResults()
+        updateLatestNotes()
         rebuildRecentNotesMenu()
         let failedCount = listing.failedCount + unwrittenFailures.count(where: canRetry)
         retryItem.isHidden = failedCount == 0

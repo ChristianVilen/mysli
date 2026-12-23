@@ -49,7 +49,8 @@ final class MeetingNotesCheckWordsTests: MeetingNotesTestCase {
         try reviewedMeeting(at: localDate(2026, 10, 24, 9, 0), asking: ["Quorix"], skipped: 1)
         sut.menuWillOpen()
 
-        XCTAssertEqual(visibleTitles, ["Meeting Notes", "Start Recording Meeting", "Check Words (3)…", "Meetings…", "Recent Meeting Notes", "Open Meetings Folder", ""])
+        XCTAssertEqual(visibleTitles, ["Start Recording Meeting", "Check Words (3)…", "Latest Notes",
+                                       "Meeting on 2026-10-24 at 09:00 · summary ready", "Recent Meeting Notes", "Meetings…"])
     }
 
     func testTheMenuListsTheProgressThenCheckWordsThenRetry() async throws {
@@ -64,9 +65,10 @@ final class MeetingNotesCheckWordsTests: MeetingNotesTestCase {
         sut.menuWillOpen()
         await waitUntil { visibleTitles.contains("Transcribing: Meeting on 2026-10-22 at 09:00") }
 
-        XCTAssertEqual(visibleTitles, ["Meeting Notes", "Start Recording Meeting",
+        XCTAssertEqual(visibleTitles, ["Start Recording Meeting",
                                        "Transcribing: Meeting on 2026-10-22 at 09:00", "1 more meeting waiting",
-                                       "Check Words (1)…", "Retry Failed Meeting", "Meetings…", "Recent Meeting Notes", "Open Meetings Folder", ""])
+                                       "Check Words (1)…", "Retry Failed Meeting", "Latest Notes",
+                                       "Meeting on 2026-10-23 at 09:00 · summary ready", "Recent Meeting Notes", "Meetings…"])
     }
 
     func testChoosingCheckWordsAsksForTheOldestUnfinishedReview() throws {
@@ -92,13 +94,13 @@ final class MeetingNotesCheckWordsTests: MeetingNotesTestCase {
 
         sut.updateNotes(reviewed)
 
-        XCTAssertEqual(visibleTitles, ["Meeting Notes", "Start Recording Meeting",
+        XCTAssertEqual(visibleTitles, ["Start Recording Meeting",
                                        "Summarizing: Meeting on 2026-10-22 at 09:00", "1 more meeting waiting",
-                                       "Meetings…", "Open Meetings Folder", ""])
+                                       "Recent Meeting Notes", "Meetings…"])
         gate.letOneThrough()
         await waitUntil { gate.runs == 2 && gate.waiting == 1 }
-        XCTAssertEqual(visibleTitles, ["Meeting Notes", "Start Recording Meeting",
-                                       "Updating notes: Meeting on 2026-10-23 at 09:00", "Meetings…", "Open Meetings Folder", ""])
+        XCTAssertEqual(visibleTitles, ["Start Recording Meeting", "Updating notes: Meeting on 2026-10-23 at 09:00",
+                                       "Recent Meeting Notes", "Meetings…"])
         gate.letOneThrough()
         await sut.waitUntilIdle()
         XCTAssertEqual(notifications, ["Meeting Notes Ready: Meeting on 2026-10-22 at 09:00. Click to open the summary.",

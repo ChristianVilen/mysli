@@ -59,7 +59,7 @@ struct StatusItemDescription {
     func toggleLauncherQuickLook(_ sender: Any?)
 }
 
-/// A feature's own group of menu items, ending with its own separator.
+/// A feature's own group of menu items. `StatusMenu` puts the separator after it, so a section adds only its items.
 @MainActor
 protocol MenuSection: AnyObject {
     func buildMenuSection(into menu: NSMenu)
@@ -97,13 +97,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private var renderedHealth: HotkeyHealth?
     private var permissionItems: [NSMenuItem] = []
     private var renderedPermissions: [MysliPermission] = []
-    private var updatesItem: NSMenuItem?
-    private var whatsNewVisible = false
-    private lazy var whatsNewItem: NSMenuItem = {
-        let item = NSMenuItem(title: "What’s New…", action: #selector(showWhatsNew), keyEquivalent: "")
-        item.target = self
-        return item
-    }()
+    private let whatsNewItem = NSMenuItem(title: "What’s New…", action: #selector(showWhatsNew), keyEquivalent: "")
 
     init(sections: [MenuSection]) {
         self.sections = sections
@@ -326,6 +320,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private func build() {
         for section in sections {
             section.buildMenuSection(into: menu)
+            menu.addItem(.separator())
         }
 
         let openHomeItem = NSMenuItem(title: "Open \(Bundle.main.appName)", action: #selector(openHome), keyEquivalent: "")
@@ -334,42 +329,43 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
         menu.addItem(settingsItem())
 
-        let updatesItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
-        updatesItem.target = self
-        self.updatesItem = updatesItem
-        menu.addItem(updatesItem)
-
-        let logItem = NSMenuItem(title: "Show Log…", action: #selector(showLog), keyEquivalent: "")
-        logItem.target = self
-        menu.addItem(logItem)
-
-        let reportProblemItem = NSMenuItem(title: "Report a Problem…", action: #selector(reportProblem), keyEquivalent: "")
-        reportProblemItem.target = self
-        menu.addItem(reportProblemItem)
-
-        menu.addItem(.separator())
+        let help = NSMenu(title: "Help")
+        whatsNewItem.isHidden = true
+        for item in [whatsNewItem,
+                     NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: ""),
+                     NSMenuItem(title: "Show Log…", action: #selector(showLog), keyEquivalent: ""),
+                     NSMenuItem(title: "Report a Problem…", action: #selector(reportProblem), keyEquivalent: "")] {
+            item.target = self
+            help.addItem(item)
+        }
+        menu.addItem(withTitle: help.title, action: nil, keyEquivalent: "").submenu = help
 
         let quitItem = NSMenuItem(title: "Quit \(Bundle.main.appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quitItem)
 
         menu.delegate = self
+        updateSeparators()
+        // A section can show or hide an item at any time while the menu is open.
+        NotificationCenter.default.addObserver(self, selector: #selector(updateSeparators),
+                                               name: NSMenu.didChangeItemNotification, object: menu)
+    }
+
+    /// Shows a separator only after a group with a visible item. The last group, with Quit, is always visible.
+    @objc private func updateSeparators() {
+        var groupIsVisible = false
+        for item in menu.items {
+            if item.isSeparatorItem {
+                if item.isHidden == groupIsVisible { item.isHidden = !groupIsVisible }
+                groupIsVisible = false
+            } else if !item.isHidden {
+                groupIsVisible = true
+            }
+        }
     }
 
     @objc private func openHome() { onOpenHome?() }
 
-    func setWhatsNewVisible(_ visible: Bool) {
-        guard visible != whatsNewVisible else { return }
-        whatsNewVisible = visible
-        if visible {
-            guard let updatesItem else { return }
-            let insertIndex = menu.index(of: updatesItem)
-            guard insertIndex >= 0 else { return }
-            menu.insertItem(whatsNewItem, at: insertIndex)
-        } else {
-            let currentIndex = menu.index(of: whatsNewItem)
-            if currentIndex >= 0 { menu.removeItem(whatsNewItem) }
-        }
-    }
+    func setWhatsNewVisible(_ visible: Bool) { whatsNewItem.isHidden = !visible }
     @objc private func showSettings() { onShowSettings?() }
     @objc private func showWhatsNew() { onShowWhatsNew?() }
     @objc private func checkForUpdates() { onCheckForUpdates?() }
@@ -380,16 +376,20 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         isOpen = true
         onMenuWillOpen?()
         for section in sections { section.menuWillOpen() }
+        updateSeparators()
         refreshTimer?.invalidate()
         // .common mode: menu tracking runs the run loop in a mode where
         // default-mode timers do not fire.
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                for section in self?.sections ?? [] { section.menuTick() }
-            }
+            MainActor.assumeIsolated { self?.tick() }
         }
         RunLoop.main.add(timer, forMode: .common)
         refreshTimer = timer
+    }
+
+    func tick() {
+        for section in sections { section.menuTick() }
+        updateSeparators()
     }
 
     func menuDidClose(_ menu: NSMenu) {

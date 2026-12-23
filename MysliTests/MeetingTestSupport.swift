@@ -190,6 +190,13 @@ class MeetingNotesTestCase: XCTestCase {
     var clock = localDate(2026, 10, 23, 14, 2)
     var hostTime = HostTime(seconds: 1_000)
     var meterInterval: TimeInterval = 0.1
+    /// Read by the menu at each opening and each tick.
+    var upcoming: [CalendarOccurrence] = []
+    /// Read by the menu at each opening.
+    var screenShared = false
+    private(set) var screenShareQuestions = 0
+    private(set) var recordedOccurrences: [CalendarOccurrence] = []
+    private(set) var viewedMeetings: [MeetingFolder] = []
     var notifier: FakeNotifier!
     var notifications: [String] { notifier.posted.map { "\($0.title): \($0.body)" } }
     /// Read by the processor and the controller at each use.
@@ -275,11 +282,21 @@ class MeetingNotesTestCase: XCTestCase {
             wordsToCheck: { [unowned self] in WordReview.openQuestionCount(of: $0, knownWords: knownWords) },
             listMeetings: listMeetings ?? MeetingListing.atOnce(knownWords: { [unowned self] in knownWords }),
             summaryEngines: { .automatic },
+            isScreenShared: { [unowned self] in
+                screenShareQuestions += 1
+                return screenShared
+            },
+            upcomingOccurrences: { [unowned self] in upcoming },
             notifier: notifier,
             sleepPreventer: jobSleepPreventer,
             openURL: { [unowned self] in opened.append($0) },
             trashItem: { [unowned self] in try trashItem($0) },
-            meterInterval: meterInterval)
+            meterInterval: meterInterval,
+            now: { [unowned self] in clock },
+            calendar: .current,
+            locale: Locale(identifier: "en_GB"))
+        controller.onRecordOccurrence = { [unowned self] in recordedOccurrences.append($0) }
+        controller.onViewMeeting = { [unowned self] in viewedMeetings.append($0) }
         controller.onStateChange = { [unowned self] in stateChanges += 1 }
         menu = NSMenu()
         controller.buildMenuSection(into: menu)
@@ -290,8 +307,9 @@ class MeetingNotesTestCase: XCTestCase {
         menu.items.filter { !$0.isHidden && $0.view == nil }.map(\.title)
     }
 
+    /// Also looks in the submenus.
     func item(titled title: String) -> NSMenuItem? {
-        menu.items.first { $0.title == title }
+        (menu.items + menu.items.flatMap { $0.submenu?.items ?? [] }).first { $0.title == title }
     }
 
     @discardableResult

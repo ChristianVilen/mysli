@@ -86,13 +86,12 @@ final class KeepAwakeControllerTests: XCTestCase {
     }
 
     func testCountdownTitleTracksTheInjectedClock() throws {
-        let header = try XCTUnwrap(menu.items.first { $0.isSectionHeader })
         controller.activate(.timed(60 * 60))
-        XCTAssertEqual(header.title, "Awake · 1h left")
+        XCTAssertEqual(panel.label.stringValue, "Awake · 1h left")
 
         clock = clock.addingTimeInterval(15 * 60)
         controller.menuWillOpen()
-        XCTAssertEqual(header.title, "Awake · 45 min left")
+        XCTAssertEqual(panel.label.stringValue, "Awake · 45 min left")
     }
 
     // MARK: - Turn off
@@ -105,35 +104,6 @@ final class KeepAwakeControllerTests: XCTestCase {
         XCTAssertEqual(preventer.endCount, 1)
         XCTAssertTrue(turnOffItem.isHidden)
         XCTAssertEqual(panel.durationControl.selectedSegment, -1)
-    }
-
-    // MARK: - Keep display awake preference
-
-    func testMenuDisplayToggleKeepsTheCurrentSessionAndExpiry() throws {
-        let toggle = try XCTUnwrap(menu.items.first { $0.title == "Keep screen on" })
-        XCTAssertEqual(toggle.state, .on)
-        clickChip("1h")
-        let expiry = manager.session?.expiresAt
-        clock = clock.addingTimeInterval(60)
-        click(toggle)
-        XCTAssertEqual(toggle.state, .off)
-        XCTAssertEqual(preventer.lastKeepDisplayAwake, false)
-        XCTAssertEqual(manager.session?.expiresAt, expiry)
-        XCTAssertTrue(controller.isActive)
-        click(toggle)
-        XCTAssertEqual(toggle.state, .on)
-        XCTAssertEqual(preventer.lastKeepDisplayAwake, true)
-        XCTAssertEqual(manager.session?.expiresAt, expiry)
-    }
-
-    func testMenuDisplayToggleReportsTheChoiceWithoutStartingASession() throws {
-        var reported: [Bool] = []
-        controller.onDisplayAwakeChanged = { reported.append($0) }
-        let toggle = try XCTUnwrap(menu.items.first { $0.title == "Keep screen on" })
-        click(toggle)
-        XCTAssertEqual(reported, [false])
-        XCTAssertFalse(controller.isActive)
-        XCTAssertEqual(preventer.beginCount, 0)
     }
 
     // MARK: - State-change hook (drives the status-bar icon)
@@ -275,7 +245,6 @@ final class KeepAwakeControllerTests: XCTestCase {
     }
 
     func testMenuWillOpenAndMenuTickExpirePastDueSessionWhenSleepPausedTimer() throws {
-        let header = try XCTUnwrap(menu.items.first { $0.isSectionHeader })
         controller.activate(.timed(30 * 60))
         var stateChanges = 0
         controller.onStateChange = { stateChanges += 1 }
@@ -287,7 +256,7 @@ final class KeepAwakeControllerTests: XCTestCase {
         XCTAssertFalse(controller.isActive)
         XCTAssertFalse(expiry.isPending)
         XCTAssertEqual(preventer.endCount, 1)
-        XCTAssertEqual(header.title, "Keep Awake")
+        XCTAssertEqual(panel.label.stringValue, "Keep Awake")
         XCTAssertEqual(stateChanges, 1)
         XCTAssertEqual(notifier.posted.count, 1)
 
@@ -322,8 +291,8 @@ final class KeepAwakeControllerTests: XCTestCase {
         XCTAssertEqual(notifier.posted.first?.title, "Mysli RC")
     }
 
-    /// Writes PNGs of the duration chips, idle and running, in light and dark, when
-    /// MYSLI_KEEP_AWAKE_SNAPSHOTS names a folder. The other rows of the section are native menu
+    /// Writes PNGs of the Keep Awake row, idle and running, at its own width and in a wider menu, in light and
+    /// dark, when MYSLI_KEEP_AWAKE_SNAPSHOTS names a folder. The other rows of the section are native menu
     /// items, which only the open menu draws:
     ///
     ///     TEST_RUNNER_MYSLI_KEEP_AWAKE_SNAPSHOTS="$HOME/keep-awake-snapshots" xcodebuild -project Mysli.xcodeproj \
@@ -331,10 +300,14 @@ final class KeepAwakeControllerTests: XCTestCase {
     @MainActor
     func testWritesAPictureOfIdleAndRunning() throws {
         let folder = try pictureFolder("MYSLI_KEEP_AWAKE_SNAPSHOTS",
-                                       skipMessage: "Set MYSLI_KEEP_AWAKE_SNAPSHOTS to a folder to write pictures of the Keep Awake chips.")
+                                       skipMessage: "Set MYSLI_KEEP_AWAKE_SNAPSHOTS to a folder to write pictures of the Keep Awake row.")
         try writePictures(of: panel, named: "01-idle", in: folder)
-        controller.activate(.timed(60 * 60))
-        try writePictures(of: panel, named: "02-running", in: folder)
+        controller.activate(.timed(4 * 60 * 60))
+        clock = clock.addingTimeInterval(16 * 60)
+        controller.menuTick()
+        try writePictures(of: panel, named: "02-running-widest-label", in: folder)
+        panel.setFrameSize(NSSize(width: 420, height: panel.frame.height))
+        try writePictures(of: panel, named: "03-running-wide-menu", in: folder)
     }
 }
 

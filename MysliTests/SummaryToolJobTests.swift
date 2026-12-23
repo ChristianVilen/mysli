@@ -16,6 +16,7 @@ final class SummaryToolJobTests: MeetingNotesTestCase {
             listMeetings: MeetingListing.atOnce(),
             summaryEngines: { [unowned self] in tool.defaultEngines },
             summaryStyle: { [unowned self] in style },
+            isScreenShared: { false },
             notifier: notifier,
             sleepPreventer: FakeSleepPreventer(),
             openURL: { _ in })
