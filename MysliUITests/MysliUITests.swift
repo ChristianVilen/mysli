@@ -25,7 +25,7 @@ final class MysliUITests: XCTestCase {
     func testFirstWindowOpensInFrontAndReceivesKeyboardInput() {
         let app = launchPreview()
         let workspace = app.windows["Mysli"]
-        XCTAssertTrue(workspace.waitForExistence(timeout: 5), "Workspace window did not appear")
+        XCTAssertTrue(waitForElement(workspace, timeout: 5), "Workspace window did not appear")
 
         XCTAssertTrue(waitForRunningApp(timeout: 5) { $0.activationPolicy == .regular },
                       "App must become .regular when its first ordinary window opens")
@@ -35,14 +35,14 @@ final class MysliUITests: XCTestCase {
         // Command+, routes through StatusMenu.applicationMenu() into the key workspace window.
         app.typeKey(",", modifierFlags: .command)
         let settingsSearch = app.searchFields["Search Settings"]
-        XCTAssertTrue(settingsSearch.waitForExistence(timeout: 3),
+        XCTAssertTrue(waitForElement(settingsSearch, timeout: 3),
                       "Command+, did not open hosted Settings in the focused window")
     }
 
     func testAppStaysRegularWhileWindowsAreOpenAndReturnsToAccessoryAfterLastCloses() {
         let app = launchPreview()
         let workspace = app.windows["Mysli"]
-        XCTAssertTrue(workspace.waitForExistence(timeout: 5), "Workspace window did not appear")
+        XCTAssertTrue(waitForElement(workspace, timeout: 5), "Workspace window did not appear")
         XCTAssertTrue(waitForRunningApp(timeout: 5) { $0.activationPolicy == .regular })
 
         // Open a second ordinary window (Report a Problem) from Settings -> Help.
@@ -50,19 +50,19 @@ final class MysliUITests: XCTestCase {
         let settingsTable = app.outlines["Settings pages"].exists
             ? app.outlines["Settings pages"]
             : app.tables["Settings pages"]
-        XCTAssertTrue(settingsTable.waitForExistence(timeout: 3), "Settings sidebar did not appear")
+        XCTAssertTrue(waitForElement(settingsTable, timeout: 3), "Settings sidebar did not appear")
 
         let helpRow = settingsTable.staticTexts["Help"]
-        XCTAssertTrue(helpRow.waitForExistence(timeout: 3), "Help row missing from Settings sidebar")
+        XCTAssertTrue(waitForElement(helpRow, timeout: 3), "Help row missing from Settings sidebar")
         helpRow.click()
 
         let reportButton = app.buttons["Report a bug…"]
-        XCTAssertTrue(reportButton.waitForExistence(timeout: 3), "Report a bug button did not appear")
+        XCTAssertTrue(waitForElement(reportButton, timeout: 3), "Report a bug button did not appear")
         reportButton.click()
 
         let reportWindow = app.windows["Report a Problem"]
         let settingsWindow = app.windows["Settings"]
-        XCTAssertTrue(reportWindow.waitForExistence(timeout: 3), "Report a Problem window did not open")
+        XCTAssertTrue(waitForElement(reportWindow, timeout: 3), "Report a Problem window did not open")
         XCTAssertTrue(settingsWindow.exists, "Workspace window (showing Settings) should remain open behind Report a Problem")
         XCTAssertTrue(waitForRunningApp(timeout: 3) { $0.activationPolicy == .regular })
 
@@ -74,7 +74,7 @@ final class MysliUITests: XCTestCase {
                       "App must stay .regular while the workspace window is still open")
 
         // Second Command+W closes the last ordinary window; app returns to .accessory without quitting.
-        app.typeKey("w", modifierFlags: .command)
+        closeLastWindowWithCommandW(in: app)
         XCTAssertTrue(waitUntil(timeout: 3) { !settingsWindow.exists },
                       "Second Command+W must close the workspace window")
         XCTAssertTrue(waitForRunningApp(timeout: 5) { !$0.isTerminated && $0.activationPolicy == .accessory },
@@ -84,24 +84,24 @@ final class MysliUITests: XCTestCase {
     func testTabsAndFindWorkFromTheKeyboard() {
         let app = launchPreview()
         let homeWindow = app.windows["Mysli"]
-        XCTAssertTrue(homeWindow.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForElement(homeWindow, timeout: 5))
 
         // Focus Workspace sidebar on Home, then move to Meetings via keyboard Down arrow.
         let navTable = app.outlines["Workspace navigation"].exists
             ? app.outlines["Workspace navigation"]
             : app.tables["Workspace navigation"]
-        XCTAssertTrue(navTable.waitForExistence(timeout: 3), "Workspace navigation sidebar missing")
+        XCTAssertTrue(waitForElement(navTable, timeout: 3), "Workspace navigation sidebar missing")
         let homeRow = navTable.staticTexts["Home"]
-        XCTAssertTrue(homeRow.waitForExistence(timeout: 3), "Home tab row missing")
+        XCTAssertTrue(waitForElement(homeRow, timeout: 3), "Home tab row missing")
         homeRow.click()
         app.typeKey(.downArrow, modifierFlags: [])
 
         let meetingsFilter = app.searchFields["Search meetings"]
-        XCTAssertTrue(meetingsFilter.waitForExistence(timeout: 3), "Down arrow did not switch to Meetings tab")
+        XCTAssertTrue(waitForElement(meetingsFilter, timeout: 3), "Down arrow did not switch to Meetings tab")
         let meetingsWindow = app.windows.matching(NSPredicate(format: "title BEGINSWITH 'Morning Standup'")).firstMatch
-        XCTAssertTrue(meetingsWindow.waitForExistence(timeout: 3), "Meetings window title did not update to selected meeting")
+        XCTAssertTrue(waitForElement(meetingsWindow, timeout: 3), "Meetings window title did not update to selected meeting")
         let summaryText = app.textViews["Summary"]
-        XCTAssertTrue(summaryText.waitForExistence(timeout: 3), "Meeting summary view did not load")
+        XCTAssertTrue(waitForElement(summaryText, timeout: 3), "Meeting summary view did not load")
         XCTAssertTrue(waitUntil(timeout: 3) { ((summaryText.value as? String)?.isEmpty == false) },
                       "Synthetic meeting summary did not finish loading")
 
@@ -109,7 +109,7 @@ final class MysliUITests: XCTestCase {
         summaryText.click()
         app.typeKey("f", modifierFlags: .command)
         let findDone = meetingsWindow.buttons["Done"]
-        XCTAssertTrue(findDone.waitForExistence(timeout: 3), "Command+F did not open the native find bar in Meetings")
+        XCTAssertTrue(waitForElement(findDone, timeout: 3), "Command+F did not open the native find bar in Meetings")
         app.typeText("rollout")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(waitUntil(timeout: 3) { !findDone.exists }, "Escape did not dismiss the Meetings find bar")
@@ -118,9 +118,9 @@ final class MysliUITests: XCTestCase {
         // Command+, -> Settings, Command+F -> focuses Search Settings and filters by typed text.
         app.typeKey(",", modifierFlags: .command)
         let settingsWindow = app.windows["Settings"]
-        XCTAssertTrue(settingsWindow.waitForExistence(timeout: 3))
+        XCTAssertTrue(waitForElement(settingsWindow, timeout: 3))
         let settingsSearch = app.searchFields["Search Settings"]
-        XCTAssertTrue(settingsSearch.waitForExistence(timeout: 3))
+        XCTAssertTrue(waitForElement(settingsSearch, timeout: 3))
         app.typeKey("f", modifierFlags: .command)
         app.typeText("Keep Awake")
         XCTAssertTrue(waitUntil(timeout: 3) { (settingsSearch.value as? String)?.contains("Keep Awake") == true },
@@ -134,14 +134,14 @@ final class MysliUITests: XCTestCase {
     func testEscapeClosesSheetWhileCommandWClosesWindow() {
         let app = launchPreview()
         let workspace = app.windows["Mysli"]
-        XCTAssertTrue(workspace.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForElement(workspace, timeout: 5))
 
         let prepButton = app.buttons["Prep for Weekly Product Sync"]
-        XCTAssertTrue(prepButton.waitForExistence(timeout: 3), "Upcoming meeting Prep button missing on Home")
+        XCTAssertTrue(waitForElement(prepButton, timeout: 3), "Upcoming meeting Prep button missing on Home")
         prepButton.click()
 
         let prepSheet = workspace.sheets.firstMatch
-        XCTAssertTrue(prepSheet.waitForExistence(timeout: 3), "Meeting Prep sheet did not open")
+        XCTAssertTrue(waitForElement(prepSheet, timeout: 3), "Meeting Prep sheet did not open")
 
         // Escape dismisses the sheet without closing the parent workspace window.
         app.typeKey(.escape, modifierFlags: [])
@@ -149,7 +149,7 @@ final class MysliUITests: XCTestCase {
         XCTAssertTrue(workspace.exists, "Closing a sheet with Escape must leave the workspace window open")
 
         // Command+W closes the workspace window once no sheet is open.
-        app.typeKey("w", modifierFlags: .command)
+        closeLastWindowWithCommandW(in: app)
         XCTAssertTrue(waitUntil(timeout: 3) { !workspace.exists },
                       "Command+W did not close the workspace window")
     }
@@ -157,7 +157,7 @@ final class MysliUITests: XCTestCase {
     func testAccessibilityAuditPassesOnWorkspaceTabs() throws {
         let app = launchPreview()
         let workspace = app.windows["Mysli"]
-        XCTAssertTrue(workspace.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForElement(workspace, timeout: 5))
 
         // Focus the sidebar before auditing Home: macOS's accessibility audit reports a
         // Parent/Child mismatch on any active AppKit field editor (reproduced identically
@@ -165,9 +165,9 @@ final class MysliUITests: XCTestCase {
         let navTable = app.outlines["Workspace navigation"].exists
             ? app.outlines["Workspace navigation"]
             : app.tables["Workspace navigation"]
-        XCTAssertTrue(navTable.waitForExistence(timeout: 3))
+        XCTAssertTrue(waitForElement(navTable, timeout: 3))
         let homeRow = navTable.staticTexts["Home"]
-        XCTAssertTrue(homeRow.waitForExistence(timeout: 3))
+        XCTAssertTrue(waitForElement(homeRow, timeout: 3))
         homeRow.click()
 
         let auditTypes: XCUIAccessibilityAuditType = [.parentChild, .action]
@@ -176,14 +176,14 @@ final class MysliUITests: XCTestCase {
 
         // Switch to Meetings via sidebar and audit.
         let meetingsRow = navTable.staticTexts["Meetings"]
-        XCTAssertTrue(meetingsRow.waitForExistence(timeout: 3))
+        XCTAssertTrue(waitForElement(meetingsRow, timeout: 3))
         meetingsRow.click()
-        XCTAssertTrue(app.searchFields["Search meetings"].waitForExistence(timeout: 3))
+        XCTAssertTrue(waitForElement(app.searchFields["Search meetings"], timeout: 3))
         findings.append(contentsOf: try collectAccessibilityIssues(on: app, tab: "Meetings", types: auditTypes))
 
         // Switch to Settings via Command+, and audit.
         app.typeKey(",", modifierFlags: .command)
-        XCTAssertTrue(app.searchFields["Search Settings"].waitForExistence(timeout: 3))
+        XCTAssertTrue(waitForElement(app.searchFields["Search Settings"], timeout: 3))
         findings.append(contentsOf: try collectAccessibilityIssues(on: app, tab: "Settings", types: auditTypes))
 
         XCTAssertTrue(findings.isEmpty, "Accessibility audit findings:\n" + findings.joined(separator: "\n"))
@@ -242,11 +242,26 @@ final class MysliUITests: XCTestCase {
         }
     }
 
+    /// Closing the last window makes the app `.accessory`, so the release of Command goes to the next app.
+    /// `typeKey` alone waits 5 s for this app to confirm that release. The release at the end of
+    /// `perform(withKeyModifiers:)` waits for nothing. `typeKey` still needs `.command`: with no flags
+    /// it releases Command before the W.
+    private func closeLastWindowWithCommandW(in app: XCUIApplication) {
+        XCUIElement.perform(withKeyModifiers: .command) {
+            app.typeKey("w", modifierFlags: .command)
+        }
+    }
+
+    /// `waitForExistence` waits 1 s before its first check, even for an element that is already there.
+    private func waitForElement(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+        waitUntil(timeout: timeout) { element.exists }
+    }
+
     private func waitUntil(timeout: TimeInterval, condition: () -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if condition() { return true }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
         return condition()
     }
