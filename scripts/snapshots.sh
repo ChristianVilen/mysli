@@ -23,6 +23,7 @@ Available snapshot surfaces:
   meeting-viewer    MYSLI_MEETING_VIEWER_SNAPSHOTS   MeetingViewerPictureTests
   onboarding        MYSLI_ONBOARDING_SNAPSHOTS       OnboardingWindowTests/testPictures
   panel             MYSLI_PANEL_SNAPSHOTS            MeetingControlsPanelTests/testWritesAPictureOfEachState
+  panel-motion      MYSLI_PANEL_MOTION_SNAPSHOTS     MeetingPanelMotionPictureTests
   permission-guide  MYSLI_PERMISSION_GUIDE_SNAPSHOTS PermissionGuideTests/testWritesAPictureOfEachGuideState
   permissions       MYSLI_PERMISSIONS_SNAPSHOTS      SettingsWindowControllerTests/testWritesPermissionsPictures
   report-problem    MYSLI_REPORT_PROBLEM_SNAPSHOTS   ProblemReportTests/testWritesReportProblemPictures
@@ -100,6 +101,10 @@ case "$surface" in
     panel)
         var=TEST_RUNNER_MYSLI_PANEL_SNAPSHOTS
         targets=(-only-testing:MysliTests/MeetingControlsPanelTests/testWritesAPictureOfEachState)
+        ;;
+    panel-motion)
+        var=TEST_RUNNER_MYSLI_PANEL_MOTION_SNAPSHOTS
+        targets=(-only-testing:MysliTests/MeetingPanelMotionPictureTests)
         ;;
     permission-guide)
         var=TEST_RUNNER_MYSLI_PERMISSION_GUIDE_SNAPSHOTS

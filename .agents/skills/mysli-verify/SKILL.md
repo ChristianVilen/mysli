@@ -42,6 +42,7 @@ Use `just snapshots <surface> <output-dir>` (wrapping `scripts/snapshots.sh`) to
 | `meeting-viewer` | `MYSLI_MEETING_VIEWER_SNAPSHOTS` | `MeetingViewerPictureTests` |
 | `onboarding` | `MYSLI_ONBOARDING_SNAPSHOTS` | `OnboardingWindowTests/testPictures` |
 | `panel` | `MYSLI_PANEL_SNAPSHOTS` | `MeetingControlsPanelTests/testWritesAPictureOfEachState` |
+| `panel-motion` | `MYSLI_PANEL_MOTION_SNAPSHOTS` | `MeetingPanelMotionPictureTests` (points in the middle of each motion; not how smooth it is) |
 | `permission-guide` | `MYSLI_PERMISSION_GUIDE_SNAPSHOTS` | `PermissionGuideTests/testWritesAPictureOfEachGuideState` |
 | `permissions` | `MYSLI_PERMISSIONS_SNAPSHOTS` | `SettingsWindowControllerTests/testWritesPermissionsPictures` |
 | `settings-search` | `MYSLI_SETTINGS_SEARCH_SNAPSHOTS` | `SettingsWindowControllerTests/testWritesSearchPictures` |
