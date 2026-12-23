@@ -30,7 +30,7 @@ private final class ImmediateWhisperLiveTranscriber: AutomaticLiveTranscribing, 
 /// at once with the frame unchanged, a new animation or one without a duration ended the old one and called its
 /// completion, and the window had its target frame at the completion.
 @MainActor
-private final class HeldMotions {
+final class HeldMotions {
     private var held: [(changes: () -> Void, completion: () -> Void)] = []
     var count: Int { held.count }
 

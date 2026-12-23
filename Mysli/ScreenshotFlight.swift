@@ -153,7 +153,7 @@ final class ScreenshotFlightPanel: FloatingPanel {
     /// Moves, and carries the shadow. A layer that clips its corners also clips its shadow, so `pixels` is apart.
     private let picture = CALayer()
     let pixels = CALayer()
-    private let path: ScreenshotFlightPath
+    let path: ScreenshotFlightPath
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }

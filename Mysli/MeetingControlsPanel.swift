@@ -122,10 +122,13 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         reload()
     }
 
-    /// Nil while the button is not on screen.
+    /// Where the button is after a motion that runs now. Nil while it is not on screen, and while the panel fades out.
     var notesButtonScreenFrame: CGRect? {
-        guard isVisible, !notesButton.isHiddenOrHasHiddenAncestor else { return nil }
-        return convertToScreen(notesButton.convert(notesButton.bounds, to: nil))
+        guard isVisible, !motion.isLeaving, !notesButton.isHiddenOrHasHiddenAncestor,
+              let corner = motion.place?.pillTopRight else { return nil }
+        // The width of the pill can still change, but its buttons keep their distance to its top right corner.
+        return notesButton.convert(notesButton.bounds, to: pill)
+            .offsetBy(dx: corner.x - pill.bounds.maxX, dy: corner.y - pill.bounds.maxY)
     }
 
     /// Call before the save, because open notes report their new count during it. The button shows the attachment

@@ -54,6 +54,10 @@ final class ScreenshotFlightTests: MeetingNotesTestCase {
     private let thumbnail = CGRect(x: 1200, y: 16, width: 200, height: 100)
     private var reduceMotion = false
     private var save: (NSImage) throws -> Bool = { _ in false }
+    private var settings: Settings!
+    /// When true, a motion of the meeting panel waits in `panelMotions`.
+    private var panelMoves = false
+    private let panelMotions = HeldMotions()
     private var controls: MeetingControlsPanel!
     private var flights: ScreenshotFlights!
     private var started: [(flight: WeakFlight, complete: @MainActor () -> Void)] = []
@@ -67,10 +71,11 @@ final class ScreenshotFlightTests: MeetingNotesTestCase {
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        let settings = Settings(defaults: UserDefaults(suiteName: UUID().uuidString)!, loginItem: FakeLoginItem())
+        settings = Settings(defaults: UserDefaults(suiteName: UUID().uuidString)!, loginItem: FakeLoginItem())
         controls = MeetingControlsPanel(recorder: recorder, settings: settings, screens: screens,
                                         liveTranslator: FixedLiveTranslator.sample, announce: { _, _ in },
-                                        displayOptions: { (true, true) }, constrainFrame: { $0 })
+                                        displayOptions: { [unowned self] in (!panelMoves, true) }, constrainFrame: { $0 },
+                                        runMotion: { [panelMotions] in panelMotions.run($0, $1, $2) })
         controls.bindRecorder()
         save = { [unowned self] in try sut.attachScreenshotToActiveMeeting($0) }
         flights = ScreenshotFlights(
@@ -255,6 +260,63 @@ final class ScreenshotFlightTests: MeetingNotesTestCase {
         XCTAssertTrue(started[1].flight.isShown)
         recorder.stopRecording()
         XCTAssertFalse(started[1].flight.isShown, "the recording stopped")
+    }
+
+    /// The notes are wider than the pill, so near the left edge of the screen they move the pill.
+    private let cornerNearTheLeftEdge = CGPoint(x: 300, y: 800)
+
+    private func assertAFlightEndsWhereTheButtonComesToRest(after change: () throws -> Void) throws {
+        let button = try XCTUnwrap(notesButton)
+        func buttonOnScreen() -> CGRect { controls.convertToScreen(button.convert(button.bounds, to: nil)) }
+        let before = buttonOnScreen()
+        panelMoves = true
+
+        try change()
+        try attach(from: thumbnail)
+        let end = try XCTUnwrap(started.last?.flight.panel?.path.button)
+        XCTAssertEqual(panelMotions.count, 1)
+        panelMotions.finish()
+
+        XCTAssertNotEqual(buttonOnScreen(), before, "the button moves")
+        XCTAssertEqual(end, buttonOnScreen())
+    }
+
+    func testAFlightWhileTheNotesOpenEndsWhereTheButtonComesToRest() async throws {
+        settings.meetingControlsTopRight = cornerNearTheLeftEdge
+        await recorder.toggleRecording()
+        try assertAFlightEndsWhereTheButtonComesToRest { _ = try openNotes() }
+    }
+
+    func testAFlightWhileTheNotesCloseEndsWhereTheButtonComesToRest() async throws {
+        settings.meetingControlsTopRight = cornerNearTheLeftEdge
+        await recorder.toggleRecording()
+        _ = try openNotes()
+        try assertAFlightEndsWhereTheButtonComesToRest { notesButton?.performClick(nil) }
+    }
+
+    func testAPanelThatFadesOutGetsNoFlight() async throws {
+        await recorder.toggleRecording()
+        panelMoves = true
+        recorder.dismissControls()
+        XCTAssertTrue(controls.isVisible, "the fade still runs")
+
+        try attach(from: thumbnail)
+
+        XCTAssertTrue(started.isEmpty)
+        XCTAssertEqual(number, "1")
+    }
+
+    func testAFlightEndsWhenThePanelStartsToFadeOut() async throws {
+        await recorder.toggleRecording()
+        panelMoves = true
+        try attach(from: thumbnail)
+        XCTAssertTrue(started[0].flight.isShown)
+
+        recorder.dismissControls()
+
+        XCTAssertTrue(controls.isVisible, "the fade still runs")
+        XCTAssertFalse(started[0].flight.isShown)
+        XCTAssertEqual(number, "1")
     }
 
     func testTwoQuickAttachesEndWithTheRightNumberInEachOrder() async throws {
