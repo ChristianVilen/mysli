@@ -3,6 +3,3 @@ worktree:
   panes:
     - kind: agent
       focus: true
-    - kind: terminal
-      split: right
-      percent: 30
