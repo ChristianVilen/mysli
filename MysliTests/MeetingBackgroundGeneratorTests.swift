@@ -239,7 +239,7 @@ final class MeetingBackgroundGeneratorTests: XCTestCase {
             knownWordsURL: knownWordsURL,
             existingDraft: nil,
             userInstructions: "",
-            engines: SummaryTool.antigravity.backgroundEngines(model: LLMModel.backgroundDefault)
+            engines: SummaryTool.antigravity.backgroundEngines(model: LLMModel.backgroundDefault, ollama: .noModel)
         )
         XCTAssertEqual(agyOutcome, .generated(markdown: "# Background\n\n- Konvio portal"))
         XCTAssertEqual(agyRetryRunner.calls.count, 2)
@@ -269,7 +269,7 @@ final class MeetingBackgroundGeneratorTests: XCTestCase {
             knownWordsURL: knownWordsURL,
             existingDraft: nil,
             userInstructions: "",
-            engines: SummaryTool.antigravity.backgroundEngines(model: LLMModel.backgroundDefault)
+            engines: SummaryTool.antigravity.backgroundEngines(model: LLMModel.backgroundDefault, ollama: .noModel)
         )
         XCTAssertEqual(agyFailedOutcome, .failed([
             SummaryFailure(engine: .cli(.antigravity, tier: .background), reason: .timedOut),
@@ -298,7 +298,7 @@ final class MeetingBackgroundGeneratorTests: XCTestCase {
             knownWordsURL: knownWordsURL,
             existingDraft: nil,
             userInstructions: "",
-            engines: SummaryTool.automatic.backgroundEngines(model: LLMModel.backgroundDefault)
+            engines: SummaryTool.automatic.backgroundEngines(model: LLMModel.backgroundDefault, ollama: .noModel)
         )
         XCTAssertEqual(autoOutcome, .generated(markdown: "## Systems\n- Konvio"))
         XCTAssertEqual(autoRunner.calls.map(\.executableName), ["agy", "agy", "claude"])
@@ -326,7 +326,7 @@ final class MeetingBackgroundGeneratorTests: XCTestCase {
         let claudeResult = await claudeGen.generate(
             meetingsFolder: meetingsFolder, knownWordsURL: knownWordsURL,
             existingDraft: nil, userInstructions: "",
-            engines: SummaryTool.claudeAPI.backgroundEngines(model: LLMModel.backgroundDefault)
+            engines: SummaryTool.claudeAPI.backgroundEngines(model: LLMModel.backgroundDefault, ollama: .noModel)
         )
         XCTAssertEqual(claudeResult, .generated(markdown: "## Context\n- Claude Opus"))
         XCTAssertTrue(claudeRunner.calls.isEmpty)
@@ -346,7 +346,7 @@ final class MeetingBackgroundGeneratorTests: XCTestCase {
         let geminiResult = await geminiGen.generate(
             meetingsFolder: meetingsFolder, knownWordsURL: knownWordsURL,
             existingDraft: nil, userInstructions: "",
-            engines: SummaryTool.geminiAPI.backgroundEngines(model: LLMModel.backgroundDefault)
+            engines: SummaryTool.geminiAPI.backgroundEngines(model: LLMModel.backgroundDefault, ollama: .noModel)
         )
         XCTAssertEqual(geminiResult, .generated(markdown: "## Context\n- Gemini Carbon"))
         XCTAssertTrue(geminiRunner.calls.isEmpty)
@@ -452,6 +452,14 @@ final class MeetingBackgroundGeneratorTests: XCTestCase {
     private final class SheetEvents {
         var questions: [@MainActor (Bool) -> Void] = []
         var dismissed = 0
+    }
+
+    @MainActor
+    func testTheSheetShowsTheOllamaModelOrThatNoneIsChosen() {
+        settings.summaryTool = .ollama
+        XCTAssertEqual(makeAskingSheet(SheetEvents()).toolLabel.stringValue, "Tool: Ollama, no model chosen")
+        settings.ollamaModel = "llama3.1:8b"
+        XCTAssertEqual(makeAskingSheet(SheetEvents()).toolLabel.stringValue, "Tool: Ollama with llama3.1:8b")
     }
 
     @MainActor

@@ -239,6 +239,24 @@ final class Settings {
         }
     }
 
+    var ollamaPort: Int {
+        get {
+            let port = defaults.integer(forKey: "ollamaPort")
+            return OllamaChoice.isValid(port: port) ? port : OllamaChoice.defaultPort
+        }
+        set { defaults.set(newValue, forKey: "ollamaPort") }
+    }
+
+    var ollamaModel: String? {
+        get { defaults.string(forKey: "ollamaModel").flatMap { $0.isEmpty ? nil : $0 } }
+        set { defaults.set(newValue, forKey: "ollamaModel") }
+    }
+
+    var ollamaChoice: OllamaChoice { OllamaChoice(port: ollamaPort, model: ollamaModel) }
+
+    /// The tool that the user selected, with its model. Not for the background file, which has its own models.
+    var summaryEngines: [SummaryEngine] { summaryTool.engines(model: summaryModel(for:), ollama: ollamaChoice) }
+
     /// Uses the legacy `"dictationModel"` key from before Google dictation models existed.
     var dictationAnthropicModel: AnthropicModel {
         get {

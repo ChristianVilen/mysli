@@ -93,7 +93,11 @@ extension Result where Success == CommandResult, Failure == any Error {
 
 extension SummaryTool {
     /// The engines with the default model of each provider.
-    var defaultEngines: [SummaryEngine] { engines(model: LLMModel.summaryDefault) }
+    var defaultEngines: [SummaryEngine] { engines(model: LLMModel.summaryDefault, ollama: .noModel) }
+}
+
+extension OllamaChoice {
+    static let noModel = OllamaChoice(port: defaultPort, model: nil)
 }
 
 extension [SummaryEngine] {

@@ -170,12 +170,12 @@ final class MeetingBackgroundSheetController: NSWindowController, NSTextViewDele
             if Task.isCancelled { return }
         }
         let chosenModel = selectedAPIModel
-        let engines = tool.backgroundEngines { provider in
+        let engines = tool.backgroundEngines(model: { provider in
             if let chosenModel, chosenModel.provider == provider {
                 return chosenModel
             }
             return LLMModel.backgroundDefault(for: provider)
-        }
+        }, ollama: settings.ollamaChoice)
 
         let currentDraft = markdownTextView.string
         let outcome = await generator.generate(
@@ -288,7 +288,7 @@ final class MeetingBackgroundSheetController: NSWindowController, NSTextViewDele
 
     private func configureToolHeader() {
         let tool = settings.summaryTool
-        toolLabel.stringValue = "Tool: \(tool.backgroundToolSummary)"
+        toolLabel.stringValue = "Tool: \(tool.backgroundToolSummary(ollama: settings.ollamaChoice))"
         modelPopUp.removeAllItems()
         if let provider = tool.provider {
             let choices = LLMModel.backgroundChoices(for: provider)

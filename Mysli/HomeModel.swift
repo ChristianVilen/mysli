@@ -353,6 +353,7 @@ enum HomeAttentionBuilder {
                       meetingsEnabled: Bool,
                       dictationEnabled: Bool,
                       summaryTool: SummaryTool,
+                      ollamaModel: String?,
                       dictationPolishTool: DictationPolishTool,
                       hasKey: (LLMProvider) -> Bool,
                       keyRejected: (LLMProvider) -> Bool,
@@ -379,6 +380,7 @@ enum HomeAttentionBuilder {
         let summaryMissing = meetingsEnabled && MissingToolNote.summary(
             for: summaryTool,
             hasKey: hasKey,
+            ollamaModel: ollamaModel,
             shellPaths: shellPaths,
             onDeviceAvailable: onDeviceAvailable
         ) != nil

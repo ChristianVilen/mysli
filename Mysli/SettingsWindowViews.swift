@@ -520,9 +520,9 @@ final class SettingsNote: NSView {
     }
 }
 
-/// What Settings and onboarding say while a tool cannot work because its CLI is not installed or
-/// its API key is not saved, or nil. Each call looks at the CLI files again. `hasKey` gives the
-/// answer of the last key read, so that no call reads the Keychain on the main actor.
+/// What Settings and onboarding say while a tool cannot work because its CLI is not installed, its API key
+/// is not saved, or no Ollama model is chosen, or nil. Each call looks at the CLI files again. `hasKey` gives
+/// the answer of the last key read, so that no call reads the Keychain on the main actor.
 enum MissingToolNote {
     /// `keyRejected` is true while the last API request to that provider did not accept the saved key.
     static func dictation(for tool: DictationPolishTool, hasKey: (LLMProvider) -> Bool,
@@ -557,9 +557,14 @@ enum MissingToolNote {
         }
     }
 
-    static func summary(for tool: SummaryTool, hasKey: (LLMProvider) -> Bool, shellPaths: ShellToolPaths,
-                        onDeviceAvailable: Bool = false) -> String? {
+    static func summary(for tool: SummaryTool, hasKey: (LLMProvider) -> Bool, ollamaModel: String?,
+                        shellPaths: ShellToolPaths, onDeviceAvailable: Bool = false) -> String? {
         let consequence = "so meetings get a transcript but no summary."
+        if tool == .ollama {
+            // Only a request shows whether the server works. `OllamaSettingsView` sends one and shows the answer.
+            guard ollamaModel == nil else { return nil }
+            return "⚠️ No Ollama model is chosen, \(consequence) Choose one in \(SettingsPage.ai.settingsPath)."
+        }
         if tool == .appleOnDevice {
             guard !onDeviceAvailable else { return nil }
             return "⚠️ \(tool.title) is not available on this Mac, \(consequence) "

@@ -128,12 +128,10 @@ final class KnowledgeBaseEditorSheetController: NSWindowController {
             }
             guard !Task.isCancelled else { return }
 
-            let tool = settings.summaryTool
-            if tool.provider != nil {
+            if settings.summaryTool.provider != nil {
                 await apiKeys.retryUnreadable()
             }
-            let engines = tool.engines(model: settings.summaryModel(for:))
-            let outcome = await detector.detect(manifest: manifest, in: folder, engines: engines)
+            let outcome = await detector.detect(manifest: manifest, in: folder, engines: settings.summaryEngines)
             guard !Task.isCancelled else { return }
             self.detectTask = nil
 

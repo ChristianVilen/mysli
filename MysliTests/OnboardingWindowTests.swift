@@ -273,7 +273,7 @@ final class OnboardingWindowTests: XCTestCase {
         let (_, aiStep) = try openAIStep(tools: [.meetings])
         XCTAssertEqual(settings.summaryTool, .automatic)
         XCTAssertNil(defaults.object(forKey: "summaryTool"))
-        for tool in OnboardingAIStep.summaryOptions where tool.isOffered(onDeviceAvailable: false) {
+        for tool in [SummaryTool.claudeAPI, .geminiAPI, .claude, .antigravity] {
             XCTAssertEqual(aiStep.summaryOptionButtons[tool]?.state, .off)
         }
         XCTAssertNil(aiStep.summaryOptionButtons[.appleOnDevice])
@@ -319,6 +319,23 @@ final class OnboardingWindowTests: XCTestCase {
         XCTAssertTrue(aiStep.summaryModelGroup.isHidden)
         XCTAssertFalse(aiStep.summaryCLIGroup.isHidden)
         XCTAssertNil(aiStep.summaryOptionButtons[.appleOnDevice], "Hidden when Apple Intelligence is unavailable")
+    }
+
+    func testAIStepShowsOllamaOnlyToAUserWhoAlreadyChoseIt() throws {
+        func step() -> OnboardingAIStep {
+            OnboardingAIStep(settings: settings, apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
+                             shellPaths: .inert, speechModels: FixedSpeechModels(), selectedTools: [.meetings],
+                             onDeviceAvailable: { true }, openURL: { _ in })
+        }
+        XCTAssertNil(step().summaryOptionButtons[.ollama])
+
+        settings.summaryTool = .ollama
+        let again = step()
+        XCTAssertEqual(again.summaryOptionButtons.sorted { $0.value.tag < $1.value.tag }.map(\.key), SummaryTool.explicitChoices)
+        XCTAssertEqual(again.summaryOptionButtons[.ollama]?.state, .on)
+        XCTAssertTrue(again.summaryChooseHint.isHidden)
+        try XCTUnwrap(again.summaryOptionButtons[.claude]).performClick(nil)
+        XCTAssertEqual(again.summaryOptionButtons[.ollama]?.state, .off, "the user can go back")
     }
 
     func testAIStepOffersAppleOnDeviceWhenAvailableAndUnifiesDictation() throws {

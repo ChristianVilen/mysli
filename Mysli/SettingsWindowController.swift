@@ -151,7 +151,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         return page
     }
     private lazy var ai = SettingsLazy { [unowned self] in
-        let page = AISettingsView(settings: settings, apiKeys: apiKeys, shellPaths: shellPaths,
+        let page = AISettingsView(settings: settings, apiKeys: apiKeys, shellPaths: shellPaths, ollamaModels: ollamaModels,
                                   onDeviceAvailable: onDeviceAvailable, openURL: openURL)
         page.onChange = { [weak self] in self?.showAIChoices() }
         page.onPolishToolChanged = { [weak self] in self?.onDictationPolishToolChanged?() }
@@ -181,6 +181,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     var helpPage: SettingsHelpView { help.value }
     private let apiKeys: APIKeys
     private let shellPaths: ShellToolPaths
+    private let ollamaModels: OllamaModels
     private let onDeviceAvailable: @MainActor () -> Bool
     private var displayObserver: NSObjectProtocol?
     var onToolChanged: ((MysliTool, Bool) -> Void)?
@@ -209,6 +210,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     init(settings: Settings,
          apiKeys: APIKeys,
          shellPaths: ShellToolPaths = .inert,
+         ollamaModels: OllamaModels = .inert,
          backgroundGenerator: any MeetingBackgroundGenerating = InertMeetingBackgroundGenerator(),
          knowledgeBaseDetector: any KnowledgeBaseSetupDetecting = InertKnowledgeBaseSetupDetector(),
          knownWordsFile: KnownWordsFile? = nil,
@@ -241,6 +243,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         updatesSection = SettingsUpdatesView(updates: updates, moveToApplications: moveToApplications)
         self.apiKeys = apiKeys
         self.shellPaths = shellPaths
+        self.ollamaModels = ollamaModels
         self.onDeviceAvailable = onDeviceAvailable
         self.backgroundGenerator = backgroundGenerator
         self.knowledgeBaseDetector = knowledgeBaseDetector
@@ -680,7 +683,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         let hasKey: (LLMProvider) -> Bool = apiKeys.saved.contains
         let keyRejected: (LLMProvider) -> Bool = { [apiKeys] in apiKeys.keyState(for: $0) == .rejected }
         summaryToolMissing.show(MissingToolNote.summary(for: settings.summaryTool, hasKey: hasKey,
-                                                        shellPaths: shellPaths,
+                                                        ollamaModel: settings.ollamaModel, shellPaths: shellPaths,
                                                         onDeviceAvailable: onDeviceAvailable()))
         dictationToolMissing.show(MissingToolNote.dictation(for: settings.dictationPolishToolInEffect(keys: apiKeys),
                                                             hasKey: hasKey, keyRejected: keyRejected, shellPaths: shellPaths,

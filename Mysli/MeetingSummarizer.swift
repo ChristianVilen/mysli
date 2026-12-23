@@ -163,14 +163,15 @@ enum SummaryTool: String, CaseIterable, Sendable {
     case claude = "claude"
     case claudeAPI = "claude-api"
     case geminiAPI = "gemini-api"
+    case ollama = "ollama"
     case appleOnDevice = "apple-on-device"
 
     /// Explicit provider/CLI/on-device choices in user-facing order (excluding Automatic).
-    static let explicitChoices: [SummaryTool] = [.claudeAPI, .geminiAPI, .claude, .antigravity, .appleOnDevice]
+    static let explicitChoices: [SummaryTool] = [.claudeAPI, .geminiAPI, .claude, .antigravity, .ollama, .appleOnDevice]
 
     func isOffered(onDeviceAvailable: Bool) -> Bool {
         switch self {
-        case .automatic, .antigravity, .claude, .claudeAPI, .geminiAPI: true
+        case .automatic, .antigravity, .claude, .claudeAPI, .geminiAPI, .ollama: true
         case .appleOnDevice: onDeviceAvailable
         }
     }
@@ -182,7 +183,7 @@ enum SummaryTool: String, CaseIterable, Sendable {
         case .geminiAPI: .geminiAPI
         case .claude: .claudeCode
         case .appleOnDevice: .appleOnDevice
-        case .antigravity, .automatic: nil
+        case .antigravity, .ollama, .automatic: nil
         }
     }
 
@@ -193,17 +194,18 @@ enum SummaryTool: String, CaseIterable, Sendable {
         case .claude: SummaryCLI.claude.title
         case .claudeAPI: LLMProvider.anthropic.title
         case .geminiAPI: LLMProvider.google.title
+        case .ollama: "Ollama"
         case .appleOnDevice: "Apple on-device"
         }
     }
 
-    /// In the order that Mysli tries them. An API or on-device tool has none.
+    /// In the order that Mysli tries them. An API, Ollama, or on-device tool has none.
     var clis: [SummaryCLI] {
         switch self {
         case .automatic: [.antigravity, .claude]
         case .antigravity: [.antigravity]
         case .claude: [.claude]
-        case .claudeAPI, .geminiAPI, .appleOnDevice: []
+        case .claudeAPI, .geminiAPI, .ollama, .appleOnDevice: []
         }
     }
 
@@ -211,20 +213,23 @@ enum SummaryTool: String, CaseIterable, Sendable {
         switch self {
         case .claudeAPI: .anthropic
         case .geminiAPI: .google
-        case .automatic, .antigravity, .claude, .appleOnDevice: nil
+        case .automatic, .antigravity, .claude, .ollama, .appleOnDevice: nil
         }
     }
 
-    /// In the order that Mysli tries them. An API or on-device tool has only itself, and Automatic has
-    /// only CLIs: a transcript never goes to a provider that the user did not select.
-    func engines(model: (LLMProvider) -> LLMModel) -> [SummaryEngine] {
+    /// In the order that Mysli tries them. An API, Ollama, or on-device tool has only itself, and Automatic
+    /// has only CLIs: a transcript never goes to a tool that the user did not select. `ollama` has no
+    /// default, so that no caller sends a job to another port or model than the chosen one.
+    func engines(model: (LLMProvider) -> LLMModel, ollama: OllamaChoice) -> [SummaryEngine] {
         if self == .appleOnDevice { return [.appleOnDevice] }
+        if self == .ollama { return [.ollama(ollama)] }
         if let provider { return [.api(model(provider))] }
         return clis.map { .cli($0) }
     }
 
-    func backgroundEngines(model: (LLMProvider) -> LLMModel) -> [SummaryEngine] {
+    func backgroundEngines(model: (LLMProvider) -> LLMModel, ollama: OllamaChoice) -> [SummaryEngine] {
         if self == .appleOnDevice { return [.appleOnDevice] }
+        if self == .ollama { return [.ollama(ollama)] }
         if let provider { return [.api(model(provider), tier: .background)] }
         return clis.flatMap { cli -> [SummaryEngine] in
             switch cli {
@@ -234,15 +239,19 @@ enum SummaryTool: String, CaseIterable, Sendable {
         }
     }
 
-    var backgroundToolSummary: String {
+    func backgroundToolSummary(ollama: OllamaChoice) -> String {
         switch self {
         case .automatic:
             let labels = clis.map { SummaryEngine.cli($0, tier: .background).backgroundTitle }
             return "Automatic (\(labels.joined(separator: ", fallback ")))"
         case .antigravity, .claude:
             return SummaryEngine.cli(clis[0], tier: .background).backgroundTitle
-        case .claudeAPI, .geminiAPI:
-            return backgroundEngines(model: LLMModel.backgroundDefault)[0].backgroundTitle
+        case .claudeAPI:
+            return SummaryEngine.api(.backgroundDefault(for: .anthropic), tier: .background).backgroundTitle
+        case .geminiAPI:
+            return SummaryEngine.api(.backgroundDefault(for: .google), tier: .background).backgroundTitle
+        case .ollama:
+            return ollama.inWords
         case .appleOnDevice:
             return "Apple on-device (not supported for generation)"
         }
@@ -252,6 +261,7 @@ enum SummaryTool: String, CaseIterable, Sendable {
 enum SummaryEngine: Equatable, Sendable {
     case cli(SummaryCLI, tier: SummaryTier = .meeting)
     case api(LLMModel, tier: SummaryTier = .meeting)
+    case ollama(OllamaChoice)
     case appleOnDevice
 
     /// Never meeting content, so a log can show it.
@@ -259,24 +269,24 @@ enum SummaryEngine: Equatable, Sendable {
         switch self {
         case .cli(let cli, _): cli.rawValue
         case .api(let model, _): model.provider.title
-        case .appleOnDevice: "Apple on-device"
+        case .ollama: SummaryTool.ollama.title
+        case .appleOnDevice: SummaryTool.appleOnDevice.title
         }
     }
 
-    /// The tool and its model, for a log.
+    /// The tool and its model, for a public log. The user can give an Ollama model any name, so it stays out.
     var logLabel: String {
         switch self {
         case .cli(let cli, let tier): "\(name) \(cli.tierLabel(tier))"
         case .api(let model, _): "\(name) \(model.id)"
-        case .appleOnDevice: name
+        case .ollama, .appleOnDevice: name
         }
     }
 
     var title: String {
         switch self {
         case .cli(let cli, _): cli.title
-        case .api(let model, _): model.provider.title
-        case .appleOnDevice: "Apple on-device"
+        case .api, .ollama, .appleOnDevice: name
         }
     }
 
@@ -284,15 +294,16 @@ enum SummaryEngine: Equatable, Sendable {
         switch self {
         case .cli(let cli, let tier): "\(cli.title) · \(cli.tierLabel(tier))"
         case .api(let model, .background) where model.provider == .anthropic: "\(model.provider.title) (high effort)"
-        case .api(let model, _): model.provider.title
-        case .appleOnDevice: "Apple on-device"
+        case .api, .ollama, .appleOnDevice: name
         }
     }
 
-    var setUpHint: String {
+    /// Nil for Ollama, because `OllamaError` has the first step for each of its failures.
+    var setUpHint: String? {
         switch self {
         case .cli(let cli, _): cli.setUpHint
         case .api: "Add one in \(SettingsPage.ai.settingsPath)."
+        case .ollama: nil
         case .appleOnDevice: "Turn on Apple Intelligence in System Settings, or choose another summary tool in \(SettingsPage.ai.settingsPath)."
         }
     }
@@ -301,7 +312,7 @@ enum SummaryEngine: Equatable, Sendable {
         switch self {
         case .cli: "\(name) exited without writing a summary"
         case .api: "\(name) sent no summary"
-        case .appleOnDevice: "\(name) returned no summary"
+        case .ollama, .appleOnDevice: "\(name) returned no summary"
         }
     }
 }
@@ -454,6 +465,7 @@ struct SummaryFailure: Equatable, CustomStringConvertible {
         case notASummary
         case noAPIKey
         case api(LLMError)
+        case ollama(OllamaError)
         case onDevice(OnDeviceModelError)
         case unsupportedByEngine(SummaryFeature)
 
@@ -497,14 +509,20 @@ struct SummaryFailure: Equatable, CustomStringConvertible {
             return "Mysli could not connect to \(name, privacy: .public): \(message)"
         case .api:
             return "\(description, privacy: .public)"
+        case .ollama(let error):
+            if case .rejected(let status, let message) = error {
+                return "\(name, privacy: .public) failed: \(error.kind, privacy: .public) (HTTP \(status ?? 200)): \(message)"
+            }
+            return "\(name, privacy: .public) failed: \(error.kind, privacy: .public)"
         }
     }
 
     var description: String {
         let name = engine.name
+        let setUpHint = engine.setUpHint.map { " \($0)" } ?? ""
         switch reason {
         case .notInstalled(let searched):
-            return "\(engine.title) is not installed. \(engine.setUpHint) Mysli looked for it at \(searched.joined(separator: ", ")), "
+            return "\(engine.title) is not installed.\(setUpHint) Mysli looked for it at \(searched.joined(separator: ", ")), "
                 + "and in the PATH of your login shell."
         case .notLoggedIn:
             return "\(engine.title) is not logged in. Open Terminal, run \(name), and log in."
@@ -523,9 +541,11 @@ struct SummaryFailure: Equatable, CustomStringConvertible {
         case .notASummary:
             return "\(name) answered, but the answer was not a complete summary"
         case .noAPIKey:
-            return "\(name) has no API key. \(engine.setUpHint)"
+            return "\(name) has no API key.\(setUpHint)"
         case .api(let error):
             return Self.description(of: error, from: name)
+        case .ollama(let error):
+            return error.message
         case .onDevice(let error):
             return Self.description(of: error)
         case .unsupportedByEngine(let feature):
@@ -624,6 +644,7 @@ extension [SummaryFailure] {
         case .api(.invalidKey): return .doFirst("Check the key in \(page)")
         case .notLoggedIn: return .doFirst("Log in to it in Terminal")
         case .usageLimit: return .doFirst("Wait until the limit resets, or choose another AI tool in \(page)")
+        case .ollama(let error): return error.firstStep.map(SummaryNextStep.doFirst) ?? .retry
         default: return .retry
         }
     }
@@ -644,6 +665,7 @@ extension [SummaryFailure] {
             case .usageLimit: return "\(failure.engine.title) reached its usage limit"
             case .notASummary: return "\(failure.engine.title) did not send a complete summary"
             case .api(let error): return SummaryFailure.shortReason(of: error, from: failure.engine.title)
+            case .ollama(let error): return error.shortReason
             case .onDevice(let error): return SummaryFailure.shortReason(of: error)
             case .unsupportedByEngine(let feature): return "\(feature.title) is not available with \(failure.engine.title)"
             case .timedOut: return "\(failure.engine.title) took too long"
@@ -682,6 +704,7 @@ struct Summarizer {
     private let runner: CommandRunning
     private let keys: APIKeyStoring
     private let clients: LLMClients
+    private let ollama: OllamaClient
     private let shellPaths: ShellToolPaths
     private let home: URL
     private let isExecutable: (String) -> Bool
@@ -692,6 +715,7 @@ struct Summarizer {
 
     /// `shellPaths` has no default: without `.shared`, a CLI that only the login shell finds counts as not installed.
     /// `waitToRetry` runs before the second try of a tool that failed for a temporary reason.
+    /// `timeout` is not for Ollama: a model on this Mac is slow for every feature, so `OllamaClient` has its own.
     init(runner: CommandRunning = ProcessCommandRunner(),
          keys: APIKeyStoring,
          transport: HTTPTransport,
@@ -705,6 +729,7 @@ struct Summarizer {
         self.runner = runner
         self.keys = keys
         clients = LLMClients(transport: transport)
+        ollama = OllamaClient(transport: transport)
         self.shellPaths = shellPaths
         self.home = home
         self.isExecutable = isExecutable
@@ -738,6 +763,8 @@ struct Summarizer {
                 return await output(of: cli, tier: tier, prompt: fullPrompt())
             case .api(let model, let tier):
                 return await output(of: model, tier: tier, prompt: fullPrompt())
+            case .ollama(let choice):
+                return await output(of: choice, prompt: fullPrompt())
             case .appleOnDevice:
                 let input = OnDeviceSummaryInput(
                     transcript: transcript,
@@ -809,6 +836,7 @@ struct Summarizer {
             switch engine {
             case .cli(let cli, let tier): await output(of: cli, tier: tier, prompt: prompt)
             case .api(let model, let tier): await output(of: model, tier: tier, prompt: prompt)
+            case .ollama(let choice): await output(of: choice, prompt: prompt)
             case .appleOnDevice: .failed(.unsupportedByEngine(feature))
             }
         }, parse: { text, _ in parse(text).map(Parsed.value) ?? .refused(.emptyOutput) })
@@ -917,6 +945,21 @@ struct Summarizer {
 
     private func installedPath(of cli: SummaryCLI) -> String? {
         cli.installedPath(home: home, isExecutable: isExecutable, shellPath: shellPaths.path(for:))
+    }
+
+    private func output(of choice: OllamaChoice, prompt: String) async -> Output {
+        do {
+            return .reply(try await ollama.generate(prompt: prompt, choice: choice))
+        } catch let error as OllamaError {
+            return .failed(.ollama(error))
+        } catch LLMError.timedOut {
+            return .failed(.timedOut)
+        } catch is CancellationError {
+            return .cancelled
+        } catch {
+            if Task.isCancelled { return .cancelled }
+            return .failed(.couldNotLaunch(error.localizedDescription))
+        }
     }
 
     private func output(of model: LLMModel, tier: SummaryTier, prompt: String) async -> Output {

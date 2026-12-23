@@ -5,7 +5,6 @@ import Cocoa
 /// the user clicks an option or changes a model.
 @MainActor
 final class OnboardingAIStep: NSStackView {
-    static let summaryOptions: [SummaryTool] = SummaryTool.explicitChoices
     static let dictationOptions: [DictationPolishTool] = [.claudeAPI, .geminiAPI, .claudeCode, .appleOnDevice, .localOnly]
 
     let speechModels: SpeechModelRow
@@ -32,8 +31,10 @@ final class OnboardingAIStep: NSStackView {
     private let apiKeys: APIKeys
     private let shellPaths: ShellToolPaths
     private let onDeviceAvailable: @MainActor () -> Bool
+    /// Ollama needs a server and a model that setup cannot offer, so setup shows it only to a user who
+    /// already chose it. It then stays after a click on another tool, so that the user can go back.
+    private let summaryOptions: [SummaryTool]
     private var offeredSummaryOptions: [SummaryTool] = []
-    private var lastSummaryOnDeviceAvailable: Bool?
     private let summaryOptionsContainer = SettingsLayout.stack(spacing: 0)
     private var offeredDictationOptions: [DictationPolishTool] = []
     private var lastOnDeviceAvailable: Bool?
@@ -103,6 +104,8 @@ final class OnboardingAIStep: NSStackView {
         self.apiKeys = apiKeys
         self.shellPaths = shellPaths
         self.onDeviceAvailable = onDeviceAvailable
+        let showsOllama = settings.summaryTool == .ollama
+        summaryOptions = SummaryTool.explicitChoices.filter { $0 != .ollama || showsOllama }
         self.selectedTools = selectedTools
         self.speechModels = SpeechModelRow(models: speechModels, place: .setup)
         summaryAPIKeys = SettingsAPIKeysView(keys: apiKeys, openURL: openURL)
@@ -204,9 +207,9 @@ final class OnboardingAIStep: NSStackView {
 
     private func rebuildSummaryOptionsIfNeeded() {
         let available = onDeviceAvailable()
-        guard lastSummaryOnDeviceAvailable != available else { return }
-        lastSummaryOnDeviceAvailable = available
-        offeredSummaryOptions = Self.summaryOptions.filter { $0.isOffered(onDeviceAvailable: available) }
+        let options = summaryOptions.filter { $0.isOffered(onDeviceAvailable: available) }
+        guard options != offeredSummaryOptions else { return }
+        offeredSummaryOptions = options
         summaryOptionButtons.removeAll()
         for view in summaryOptionsContainer.arrangedSubviews {
             summaryOptionsContainer.removeArrangedSubview(view)
@@ -222,13 +225,14 @@ final class OnboardingAIStep: NSStackView {
             case .geminiAPI: summaryGeminiAPIDetail
             case .claude: summaryClaudeCodeDetail
             case .antigravity: SettingsLayout.label("Use the agy CLI on this Mac.", size: 12, secondary: true)
+            case .ollama: SettingsLayout.label("Use an Ollama model on this Mac. Choose the model in \(SettingsPage.ai.settingsPath).", size: 12, secondary: true)
             case .appleOnDevice: summaryAppleOnDeviceDetail
             case .automatic: SettingsLayout.label("", size: 12, secondary: true)
             }
             let badge: NSTextField? = switch tool {
             case .claude: summaryCLIBadges[.claude]
             case .antigravity: summaryCLIBadges[.antigravity]
-            case .claudeAPI, .geminiAPI, .appleOnDevice, .automatic: nil
+            case .claudeAPI, .geminiAPI, .ollama, .appleOnDevice, .automatic: nil
             }
             return Self.radioRow(title: Self.optionTitle(for: tool), detail: detail, badge: badge, button: button)
         }
@@ -433,8 +437,7 @@ final class OnboardingAIStep: NSStackView {
         case .geminiAPI: LLMProvider.google.title
         case .claude: SummaryCLI.claude.productName
         case .antigravity: SummaryCLI.antigravity.productName
-        case .appleOnDevice: tool.title
-        case .automatic: tool.title
+        case .ollama, .appleOnDevice, .automatic: tool.title
         }
     }
 

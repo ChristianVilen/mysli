@@ -18,7 +18,7 @@ final class AISettingsViewTests: XCTestCase {
         let (defaults, suite) = try makeDefaults("noStoredChoice")
         defer { defaults.removePersistentDomain(forName: suite) }
         let keys = APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in })
-        let sut = AISettingsView(settings: Settings(defaults: defaults), apiKeys: keys, shellPaths: .inert,
+        let sut = AISettingsView(settings: Settings(defaults: defaults), apiKeys: keys, shellPaths: .inert, ollamaModels: .inert,
                                  openURL: { _ in })
         XCTAssertEqual(sut.dictationPolishTool.titleOfSelectedItem, DictationPolishTool.claudeCode.title)
         XCTAssertTrue(sut.summaryAPIKeys.isHidden)
@@ -43,7 +43,7 @@ final class AISettingsViewTests: XCTestCase {
         let keys = APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in })
 
         var available = false
-        let sut = AISettingsView(settings: settings, apiKeys: keys, shellPaths: .inert,
+        let sut = AISettingsView(settings: settings, apiKeys: keys, shellPaths: .inert, ollamaModels: .inert,
                                  onDeviceAvailable: { available }, openURL: { _ in })
         XCTAssertFalse(sut.dictationPolishTool.itemTitles.contains(DictationPolishTool.appleOnDevice.title))
 
@@ -76,7 +76,7 @@ final class AISettingsViewTests: XCTestCase {
         let keys = APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in })
 
         var available = false
-        let sut = AISettingsView(settings: settings, apiKeys: keys, shellPaths: .inert,
+        let sut = AISettingsView(settings: settings, apiKeys: keys, shellPaths: .inert, ollamaModels: .inert,
                                  onDeviceAvailable: { available }, openURL: { _ in })
         XCTAssertFalse(sut.summaryTool.itemTitles.contains(SummaryTool.appleOnDevice.title))
 
@@ -119,7 +119,7 @@ final class AISettingsViewTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = Settings(defaults: defaults)
         let keys = APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in })
-        let sut = AISettingsView(settings: settings, apiKeys: keys, shellPaths: .inert, openURL: { _ in })
+        let sut = AISettingsView(settings: settings, apiKeys: keys, shellPaths: .inert, ollamaModels: .inert, openURL: { _ in })
 
         // Default Automatic: both CLIs, separate dictation, no API key cards.
         XCTAssertEqual(sut.visibleSummaryCLIs, [.antigravity, .claude])
@@ -188,7 +188,7 @@ final class AISettingsViewTests: XCTestCase {
         settings.summaryTool = .claudeAPI
         settings.dictationPolishTool = .claudeAPI
         let keys = APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in })
-        let sut = AISettingsView(settings: settings, apiKeys: keys, shellPaths: .inert, openURL: { _ in })
+        let sut = AISettingsView(settings: settings, apiKeys: keys, shellPaths: .inert, ollamaModels: .inert, openURL: { _ in })
 
         XCTAssertFalse(sut.showsSeparateDictation)
         let beforeToggle = defaults.persistentDomain(forName: suite)! as NSDictionary
@@ -237,7 +237,7 @@ final class AISettingsViewTests: XCTestCase {
         settings.dictationPolishTool = .claudeAPI
         let keys = APIKeys(store: InMemoryAPIKeyStore([.anthropic: "sk-ant", .google: "AIza-gem"]), check: { _, _ in })
         await keys.load()
-        let sut = AISettingsView(settings: settings, apiKeys: keys, shellPaths: .inert, openURL: { _ in })
+        let sut = AISettingsView(settings: settings, apiKeys: keys, shellPaths: .inert, ollamaModels: .inert, openURL: { _ in })
 
         XCTAssertEqual(sut.inactiveSavedProviders, [.google])
         XCTAssertFalse(sut.otherSavedKeysSection.isHidden)
@@ -291,7 +291,7 @@ final class AISettingsViewTests: XCTestCase {
         settings.dictationPolishTool = .claudeAPI
         let keys = APIKeys(store: InMemoryAPIKeyStore([.google: "AIza-gem"]), check: { _, _ in })
         await keys.load()
-        let sut = AISettingsView(settings: settings, apiKeys: keys, shellPaths: .inert, openURL: { _ in })
+        let sut = AISettingsView(settings: settings, apiKeys: keys, shellPaths: .inert, ollamaModels: .inert, openURL: { _ in })
 
         func destination(_ title: String) throws -> SettingsSearchDestination {
             try XCTUnwrap(sut.searchDestinations.first { $0.item.title == title }, "Missing destination \(title)")

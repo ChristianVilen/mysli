@@ -177,11 +177,11 @@ final class MeetingSummarizerTests: XCTestCase {
     func testAutomaticHasOnlyTheCLIsInOrderAndAnAPIToolOnlyTheModelOfItsProvider() {
         let model: (LLMProvider) -> LLMModel = { $0 == .anthropic ? .anthropic(.opus) : .google(.carbon) }
 
-        XCTAssertEqual(SummaryTool.automatic.engines(model: model), [.cli(.antigravity), .cli(.claude)])
-        XCTAssertEqual(SummaryTool.antigravity.engines(model: model), [.cli(.antigravity)])
-        XCTAssertEqual(SummaryTool.claude.engines(model: model), [.cli(.claude)])
-        XCTAssertEqual(SummaryTool.claudeAPI.engines(model: model), [.api(.anthropic(.opus))])
-        XCTAssertEqual(SummaryTool.geminiAPI.engines(model: model), [.api(.google(.carbon))])
+        XCTAssertEqual(SummaryTool.automatic.engines(model: model, ollama: .noModel), [.cli(.antigravity), .cli(.claude)])
+        XCTAssertEqual(SummaryTool.antigravity.engines(model: model, ollama: .noModel), [.cli(.antigravity)])
+        XCTAssertEqual(SummaryTool.claude.engines(model: model, ollama: .noModel), [.cli(.claude)])
+        XCTAssertEqual(SummaryTool.claudeAPI.engines(model: model, ollama: .noModel), [.api(.anthropic(.opus))])
+        XCTAssertEqual(SummaryTool.geminiAPI.engines(model: model, ollama: .noModel), [.api(.google(.carbon))])
     }
 
     func testAnAPITimeoutFailsAsTimedOut() async {

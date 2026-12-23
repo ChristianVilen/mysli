@@ -260,6 +260,7 @@ final class HomeCoordinator {
             meetingsEnabled: settings.meetingsEnabled,
             dictationEnabled: settings.dictationEnabled,
             summaryTool: settings.summaryTool,
+            ollamaModel: settings.ollamaModel,
             dictationPolishTool: settings.dictationPolishToolInEffect(keys: apiKeys),
             hasKey: apiKeys.saved.contains,
             keyRejected: { [apiKeys] in apiKeys.keyState(for: $0) == .rejected },

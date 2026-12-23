@@ -45,8 +45,10 @@ final class SettingsWindowControllerTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let keys = APIKeys(store: InMemoryAPIKeyStore([.anthropic: "sk-ant-demo", .google: "AIza-gem-demo"]), check: { _, _ in })
         await keys.load()
+        let ollama = FakeOllamaTransport(tags: #"{"models":[{"name":"llama3.1:8b"},{"name":"qwen3:4b"}]}"#)
+        let ollamaModels = OllamaModels(transport: ollama, port: { [settings] in settings!.ollamaPort })
         let controller = SettingsWindowController(
-            settings: settings, apiKeys: keys,
+            settings: settings, apiKeys: keys, ollamaModels: ollamaModels,
             microphones: microphones, meetingLanguages: FixedMeetingLanguages.sample,
             onDeviceAvailable: { true },
             chooseFolder: { _, _, completion in completion(nil) },
@@ -61,12 +63,23 @@ final class SettingsWindowControllerTests: XCTestCase {
             ("claude-api-other-keys-expanded", .claudeAPI, .claudeAPI, true),
             ("claude-code-unified", .claude, .claudeCode, false),
             ("antigravity-local-dictation", .antigravity, .localOnly, false),
-            ("automatic-default", .automatic, nil, false)
+            ("automatic-default", .automatic, nil, false),
+            ("ollama-model-chosen", .ollama, .localOnly, false),
+            ("ollama-long-model-name", .ollama, .localOnly, false),
+            ("ollama-not-running", .ollama, .localOnly, false),
+            ("ollama-invalid-port", .ollama, .localOnly, false)
         ]
         for (name, summary, polish, expandOther) in cases {
             settings.summaryTool = summary
             settings.dictationPolishTool = polish
+            settings.ollamaModel = name == "ollama-long-model-name" ? Self.longModelName : "llama3.1:8b"
             controller.show(.ai)
+            if name == "ollama-not-running" { ollama.fail("/api/version", with: URLError(.cannotConnectToHost)) }
+            if summary == .ollama { await ollamaModels.refresh().value }
+            if name == "ollama-invalid-port" {
+                controller.aiPage.ollamaSection.port.stringValue = "114340"
+                fire(controller.aiPage.ollamaSection.port)
+            }
             if controller.aiPage.otherSavedKeysDisclosure.isAccessibilityExpanded() != expandOther,
                !controller.aiPage.otherSavedKeysSection.isHidden {
                 controller.aiPage.otherSavedKeysDisclosure.performClick(nil)
@@ -206,6 +219,9 @@ final class SettingsWindowControllerTests: XCTestCase {
     private var toolEffects: [Bool] = []
     private var microphones: TestMicrophones!
     private var audioUsage: MeetingAudioUsage?
+    private static let longModelName = "hf.co/bartowski/a-long-model-name-with-many-words-Instruct-GGUF:Q4_K_M"
+    private var ollama: FakeOllamaTransport!
+    private var ollamaModels: OllamaModels!
 
     override func setUp() {
         super.setUp()
@@ -228,7 +244,9 @@ final class SettingsWindowControllerTests: XCTestCase {
                 answered(true)
                 return {}
             })
-        sut = SettingsWindowController(settings: settings, apiKeys: apiKeys,
+        ollama = FakeOllamaTransport(tags: #"{"models":[{"name":"llama3.1:8b"},{"name":"\#(Self.longModelName)"}]}"#)
+        ollamaModels = OllamaModels(transport: ollama, port: { [settings] in settings!.ollamaPort })
+        sut = SettingsWindowController(settings: settings, apiKeys: apiKeys, ollamaModels: ollamaModels,
                                        microphones: microphones, meetingLanguages: FixedMeetingLanguages.sample,
                                        meetingAudio: meetingAudio,
             chooseFolder: { [unowned self] _, _, completion in completion(picked) },
@@ -876,7 +894,8 @@ final class SettingsWindowControllerTests: XCTestCase {
         sut.show(.ai)
         for (summary, polish) in [(SummaryTool.claudeAPI, DictationPolishTool.claudeAPI),
                                   (.claude, .claudeCode),
-                                  (.antigravity, .geminiAPI)] {
+                                  (.antigravity, .geminiAPI),
+                                  (.ollama, .localOnly)] {
             settings.summaryTool = summary
             settings.dictationPolishTool = polish
             sut.refresh()
@@ -887,12 +906,40 @@ final class SettingsWindowControllerTests: XCTestCase {
         }
     }
 
-    func testEveryPageKeepsItsControlsInsideTheCompactViewport() throws {
+    /// `OllamaSettingsViewTests` checks the requests and the list that comes back.
+    func testOpeningTheAIPageLoadsTheOllamaModelsAndWritesNothing() {
+        settings.summaryTool = .ollama
+        let before = defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary
+        XCTAssertEqual(ollamaModels.state, .idle)
+
+        sut.show(.ai)
+
+        XCTAssertEqual(ollamaModels.state, .loading(last: nil))
+        XCTAssertEqual(defaults.persistentDomain(forName: "SettingsWindowControllerTests")! as NSDictionary, before)
+    }
+
+    /// `OllamaSettingsViewTests` checks that a choice in the pop-up saves the model and calls `onChange`.
+    func testTheMeetingsPageWarnsUntilAnOllamaModelIsChosen() throws {
+        settings.summaryTool = .ollama
+        sut.refresh()
+        let warning = try XCTUnwrap(descendants(sut.pages.scrollView(for: .meetings)).compactMap { $0 as? SettingsNote }
+            .first { $0.stringValue.contains("No Ollama model is chosen") })
+        XCTAssertFalse(warning.isHidden)
+
+        settings.ollamaModel = "llama3.1:8b"
+        XCTAssertFalse(warning.isHidden)
+        sut.aiPage.onChange?()
+        XCTAssertTrue(warning.isHidden)
+    }
+
+    func testEveryPageKeepsItsControlsInsideTheCompactViewport() async throws {
         let window = try XCTUnwrap(sut.window)
         window.setContentSize(NSSize(width: 640, height: 420))
         let root = try XCTUnwrap(window.contentView)
         func assertControlsInside(_ page: SettingsPage, _ context: String) throws {
             root.layoutSubtreeIfNeeded()
+            // A control that cannot shrink makes the window and the page wider, and then it is still inside.
+            XCTAssertEqual(root.bounds.width, 640, accuracy: 1, context)
             let document = try XCTUnwrap(sut.pages.scrollView(for: page).documentView)
             for control in descendants(document).compactMap({ $0 as? NSControl }) where !control.isHiddenOrHasHiddenAncestor {
                 let rect = control.convert(control.bounds, to: document)
@@ -916,6 +963,12 @@ final class SettingsWindowControllerTests: XCTestCase {
             sut.refresh()
             try assertControlsInside(.ai, "ai/\(summary)/\(polish)")
         }
+        settings.summaryTool = .ollama
+        settings.ollamaModel = Self.longModelName
+        await ollamaModels.refresh().value
+        sut.refresh()
+        XCTAssertEqual(sut.aiPage.ollamaSection.model.titleOfSelectedItem, Self.longModelName)
+        try assertControlsInside(.ai, "ai/ollama")
     }
 
     func testGuidesExpandAndCollapseWithTheirVoiceOverState() {

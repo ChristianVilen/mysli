@@ -153,7 +153,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                     language: { [settings] in settings.meetingLanguage }),
         wordsToCheck: { [knownWords] in WordReview.openQuestionCount(of: $0, knownWords: knownWords.read()) },
         listMeetings: MeetingListing.backgroundRunner(knownWords: { [knownWords] in knownWords.read() }),
-        summaryEngines: { [settings] in settings.summaryTool.engines(model: settings.summaryModel(for:)) },
+        summaryEngines: { [settings] in settings.summaryEngines },
         summaryStyle: { [settings] in settings.summaryStyle },
         summaryLanguage: { [settings] in settings.summaryLanguage },
         isScreenShared: { ScreenShareObserver.isSharingNow() },
@@ -317,6 +317,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         })
     private lazy var settingsWindow = SettingsWindowController(settings: settings, apiKeys: apiKeys, shellPaths: .shared,
+        ollamaModels: OllamaModels(transport: httpTransport, port: { [settings] in settings.ollamaPort }),
         backgroundGenerator: backgroundGenerator,
         knowledgeBaseDetector: KnowledgeBaseSetupAssistant(keys: apiKeys.store, transport: httpTransport, shellPaths: .shared),
         knownWordsFile: knownWords,
@@ -1259,11 +1260,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func makeSummaryEngines() async -> [SummaryEngine] {
-        let tool = settings.summaryTool
-        if tool.provider != nil {
+        if settings.summaryTool.provider != nil {
             await apiKeys.retryUnreadable()
         }
-        return tool.engines(model: settings.summaryModel(for:))
+        return settings.summaryEngines
     }
 
     private func copyLastDictation(_ text: String) {

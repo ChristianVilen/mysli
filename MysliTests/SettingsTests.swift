@@ -32,6 +32,20 @@ final class SettingsTests: XCTestCase {
         }
     }
 
+    func testTheOllamaPortAndModelUseTheirOwnKeysAndAnInvalidPortReadsAsTheDefault() {
+        XCTAssertEqual(sut.ollamaChoice, OllamaChoice(port: 11434, model: nil))
+        for invalid in [0, -1, 65_536] {
+            defaults.set(invalid, forKey: "ollamaPort")
+            XCTAssertEqual(sut.ollamaPort, 11434)
+        }
+        sut.ollamaPort = 65_535
+        sut.ollamaModel = "llama3.1:8b"
+        XCTAssertEqual(defaults.integer(forKey: "ollamaPort"), 65_535)
+        XCTAssertEqual(defaults.string(forKey: "ollamaModel"), "llama3.1:8b")
+        XCTAssertNil(defaults.object(forKey: "summaryTool"))
+        XCTAssertEqual(sut.ollamaChoice, OllamaChoice(port: 65_535, model: "llama3.1:8b"))
+    }
+
     func testSummaryStyleDefaultsAndUnknownValuesDoNotWriteAndChoicesPersist() {
         XCTAssertEqual(sut.summaryStyle, .automatic)
         XCTAssertNil(defaults.object(forKey: "summaryStyle"))

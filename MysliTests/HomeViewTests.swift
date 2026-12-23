@@ -655,7 +655,8 @@ final class HomeViewTests: XCTestCase {
             meetingsEnabled: true,
             dictationEnabled: true,
             summaryTool: .claudeAPI,
-            dictationPolishTool: .claudeAPI,
+            ollamaModel: nil,
+            dictationPolishTool:.claudeAPI,
             hasKey: { $0 == .anthropic },
             keyRejected: { _ in false },
             shellPaths: .inert,
@@ -673,7 +674,8 @@ final class HomeViewTests: XCTestCase {
             meetingsEnabled: false,
             dictationEnabled: false,
             summaryTool: .claudeAPI,
-            dictationPolishTool: .claudeAPI,
+            ollamaModel: nil,
+            dictationPolishTool:.claudeAPI,
             hasKey: { _ in false },
             keyRejected: { _ in false },
             shellPaths: .inert,
@@ -700,7 +702,8 @@ final class HomeViewTests: XCTestCase {
             meetingsEnabled: true,
             dictationEnabled: true,
             summaryTool: .claudeAPI,
-            dictationPolishTool: .geminiAPI,
+            ollamaModel: nil,
+            dictationPolishTool:.geminiAPI,
             hasKey: { _ in false },
             keyRejected: { _ in false },
             shellPaths: .inert,
@@ -721,7 +724,8 @@ final class HomeViewTests: XCTestCase {
             meetingsEnabled: true,
             dictationEnabled: true,
             summaryTool: .claudeAPI,
-            dictationPolishTool: .localOnly,
+            ollamaModel: nil,
+            dictationPolishTool:.localOnly,
             hasKey: { _ in false },
             keyRejected: { _ in false },
             shellPaths: .inert,
@@ -737,7 +741,8 @@ final class HomeViewTests: XCTestCase {
             meetingsEnabled: true,
             dictationEnabled: true,
             summaryTool: .appleOnDevice,
-            dictationPolishTool: .geminiAPI,
+            ollamaModel: nil,
+            dictationPolishTool:.geminiAPI,
             hasKey: { $0 == .google },
             keyRejected: { $0 == .google },
             shellPaths: .inert,
@@ -1313,6 +1318,45 @@ final class HomeViewTests: XCTestCase {
         controller.selectTab(.ask)
         XCTAssertFalse(coordinator.isHomeVisible)
         XCTAssertEqual(cancelledTimers, 1, "switching away from Home stops the minute ticker immediately")
+    }
+
+    func testHomeAsksForASummaryToolUntilAnOllamaModelIsChosen() throws {
+        let suite = "HomeCoordinatorOllama-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = Settings(defaults: defaults, loginItem: FakeLoginItem())
+        settings.meetingsFolder = tempDir
+        settings.summaryTool = .ollama
+        settings.dictationPolishTool = .localOnly
+
+        let controller = WorkspaceWindowController(services: makeViewerServices(), activation: .fake(),
+                                                   present: { _ in }, presentSheet: { _, _ in })
+        defer { controller.close() }
+        let coordinator = HomeCoordinator(
+            settings: settings,
+            apiKeys: APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in }),
+            shellPaths: .inert,
+            workspaceWindow: controller,
+            onOpenSettingsPage: { _ in },
+            prepNotesStore: MeetingPrepNotesStore(url: tempDir.appendingPathComponent("prep.json")),
+            prepBriefGenerator: InertMeetingPrepBriefGenerator(),
+            services: makeCoordinatorServices(),
+            now: { self.baseNow },
+            calendar: { self.calendar },
+            scheduleTimer: { _, _, _ in {} },
+            prepSheetSaveDebounce: .zero
+        )
+        coordinator.start()
+        defer { coordinator.shutDown() }
+        let warning = HomeAttentionItem(kind: .missingAITool(title: "Summary tool needed"))
+
+        controller.show(.home)
+        XCTAssertTrue(controller.homeView.snapshot.attentionItems.contains(warning))
+
+        // The AI page is in the same window, so Home shows again after a choice there.
+        settings.ollamaModel = "llama3.1:8b"
+        controller.show(.home)
+        XCTAssertFalse(controller.homeView.snapshot.attentionItems.contains(warning))
     }
 
     func testHomeCoordinatorRetriesUnreadableAPIKeysWhenWorkspaceOpensOnHome() async throws {

@@ -75,13 +75,14 @@ After an upgrade, opening **Home** or **Settings** may occasionally show a singl
 
 ## Meeting notes
 
-Mysli records a call, transcribes it on your Mac, and asks an AI tool for a summary. The AI tool is a command-line tool, the Claude API or the Gemini API with your own API key, or Apple on-device when Apple Intelligence is available and turned on. Each meeting gets a folder, for example `~/mysli-meetings/2026-10-23_14-02/`, with `transcript.md` and `summary.md`.
+Mysli records a call, transcribes it on your Mac, and asks an AI tool for a summary. The AI tool is a command-line tool, the Claude API or the Gemini API with your own API key, a model in Ollama on your Mac, or Apple on-device when Apple Intelligence is available and turned on. Each meeting gets a folder, for example `~/mysli-meetings/2026-10-23_14-02/`, with `transcript.md` and `summary.md`.
 
 ### Before the first meeting
 
 - Give Mysli a summary tool in one of these ways:
   - Install Antigravity (`agy`), Claude Code (`claude`), or both in `/opt/homebrew/bin`, `/usr/local/bin`, or `~/.local/bin`, or in any folder on the PATH of your login shell. Log in to each tool once in Terminal.
   - [Save an API key](#use-an-api-key) for the Claude API or the Gemini API, and select that API under **Summary tool** on the AI page of Settings.
+  - [Use Ollama](#use-ollama) to summarize meetings with a model that you downloaded to your Mac.
   - Choose **Apple on-device** on the AI page of Settings (shown only when Apple Intelligence is available and turned on) to summarize meetings on your Mac so nothing leaves your Mac.
 
   If the selected tool is not installed, has no key, or is no longer available, Settings and the setup window show a warning.
@@ -196,7 +197,7 @@ The **Summary tool** setting on the AI page selects the AI tool. **Automatic**, 
 
 With **Claude API** or **Gemini API**, Mysli sends the request to that provider with your key. **Summary model** selects the model: Sonnet 5.5 is the default for Claude, and Gemini 4 Hydrogen is the default for Gemini. If the request fails, the meeting shows the reason and you can retry. Mysli does not try a different tool.
 
-When a summary tool fails because of the network, a rate limit, or a busy provider, Mysli waits 15 seconds and tries the same tool one more time. An answer that is not a summary, for example a question or a refusal, counts as a failure and never replaces a summary. While a meeting waits for its transcript or summary, Mysli prevents your Mac from idle sleep.
+When a summary tool except Ollama fails because of the network, a rate limit, or a busy provider, Mysli waits 15 seconds and tries the same tool one more time. An answer that is not a summary, for example a question or a refusal, counts as a failure and never replaces a summary. While a meeting waits for its transcript or summary, Mysli prevents your Mac from idle sleep.
 
 With **Apple on-device** (shown only when Apple Intelligence is available and turned on), Mysli summarizes the meeting on your Mac using Apple's on-device Foundation Models. Long transcripts that exceed the on-device context window are split into chronological parts, summarized in separate fresh sessions, and combined into `summary.md` in your chosen style and language. **Automatic** never picks Apple on-device, and if Apple on-device fails or Apple Intelligence is turned off later, the preference stays stored, the meeting shows the failure with **Retry**, and Mysli never tries a different tool. Because the on-device context window is small, **Ask**, **AI Prep Brief**, **Background generation**, **Detect Setup with AI**, and **Send to Knowledge Base** drafts are not available when **Apple on-device** is selected. The **Ask** page then says why, and **Open AI Settings** goes to the page where you choose another tool.
 
@@ -269,6 +270,8 @@ Local **Meeting Prep** (the previous meeting's summary and open action items, re
 **Write Brief** never runs automatically and never reads or sends `transcript.md` or audio.
 
 When **Summary tool** is **Apple on-device**, meeting summaries run on your Mac with Apple Intelligence and nothing leaves your Mac (Mysli sends no HTTP request, reads no API key, and runs no CLI). **Ask**, **AI Prep Brief**, **Background generation**, **Detect Setup with AI**, and **Send to Knowledge Base** drafts are not available with **Apple on-device** and never fall back to another tool.
+
+When **Summary tool** is **Ollama**, Mysli sends the input of every feature above only to the Ollama server at `127.0.0.1` on your Mac, over plain HTTP. Mysli follows no redirect and uses no proxy for these requests. It does not offer Ollama's cloud models, because Ollama sends their input to its own servers, and it checks the chosen model again before each request.
 
 Otherwise, `agy` sends this input to Google and keeps the prompt in its conversation history. `claude` sends it to Anthropic and saves no session. **Claude API** sends it to Anthropic, and **Gemini API** sends it to Google. The API terms of the provider decide how long the provider keeps the input. With **Automatic**, the input can reach both providers through `agy` and `claude`. To use one provider for each summary, choose a tool other than Automatic under **Summary tool**. Mysli uses only the selected tool for that job, even if it fails.
 
@@ -595,6 +598,19 @@ The **AI** page holds one key for the Claude API and one key for the Gemini API.
 Saving a key never switches a tool that you selected. Until you choose a polish tool, a saved Claude API key makes dictation use the Claude API. If you switch away from a provider while its key is still saved, it stays accessible under **Other saved API keys** so you can remove it.
 
 Mysli keeps each key in the macOS Keychain, sends it only to its provider, and never shows it again. Mysli reads each key one time and keeps it in memory until it quits. **Remove** deletes the key. After an update of Mysli, macOS can ask you to allow access to the key. If macOS does not let Mysli read a key, the page shows **Key not readable**. Open the Mysli window again to try again.
+
+### Use Ollama
+
+[Ollama](https://ollama.com) runs AI models on your Mac. With it, summaries, **Ask**, the background file, prep briefs, and knowledge base drafts send nothing off your Mac. You need Ollama 0.12.6 or later. Mysli never downloads a model and never starts Ollama.
+
+1. Open Ollama, and download a model in it.
+2. Select **Ollama** under **Summary tool** on the **AI** page.
+3. Choose the model. Mysli uses no model until you choose one. If your model is not in the list, click **Refresh**.
+4. If your Ollama uses a port other than 11434, change the port.
+
+Mysli reads the list of models only when you open the AI page with Ollama selected, select Ollama, change the port, or click **Refresh**. The list does not show Ollama's cloud models, because they do not run on your Mac. Ollama does not polish dictation, so dictation keeps its own tool.
+
+A long meeting needs a model with a large context, and a large context needs more memory. If the text does not fit the model, Mysli shows a message and writes no summary, so you never get a summary of only a part of the meeting. A summary can take some minutes. Mysli stops waiting when Ollama sends nothing for 10 minutes. If Ollama fails, Mysli shows the reason. It does not try again by itself, and it does not try a different tool.
 
 ### Remove the speech models
 

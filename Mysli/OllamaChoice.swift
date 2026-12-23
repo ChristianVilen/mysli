@@ -10,6 +10,9 @@ struct OllamaChoice: Equatable, Sendable {
     /// Nil until the user chooses one. Mysli never chooses a model by itself.
     let model: String?
 
+    /// The tool and its model, for the user.
+    var inWords: String { SummaryTool.ollama.title + (model.map { " with \($0)" } ?? ", no model chosen") }
+
     static func isValid(port: Int) -> Bool { (1...65535).contains(port) }
 
     static func url(port: Int, path: String) -> URL {

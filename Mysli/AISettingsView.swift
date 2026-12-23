@@ -110,6 +110,7 @@ final class AISettingsView: NSStackView {
 
     var summaryAPIKeys: SettingsAPIKeysView { summaryAPIKeysSlot.content }
     var dictationAPIKeys: SettingsAPIKeysView { dictationAPIKeysSlot.content }
+    var ollamaSection: OllamaSettingsView { ollamaSlot.content }
     var dictationCLISection: NSView { dictationCLISlot }
     var otherSavedKeysSection: OtherSavedAPIKeysView { otherSavedKeysSlot.content }
     var otherSavedKeysDisclosure: NSButton { otherSavedKeysSlot.content.disclosure }
@@ -123,6 +124,7 @@ final class AISettingsView: NSStackView {
     private let settings: Settings
     private let apiKeys: APIKeys
     private let shellPaths: ShellToolPaths
+    private let ollamaModels: OllamaModels
     private let onDeviceAvailable: @MainActor () -> Bool
 
     private let summarySolutionDetail = SettingsLayout.label("", size: 11, secondary: true)
@@ -142,6 +144,7 @@ final class AISettingsView: NSStackView {
     private let summaryCLISeparator = AISettingsView.separator()
 
     private let summaryAPIKeysSlot: LazyViewSlot<SettingsAPIKeysView>
+    private let ollamaSlot: LazyViewSlot<OllamaSettingsView>
     private let dictationAPIKeysSlot: LazyViewSlot<SettingsAPIKeysView>
     private let dictationCLISlot: LazyViewSlot<DictationCLICard>
     private let otherSavedKeysSlot: LazyViewSlot<OtherSavedAPIKeysView>
@@ -180,6 +183,7 @@ final class AISettingsView: NSStackView {
             if !showsSeparateDictation { result.append(summaryDictationModel) }
             result += summaryAPIKeysSlot.made?.controls ?? []
         }
+        if settings.summaryTool == .ollama { result += ollamaSection.controls }
         if canUnifyDictation { result.append(useDifferentDictationTool) }
         if showsSeparateDictation {
             result.append(dictationPolishTool)
@@ -197,12 +201,13 @@ final class AISettingsView: NSStackView {
     }
     private var polishTool: DictationPolishTool { settings.dictationPolishToolInEffect(keys: apiKeys) }
 
-    init(settings: Settings, apiKeys: APIKeys, shellPaths: ShellToolPaths,
+    init(settings: Settings, apiKeys: APIKeys, shellPaths: ShellToolPaths, ollamaModels: OllamaModels,
          onDeviceAvailable: @escaping @MainActor () -> Bool = { false },
          openURL: @escaping (URL) -> Void) {
         self.settings = settings
         self.apiKeys = apiKeys
         self.shellPaths = shellPaths
+        self.ollamaModels = ollamaModels
         self.onDeviceAvailable = onDeviceAvailable
 
         summarySolutionRow = SettingsLayout.row("Summary tool", secondLine: summarySolutionDetail, control: summaryTool)
@@ -222,6 +227,12 @@ final class AISettingsView: NSStackView {
         summaryAPIKeysSlot = LazyViewSlot {
             let view = SettingsAPIKeysView(keys: apiKeys, openURL: openURL)
             view.setVisibleProviders([])
+            return view
+        }
+        var onOllamaChange: (() -> Void)?
+        ollamaSlot = LazyViewSlot {
+            let view = OllamaSettingsView(settings: settings, models: ollamaModels)
+            view.onChange = { onOllamaChange?() }
             return view
         }
         dictationAPIKeysSlot = LazyViewSlot {
@@ -244,6 +255,7 @@ final class AISettingsView: NSStackView {
         alignment = .leading
         spacing = 8
 
+        onOllamaChange = { [weak self] in self?.onChange?() }
         onOtherKeysChange = { [weak self] in self?.onChange?() }
         otherKeysFocusFallback = { [weak self] in
             self?.controls.first { !$0.isHiddenOrHasHiddenAncestor }
@@ -278,15 +290,17 @@ final class AISettingsView: NSStackView {
         refreshKeyDependents()
     }
 
-    /// Asks the login shell for the tools again. Call it when the page comes on screen. The page updates
-    /// itself when the answer changes a path.
+    /// Asks the login shell for the tools again, and Ollama for its models when it is the summary tool. Call
+    /// it when the page comes on screen. The page updates itself after an answer.
     func lookForTools() {
         Task { [shellPaths] in await shellPaths.lookUp() }
+        if settings.summaryTool == .ollama { ollamaModels.refresh() }
     }
 
     /// The summary tool in words, with its model when it has one.
     static func summaryToolInWords(_ settings: Settings) -> String {
         let tool = settings.summaryTool
+        if tool == .ollama { return settings.ollamaChoice.inWords }
         guard let provider = tool.provider else { return tool.title }
         return "\(tool.title) with \(settings.summaryModel(for: provider).title)"
     }
@@ -336,7 +350,7 @@ final class AISettingsView: NSStackView {
         }
 
         for view in [
-            SettingsLayout.group([summaryStack]), summaryToolMissing, summaryAPIKeysSlot, summaryCLISection,
+            SettingsLayout.group([summaryStack]), summaryToolMissing, summaryAPIKeysSlot, ollamaSlot, summaryCLISection,
             SettingsLayout.sectionTitle("Dictation"),
             SettingsLayout.group([dictationStack]), dictationToolMissing, dictationNote,
             dictationAPIKeysSlot, dictationCLISlot, otherSavedKeysSlot
@@ -348,12 +362,18 @@ final class AISettingsView: NSStackView {
     private func buildSearchDestinations() {
         searchDestinations = [
             .init(item: .init(page: .ai, title: "Summary tool",
-                              keywords: ["summary tool provider claude antigravity automatic agy gemini apple on-device intelligence meetings ai solution"]),
+                              keywords: ["summary tool provider claude antigravity automatic agy gemini ollama local apple on-device intelligence meetings ai solution"]),
                   view: summarySolutionRow, control: summaryTool),
             .init(item: .init(page: .ai, title: "Summary model",
                               keywords: ["model sonnet haiku opus fable gemini hydrogen argon carbon flash lite"]),
                   view: summaryModelRow, control: summaryModel,
                   isAvailable: { [weak self] in self?.showsSummaryModel == true }),
+            .init(item: .init(page: .ai, title: "Ollama model", keywords: ["summary local llm refresh"]),
+                  isAvailable: { [weak self] in self?.settings.summaryTool == .ollama },
+                  target: { [unowned self] in .init(view: ollamaSection.modelRow, control: ollamaSection.model) }),
+            .init(item: .init(page: .ai, title: "Ollama port", keywords: ["local llm server address"]),
+                  isAvailable: { [weak self] in self?.settings.summaryTool == .ollama },
+                  target: { [unowned self] in .init(view: ollamaSection.portRow, control: ollamaSection.port) }),
             .init(item: .init(page: .ai, title: "Use a different tool for dictation",
                               keywords: ["dictation override separate polish tool"]),
                   view: differentDictationRow, control: useDifferentDictationTool,
@@ -467,6 +487,7 @@ final class AISettingsView: NSStackView {
         } else {
             summaryAPIKeysSlot.hide { $0.setVisibleProviders([]) }
         }
+        if summary == .ollama { ollamaSlot.show { $0.refresh() } } else { ollamaSlot.hide() }
 
         summaryToolMissing.show(Self.summaryWarning(for: summary, unified: unified,
                                                     hasKey: hasKey, keyRejected: keyRejected,
@@ -572,6 +593,8 @@ final class AISettingsView: NSStackView {
             "For meeting summaries. Antigravity does not polish dictation."
         case .claude, .claudeAPI, .geminiAPI:
             unified ? "For meeting summaries and dictation polish." : "For meeting summaries."
+        case .ollama:
+            "For meeting summaries with a model that runs on this Mac. Ollama does not polish dictation."
         case .appleOnDevice:
             unified
                 ? "For meeting summaries and dictation polish on this Mac with Apple Intelligence. Nothing leaves this Mac."
@@ -585,7 +608,7 @@ final class AISettingsView: NSStackView {
         case .geminiAPI: "Currently uses Gemini API."
         case .claude: "Currently uses Claude Code with Haiku."
         case .appleOnDevice: "Currently uses Apple on-device."
-        case .antigravity, .automatic: ""
+        case .antigravity, .ollama, .automatic: ""
         }
     }
 
@@ -604,6 +627,8 @@ final class AISettingsView: NSStackView {
                                        keyRejected: (LLMProvider) -> Bool,
                                        shellPaths: ShellToolPaths,
                                        onDeviceAvailable: Bool) -> String? {
+        // `OllamaSettingsView` shows what is wrong.
+        if tool == .ollama { return nil }
         if tool == .appleOnDevice {
             guard !onDeviceAvailable else { return nil }
             return unified
@@ -654,6 +679,7 @@ final class AISettingsView: NSStackView {
         } else {
             dictationOverrideRequested = false
         }
+        if newTool == .ollama { ollamaModels.refresh() }
         refreshKeyDependents()
         onChange?()
     }
