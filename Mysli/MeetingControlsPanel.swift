@@ -12,6 +12,11 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private var showsTranscript = false
     private var showsNotes = false
     private var notesCount = 0
+    /// Attachments that `notesCount` has and the button does not show yet, because their pictures still fly to it.
+    private var attachmentsInFlight = 0
+    private var shownNotesCount = 0
+    /// Runs after each redraw that a change of the recorder causes.
+    var onControlsReloaded: (() -> Void)?
     private var splitStartRatio: CGFloat?
 
     private struct Shape: Equatable {
@@ -112,8 +117,16 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         reload()
     }
 
-    /// Brief visual feedback on the Notes button when a screenshot is attached while recording.
-    func noteAttached(count: Int? = nil) {
+    /// Nil while the button is not on screen.
+    var notesButtonScreenFrame: CGRect? {
+        guard isVisible, !notesButton.isHiddenOrHasHiddenAncestor else { return nil }
+        return convertToScreen(notesButton.convert(notesButton.bounds, to: nil))
+    }
+
+    /// Brief visual feedback on the Notes button when a screenshot is attached while recording. With `inFlight`,
+    /// the button changes only at the matching `attachmentLanded()`.
+    func noteAttached(count: Int? = nil, inFlight: Bool = false) {
+        if inFlight { attachmentsInFlight += 1 }
         if let count {
             updateNotesCount(count)
         } else if let view = notesView {
@@ -121,6 +134,16 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         } else {
             updateNotesCount(notesCount + 1)
         }
+        if !inFlight { popNotesButton() }
+    }
+
+    func attachmentLanded() {
+        attachmentsInFlight -= 1
+        updateNotesCount(notesCount)
+        popNotesButton()
+    }
+
+    private func popNotesButton() {
         guard !displayOptions().reduceMotion, let layer = notesButton.layer else { return }
         let pop = CASpringAnimation(keyPath: "transform.scale")
         pop.fromValue = 1.22
@@ -205,7 +228,10 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     /// Claims both recorder slots for the panel. The owner calls this once, at launch, before any
     /// meeting.
     func bindRecorder() {
-        recorder.onControlsChange = { [weak self] in self?.reload() }
+        recorder.onControlsChange = { [weak self] in
+            self?.reload()
+            self?.onControlsReloaded?()
+        }
         recorder.onControlsRequest = { [weak self] in self?.handle($0) }
     }
 
@@ -565,9 +591,11 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     }
 
     private func updateNotesCount(_ count: Int) {
-        guard notesCount != count else { return }
         notesCount = count
-        let title = count > 0 ? "\(count)" : nil
+        let shown = max(0, count - attachmentsInFlight)
+        guard shownNotesCount != shown else { return }
+        shownNotesCount = shown
+        let title = shown > 0 ? "\(shown)" : nil
         notesButton.configure(
             symbol: MeetingPanelSymbol(name: "square.and.pencil", size: 12),
             copy: MeetingPanelCopy.Button(title: title,
