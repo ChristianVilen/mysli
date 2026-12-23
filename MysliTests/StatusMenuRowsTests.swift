@@ -94,7 +94,7 @@ final class StatusMenuRowsTests: MeetingNotesTestCase {
         open()
         XCTAssertEqual(rows, ["Record Release planning · in 12 min", "Start Recording Meeting",
                               "Latest Notes", "Daily sync · summary ready", "Recent Meeting Notes", "Meetings…", "-",
-                              "Capture Area", "Capture Full Screen", "Clipboard History", "Open Launcher", "-",
+                              "Capture Area", "Capture Full Screen", "Clipboard History", "-",
                               "Microphone", "-", "<KeepAwakePanelView>", "-"] + footer)
         XCTAssertTrue(try row("Latest Notes").isSectionHeader)
     }
@@ -110,7 +110,7 @@ final class StatusMenuRowsTests: MeetingNotesTestCase {
 
         tools = [.launcher, .keepAwake, .windows]
         open()
-        XCTAssertEqual(rows, ["Open Launcher", "-", "<KeepAwakePanelView>", "-"] + footer)
+        XCTAssertEqual(rows, ["<KeepAwakePanelView>", "-"] + footer)
 
         tools = [.dictation, .clipboard]
         open()

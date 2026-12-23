@@ -23,7 +23,7 @@ struct StatusMenuHotkeyTests {
         manager.launcherEnabled = true
         manager.start()
         let all = system.reservedShortcuts
-        let kept = all.subtracting([.captureArea, .captureFullScreen, .clipboardHistory, .openLauncher])
+        let kept = all.subtracting([.captureArea, .captureFullScreen, .clipboardHistory])
         var problemChanges = 0
         manager.onChange = { problemChanges += 1 }
 
@@ -156,7 +156,7 @@ struct StatusMenuHotkeyTests {
         #expect(actions == [.captureArea])
     }
 
-    @Test(arguments: [HotkeyShortcut.captureArea, .captureFullScreen, .clipboardHistory, .openLauncher])
+    @Test(arguments: [HotkeyShortcut.captureArea, .captureFullScreen, .clipboardHistory])
     func `One key press in the open menu starts exactly one action`(shortcut: HotkeyShortcut) throws {
         let combination = try #require(shortcut.defaultCombination)
         let open = OpenMenu(manager: makeManager(), keys: keys, system: system)
@@ -226,7 +226,6 @@ private final class OpenMenu {
         self.keys = keys
         self.system = system
         manager.clipboardHistoryEnabled = true
-        manager.launcherEnabled = true
         statusMenu = StatusMenu(sections: [ToolsMenuSection(isOn: { _ in true }, combinations: { combinations },
                                                             start: { [unowned self] in
             started.append($0)

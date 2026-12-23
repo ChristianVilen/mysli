@@ -8,8 +8,7 @@ final class ToolsMenuSection: NSObject, MenuSection {
     nonisolated static let rows: [(shortcut: HotkeyShortcut, tool: MysliTool, title: String)] = [
         (.captureArea, .screenshots, "Capture Area"),
         (.captureFullScreen, .screenshots, "Capture Full Screen"),
-        (.clipboardHistory, .clipboard, "Clipboard History"),
-        (.openLauncher, .launcher, "Open Launcher")
+        (.clipboardHistory, .clipboard, "Clipboard History")
     ]
 
     private let isOn: (MysliTool) -> Bool

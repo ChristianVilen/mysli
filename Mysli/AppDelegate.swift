@@ -802,7 +802,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         case .captureFullScreen: startCapture(.fullScreen, fromMenuRow: fromMenuRow)
         case .tile(let tilingAction): tile(tilingAction)
         case .showClipboardHistory: afterMenuTracking { [weak self] in self?.toggleClipboardPanel() }
-        case .toggleLauncher: afterMenuTracking { [weak self] in self?.toggleLauncherPanel() }
+        case .toggleLauncher: toggleLauncherPanel()
         case .toggleEmojiPicker: toggleEmojiPickerPanel()
         case .toggleMenuSearch: toggleMenuSearchPanel()
         case .toggleFileSearch: toggleFileSearchPanel()
