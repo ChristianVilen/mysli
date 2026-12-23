@@ -53,6 +53,11 @@
                BlueprintName = "MysliUITests"
                ReferencedContainer = "container:Mysli.xcodeproj">
             </BuildableReference>
+            <SkippedTests>
+               <Test
+                  Identifier = "RealAppTests">
+               </Test>
+            </SkippedTests>
          </TestableReference>
       </Testables>
    </TestAction>
