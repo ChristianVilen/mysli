@@ -3,7 +3,9 @@ import Cocoa
 /// The text of one menu row about a meeting. Every row that names a meeting gets its text here, so that a long
 /// title never stretches the menu and a hidden title is nowhere in the row.
 struct MeetingMenuText: Equatable {
-    private static let titleLimit = 48
+    /// In points, for the whole row. With the default shortcuts, a row with more than about 248 points makes the
+    /// menu wider than the Keep Awake row does (measured with `NSMenu.size` on macOS 27.3).
+    private static let widthLimit: CGFloat = 245
 
     let shown: String
     /// The whole title, for the tooltip. Nil when the row names no meeting.
@@ -19,9 +21,27 @@ struct MeetingMenuText: Equatable {
             spoken = nil
             return
         }
-        shown = naming(title.count > Self.titleLimit ? title.prefix(Self.titleLimit - 1) + "…" : title)
+        // The digits of a running time have different widths. Without one width for all, the cut would move each second.
+        let wordsAround = String(naming("").map { $0.isNumber ? "4" : $0 })
+        shown = naming(Self.cut(title, toWidth: Self.widthLimit - Self.line(wordsAround).width))
         fullTitle = title
         spoken = naming(title)
+    }
+
+    private static func cut(_ title: String, toWidth width: CGFloat) -> String {
+        let whole = line(title)
+        guard whole.width > width else { return title }
+        let room = max(0, width - line("…").width)
+        let fitting = CTTypesetterSuggestClusterBreak(CTTypesetterCreateWithAttributedString(whole.text), 0, room)
+        let end = title.utf16.index(title.startIndex, offsetBy: fitting)
+        // The break can be inside a character that has more than one code point.
+        let lastWhole = title.indices.last { $0 <= end } ?? title.startIndex
+        return title[..<lastWhole] + "…"
+    }
+
+    private static func line(_ string: String) -> (text: NSAttributedString, width: CGFloat) {
+        let text = NSAttributedString(string: string, attributes: [.font: NSFont.menuFont(ofSize: 0)])
+        return (text, text.size().width)
     }
 
     @MainActor

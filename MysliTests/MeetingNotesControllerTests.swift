@@ -17,7 +17,7 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
         let title = String(repeating: "A", count: 120)
         _ = await recorder.startRecording(title: title)
         sut.menuWillOpen()
-        let status = try XCTUnwrap(item(titled: "● Recording · 0:00 · \(String(repeating: "A", count: 47))…"))
+        let status = try XCTUnwrap(menu.items.first { $0.title.hasPrefix("● Recording · 0:00 · A") && $0.title.hasSuffix("A…") })
         XCTAssertEqual(status.toolTip, title)
         XCTAssertEqual(status.accessibilityLabel(), "● Recording · 0:00 · \(title)")
     }

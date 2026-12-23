@@ -28,7 +28,7 @@ final class StatusMenuRowsTests: MeetingNotesTestCase {
             let isOn: (MysliTool) -> Bool = { [unowned self] in tools.contains($0) }
             statusMenu = StatusMenu(sections: [
                 EnabledMenuSection(sut, isEnabled: { isOn(.meetings) }),
-                ToolsMenuSection(isOn: isOn, combinations: { [:] }, start: { _ in }),
+                ToolsMenuSection(isOn: isOn, combinations: { HotkeyShortcut.defaultCombinations }, start: { _ in }),
                 EnabledMenuSection(MicrophoneMenuSection(microphones: microphones,
                                                          selected: { [unowned self] in selectedMicrophone },
                                                          choose: { [unowned self] in selectedMicrophone = $0 }),
@@ -172,17 +172,23 @@ final class StatusMenuRowsTests: MeetingNotesTestCase {
         XCTAssertEqual(recordedOccurrences, [next])
     }
 
-    func testALongTitleIsShortInTheRowAndWholeForTheTooltipAndVoiceOver() throws {
-        let title = String(repeating: "A", count: 120)
-        upcoming = [meeting(title, startsIn: 12)]
-        try doneMeeting(title, at: localDate(2026, 10, 23, 9, 0))
-        open()
-        let latest = try XCTUnwrap(statusMenu.menu.item(at: statusMenu.menu.index(of: row("Latest Notes")) + 1))
-        for item in [try row(firstGroup[0]), latest, try recentNotes.items[0]] {
-            XCTAssertLessThan(item.title.count, 80)
-            XCTAssertTrue(item.title.contains("…"))
-            XCTAssertEqual(item.toolTip, title)
-            XCTAssertTrue(item.accessibilityLabel()?.contains(title) == true)
+    func testALongTitleNeverWidensTheMenuAndIsWholeForTheTooltipAndVoiceOver() throws {
+        for (hour, title) in [String(repeating: "A", count: 120), String(repeating: "🇫🇮", count: 60)].enumerated() {
+            upcoming = [meeting(title, startsIn: -14)]
+            try doneMeeting(title, at: localDate(2026, 10, 23, 9 + hour, 0))
+            open()
+            let keepAwake = try XCTUnwrap(statusMenu.menu.items.compactMap { $0.view as? KeepAwakePanelView }.first)
+            XCTAssertEqual(statusMenu.menu.size.width, keepAwake.fittingSize.width)
+            XCTAssertLessThanOrEqual(try recentNotes.size.width, keepAwake.fittingSize.width)
+            let latest = try XCTUnwrap(statusMenu.menu.item(at: statusMenu.menu.index(of: row("Latest Notes")) + 1))
+            for (item, before, after) in [(try row(firstGroup[0]), "Record ", "… · started 14 min ago"),
+                                          (latest, "", "… · summary ready"), (try recentNotes.items[0], "", "…")] {
+                XCTAssertTrue(item.title.hasPrefix(before) && item.title.hasSuffix(after), item.title)
+                let shown = item.title.dropFirst(before.count).dropLast(after.count)
+                XCTAssertTrue(!shown.isEmpty && title.hasPrefix(shown), "whole characters: \(item.title)")
+                XCTAssertEqual(item.toolTip, title)
+                XCTAssertTrue(item.accessibilityLabel()?.contains(title) == true)
+            }
         }
     }
 

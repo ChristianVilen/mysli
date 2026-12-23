@@ -356,12 +356,18 @@ class MeetingNotesTestCase: XCTestCase {
     }
 
     var visibleTitles: [String] {
-        menu.items.filter { !$0.isHidden && $0.view == nil }.map(\.title)
+        menu.items.filter { !$0.isHidden && $0.view == nil }.map(wholeTitle)
     }
 
     /// Also looks in the submenus.
     func item(titled title: String) -> NSMenuItem? {
-        (menu.items + menu.items.flatMap { $0.submenu?.items ?? [] }).first { $0.title == title }
+        (menu.items + menu.items.flatMap { $0.submenu?.items ?? [] }).first { wholeTitle(of: $0) == title }
+    }
+
+    /// A row that names a meeting can cut its title, by a width that depends on the font. `StatusMenuRowsTests`
+    /// has the rule for that.
+    private func wholeTitle(of item: NSMenuItem) -> String {
+        item.toolTip == nil ? item.title : item.accessibilityLabel() ?? item.title
     }
 
     @discardableResult
