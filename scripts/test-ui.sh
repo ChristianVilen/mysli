@@ -3,6 +3,10 @@
 # Starts the VM when it does not run, and then also stops it at the end.
 # Setup and requirements: docs/testing-vm-parallels.md.
 #
+# Usage: scripts/test-ui.sh [test]
+# test is the name of one test method, such as testTabsAndFindWorkFromTheKeyboard. Without it, all tests run.
+# A run in which no test ran fails.
+#
 # MYSLI_TEST_VM, MYSLI_TEST_VM_USER, and MYSLI_TEST_VM_KEY change the VM, its user, and the SSH key.
 set -euo pipefail
 
@@ -32,6 +36,15 @@ in_vm() { ssh -n "${ssh_options[@]}" "$target" "$@"; }
 copy() { rsync -a --delete -e "$(printf '%q ' ssh "${ssh_options[@]}")" "$@"; }
 vm_is() { [[ "$(prlctl status "$vm" 2>/dev/null)" == *" $1" ]]; }
 fail() { echo "$1" >&2; exit 1; }
+
+[ "$#" -le 1 ] || fail "Give at most one test name."
+test_name="${1:-}"
+only_testing=""
+if [ -n "$test_name" ]; then
+    # The name goes into a shell command in the VM.
+    [[ "$test_name" != *[!A-Za-z0-9_]* ]] || fail "A test name has only letters, digits, and underscores: $test_name"
+    only_testing="-only-testing:MysliUITests/MysliUITests/$test_name"
+fi
 
 # Runs a check every second until it passes or the limit in seconds is over.
 wait_for() {
@@ -126,11 +139,17 @@ vm_result="MysliTest/Products/Results-$(date +%Y%m%d-%H%M%S).xcresult"
 status=0
 tests_running=true
 in_vm "xcodebuild test-without-building -xctestrun MysliTest/Products/*.xctestrun \
-    -destination platform=macOS -resultBundlePath $vm_result" 2>&1 \
+    -destination platform=macOS -resultBundlePath $vm_result $only_testing" 2>&1 \
     | tee "$out/test.log" \
     | { grep --line-buffered -E "^Test [Cc]ase .*(passed|failed|skipped)|error:|Executed |^\*\* " || true; } \
     || status=$?
 tests_running=false
+
+# xcodebuild can report success when no test matches.
+if [ "$status" -eq 0 ] && ! grep -qE 'Executed [1-9][0-9]* tests?,' "$out/test.log"; then
+    echo "No test ran${test_name:+ with the name $test_name}." >&2
+    status=1
+fi
 
 if copy "$target:$vm_result/" "$result/"; then
     echo "Result: $result"

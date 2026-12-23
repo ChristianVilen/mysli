@@ -55,9 +55,9 @@ test-stress *args:
 build-ui-tests:
     xcodebuild -project Mysli.xcodeproj -scheme MysliUITests build-for-testing
 
-# Run XCUITest smoke flows in the Parallels test VM (safe while the desktop is in use)
-test-ui:
-    scripts/test-ui.sh
+# Run XCUITest smoke flows, or one test by name, in the Parallels test VM (safe while the desktop is in use)
+test-ui test="":
+    scripts/test-ui.sh {{quote(test)}}
 
 # Run the same XCUITest smoke flows on this Mac (takes over mouse and keyboard)
 test-ui-here:
