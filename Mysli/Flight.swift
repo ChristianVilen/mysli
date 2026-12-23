@@ -115,10 +115,6 @@ final class FlightPanel: FloatingPanel {
         return shadow
     }
 
-    static func runAnimation(of flight: FlightPanel, completion: @escaping @MainActor () -> Void) {
-        flight.animate(completion: completion)
-    }
-
     func animate(completion: @escaping @MainActor () -> Void) {
         let endScale = min(1, 0.8 * path.target.height / max(path.start.width, path.start.height))
 

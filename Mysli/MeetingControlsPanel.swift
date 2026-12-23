@@ -166,7 +166,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
          mouseLocation: @escaping () -> CGPoint = { NSEvent.mouseLocation },
          constrainFrame: ((NSRect) -> NSRect)? = nil,
          runMotion: @escaping MeetingPanelMotion.Runner = MeetingPanelMotion.runAnimation,
-         runFlight: @escaping FlightPanel.Runner = FlightPanel.runAnimation) {
+         runFlight: @escaping FlightPanel.Runner = { flight, completion in flight.animate(completion: completion) }) {
         self.recorder = recorder
         self.settings = settings
         self.screens = screens

@@ -43,7 +43,7 @@ final class ScreenshotFlights {
          save: @escaping @MainActor (NSImage) throws -> Bool,
          screens: Screens = SystemScreens(),
          reduceMotion: @escaping () -> Bool = { Motion.isReduced },
-         run: @escaping FlightPanel.Runner = FlightPanel.runAnimation) {
+         run: @escaping FlightPanel.Runner = { flight, completion in flight.animate(completion: completion) }) {
         self.controls = controls
         self.recorder = recorder
         self.save = save
