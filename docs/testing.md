@@ -78,9 +78,9 @@ When to run: run `just build-ui-tests` after changes to windows, menus, focus, s
 - `just test-stress` runs `scripts/test-stress.sh` into a separate derived-data directory (`build/stress`) so it never invalidates the normal `just test` build cache.
 - It exports `TEST_RUNNER_TSAN_OPTIONS=halt_on_error=1` so any data race aborts and fails the run immediately, then verifies the `.xcresult` summary.
 - Pass `--iterations N` to repeat tests until failure (`-run-tests-until-failure`) or `--only TestClass` to stress one class quickly (for example, `just test-stress --only StateMachineTests --iterations 5`).
-- `.github/workflows/nightly-stress.yml` runs `scripts/test-stress.sh --iterations 2` on a nightly schedule and via `workflow_dispatch`. It makes no release.
+- `.github/workflows/stress.yml` runs `scripts/test-stress.sh --iterations 2` on GitHub, only when you start it by hand. It makes no release.
 
-When to run: after changing locks, async tasks, audio callbacks, or shared test doubles, and automatically every night in CI.
+When to run: run `just test-stress` on your Mac after a change to locks, async work, audio callbacks, or shared test doubles. Nothing runs it for you.
 
 ## Independent verification pass
 

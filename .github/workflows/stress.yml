@@ -1,15 +1,13 @@
-name: Nightly Stress
+name: Stress
 
 # Runs the full MysliTests suite under Thread Sanitizer, Main Thread Checker,
-# and random execution order with repetition. It makes no release: only a manual
-# run of release.yml does that.
+# and random execution order with repetition. Only by hand: `just test-stress` on a Mac
+# is the normal way. It makes no release.
 on:
-  schedule:
-    - cron: '17 3 * * *'
   workflow_dispatch:
 
 concurrency:
-  group: nightly-stress-${{ github.ref }}
+  group: stress-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
