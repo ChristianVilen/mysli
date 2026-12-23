@@ -25,7 +25,7 @@ struct SettingsSearchDestination {
 struct SettingsSearchTarget {
     let view: NSView
     var control: NSView?
-    /// Gets the focus while `control` is hidden.
+    /// Gets the focus while `control` is hidden or off.
     var otherControl: NSView?
     var reveal: (() -> Void)?
 }

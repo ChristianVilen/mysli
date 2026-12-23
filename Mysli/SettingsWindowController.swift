@@ -79,6 +79,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     private let microphones: any MicrophoneListing
     private let meetingLanguages: any MeetingLanguageListing
     private let speechModels: any SpeechModelDownloading
+    private let meetingAudio: MeetingAudioServices
     private let openURL: (URL) -> Void
     private let repeatingCheck: OnboardingView.RepeatingCheck
     private lazy var toolSwitches: [MysliTool: NSSwitch] = [
@@ -161,6 +162,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         row.onChange = { [weak self] in if self?.selectedPage == .ai { self?.updateKeyViewLoop() } }
         return row
     }
+    private lazy var audio = SettingsLazy { [unowned self] in MeetingAudioRow(services: meetingAudio) }
     private lazy var knowledgeBases = SettingsLazy { [unowned self] in
         let page = KnowledgeBasesSettingsView(settings: settings, apiKeys: apiKeys, detector: knowledgeBaseDetector,
                                               knownWordsFile: knownWordsFile, makeStore: makeKnowledgeBaseStore,
@@ -175,6 +177,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
     var aiPage: AISettingsView { ai.value }
     var knowledgeBasesPage: KnowledgeBasesSettingsView { knowledgeBases.value }
     var speechModelRow: SpeechModelRow { speech.value }
+    var meetingAudioRow: MeetingAudioRow { audio.value }
     var helpPage: SettingsHelpView { help.value }
     private let apiKeys: APIKeys
     private let shellPaths: ShellToolPaths
@@ -215,6 +218,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
          microphones: any MicrophoneListing = FixedMicrophones(),
          meetingLanguages: any MeetingLanguageListing = FixedMeetingLanguages(),
          speechModels: any SpeechModelDownloading = FixedSpeechModels(),
+         meetingAudio: MeetingAudioServices = .inert,
          onDeviceAvailable: @escaping @MainActor () -> Bool = { false },
          updates: AppUpdating = UpdatesOff(),
          moveToApplications: (() -> Void)? = nil,
@@ -231,6 +235,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         self.microphones = microphones
         self.meetingLanguages = meetingLanguages
         self.speechModels = speechModels
+        self.meetingAudio = meetingAudio
         self.openURL = openURL
         self.repeatingCheck = repeatingCheck
         updatesSection = SettingsUpdatesView(updates: updates, moveToApplications: moveToApplications)
@@ -340,12 +345,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                 self.backgroundSheet = nil
             }
         }
+        audio.made?.endQuestion()
     }
 
     func hostedDidBecomeKey() {
+        // Sparkle's own update window can change the automatic install choice.
         updatesSection.refreshUpdates()
         refreshLogin()
         refreshVisibility()
+        if selectedPage == .meetings { audio.made?.refresh() }
     }
 
     /// The user can approve Mysli in System Settings, or remove it there, while this window stays open.
@@ -531,12 +539,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         if let window { activation.close(window) }
     }
 
-    // Sparkle's own update window can change the automatic install choice.
-    func windowDidBecomeKey(_ notification: Notification) {
-        updatesSection.refreshUpdates()
-        refreshLogin()
-        refreshVisibility()
-    }
+    func windowDidBecomeKey(_ notification: Notification) { hostedDidBecomeKey() }
 
     func windowDidMiniaturize(_ notification: Notification) { refreshVisibility() }
     func windowDidDeminiaturize(_ notification: Notification) { refreshVisibility() }
@@ -837,6 +840,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         }
         let meetings = row(.meetings, "Meetings", control: meetingsEnabled, keywords: ["recording call audio transcript"])
         let folder = pathRow(.meetings, "Meetings folder", path: folderPath, buttons: [chooseMeetingsFolder], keywords: ["save location path directory"])
+        destinations.append(.init(item: .init(page: .meetings, title: "Meeting audio", detail: "",
+                                              keywords: ["clean up delete remove trash recordings disk space storage size"])) { [unowned self] in
+            .init(view: meetingAudioRow, control: meetingAudioRow.button, otherControl: chooseMeetingsFolder,
+                  reveal: { [unowned self] in meetingAudioRow.takeFocusAfterCount(from: chooseMeetingsFolder) })
+        })
         let language = row(.meetings, "Language", detail: "The language spoken in your meetings, or Automatic to detect it. A change applies to the next transcript.",
                            control: meetingLanguage, keywords: ["meeting locale transcription speech whisper english automatic detect"])
         let teams = row(.meetings, "Teams speaker names", detail: "Final remote lines can show Teams names during recording and in the saved transcript. Applies from the next recording.",
@@ -863,7 +871,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                               control: liveTranslation, keywords: ["translation", "live translation", "live translate", "subtitles", "drawer"])
         destinations += pages.registerToolPage(.meetings) { [unowned self] in [
             SettingsLayout.sectionTitle("Recording"),
-            SettingsLayout.group([meetings.value, folder.value, SettingsLayout.column([language.value, meetingLanguage.noteLabel]),
+            SettingsLayout.group([meetings.value, folder.value, meetingAudioRow, SettingsLayout.column([language.value, meetingLanguage.noteLabel]),
                                   SettingsLayout.column([teams.value, teamsAccess]),
                                   translation.value, hideWhileSharing.value]),
             SettingsLayout.sectionTitle("Calendar reminders"),
@@ -972,7 +980,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         case .general where readsMicrophones:
             microphoneDevices = microphones.inputDevices()
             showMicrophones()
-        case .meetings: meetingLanguage.refresh()
+        case .meetings:
+            meetingLanguage.refresh()
+            meetingAudioRow.pageOpened()
         case .dictation: dictationLanguage.prepareAndSelect()
         case .ai:
             speechModelRow.check()
@@ -1030,7 +1040,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         case .clipboard: [clipboardHistory]
         case .windows: [windowTiling]
         case .keepAwake: [keepAwakeEnabled, keepScreenOn]
-        case .meetings: [meetingsEnabled, chooseMeetingsFolder, meetingLanguage, teamsSpeakerNames]
+        case .meetings: [meetingsEnabled, chooseMeetingsFolder, meetingAudioRow.button, meetingLanguage, teamsSpeakerNames]
                          + (teamsAccess.isHidden ? [] : [allowTeamsNames])
                          + [liveTranslation, autoHidePillWhenSharing, calendarReminders, calendarReminderTime, calendarReminderEvents,
                          summaryStyle, summaryLanguage] + activeBackgroundButtons + [openKnowledgeBases, changeSummaryTool, actionItemsView]
@@ -1239,6 +1249,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
             guard let self, let url else { return }
             settings.meetingsFolder = url
             refresh()
+            audio.made?.folderChanged()
             onMeetingsFolderChanged?(url)
         }
     }

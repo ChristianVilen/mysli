@@ -47,7 +47,7 @@ Use `just snapshots <surface> <output-dir>` (wrapping `scripts/snapshots.sh`) to
 | `panel-motion` | `MYSLI_PANEL_MOTION_SNAPSHOTS` | `MeetingPanelMotionPictureTests` (points in the middle of each motion; not how smooth it is) |
 | `permission-guide` | `MYSLI_PERMISSION_GUIDE_SNAPSHOTS` | `PermissionGuideTests/testWritesAPictureOfEachGuideState` |
 | `permissions` | `MYSLI_PERMISSIONS_SNAPSHOTS` | `SettingsWindowControllerTests/testWritesPermissionsPictures` |
-| `settings` | `MYSLI_SETTINGS_SNAPSHOTS` | `SettingsWindowControllerTests/testWritesSettingsPictures` (General and Keep Awake) |
+| `settings` | `MYSLI_SETTINGS_SNAPSHOTS` | `SettingsWindowControllerTests/testWritesSettingsPictures` (General, Keep Awake, and the meeting audio on the Meetings page) |
 | `settings-search` | `MYSLI_SETTINGS_SEARCH_SNAPSHOTS` | `SettingsWindowControllerTests/testWritesSearchPictures` |
 | `spotlights` | `MYSLI_SPOTLIGHT_SNAPSHOTS` | `FeatureSpotlightTests/testWritesSpotlightSnapshots` |
 | `thumbnail` | `MYSLI_THUMBNAIL_SNAPSHOTS` | `ThumbnailStackManagerTests/testWritesAPictureOfOneThumbnailAndAStack` |

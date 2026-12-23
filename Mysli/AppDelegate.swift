@@ -295,7 +295,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var updateRelaunch = UpdateRelaunchGate(activity: { [unowned self] in
         UpdateRelaunchGate.Activity(recorder: meetingRecorder.phase, dictation: dictation.presentation,
                                     pasteRestoreOwed: dictationPasteboard.isBusy,
-                                    meetingNotesBusy: meetingNotes.isBusy,
+                                    meetingNotesBusy: meetingNotes.isBusy || meetingNotes.isCleaningUpAudio,
                                     hasUnsavedTypedNotes: meetingNotes.hasUnsavedTypedNotes,
                                     editorOpen: !editorWindows.isEmpty)
     })
@@ -322,6 +322,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         knownWordsFile: knownWords,
         onboarding: onboarding, permissionActions: permissionActions, microphones: microphones,
         meetingLanguages: AppleLiveTranscriber(), speechModels: speechModels,
+        meetingAudio: MeetingAudioServices(count: MeetingAudioServices.countInTask { [weak self] in await self?.meetingNotes.audioUsage() },
+                                           cleanUp: { [weak self] in await self?.meetingNotes.cleanUpAudio($0) }),
         onDeviceAvailable: { [onDevicePolisher] in onDevicePolisher.isAvailable }, updates: updates,
         moveToApplications: MoveToApplications().updatesCanFail(updaterIsOn: SparkleUpdater.hasFeed())
             ? { [weak self] in self?.moveToApplications() } : nil)

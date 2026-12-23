@@ -215,7 +215,7 @@ Mysli asks the summary tool to name an action owner only when the transcript or 
 
 ### What leaves your Mac
 
-Mysli keeps audio on your Mac, in the `audio` folder of each meeting. It never deletes the audio by itself. To free space, delete that folder after the summary is done, or [move the whole meeting to the Trash](#move-a-meeting-to-the-trash).
+Mysli keeps audio on your Mac, in the `audio` folder of each meeting. It never deletes the audio by itself. To free space, [move the audio of finished meetings to the Trash](#free-the-space-of-meeting-audio), or [move a whole meeting to the Trash](#move-a-meeting-to-the-trash).
 
 The summary tool gets:
 
@@ -281,6 +281,25 @@ To download a speech model, Mysli connects to Hugging Face, where the Whisper an
 To check for updates, released builds fetch `https://updates.getmysli.app/appcast.xml`, where a proxy counts daily active Macs per app version for 90 days using a daily rotated one-way hash and stores no IP addresses, User-Agent strings, or cross-day identifiers.
 
 Choosing **Report a Problem…** prepares a plain-text report with your optional note, a short summary of your Mac and Mysli settings, and the newest 500 log lines from the last 24 hours. The summary never includes device names, meeting or calendar titles, participant names, file paths, folder names, knowledge base names, API keys, or raw error descriptions. Mysli never sends a report by itself; you see the full report first and send it from your own mail app.
+
+### Free the space of meeting audio
+
+**Meeting audio** on the Meetings page of Settings shows how much space the audio in the meetings folder takes, and how much of it belongs to finished meetings.
+
+1. Click **Move to Trash…** beside **Meeting audio**.
+2. Read how many meetings lose their audio, then click **Move to Trash**.
+3. To get the space back, empty the Trash in Finder.
+
+Mysli moves only the two recorded tracks, `me.caf` and `them.caf`. The transcript, the summary, your notes, and all other files stay, and **Update Notes** and **Update Summary** still work. Without the audio, you cannot listen to the meeting or transcribe it again.
+
+To get the audio of a meeting back before you empty the Trash, find the files that start with the name of the meeting folder, for example `2026-10-22_09-00 me.caf`, and drag them from the Trash to a folder in Finder.
+
+A meeting keeps its audio in these cases:
+
+- Mysli records or processes the meeting, or its summary is not done.
+- Another Mysli uses the folder of the meeting.
+- Mysli finds no speech in the transcript, because the audio is then the only record. This includes a transcript that is missing, empty, or not readable, and one that you changed to another format.
+- The audio is only in the cloud, for example in iCloud Drive. Mysli does not count this audio, because it takes no space on your Mac.
 
 ### Change the folder or the language
 

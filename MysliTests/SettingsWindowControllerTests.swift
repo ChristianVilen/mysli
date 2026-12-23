@@ -117,15 +117,28 @@ final class SettingsWindowControllerTests: XCTestCase {
         }
     }
 
-    // Set TEST_RUNNER_MYSLI_SETTINGS_SNAPSHOTS for the General and Keep Awake pages.
-    func testWritesSettingsPictures() throws {
+    // Set TEST_RUNNER_MYSLI_SETTINGS_SNAPSHOTS for the General and Keep Awake pages, and the meeting audio on the Meetings page.
+    func testWritesSettingsPictures() async throws {
         let folder = try pictureFolder("MYSLI_SETTINGS_SNAPSHOTS",
                                        skipMessage: "Set MYSLI_SETTINGS_SNAPSHOTS to write native renders.")
         settings.keepAwakeEnabled = true
         let window = try XCTUnwrap(sut.window)
         window.orderFront(nil)
-        for (name, page) in [("general", SettingsPage.general), ("keep-awake", .keepAwake)] {
+        let meetings = (0..<41).map {
+            MeetingAudioUsage.Meeting(folder: MeetingFolder(url: settings.meetingsFolder.appendingPathComponent("\($0)")), bytes: 290_000_000)
+        }
+        let usage = MeetingAudioUsage(root: settings.meetingsFolder, totalBytes: 12_400_000_000, cleanable: meetings)
+        audioUsage = usage
+        let question = MeetingAudioAlert.make(for: usage)
+        question.layout()
+        try writePictures(of: try XCTUnwrap(question.window.contentView), named: "meetings-audio-question", in: folder)
+        for (name, page) in [("general", SettingsPage.general), ("keep-awake", .keepAwake),
+                             ("meetings", .meetings), ("meetings-audio-left", .meetings)] {
             sut.show(page)
+            if name == "meetings-audio-left" {
+                sut.meetingAudioRow.button.performClick(nil)
+                await waitUntil { !sut.meetingAudioRow.note.isHidden && sut.meetingAudioRow.button.isEnabled }
+            }
             for size in [NSSize(width: 760, height: 700), NSSize(width: 640, height: 420)] {
                 window.setContentSize(size)
                 for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
@@ -133,6 +146,9 @@ final class SettingsWindowControllerTests: XCTestCase {
                     sut.applyDisplayOptions(.init(reduceTransparency: true, increaseContrast: false))
                     let view = try XCTUnwrap(window.contentView)
                     view.layoutSubtreeIfNeeded()
+                    if page == .meetings {
+                        sut.meetingAudioRow.scrollToVisible(sut.meetingAudioRow.bounds.insetBy(dx: 0, dy: -60))
+                    }
                     window.displayIfNeeded()
                     let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
                     view.cacheDisplay(in: view.bounds, to: bitmap)
@@ -189,6 +205,7 @@ final class SettingsWindowControllerTests: XCTestCase {
     private var tools: ToolController!
     private var toolEffects: [Bool] = []
     private var microphones: TestMicrophones!
+    private var audioUsage: MeetingAudioUsage?
 
     override func setUp() {
         super.setUp()
@@ -201,8 +218,19 @@ final class SettingsWindowControllerTests: XCTestCase {
         activations = 0
         microphones = TestMicrophones()
         apiKeys = APIKeys(store: InMemoryAPIKeyStore(), check: { _, _ in })
+        let meetingAudio = MeetingAudioServices(
+            count: { [weak self] deliver in
+                deliver(self?.audioUsage)
+                return nil
+            },
+            cleanUp: { _ in MeetingAudioCleanupResult(moved: 38, skipped: 2, failed: 1) },
+            ask: { _, _, answered in
+                answered(true)
+                return {}
+            })
         sut = SettingsWindowController(settings: settings, apiKeys: apiKeys,
                                        microphones: microphones, meetingLanguages: FixedMeetingLanguages.sample,
+                                       meetingAudio: meetingAudio,
             chooseFolder: { [unowned self] _, _, completion in completion(picked) },
             chooseContext: { [unowned self] _, _, completion in completion(picked) },
             present: { _ in },
@@ -746,7 +774,7 @@ final class SettingsWindowControllerTests: XCTestCase {
         for (query, title) in [
             ("startup", "Launch at login"), ("sleep", "Keep Awake"),
             ("ai provider", "Summary tool"), ("fn key", "Hold to dictate"),
-            ("save location", "Meetings folder"), ("voice", "Dictation"),
+            ("save location", "Meetings folder"), ("voice", "Dictation"), ("clean up recordings", "Meeting audio"),
             ("paste", "Clipboard history"), ("bug", "Something went wrong"),
             ("feedback", "Share an idea")
         ] {
@@ -827,7 +855,7 @@ final class SettingsWindowControllerTests: XCTestCase {
             case .clipboard: [sut.clipboardHistory] + shortcuts(.clipboard) + guides(.clipboard)
             case .windows: [sut.windowTiling] + shortcuts(.windows) + guides(.windows)
             case .keepAwake: [sut.keepAwakeEnabled, sut.keepScreenOn] + guides(.keepAwake)
-            case .meetings: [sut.meetingsEnabled, sut.chooseMeetingsFolder, sut.meetingLanguage, sut.teamsSpeakerNames,
+            case .meetings: [sut.meetingsEnabled, sut.chooseMeetingsFolder, sut.meetingAudioRow.button, sut.meetingLanguage, sut.teamsSpeakerNames,
                              sut.liveTranslation, sut.autoHidePillWhenSharing,
                              sut.calendarReminders, sut.calendarReminderTime, sut.calendarReminderEvents,
                              sut.summaryStyle, sut.summaryLanguage, sut.createBackground, sut.chooseBackground, sut.clearBackground,
