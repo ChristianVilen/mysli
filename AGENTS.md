@@ -21,6 +21,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 - Start agents and worktrees with `chasm agent new` (add `--branch <branch>` for a new worktree, or `--worktree <name>` for an existing one). Leave out `--harness`, so that they use the same agent program as the session that starts them. Name another one only when the user asks for it. Do not create worktrees with `workmux`, in `.claude/worktrees/`, or with an agent tool's worktree option.
 - Remove or merge worktrees with `chasm worktree remove` or `chasm worktree merge` (or `chasm agent remove`), so Chasm archives agents, closes terminals, and snapshots the checkout cleanly. Never pass `--delete-branch` to `gh pr merge` inside a Chasm worktree.
 - When multiple worktree agents run in parallel, wrap `xcodebuild` / `just test` with `lockf /tmp/mysli-xcodebuild.lock <cmd>` so only one test suite runs at a time and the 0.15 s per-test limit does not flake under CPU contention.
+- In this repository and its worktrees, agents can run `git add` and `git commit` without approval, and do not have to show the changes first. A merge into `main` and a push still need a yes from the user (decided by the user, 2026-12-23).
 
 ## Tests
 
