@@ -16,6 +16,7 @@ Available snapshot surfaces:
   combined          MYSLI_COMBINED_SNAPSHOTS         MeetingCombinedPanelTests
   dictation         MYSLI_DICTATION_SNAPSHOTS        DictationPanelTests/testWritesPictures + SettingsWindowControllerTests/testWritesDictationSettingsPictures
   editor            MYSLI_EDITOR_SNAPSHOTS           EditorWindowTests/testWritesAPictureOfEachEditorState
+  flight            MYSLI_FLIGHT_SNAPSHOTS           ScreenshotFlightPictureTests
   home              MYSLI_HOME_SNAPSHOTS             HomeViewTests/testWritesHomeAndPrepPictures
   keep-awake        MYSLI_KEEP_AWAKE_SNAPSHOTS       KeepAwakeControllerTests/testWritesAPictureOfIdleAndRunning
   launcher          MYSLI_LAUNCHER_SNAPSHOTS         LauncherControllerTests/testWritesAPictureOfEachPanelState
@@ -73,6 +74,10 @@ case "$surface" in
     editor)
         var=TEST_RUNNER_MYSLI_EDITOR_SNAPSHOTS
         targets=(-only-testing:MysliTests/EditorWindowTests/testWritesAPictureOfEachEditorState)
+        ;;
+    flight)
+        var=TEST_RUNNER_MYSLI_FLIGHT_SNAPSHOTS
+        targets=(-only-testing:MysliTests/ScreenshotFlightPictureTests)
         ;;
     home)
         var=TEST_RUNNER_MYSLI_HOME_SNAPSHOTS
