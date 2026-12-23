@@ -181,6 +181,30 @@ final class DictationPasteTests: XCTestCase {
         XCTAssertEqual(adopted, [2])
     }
 
+    func testARestoreThatThrowsAfterTheKeystrokeStillCountsAsPasted() async {
+        let board = DictationTestPasteboard()
+        board.replaceThrows = true
+        let keys = DictationPasteTestKeys()
+        let paster = DictationPasteboard(board: board, keystrokes: keys,
+                                        schedule: { _, work in work(); return {} }, adoptOwnWrite: { _ in XCTFail() })
+        do { try await paster.paste(PasteText("hello")!); XCTFail() }
+        catch { XCTAssertEqual(error as? DictationPasteError, .restore) }
+        XCTAssertEqual(keys.count, 1)
+    }
+
+    func testAFailedPasteKeepsItsReasonWhenTheRestoreFailsToo() async {
+        let board = DictationTestPasteboard()
+        board.failWrite = 2
+        let keys = DictationPasteTestKeys()
+        keys.fails = true
+        var adopted: [Int] = []
+        let paster = DictationPasteboard(board: board, keystrokes: keys,
+                                        schedule: { _, _ in XCTFail(); return {} }, adoptOwnWrite: { adopted.append($0) })
+        do { try await paster.paste(PasteText("hello")!); XCTFail() }
+        catch { XCTAssertTrue(error is DictationTestError, "\(error)") }
+        XCTAssertEqual(adopted, [2])
+    }
+
     func testOwnWriteTokenCannotAdoptExternalCopy() async {
         let board = DictationTestPasteboard()
         board.afterWrite = { board.changeCount += 1; board.contents = [[.string: Data("external".utf8)]] }
@@ -308,7 +332,13 @@ final class DictationTestPasteboard: DictationPasteboardAccess, @MainActor Paste
         if let customItems { return customItems }
         return contents.map { DictationTestPasteboardItem(data: $0, incomplete: incomplete) }
     }
-    func replace(with snapshot: DictationPasteSnapshot) -> DictationPasteWrite {
+    /// Stands for `NSPasteboardItem.setData` that returns false. Not verified: nobody has seen it in a real run.
+    var replaceThrows = false
+    func replace(with snapshot: DictationPasteSnapshot) throws -> DictationPasteWrite {
+        if replaceThrows { throw DictationPasteError.write }
+        return write(snapshot)
+    }
+    private func write(_ snapshot: DictationPasteSnapshot) -> DictationPasteWrite {
         writes += 1
         changeCount += 1
         let count = changeCount
@@ -320,7 +350,7 @@ final class DictationTestPasteboard: DictationPasteboardAccess, @MainActor Paste
     var read: (@MainActor () -> Void)?
     func offer(_ text: String, onRead: @escaping @MainActor () -> Void) -> DictationPasteWrite {
         read = onRead
-        return replace(with: [[.string: Data(text.utf8), .init("org.nspasteboard.TransientType"): Data()]])
+        return write([[.string: Data(text.utf8), .init("org.nspasteboard.TransientType"): Data()]])
     }
     func readCurrentItem(now: Date) -> ClipboardItem? {
         reads += 1

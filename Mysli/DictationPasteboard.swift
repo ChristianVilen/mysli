@@ -23,7 +23,11 @@ protocol DictationPasteboardAccess: AnyObject {
     func offer(_ text: String, onRead: @escaping @MainActor () -> Void) throws -> DictationPasteWrite
 }
 
-enum DictationPasteError: Error, Equatable { case snapshot, changed, write, restore }
+enum DictationPasteError: Error, Equatable {
+    case snapshot, changed, write
+    /// The text was pasted, but the old clipboard did not come back. In every other case nothing was pasted.
+    case restore
+}
 
 @MainActor
 final class DictationPasteboard: DictationPasting {
@@ -101,22 +105,29 @@ final class DictationPasteboard: DictationPasting {
         let read = FirstRead()
         let write = try board.offer(text.value, onRead: { read.happened() })
         var failure: Error?
+        var sent = false
         do {
             guard write.succeeded else { throw DictationPasteError.write }
             guard board.changeCount == write.changeCount else { throw DictationPasteError.changed }
             try Task.checkCancellation()
             try keystrokes.sendPasteKeystroke()
+            sent = true
             // A slow app reads the clipboard late, and then the old content must not be back yet. Cancellation must
             // still wait. A clipboard manager that ignores the transient marker can read first and start the short wait.
             await read.wait(settleInterval: settleInterval, limit: readLimit, schedule: schedule)
             try Task.checkCancellation()
         } catch { failure = error }
-        if board.changeCount == write.changeCount {
-            let restored = try board.replace(with: original)
-            adoptOwnWrite(restored.changeCount)
-            guard restored.succeeded else { throw DictationPasteError.restore }
+        if board.changeCount == write.changeCount, !restore(original) {
+            Log.dictation.error("The old clipboard did not come back")
+            if sent { throw DictationPasteError.restore }
         }
         if let failure { throw failure }
+    }
+
+    private func restore(_ original: DictationPasteSnapshot) -> Bool {
+        guard let restored = try? board.replace(with: original) else { return false }
+        adoptOwnWrite(restored.changeCount)
+        return restored.succeeded
     }
 
     /// Ends the wait a short time after the first read, or at the limit when nothing reads the text.
