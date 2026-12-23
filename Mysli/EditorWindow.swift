@@ -102,6 +102,11 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
         set { cropOverlay.cropRect = newValue }
     }
 
+    /// Where the picture that Attach to Meeting sends is on screen.
+    var pictureScreenFrame: NSRect {
+        convertToScreen(drawingView.convert(cropRect ?? drawingView.bounds, to: nil))
+    }
+
     init(image: NSImage, fileURL: URL, store: ImageStoring, screens: Screens = SystemScreens(),
          liveText: any EditorLiveText,
          activation: OrdinaryWindowActivation = .shared,

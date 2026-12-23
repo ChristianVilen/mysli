@@ -334,6 +334,16 @@ final class EditorWindowTests: XCTestCase {
         XCTAssertEqual(editor.contentView?.frame.width, EditorWindow.minimumContentWidth)
     }
 
+    func testThePictureOnScreenIsTheCropBoxWhenThereIsOne() {
+        let whole = editor.pictureScreenFrame
+        XCTAssertEqual(whole.size, CGSize(width: 20, height: 20))
+        XCTAssertTrue(editor.frame.contains(whole))
+
+        editor.cropRect = CGRect(x: 4, y: 6, width: 10, height: 8)
+
+        XCTAssertEqual(editor.pictureScreenFrame, CGRect(x: whole.minX + 4, y: whole.minY + 6, width: 10, height: 8))
+    }
+
     func testAttachToMeetingSavesEditedCompositeToStoredFileBeforeAttaching() throws {
         let context = CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpaceCreateDeviceRGB(),
