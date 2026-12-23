@@ -1,5 +1,7 @@
 name: Release
 
+# The manual backup of `just release`, for a day when the Mac of the user cannot make a release.
+# It runs the tests itself, because no other workflow tests a commit on main.
 on:
   workflow_dispatch:
     inputs:
@@ -138,42 +140,15 @@ jobs:
 
       - name: Make the appcast
         env:
-          SPARKLE_VERSION: 2.10.1
-          SPARKLE_SHA256: 1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           TAG: ${{ needs.version.outputs.tag }}
-          VERSION: ${{ needs.version.outputs.version }}
         run: |
           if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
             echo "The SPARKLE_PRIVATE_KEY secret is empty. Add it in the repository settings." >&2
             exit 1
           fi
-
-          TARBALL="$RUNNER_TEMP/Sparkle-$SPARKLE_VERSION.tar.xz"
-          curl -fsSL -o "$TARBALL" \
-            "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
-          echo "$SPARKLE_SHA256  $TARBALL" | shasum -a 256 -c -
-          SPARKLE_DIR="$RUNNER_TEMP/sparkle"
-          mkdir "$SPARKLE_DIR"
-          tar -xf "$TARBALL" -C "$SPARKLE_DIR"
-
-          # generate_appcast embeds the notes file that has the zip's base name.
-          FEED_DIR="$RUNNER_TEMP/appcast-input"
-          mkdir "$FEED_DIR"
-          cp Mysli.zip "$FEED_DIR/Mysli.zip"
-          cp "$RUNNER_TEMP/release-notes.md" "$FEED_DIR/Mysli.md"
-
-          printf '%s' "$SPARKLE_PRIVATE_KEY" | "$SPARKLE_DIR/bin/generate_appcast" \
-            --ed-key-file - \
-            --download-url-prefix "https://github.com/ChristianVilen/mysli/releases/download/$TAG/" \
-            --embed-release-notes \
-            -o appcast.xml \
-            "$FEED_DIR"
-
-          test -f appcast.xml
-          grep -q 'sparkle:edSignature' appcast.xml
-          grep -q "<sparkle:version>$VERSION</sparkle:version>" appcast.xml
-          grep -q "/$TAG/Mysli.zip\"" appcast.xml
+          printf '%s' "$SPARKLE_PRIVATE_KEY" |
+            scripts/make-appcast.sh "$TAG" "$RUNNER_TEMP/release-notes.md" --ed-key-file -
 
       - name: Create Release
         env:
@@ -206,42 +181,19 @@ jobs:
     if: >-
       !cancelled() && needs.version.result == 'success' &&
       (needs.release.result == 'success' || needs.version.outputs.complete == 'true')
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
-      - name: Get SHA256 of the public zip
-        id: sha
+      - uses: actions/checkout@v7
+
+      - name: Update the Homebrew cask
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.version.outputs.tag }}
-        run: |
-          # "Re-run failed jobs" on an old run does not run the version job, which checks this for a new run.
-          LATEST=$(gh release view --json tagName --jq .tagName)
-          if [ "$(printf '%s\n' "$TAG" "$LATEST" | sort -V | tail -1)" != "$TAG" ]; then
-            echo "$LATEST is newer than $TAG. This run would set the Homebrew cask back, so it stops." >&2
-            exit 1
-          fi
-          gh release download "$TAG" --pattern Mysli.zip
-          echo "sha256=$(shasum -a 256 Mysli.zip | awk '{print $1}')" >> "$GITHUB_OUTPUT"
-
-      - name: Update Homebrew Tap
-        env:
           TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
           TAG: ${{ needs.version.outputs.tag }}
-          SHA256: ${{ steps.sha.outputs.sha256 }}
         run: |
-          git clone https://x-access-token:${TAP_GITHUB_TOKEN}@github.com/${{ github.repository_owner }}/homebrew-mysli.git tap
-          sed -i '' "s/version \".*\"/version \"${TAG}\"/" tap/Casks/mysli.rb
-          sed -i '' "s/sha256 \".*\"/sha256 \"${SHA256}\"/" tap/Casks/mysli.rb
-          cd tap
-          git config user.name "github-actions"
-          git config user.email "actions@github.com"
-          git add Casks/mysli.rb
-          if git diff --cached --quiet; then
-            echo "The cask already has this version and checksum."
-          else
-            git commit -m "Update Mysli to $TAG"
-            git push
-          fi
+          gh release download "$TAG" --pattern Mysli.zip
+          SHA256=$(shasum -a 256 Mysli.zip | cut -d ' ' -f 1)
+          scripts/update-cask.sh "$TAG" "$SHA256" \
+            "https://x-access-token:${TAP_GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY_OWNER}/homebrew-mysli.git"

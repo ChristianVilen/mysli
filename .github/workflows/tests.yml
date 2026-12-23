@@ -1,13 +1,8 @@
 name: Tests
 
-# Builds and tests the app on every pull request and push to main. It makes no release:
-# only a manual run of release.yml does that.
+# Builds and tests the app on every pull request, because nothing else tests a change from another
+# person. A push to main starts no run, and no release waits for one: `just release` runs the tests itself.
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - 'site/**'
-      - 'workers/**'
   pull_request:
     branches: [main]
     paths-ignore:

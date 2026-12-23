@@ -5,8 +5,9 @@ on:
     branches: [main]
     paths:
       - 'site/**'
-  # After a release, so that the site shows the new version. Not only after a success: the Homebrew
-  # job can fail when the release is already public.
+  # After a release by the backup workflow, so that the site shows the new version. `just release`
+  # starts this workflow itself. Not only after a success: the Homebrew job can fail when the
+  # release is already public.
   workflow_run:
     workflows: [Release]
     types: [completed]
