@@ -1,6 +1,6 @@
 # How to set up the Parallels test VM
 
-`just test-ui` runs the UI tests in a macOS virtual machine, so that the tests do not take over your mouse, keyboard, and screen. This guide prepares that VM. You do it one time on each Mac.
+`just test-ui` and `just test-app` run UI tests in a macOS virtual machine, so that the tests do not take over your mouse, keyboard, and screen. This guide prepares that VM. You do it one time on each Mac. Only `just test-app` needs section 7.
 
 See [Testing layers in Mysli](testing.md) for what the UI tests prove.
 
@@ -18,7 +18,7 @@ The scripts expect these names:
 | User in the VM | `mysli` | `MYSLI_TEST_VM_USER` |
 | SSH key on this Mac | `~/.ssh/mysli_vm` | `MYSLI_TEST_VM_KEY` |
 
-`scripts/test-ui.sh` keeps the host key of the VM in `~/.ssh/mysli_vm_known_hosts`. Parallels Tools are not needed. The script uses only SSH.
+The scripts keep the host key of the VM in `~/.ssh/mysli_vm_known_hosts`. Parallels Tools are not needed. The scripts use only SSH.
 
 Never write the password of the VM into this repository.
 
@@ -132,7 +132,7 @@ sudo DevToolsSecurity -enable
 sudo dseditgroup -o edit -a mysli -t user _developer
 ```
 
-After you install a new Xcode on this Mac, move the old `Xcode.app` in the VM to the Trash, and then do this section again. `just test-ui` prints a warning when the two versions are different.
+After you install a new Xcode on this Mac, move the old `Xcode.app` in the VM to the Trash, and then do this section again. If the VM has the snapshot `app-tests-clean`, follow "When to make the snapshot again" for this change. `just test-ui` and `just test-app` print a warning when the two versions are different.
 
 ## 6. Run the tests
 
@@ -145,35 +145,101 @@ just test-ui
 
 The script starts the VM, runs the tests, copies the result to `build/vm-tests/Results.xcresult`, and shuts down the VM. If the VM was already on, the script leaves it on.
 
-Only one run at a time uses the VM. A second run waits for the first one. The tests use the isolated `--uitesting` preview, so the VM needs no snapshot and no clone.
+Only one run at a time uses the VM. A second run waits for the first one. The tests use the isolated `--uitesting` preview, so this command needs no snapshot.
 
-## Later: tests with the real `AppDelegate`
+## 7. Prepare the VM for tests of the real app
 
-Nobody has done this part, and no script supports it. The steps below are a plan.
+`just test-app` tests the installed, signed Mysli with real macOS permissions. A person approves the permissions one time, and the snapshot `app-tests-clean` keeps them. The permissions stay valid for each new build that a Developer ID certificate of the same team signs.
 
-The `--uitesting` preview needs no macOS permission, so the normal ad-hoc signing is enough for it. The real `AppDelegate` needs Accessibility, Screen Recording, and Microphone. macOS connects these permissions to the signature of the app, and an ad-hoc signature changes with every build. These tests need a fixed signing identity.
+You need the Developer ID certificate of the team in the keychain of this Mac. `scripts/developer-id-identity.sh` prints its hash.
 
-1. Build with the identity on the command line. Never add a team ID, a signing identity, or Hardened Runtime to `Mysli.xcodeproj/project.pbxproj`.
+### Install the signed app
+
+1. On this Mac, build the app. The certificate goes only on the command line, never into the project file.
 
 ```bash
-xcodebuild \
-  -project Mysli.xcodeproj \
-  -scheme MysliUITests \
-  -derivedDataPath build/vm-tests \
-  CODE_SIGN_STYLE=Manual \
-  DEVELOPMENT_TEAM="<YOUR_TEAM_ID>" \
-  CODE_SIGN_IDENTITY="<YOUR_SIGNING_IDENTITY>" \
-  build-for-testing
+xcodebuild -project Mysli.xcodeproj -scheme MysliUITests -derivedDataPath build/vm-app -destination platform=macOS \
+  CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=AYBZ665Q8U CODE_SIGN_IDENTITY="$(scripts/developer-id-identity.sh)" build-for-testing
 ```
 
-2. Copy `Mysli.app` to a fixed folder in the VM, and open it there one time.
-3. In the VM, open **System Settings > Privacy & Security** and approve the permissions that the tests need: Accessibility, Screen Recording, Microphone, and Input Monitoring for Fn dictation. Do not disable System Integrity Protection, and do not edit `TCC.db`.
-4. Quit Mysli, remove its test preferences and sample folders, and shut down the VM.
-5. Start each test run from this clean state. Use `prlctl snapshot` and `prlctl snapshot-switch` if Parallels supports them for a macOS VM. Otherwise, use `prlctl clone` and delete the clone after the run. Apple's macOS license permits up to two extra macOS copies on each Mac.
+2. Start the VM, and copy the app to its `/Applications` folder:
 
-If the signing certificate changes, approve the permissions again.
+```bash
+tar -C build/vm-app/Build/Products/Debug -cf - Mysli.app | ssh -i ~/.ssh/mysli_vm -o IdentitiesOnly=yes -o UserKnownHostsFile=~/.ssh/mysli_vm_known_hosts mysli@mysli-test-seed.local 'tar -C /Applications -xf -'
+```
 
-These limits stay:
+### Change the macOS settings
+
+1. In the VM, run these commands. They stop macOS from opening apps again after a restart, and they turn off the macOS shortcuts that conflict with Mysli (⇧⌘3, ⇧⌘4, ⇧⌘5, and ⌘Space).
+
+```bash
+defaults write com.apple.loginwindow TALLogoutSavesState -bool false
+defaults write com.apple.loginwindow LoginwindowLaunchesRelaunchApps -bool false
+for k in 28 29 30 31 64 65 184; do
+  defaults write com.apple.symbolichotkeys AppleSymbolicHotKeys -dict-add $k '<dict><key>enabled</key><false/></dict>'
+done
+```
+
+2. Restart the VM with `sudo shutdown -r now`. The shortcuts change only after a restart.
+
+### Approve the permissions
+
+Do these steps in the VM window. Do not disable System Integrity Protection, and do not edit `TCC.db`.
+
+1. Open Mysli, and do its setup with all tools on. Approve each permission that Mysli asks for: Microphone, Calendar, Notifications, Input Monitoring, and Files and Folders.
+2. Open **System Settings > Privacy & Security > System & App Protection Override**. Click **+**, select Mysli, and click **Override System Protections**. On macOS 27.3, this setting gives Mysli Accessibility.
+3. Open **Screen & System Audio Recording** in **Privacy & Security**. Click **+**, and select Mysli.
+4. Wait until Mysli has downloaded the speech model.
+5. Quit Mysli, and open it again. In the newest file in `~/Library/Logs/Mysli/`, the line `Permissions:` must show `granted` for each permission.
+6. Quit Mysli.
+
+### Make the snapshot
+
+1. Delete the meetings and the files in `~/Library/Logs/Mysli/` in the VM, so that each run starts without them.
+2. Shut down the VM with `sudo shutdown -h now`. The script needs a snapshot of a VM that is shut down.
+3. On this Mac, make the snapshot:
+
+```bash
+prlctl snapshot mysli-test-seed --name app-tests-clean
+```
+
+`scripts/test-app.sh` finds the snapshot by this name, and stops if the VM has no snapshot or more than one with this name.
+
+### Run the tests of the real app
+
+```bash
+just test-app
+```
+
+Each run goes back to the snapshot, installs the new build, runs the tests, shuts down the VM, and goes back to the snapshot again. If the VM is on, the script shuts it down first. The result is `build/vm-app/Results.xcresult`. When a test fails, the script also copies the logs of Mysli to `build/vm-app/MysliLogs/`.
+
+`scripts/test-app.sh` signs the test runner again without the App Sandbox. With the sandbox, macOS shows a dialog that stops the runner before the first test.
+
+Our snapshot does not contain the approval for "Mysli is requesting to bypass the system private window picker", so macOS shows this dialog at the first capture of a run. The tests pass while it is open.
+
+### When to make the snapshot again
+
+Everything that you change in the VM after the snapshot is lost at the next `just test-app`. Make the snapshot again in these cases:
+
+- You change the VM for good, for example with a new Xcode or a macOS update.
+- The signing certificate has a different team. Then approve the permissions again too.
+- Mysli needs a new permission, or a new setup step.
+
+1. On this Mac, go back to the snapshot. `prlctl snapshot-list mysli-test-seed --json` shows its ID.
+
+```bash
+prlctl snapshot-switch mysli-test-seed --id "<ID>"
+```
+
+2. Start the VM, make the change, and shut down the VM.
+3. Make the new snapshot as described in "Make the snapshot".
+4. Delete the old snapshot by its ID, because the script stops when two snapshots have the same name:
+
+```bash
+prlctl snapshot-delete mysli-test-seed --id "<ID>"
+```
+
+## Limits
 
 - The VM has virtual audio devices. Test real microphones and Teams calls by hand in Mysli RC (`just install-local`).
 - `AppDelegate` gets no test-mode branches. The VM exists so that tests can run the production startup code.

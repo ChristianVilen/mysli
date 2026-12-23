@@ -17,7 +17,7 @@ Have a fresh agent that did not write the change verify the branch against writt
 - The verifier edits no tracked files and makes no commits.
 - Give the verifier only the base branch or commit range, the stated goal, and the pass and fail criteria.
 - Wrap every `xcodebuild` and `just test*` call with `lockf /tmp/mysli-xcodebuild.lock`.
-- Run `just test-ui` when the change needs it. It runs in the test VM and does not disturb the user.
+- Run `just test-ui` and `just test-app` when the change needs them. They run in the test VM and do not disturb the user.
 - Never run `just test-ui-here` unless the brief says that the user confirmed a free desktop.
 - Never touch `/Applications`, running Mysli or Mysli RC, Keychain, `~/mysli-meetings`, or macOS preferences.
 
@@ -34,6 +34,7 @@ Then run the checks that match the changed files:
 | macOS adapters, fakes, or `*ContractTests.swift` | `lockf /tmp/mysli-xcodebuild.lock just test-contract` |
 | Locks, async tasks, audio callbacks, or shared test doubles | `lockf /tmp/mysli-xcodebuild.lock just test-stress --only <TestClass> --iterations 2` (or full `just test-stress` before merging) |
 | Windows, sheets, menus, focus, or `MysliUITests/` | `lockf /tmp/mysli-xcodebuild.lock just test-ui` |
+| `AppDelegate`, setup, global shortcuts, clipboard history, capture, tiling, Launcher, or `RealAppTests` | `lockf /tmp/mysli-xcodebuild.lock just test-app` |
 | Website files in `site/` | `just site-check` |
 
 ## 3. Diff audit checklist
@@ -52,7 +53,7 @@ Return four sections:
 1. **Verdict.** `PASS` or `FAIL`. Any failed command, visual defect, broken doc claim, or rule violation makes the verdict `FAIL`.
 2. **Criteria checked.** One line per pass or fail criterion with concrete evidence: exact command, exit code, test count, and PNG paths inspected.
 3. **Defects found.** File path, line number, and exact failure for each problem. Write `None` when clean.
-4. **Not checked.** List checks that did not run, including manual checks in the signed app (real `AppDelegate` startup, capture, tiling, paste, global hotkeys, and VoiceOver) and `just test-ui` if the test VM did not work.
+4. **Not checked.** List checks that did not run, including manual checks in the signed app (dictation, recording, VoiceOver, and the flows that `just test-app` does not cover), and `just test-ui` or `just test-app` if the test VM did not work.
 
 ## 5. Brief template for spawning the verifier
 
@@ -66,7 +67,7 @@ Pass and fail criteria:
 - <observable requirement 1>
 - <observable requirement 2>
 
-Do not run `just test-ui-here`. Use `just test-ui`, which runs in the test VM.
+Do not run `just test-ui-here`. Use `just test-ui` and `just test-app`, which run in the test VM.
 
 Do not edit any tracked files. Return the four-section verifier report.
 ```

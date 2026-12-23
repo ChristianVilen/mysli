@@ -16,6 +16,7 @@ Mysli splits verification into separate layers so that fast checks stay fast whi
 | Opt-in real model and pasteboard tests | `just test-real`, `Real*Tests` | Seconds to minutes | Real Whisper or Apple speech transcription on audio fixtures, and real named `NSPasteboard` behavior (`RealDictationPasteboardTests`). | Live ScreenCaptureKit streams, Teams Accessibility trees, or real cloud APIs. |
 | Native UI snapshots | `just snapshots <surface> <dir>` | Seconds | Light and dark AppKit and SwiftUI rendering, padding, alignment rails, and clipping with synthetic data. | Window ordering, keyboard routing, live sheets, Liquid Glass compositing in off-screen renders, or VoiceOver. |
 | XCUITest smoke suite, in a VM | `just build-ui-tests`, `just test-ui` | ~20 s of tests, ~1.5 min with the start and stop of the VM | Real window server behavior in the `--uitesting` preview host: window opens active in front, `.regular` and `.accessory` activation policy switches, keyboard tab navigation, `Command+F`, `Command+,`, `Escape` on sheets and find bars, and `Command+W`. | Real `AppDelegate` startup, onboarding, real hotkeys, ScreenCaptureKit capture, dictation, tiling, clipboard history, Launcher, or user preferences. |
+| Tests of the real app, in a VM | `just test-app` | ~30 s of tests, ~1.7 min with the build and the VM | The real, signed Mysli with its production `AppDelegate` and real macOS permissions: first start, clipboard history and paste, full screen capture, tiling left and right, opening an app from Launcher, and one saved setting. | Dictation, meeting recording, Teams, real microphones, more than one display, Spaces, the status menu, updates, or VoiceOver. |
 | Manual check in Mysli RC | `just install-local` | Minutes | End-to-end behavior in the signed app with real permissions, audio devices, Spaces, global hotkeys, paste, and VoiceOver. | Automated regression coverage across every change. |
 
 ## Layer 1: Fast suite (`just test`)
@@ -63,20 +64,38 @@ When to run: whenever you change a macOS adapter or its fake, and before cutting
   4. `Escape` closes the **Meeting Prep** sheet without closing the workspace window, and `Command+W` then closes the window.
   5. `performAccessibilityAudit(for: [.parentChild, .action])` checks accessibility tree links and valid actions on Home, Meetings, and Settings.
 
-### Limits of `--uitesting` and what a real `AppDelegate` run needs
+### Limits of `--uitesting`
 
-`--uitesting` runs `SettingsPreviewAppDelegate`, not `AppDelegate`. It exercises the real window server, `OrdinaryWindowActivation.shared`, `StatusMenu.applicationMenu()`, `WorkspaceWindowController`, hosted `SettingsWindowController`, `ProblemReportWindowController`, `MeetingPrepSheetController`, and `MeetingViewerDetailController` on temporary synthetic meetings. It does not exercise `AppDelegate` launch wiring, onboarding, `HotkeyManager`, `PermissionsManager`, recording, dictation, capture, tiling, clipboard history, Launcher, or `SparkleUpdater`.
-
-Running XCUITests against the real `AppDelegate` without adding test-mode branches to `AppDelegate` requires:
-
-1. An isolated macOS user account or cloned macOS VM so `AppDelegate` does not touch the developer's preferences, Keychain, `~/Library/Logs/Mysli/`, or `~/mysli-meetings`.
-2. A stable signing identity so macOS TCC permission grants (Accessibility, Screen Recording, Microphone) stay valid across rebuilds. Ad-hoc signing loses grants on every build.
-3. A stopped seed VM with permissions approved once by hand, cloned fresh for each test run. Apple DTS recommends this pattern for macOS CI because an MDM profile cannot grant Screen Recording, Microphone, or Input Monitoring, and direct TCC database edits are unsupported ([Apple Developer Forums 834560](https://developer.apple.com/forums/thread/834560), [macOS TCC reset docs](https://developer.apple.com/documentation/xcode/resetting-access-to-protected-resources-in-macos)).
-4. An unlocked desktop dedicated to the test run, because XCUITest drives the real pointer and keyboard and cannot run alongside interactive work. On a dedicated test machine or VM, `automationmodetool enable-automationmode-without-authentication` avoids the interactive password prompt for UI automation.
+`--uitesting` runs `SettingsPreviewAppDelegate`, not `AppDelegate`. It exercises the real window server, `OrdinaryWindowActivation.shared`, `StatusMenu.applicationMenu()`, `WorkspaceWindowController`, hosted `SettingsWindowController`, `ProblemReportWindowController`, `MeetingPrepSheetController`, and `MeetingViewerDetailController` on temporary synthetic meetings. It does not exercise `AppDelegate` launch wiring, onboarding, `HotkeyManager`, `PermissionsManager`, recording, dictation, capture, tiling, clipboard history, Launcher, or `SparkleUpdater`. Layer 4 tests some of these.
 
 When to run: run `just test-ui` after changes to windows, menus, focus, sheets, or keyboard handling. It needs no free desktop. Run `just build-ui-tests` when you only need to know that the tests compile. Run `just test-ui-here` only when the VM does not work and the user confirms that the desktop is free.
 
-## Layer 4: Sanitizer and random-order stress plan (`just test-stress`)
+## Layer 4: Tests of the real app (`just test-app`)
+
+`RealAppTests` in `MysliUITests/RealAppTests.swift` starts `/Applications/Mysli.app` in the Parallels VM, without `--uitesting`. `AppDelegate` has no test branches, so these tests run the code that users run.
+
+`scripts/test-app.sh` starts each run from the VM snapshot `app-tests-clean`. In this snapshot, a person approved the macOS permissions of Mysli one time. macOS connects a permission to the identifier and the team of the app, so the script signs each build with the Developer ID certificate, and the permissions stay valid. A person must approve them, because an MDM profile cannot grant Screen Recording, Microphone, or Input Monitoring, and Apple does not support changes to the TCC database ([Apple Developer Forums 834560](https://developer.apple.com/forums/thread/834560)). At the end, the VM is off and back at the snapshot.
+
+The tests check these flows:
+
+1. The first start opens the setup, shows the status item, and downloads no speech model before the user chooses the tools.
+2. The clipboard history shortcut opens the history over TextEdit. The older of two texts gets pasted, and TextEdit stays the front app.
+3. The full screen shortcut shows a thumbnail. The file and the clipboard have the same picture, and it shows the screen.
+4. The tiling shortcuts move a TextEdit window to the right half, and then to the left half.
+5. The Launcher shortcut, the name of an app, and Return start that app.
+6. A setting that the user changes is still changed after Mysli quits and starts again.
+
+To run one test, add its name: `just test-app testLauncherStartsAnApp`. The result is `build/vm-app/Results.xcresult`. When a test fails, the logs of Mysli are in `build/vm-app/MysliLogs/`.
+
+These tests delete preferences, paste, and move windows, so three things keep them away from the Mac of a person:
+
+- Each test fails in `setUpWithError` when the Mac is not a VM, or when the variable from `scripts/test-app.sh` is missing. It does not skip, because a skipped test looks like a pass.
+- The `MysliUITests` scheme skips the class, also when `-only-testing` names it. The script removes this skip only in the copy in the VM.
+- The cleanup code runs only after the check passed.
+
+When to run: after a change to one of these flows, to `AppDelegate`, or to shortcuts or permissions. [How to set up the Parallels test VM](testing-vm-parallels.md) describes how to prepare the snapshot.
+
+## Layer 5: Sanitizer and random-order stress plan (`just test-stress`)
 
 `MysliStress.xctestplan` (attached to `MysliStress.xcscheme`) runs `MysliTests` with Thread Sanitizer, Main Thread Checker, timeouts, and random test order.
 
@@ -101,4 +120,4 @@ Before merging a non-trivial change, a fresh agent that did not write the code c
 ## Next steps not included yet
 
 1. **VoiceOver spoken-text checks inside `MysliUITests`.** `XCUIVoiceOverService` ([Apple docs](https://developer.apple.com/documentation/xcuiautomation/xcuivoiceoverservice)) was tested on macOS 27.3 (`26C62`), where `enable()` times out because macOS blocks its own test runner from turning VoiceOver on automatically. Revisit once macOS fixes programmatic VoiceOver startup.
-2. **Tests with the real `AppDelegate` in the VM.** `just test-ui` uses the VM only for the `--uitesting` preview. Tests with the real `AppDelegate` also need a fixed signing certificate, permissions that a person approves once in the VM, and a clean copy of the VM for each run. Nobody has done this. [How to set up the Parallels test VM](testing-vm-parallels.md) describes the planned steps.
+2. **More flows in `RealAppTests`.** Dictation, meeting recording, and the status menu have no test in the real app.

@@ -18,6 +18,7 @@ just test-stress                      # Thread Sanitizer + Main Thread Checker +
 just test-contract                    # opt-in macOS contract tests (fakes + real adapters, no prompts)
 just build-ui-tests                   # compile MysliUITests without touching the desktop
 just test-ui                          # run XCUITest smoke flows in the test VM (safe at any time)
+just test-app                         # run RealAppTests against the real signed app in the test VM (safe at any time)
 just site-check                       # when touching site/ (Biome + Astro build)
 ```
 
@@ -70,7 +71,8 @@ Never treat a passing snapshot test as visual approval, and never inspect only t
 - Build Debug first (`just build`), then launch the built binary explicitly with `--uitesting` (starts `SettingsPreviewAppDelegate` with isolated `Mysli.TestHost` defaults, inert login item, and static menu).
 - `just build-ui-tests` compiles `MysliUITests` (`MysliUITests.xcscheme`) safely while the desktop is in use.
 - `just test-ui` launches `--uitesting` in the Parallels test VM and checks window activation, `.regular`/`.accessory` policy, keyboard tab/Find navigation, and `Escape`/`Command+W`. Run it yourself, without a question to the user. The result is `build/vm-tests/Results.xcresult`.
-- `just test-ui-here` runs the same tests on this Mac and takes over the real mouse and keyboard. **Never run `just test-ui-here` until the user confirms that the desktop is free.** If `just test-ui` fails because of the VM, report that. Do not switch to `just test-ui-here`.
+- `just test-app` installs the real, signed Mysli in the same VM and checks the first start, clipboard history paste, full screen capture, tiling, Launcher, and a saved setting. Run it after a change to one of these, to `AppDelegate`, or to shortcuts or permissions. Run it yourself, without a question to the user. The result is `build/vm-app/Results.xcresult`.
+- `just test-ui-here` runs the tests of `just test-ui` on this Mac and takes over the real mouse and keyboard. **Never run `just test-ui-here` until the user confirms that the desktop is free.** If `just test-ui` fails because of the VM, report that. Do not switch to `just test-ui-here`.
 - Never bind computer-use tools to an absent app — `getApp` can launch Mysli without `--uitesting`.
 - To test capture in a real build, run from a folder outside `/private/tmp` (macOS does not add apps in `/private/tmp` to Screen Recording).
 - To test a branch as a real installed app without touching `/Applications/Mysli.app`, use `just install-local` (installs `/Applications/Mysli RC.app`).
@@ -95,4 +97,6 @@ Before merging a non-trivial change or running `just install-local`, you can run
 ## 6. Manual checks that automated layers do NOT prove
 
 Always report these as **not done** unless exercised in the real app:
-- Real `AppDelegate` startup, screen capture, window tiling, simulated paste, global hotkeys, and VoiceOver (and keyboard/sheet flows if `just test-ui` was not run).
+- Real `AppDelegate` startup, screen capture, window tiling, simulated paste, and global hotkeys, except the flows that `just test-app` ran.
+- Dictation, meeting recording, real microphones, Teams, more than one display, and VoiceOver. No command checks them in the real app.
+- Keyboard and sheet flows if `just test-ui` was not run.
