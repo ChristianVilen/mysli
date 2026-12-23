@@ -269,7 +269,7 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
         XCTAssertEqual(meeting.stage(), .done)
         XCTAssertEqual(notifier.posted.last?.click, .viewMeeting(meeting), "a click shows the meeting in the viewer")
         XCTAssertEqual(notifier.permissionRequests, 1, "asked at Start, not at the first notice")
-        XCTAssertEqual(visibleTitles, ["Start Recording Meeting", "Latest Notes", "Meeting on 2026-10-23 at 14:02 · summary ready",
+        XCTAssertEqual(visibleTitles, ["Start Recording Meeting", "Latest Notes", "Meeting on 2026-10-23 at 14:02",
                                        "Recent Meeting Notes", "Meetings…"])
     }
 
@@ -411,7 +411,7 @@ final class MeetingNotesControllerTests: MeetingNotesTestCase {
 
         XCTAssertEqual(failed.stage(), .done)
         XCTAssertEqual(notifications, ["Meeting Notes Ready: Meeting on 2026-10-22 at 10:00. Click to open the summary."])
-        XCTAssertEqual(visibleTitles, ["Start Recording Meeting", "Latest Notes", "Meeting on 2026-10-22 at 10:00 · summary ready",
+        XCTAssertEqual(visibleTitles, ["Start Recording Meeting", "Latest Notes", "Meeting on 2026-10-22 at 10:00",
                                        "Recent Meeting Notes", "Meetings…"])
     }
 

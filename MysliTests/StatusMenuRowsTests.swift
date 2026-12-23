@@ -93,7 +93,7 @@ final class StatusMenuRowsTests: MeetingNotesTestCase {
         try doneMeeting("Daily sync", at: localDate(2026, 10, 23, 9, 0))
         open()
         XCTAssertEqual(rows, ["Record Release planning · in 12 min", "Start Recording Meeting",
-                              "Latest Notes", "Daily sync · summary ready", "Recent Meeting Notes", "Meetings…", "-",
+                              "Latest Notes", "Daily sync", "Recent Meeting Notes", "Meetings…", "-",
                               "Capture Area", "Capture Full Screen", "Clipboard History", "-",
                               "Microphone", "-", "<KeepAwakePanelView>", "-"] + footer)
         XCTAssertTrue(try row("Latest Notes").isSectionHeader)
@@ -182,7 +182,7 @@ final class StatusMenuRowsTests: MeetingNotesTestCase {
             XCTAssertLessThanOrEqual(try recentNotes.size.width, keepAwake.fittingSize.width)
             let latest = try XCTUnwrap(statusMenu.menu.item(at: statusMenu.menu.index(of: row("Latest Notes")) + 1))
             for (item, before, after) in [(try row(firstGroup[0]), "Record ", "… · started 14 min ago"),
-                                          (latest, "", "… · summary ready"), (try recentNotes.items[0], "", "…")] {
+                                          (latest, "", "…"), (try recentNotes.items[0], "", "…")] {
                 XCTAssertTrue(item.title.hasPrefix(before) && item.title.hasSuffix(after), item.title)
                 let shown = item.title.dropFirst(before.count).dropLast(after.count)
                 XCTAssertTrue(!shown.isEmpty && title.hasPrefix(shown), "whole characters: \(item.title)")
@@ -196,10 +196,11 @@ final class StatusMenuRowsTests: MeetingNotesTestCase {
 
     func testTheLatestNotesAreTheNewestFinishedMeetingAlsoWhenFiveNewerOnesAreNot() throws {
         try doneMeeting("Budget review", at: localDate(2026, 10, 20, 9, 0))
-        let latest = try doneMeeting("Daily sync", at: localDate(2026, 10, 21, 9, 0))
+        let automaticTitle = "Meeting on 2026-10-21 at 09:00"
+        let latest = try doneMeeting(automaticTitle, at: localDate(2026, 10, 21, 9, 0))
         for hour in 8...13 { try leftoverMeeting(at: localDate(2026, 10, 22, hour, 0), transcript: true) }
         open()
-        try click(try row("Daily sync · summary ready"))
+        try click(try row(automaticTitle))
         XCTAssertEqual(viewedMeetings, [latest])
     }
 
@@ -218,7 +219,7 @@ final class StatusMenuRowsTests: MeetingNotesTestCase {
         open()
         XCTAssertEqual(firstGroup, ["● Recording · 0:00 · Release planning", "<RecordingAudioMeterView>", "Pause Recording",
                                     "Stop Recording Meeting", "Write Meeting Notes…", "Hide Meeting Controls",
-                                    "Restore Default Position", "Latest Notes", "Daily sync · summary ready",
+                                    "Restore Default Position", "Latest Notes", "Daily sync",
                                     "Recent Meeting Notes", "Meetings…"])
         let recent = try recentNotes.items.map { $0.isSeparatorItem ? "-" : $0.title }
         XCTAssertEqual(recent, ["Release planning", "Daily sync", "-", "Open Meetings Folder"])

@@ -50,7 +50,7 @@ final class MeetingNotesCheckWordsTests: MeetingNotesTestCase {
         sut.menuWillOpen()
 
         XCTAssertEqual(visibleTitles, ["Start Recording Meeting", "Check Words (3)…", "Latest Notes",
-                                       "Meeting on 2026-10-24 at 09:00 · summary ready", "Recent Meeting Notes", "Meetings…"])
+                                       "Meeting on 2026-10-24 at 09:00", "Recent Meeting Notes", "Meetings…"])
     }
 
     func testTheMenuListsTheProgressThenCheckWordsThenRetry() async throws {
@@ -68,7 +68,7 @@ final class MeetingNotesCheckWordsTests: MeetingNotesTestCase {
         XCTAssertEqual(visibleTitles, ["Start Recording Meeting",
                                        "Transcribing: Meeting on 2026-10-22 at 09:00", "1 more meeting waiting",
                                        "Check Words (1)…", "Retry Failed Meeting", "Latest Notes",
-                                       "Meeting on 2026-10-23 at 09:00 · summary ready", "Recent Meeting Notes", "Meetings…"])
+                                       "Meeting on 2026-10-23 at 09:00", "Recent Meeting Notes", "Meetings…"])
     }
 
     func testChoosingCheckWordsAsksForTheOldestUnfinishedReview() throws {

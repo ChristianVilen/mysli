@@ -520,9 +520,8 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         latestNotesHeader.isHidden = latest == nil
         latestNotesItem.isHidden = latest == nil
         guard let latest else { return }
-        MeetingMenuText(title: latest.title, isHidden: hidesTitles, neutral: "Latest Notes · summary ready") {
-            "\($0) · summary ready"
-        }.show(in: latestNotesItem)
+        MeetingMenuText(title: latest.title, isHidden: hidesTitles, neutral: "Latest Notes · summary ready") { $0 }
+            .show(in: latestNotesItem)
     }
 
     private func updateNextMeeting() {
