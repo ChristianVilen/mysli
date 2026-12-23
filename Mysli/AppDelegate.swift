@@ -105,6 +105,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         keepUnpasted: { [clipboardHistory] in clipboardHistory.keep($0.value) })
     private lazy var dictationPanel = DictationPanel()
     private lazy var dictationSetup = DictationSetup(settings: settings, permissions: permissions, controller: dictation,
+        toolsAreChosen: { [unowned self] in onboarding.toolsAreChosen },
         configureKey: { [dictationKeys] in dictationKeys.configure(mode: $0) },
         requestFnPermission: { [weak self] in self?.permissions.requestInputMonitoring() })
     private var dictationPermissionTask: Task<Void, Never>?
@@ -460,9 +461,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await ShellToolPaths.shared.lookUp() }
         setupDictation()
         onboarding.onApplyChoices = { [weak self] in
-            self?.stateLog.onboardingChose($0.tools)
-            self?.tools.apply($0)
-            self?.speechModels.update()
+            guard let self else { return }
+            stateLog.onboardingChose($0.tools)
+            tools.apply($0)
+            // `apply` runs no effect for a tool that keeps its default, and these waited for the choice.
+            dictationSetup.refresh()
+            if settings.meetingsEnabled { meetingNotes.resumeUnfinished() }
+            speechModels.update()
         }
         setupSpeechModels()
         setupPermissions()
@@ -473,7 +478,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if settings.launcherEnabled {
             enableLauncher()
         }
-        if settings.meetingsEnabled { meetingNotes.resumeUnfinished() }
+        // Processing downloads a missing speech model, so before the choice it waits for `onApplyChoices`.
+        if settings.meetingsEnabled, onboarding.toolsAreChosen { meetingNotes.resumeUnfinished() }
         stateLog.start()
     }
 

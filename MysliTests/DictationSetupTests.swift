@@ -17,7 +17,7 @@ final class DictationSetupTests: XCTestCase {
         let f = DictationFixture()
         var modes: [DictationKeyMode] = []
         let setup = DictationSetup(settings: settings, permissions: permissions, controller: f.controller,
-                                   configureKey: { modes.append($0) }, requestFnPermission: { prompts += 1 })
+                                   toolsAreChosen: { true }, configureKey: { modes.append($0) }, requestFnPermission: { prompts += 1 })
         let before = defaults.persistentDomain(forName: suite)! as NSDictionary
         await permissions.refreshAndWait()
         setup.refresh()
@@ -44,6 +44,44 @@ final class DictationSetupTests: XCTestCase {
         f.controller.shutdown()
     }
 
+    func testSpeechDoesNotLoadBeforeTheToolsAreChosen() async {
+        let (setup, f) = await defaultSetupWithAllPermissions(toolsAreChosen: { false })
+        setup.refresh()
+        // A load starts in a main-actor task. This one runs after it.
+        await Task { @MainActor in }.value
+        XCTAssertEqual(f.speech.loads, 0)
+        XCTAssertEqual(f.controller.presentation, .disabled)
+        f.controller.shutdown()
+    }
+
+    func testSpeechLoadsAtTheNextRefreshAfterTheToolsAreChosen() async {
+        var chosen = false
+        let (setup, f) = await defaultSetupWithAllPermissions(toolsAreChosen: { chosen })
+        setup.refresh()
+        XCTAssertEqual(f.controller.presentation, .disabled)
+        chosen = true
+        setup.refresh()
+        await f.waitFor(.idle)
+        XCTAssertEqual(f.speech.loads, 1)
+        f.controller.shutdown()
+    }
+
+    /// A first launch: no saved preferences, so dictation is on by default.
+    private func defaultSetupWithAllPermissions(
+        toolsAreChosen: @escaping () -> Bool) async -> (DictationSetup, DictationFixture) {
+        let suite = "DictationSetupTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let permissions = PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { false },
+            microphoneAccess: { .granted }, inputMonitoringAccess: { true })
+        await permissions.refreshAndWait()
+        let f = DictationFixture()
+        let setup = DictationSetup(settings: Settings(defaults: defaults, loginItem: FakeLoginItem()),
+                                   permissions: permissions, controller: f.controller,
+                                   toolsAreChosen: toolsAreChosen, configureKey: { _ in }, requestFnPermission: {})
+        return (setup, f)
+    }
+
     func testKeyModeChangeRestartsInputAndKeepsSpeechLoaded() async {
         let suite = "DictationSetupTests.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
@@ -55,7 +93,7 @@ final class DictationSetupTests: XCTestCase {
         let f = DictationFixture()
         var modes: [DictationKeyMode] = []
         let setup = DictationSetup(settings: settings, permissions: permissions, controller: f.controller,
-                                   configureKey: { modes.append($0) }, requestFnPermission: {})
+                                   toolsAreChosen: { true }, configureKey: { modes.append($0) }, requestFnPermission: {})
         await permissions.refreshAndWait()
         setup.refresh()
         await f.waitFor(.idle)
@@ -88,7 +126,7 @@ final class DictationSetupTests: XCTestCase {
                     return true })
             let f = DictationFixture()
             let setup = DictationSetup(settings: settings, permissions: permissions, controller: f.controller,
-                configureKey: { _ in }, requestFnPermission: { requests.append("fn") })
+                toolsAreChosen: { true }, configureKey: { _ in }, requestFnPermission: { requests.append("fn") })
             await setup.requestAccess()
             XCTAssertEqual(requests, mode == .fn ? ["ax", "fn", "mic"] : ["ax", "mic"])
             f.controller.shutdown()

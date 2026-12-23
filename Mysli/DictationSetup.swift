@@ -5,15 +5,18 @@ final class DictationSetup {
     private let settings: Settings
     private let permissions: PermissionsManager
     private let controller: DictationController
+    private let toolsAreChosen: () -> Bool
     private let configureKey: (DictationKeyMode) -> Void
     private let requestFnPermission: () -> Void
     private var configuredMode: DictationKeyMode?
 
     init(settings: Settings, permissions: PermissionsManager, controller: DictationController,
+         toolsAreChosen: @escaping () -> Bool,
          configureKey: @escaping (DictationKeyMode) -> Void, requestFnPermission: @escaping () -> Void) {
         self.settings = settings
         self.permissions = permissions
         self.controller = controller
+        self.toolsAreChosen = toolsAreChosen
         self.configureKey = configureKey
         self.requestFnPermission = requestFnPermission
     }
@@ -29,7 +32,8 @@ final class DictationSetup {
         controller.setAccess(required.allGranted(in: permissions.snapshot))
         // After setAccess, so a new mode without its permission shows no error.
         if modeChanged { controller.restartInput() }
-        controller.setEnabled(settings.dictationEnabled)
+        // Dictation is on by default, and enabling it downloads a missing speech model.
+        controller.setEnabled(settings.dictationEnabled && toolsAreChosen())
     }
 
     func requestAccess() async {
