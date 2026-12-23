@@ -5,23 +5,44 @@ protocol HTTPTransport: Sendable {
 }
 
 /// No cache, no cookies, and no stored credentials, so a request carries only what Mysli puts in it,
-/// and no reply stays on disk.
+/// and no reply stays on disk. A request to 127.0.0.1 stays on this Mac: it uses no proxy, and it follows no
+/// redirect, so a 3xx reply comes back as it is. Only that exact host gets this session, not "localhost".
 struct URLSessionTransport: HTTPTransport {
     private let session: URLSession
+    private let loopbackSession: URLSession
 
     init() {
+        session = URLSession(configuration: Self.configuration())
+        let loopback = Self.configuration()
+        // An empty dictionary means no proxy. Nil means the proxy settings of macOS.
+        loopback.connectionProxyDictionary = [:]
+        loopbackSession = URLSession(configuration: loopback, delegate: RedirectRefuser(), delegateQueue: nil)
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let (data, response) = try await session(for: request).data(for: request)
+        guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        return (data, response)
+    }
+
+    func session(for request: URLRequest) -> URLSession {
+        request.url?.host() == OllamaChoice.host ? loopbackSession : session
+    }
+
+    private static func configuration() -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
-        session = URLSession(configuration: configuration)
+        return configuration
     }
+}
 
-    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await session.data(for: request)
-        guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        return (data, response)
+final class RedirectRefuser: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? {
+        nil
     }
 }
 
