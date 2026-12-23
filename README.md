@@ -677,7 +677,15 @@ xcodebuild -project Mysli.xcodeproj -scheme Mysli test
 
 The tests use fakes and temporary folders. They never capture the screen, touch your meetings folder, or download a model. The `Real*Tests` classes and the picture tests run only when you set their environment variables. The comment above each one gives its command.
 
-`just release` makes a release. First it uses your local `claude` (or `agy`) CLI to draft a plain-English entry in `site/src/data/changelog.json` (if you have not already prepared one with `just changelog`), lets you review or edit it, and commits and pushes it to `main`. `getmysli.app` shows the new version only when its release is public. Then it starts `.github/workflows/release.yml` on GitHub, which raises the patch number of the version, builds, signs, and notarizes the app, publishes `Mysli.dmg`, `Mysli.zip`, and `appcast.xml` with those same plain-English release notes, and updates the Homebrew cask. To raise the minor or the major number, run `just release minor` or `just release major`. A push to `main` makes no release.
+`just release` makes a release. First it uses your local `claude` (or `agy`) CLI to draft a plain-English entry in `site/src/data/changelog.json` (if you have not already prepared one with `just changelog`), lets you review or edit it, and commits and pushes it to `main`. Then it tests, builds, signs, and notarizes that commit on your Mac, in a copy in `~/Library/Caches/mysli-release`, so you can keep working. After that, it publishes `Mysli.dmg`, `Mysli.zip`, and `appcast.xml` with those same plain-English release notes, updates the Homebrew cask and `getmysli.app`, and checks the public files.
+
+- It raises the patch number of the version. To raise the minor or the major number, run `just release minor` or `just release major`.
+- A failed test on your Mac stops the release before it publishes a file. The release does not wait for tests on GitHub.
+- After a stop, run `just release` again on the same commit. It keeps the version and does only the missing steps.
+- `just release --dry-run` makes the signed and notarized files, but publishes nothing.
+- It needs the Developer ID certificate, the Sparkle key (account `mysli`), and the notary profile `mysli-notary` in your keychain, and `gh` with write access to both repositories.
+
+A push to `main` makes no release. When your Mac cannot make a release, start `.github/workflows/release.yml` by hand. It runs the tests itself. The Tests workflow runs only for pull requests and when you start it by hand.
 
 To test a branch without a release, `just install-local` builds the current checkout as a separate app, Mysli RC, and installs it as `/Applications/Mysli RC.app`, next to Mysli. It needs the Developer ID certificate in your keychain. Mysli RC has its own preferences, so a `defaults write` for it uses `io.github.christianvilen.mysli.rc`, and macOS asks again for its permissions. Its log files are in `~/Library/Logs/Mysli RC/`. It shares the downloaded models, the saved API keys, and by default the meetings folder with Mysli. Both apps use the same shortcuts and the Fn key, so run only one of them at a time. A build without a release version, from `just install-local` or from Xcode, shows the newest tag plus `-local`, for example `1.2.0-local`, and never looks for updates.
 

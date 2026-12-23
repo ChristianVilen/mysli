@@ -8,7 +8,7 @@ Single source of truth for:
 
 Subcommands:
   validate               Validate site/src/data/changelog.json
-  next-version <bump>    Compute the next version (patch|minor|major), matching release.yml
+  next-version <bump>    Compute the next version (patch|minor|major) for scripts/release.sh, matching release.yml
   has <version>          Exit 0 if <version> already exists in changelog.json, else 1
   render <version>       Render clean Markdown release notes for <version>
   keep-released <tags>   Remove the entries without a public release (used by deploy-site.yml)

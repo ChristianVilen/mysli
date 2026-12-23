@@ -84,7 +84,7 @@ rebuild: clean build
 clean-caches:
     scripts/clean-caches.sh
 
-# The public release comes from .github/workflows/release.yml, not from here.
+# The public release comes from `just release`, not from here.
 # Needs the notary profile: xcrun notarytool store-credentials mysli-notary
 # Test the release steps on this Mac: notarize the release build and write Mysli.zip and Mysli.dmg.
 package-local notary_profile="mysli-notary": build-release
@@ -94,45 +94,9 @@ package-local notary_profile="mysli-notary": build-release
 changelog bump="patch":
     python3 scripts/changelog.py draft --bump {{bump}}
 
-# Make a public release: drafts plain-English changelog locally (if missing), pushes it, then starts
-# release.yml on GitHub (signs, notarizes, publishes DMG/zip/appcast, and updates the Homebrew cask).
-# getmysli.app shows the new version when the release is public.
-release bump="patch":
-    #!/bin/bash
-    set -euo pipefail
-    branch=$(git branch --show-current)
-    if [ "$branch" != "main" ]; then
-        echo "Switch to main before releasing (currently on '$branch')." >&2
-        exit 1
-    fi
-    dirty=$(git status --porcelain -- ':!site/src/data/changelog.json')
-    if [ -n "$dirty" ]; then
-        echo "Commit or stash other changes before releasing:" >&2
-        echo "$dirty" >&2
-        exit 1
-    fi
-    git fetch origin main --tags --quiet
-    behind=$(git rev-list --count HEAD..origin/main)
-    if [ "$behind" -gt 0 ]; then
-        echo "Local main is $behind commit(s) behind origin/main. Pull first." >&2
-        exit 1
-    fi
-    version=$(python3 scripts/changelog.py next-version "{{bump}}")
-    if ! python3 scripts/changelog.py has "$version"; then
-        python3 scripts/changelog.py draft "$version"
-    else
-        echo "Using existing plain-English changelog entry for V$version."
-    fi
-    if ! git diff --quiet -- site/src/data/changelog.json; then
-        python3 scripts/changelog.py validate
-        git add site/src/data/changelog.json
-        git commit -m "Update changelog for V$version"
-    fi
-    ahead=$(git rev-list --count origin/main..HEAD)
-    if [ "$ahead" -gt 0 ]; then
-        git push origin main
-    fi
-    gh workflow run release.yml -f bump={{bump}}
+# Make a public release on this Mac: `just release [patch|minor|major] [--dry-run]`. Run it again to continue after a stop
+release *args:
+    scripts/release.sh {{args}}
 
 # Mysli RC has its own bundle identifier and preferences and no update feed. It never touches /Applications/Mysli.app.
 # The old Mysli RC goes to the Trash.
