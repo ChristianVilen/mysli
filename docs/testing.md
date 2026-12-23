@@ -22,12 +22,12 @@ Mysli splits verification into separate layers so that fast checks stay fast whi
 
 `just test` runs `MysliTests` in parallel and then runs `scripts/check-tests.sh`.
 
-- Every test must stay under `0.1 s` (`scripts/check-tests.sh` fails above `0.15 s` unless the test is justified in `scripts/slow-tests-allowed.txt`).
+- Every test must stay under `0.1 s` (`scripts/check-tests.sh` fails above `0.15 s` unless the test is justified in `scripts/slow-tests-allowed.txt`). On a busy Mac (load average above the number of cores), a slow test is only a warning.
 - Tests in `just test` use fakes, temporary folders, and isolated defaults. They never touch the Keychain, the network, the login shell, real capture, EventKit, Teams Accessibility, notification delivery, permission prompts, model downloads, the log folder, or `~/mysli-meetings`.
 - `MysliTests/AudioFormatMatrixTests.swift` runs synthetic buffers (`1, 2, 3, 4, 5, 8, 9` channels, `8` to `96` kHz, Float32, Int16, and Int32, interleaved and non-interleaved) through `MultichannelMixer`, `AudioTrackWriter`, `ScreenCaptureRecording`, `DictationPCMAccumulator`, and `DictationMicrophone` without audio hardware or permissions.
 - `MysliTests/StateMachineTests.swift` runs deterministic seeded random action sequences against `RecordingClock`, `OrdinaryWindowActivation`, `MeetingRecorder`, and `DictationController` to catch ordering, sleep-assertion, folder-lock, and cleanup bugs.
 
-When to run: after every code change, before finishing any task, and on every pull request in CI. Wrap `xcodebuild` and `just test` with `lockf /tmp/mysli-xcodebuild.lock` when other agents run in parallel.
+When to run: one time before a merge into `main`, again when the code changes after that run, and on every pull request in CI. While you work, run only the affected classes with `just test-one <TestClass>`. Wrap `xcodebuild` and `just test` with `lockf /tmp/mysli-xcodebuild.lock` when other agents run in parallel.
 
 ## Layer 2: Contract tests (`just test-contract`)
 

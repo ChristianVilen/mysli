@@ -8,12 +8,12 @@ description: >-
 
 # Mysli Verification Guide
 
-## 1. Fast checks (every change)
+## 1. Fast checks
 
 ```bash
 just check-rules                      # <0.1s mechanical AGENTS.md checks
-just test-one <TestClass>             # targeted unit test
-just test                             # full fast XCTest suite + scripts/check-tests.sh
+just test-one <TestClass>             # targeted unit test, while you work
+just test                             # full fast XCTest suite + scripts/check-tests.sh, one time before the merge
 just test-stress                      # Thread Sanitizer + Main Thread Checker + random order
 just test-contract                    # opt-in macOS contract tests (fakes + real adapters, no prompts)
 just build-ui-tests                   # compile MysliUITests without touching the desktop
@@ -24,7 +24,7 @@ just site-check                       # when touching site/ (Biome + Astro build
 See `docs/testing.md` for what each layer proves, what it does not prove, and when to run it.
 
 `scripts/check-tests.sh` enforces:
-- Every test runs under `0.15 s` unless justified in `scripts/slow-tests-allowed.txt`.
+- Every test runs under `0.15 s` unless justified in `scripts/slow-tests-allowed.txt`. On a busy Mac this is only a warning.
 - `scripts/check-rules.sh` passes (`AGENTS.md` ≤ 150 lines, no `NSLog`, import boundaries, no signing/feed URLs in `project.pbxproj` or `Info.plist`).
 
 ## 2. Native UI snapshots (light & dark PNGs)

@@ -20,8 +20,12 @@ Keep this file short. Add a rule only when an agent would break it without being
 
 - Start agents and worktrees with `chasm agent new` (add `--branch <branch>` for a new worktree, or `--worktree <name>` for an existing one). Leave out `--harness`, so that they use the same agent program as the session that starts them. Name another one only when the user asks for it. Do not create worktrees with `workmux`, in `.claude/worktrees/`, or with an agent tool's worktree option.
 - Remove or merge worktrees with `chasm worktree remove` or `chasm worktree merge` (or `chasm agent remove`), so Chasm archives agents, closes terminals, and snapshots the checkout cleanly. Never pass `--delete-branch` to `gh pr merge` inside a Chasm worktree.
-- When multiple worktree agents run in parallel, wrap `xcodebuild` / `just test` with `lockf /tmp/mysli-xcodebuild.lock <cmd>` so only one test suite runs at a time and the 0.15 s per-test limit does not flake under CPU contention.
-- In this repository and its worktrees, agents can run `git add` and `git commit` without approval, and do not have to show the changes first. A merge into `main` and a push still need a yes from the user (decided by the user, 2026-12-23).
+- When multiple worktree agents run in parallel, wrap `xcodebuild` / `just test` with `lockf /tmp/mysli-xcodebuild.lock <cmd>` so only one test suite runs at a time.
+- In this repository and its worktrees, agents can run `git add` and `git commit` without approval, and do not have to show the changes first. A push still needs a yes from the user (decided by the user, 2026-12-23).
+- Merge a finished worktree into the local `main` without asking (decided by the user, 2026-12-23), with `chasm worktree merge --into main`. Finished means: a review is done and its findings are fixed, the branch is rebased onto `main`, and `just test` passes on that commit. Do not collect finished work on a shared branch. Never merge a prototype, or work that the user wants to try or decide on first.
+- Give each worktree one fix or one feature that can land alone. Do not start two worktrees that change the same large file. Start the second one after the first one lands.
+- Before a change that adds a type or spans more than about three files, send a short plan (types, who owns the state, files) to the session that started you, and continue after its answer. Without such a session, review the plan yourself first.
+- While you work, run only the affected tests (`just test-one <TestClass>`). Run the full `just test` one time before the merge, and again only when the code changes after it.
 
 ## Tests
 
@@ -30,7 +34,7 @@ Keep this file short. Add a rule only when an agent would break it without being
 - A fake of macOS must say in a comment where its behavior was seen: real run, Apple documentation, or not verified.
 - Do not test what cannot fail. That is a value written in the code (UI words, defaults, constant ranges), Apple framework behavior, or code that only passes a call on. Do test contracts with the outside: defaults keys, file formats on disk, and CLI arguments. Pin a measured value with one short test.
 - Never wait in real time. Inject the clock, the timer, the interval, or the limit.
-- Every test runs in under 0.1 s. `just test` runs the full suite and `scripts/check-tests.sh` (which also runs `scripts/check-rules.sh`). It fails for a test over 0.15 s without a reason in `scripts/slow-tests-allowed.txt`, for violated repo rules, or when this file is over 150 lines. XCTest adds up to about 0.12 s to some async tests at random, so the script allows that much.
+- Every test runs in under 0.1 s. `just test` runs the full suite and `scripts/check-tests.sh` (which also runs `scripts/check-rules.sh`). It fails for a test over 0.15 s without a reason in `scripts/slow-tests-allowed.txt`, for violated repo rules, or when this file is over 150 lines. XCTest adds up to about 0.12 s to some async tests at random, so the script allows that much. On a busy Mac (load average above the number of cores) a slow test is only a warning. Do not run the suite again for it, but make a test that your branch adds or changes faster. A slow test that your branch does not touch never stops a merge.
 - Make `setUp` and `tearDown` sync when they await nothing. In this test host, an `async` one costs 0.1 to 0.2 s for each test.
 - XCTest starts a passive host that never constructs `AppDelegate`, and `--uitesting` starts the isolated `SettingsPreviewAppDelegate`. `AppDelegate` has no test-mode branches.
 - Xcode Canvas uses the passive host in Debug builds. Use sample data and inert services in `#Preview`. Import SwiftUI in preview files so Xcode can compile the code it generates for the Canvas.

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Run after a full test run. Fails when a test takes more than the limit and
 # scripts/slow-tests-allowed.txt gives no reason for it, or when AGENTS.md
-# is over 150 lines.
+# is over 150 lines. On a busy Mac, a slow test is only a warning.
 #
 # Usage: scripts/check-tests.sh [result.xcresult]
 # Without an argument, it reads the newest test result in the DerivedData
@@ -34,13 +34,27 @@ durations=$(jq -r '
 [ -n "$durations" ] || { echo "$result has no test that ran." >&2; exit 2; }
 slow=$(awk -F'\t' -v limit="$limit" '($2 + 0) > limit' <<< "$durations")
 
+# Other builds on the Mac make every test slower, so the times prove nothing then.
+load=$(sysctl -n vm.loadavg | awk '{ print $2 }')
+cores=$(sysctl -n hw.ncpu)
+busy=0
+if awk -v l="$load" -v c="$cores" 'BEGIN { exit !(l > c) }'; then busy=1; fi
+
+unexplained=0
 while IFS=$'\t' read -r test seconds; do
     [ -n "$test" ] || continue
     if ! grep -Fq "$test" "$allowed"; then
         echo "Slow test without a reason in $allowed: $test ($seconds s)"
-        failed=1
+        unexplained=1
     fi
 done <<< "$slow"
+if [ "$unexplained" = 1 ]; then
+    if [ "$busy" = 1 ]; then
+        echo "Only a warning: the Mac is busy (load $load, $cores cores)."
+    else
+        failed=1
+    fi
+fi
 
 # An entry for a test that now meets the 0.1 s goal only makes the list longer.
 while read -r test _; do
