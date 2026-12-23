@@ -114,6 +114,8 @@ struct TranscriptText {
         var lengths: [Int] = []
         let body = NSMutableParagraphStyle()
         body.lineSpacing = 3
+        let headingFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        let speechFont = NSFont.systemFont(ofSize: Layout.textSize)
         for row in rows {
             let start = text.length
             switch row.content {
@@ -121,12 +123,12 @@ struct TranscriptText {
                 let langSuffix = row.languageCode.map { " · \($0.uppercased())" } ?? ""
                 let heading = "\(RecordedTime.format(row.at))  \(speaker.label)\(langSuffix)" + (isFinal ? "" : " · Draft") + "\n"
                 text.append(NSAttributedString(string: heading, attributes: [
-                    .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium),
+                    .font: headingFont,
                     .foregroundColor: Colors.speaker(speaker),
                 ]))
                 let speechSuffix = row.translation == nil ? "\n\n" : "\n"
                 text.append(NSAttributedString(string: MeetingPanelCopy.speech(words, isFinal: isFinal) + speechSuffix, attributes: [
-                    .font: NSFont.systemFont(ofSize: Layout.textSize),
+                    .font: speechFont,
                     .foregroundColor: isFinal ? NSColor.labelColor : NSColor.secondaryLabelColor,
                     .paragraphStyle: body,
                 ]))

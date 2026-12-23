@@ -266,9 +266,11 @@ final class MeetingTranscriptDrawer: NSView {
                 in: NSRange(location: replacement.location, length: (shown as NSString).length - replacement.location),
                 with: replacement.text)
             transcriptView.setSelectedRange(replacement.selection)
-            sizeTranscript()
             if selection.length > 0 { follow.scrolled(lastRowVisible: false) }
             follow.rowsChanged(from: oldCount, to: newRows.count)
+            // A hidden drawer opens with another size, and `opened` goes to the end.
+            guard !isHidden else { return }
+            sizeTranscript()
             if follow.isFollowing && !animates {
                 scrollToEnd()
             } else {
@@ -377,13 +379,35 @@ final class MeetingTranscriptDrawer: NSView {
         return clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: transcriptView.bounds.maxY), size: clip.bounds.size)).origin
     }
 
+    /// To lay out a long transcript takes longer than a frame. So while the panel moves, a transcript that follows gets
+    /// only the layout of its end, which is all that shows.
+    var isPanelMoving = false {
+        didSet {
+            guard oldValue, !isPanelMoving, !isHidden else { return }
+            let clip = scrollView.contentView
+            let fromEnd = end.y - clip.bounds.minY
+            ignoringScroll {
+                sizeTranscript()
+                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: end.y - fromEnd))
+                scrollView.reflectScrolledClipView(clip)
+            }
+        }
+    }
+
     private func sizeTranscript() {
         guard let container = transcriptView.textContainer, let manager = transcriptView.layoutManager else { return }
         let width = max(1, scrollView.contentSize.width)
         transcriptView.setFrameSize(NSSize(width: width, height: transcriptView.frame.height))
         container.containerSize = NSSize(width: max(1, width - 2 * transcriptView.textContainerInset.width),
                                          height: CGFloat.greatestFiniteMagnitude)
-        manager.ensureLayout(for: container)
+        if isPanelMoving, follow.isFollowing {
+            let length = transcriptView.textStorage?.length ?? 0
+            // About twice the text that fits. If it is not enough, the text view lays out more when it draws.
+            let end = min(length, Int(width * scrollView.contentSize.height / 60))
+            manager.ensureLayout(forCharacterRange: NSRange(location: length - end, length: end))
+        } else {
+            manager.ensureLayout(for: container)
+        }
         let height = max(scrollView.contentSize.height, ceil(manager.usedRect(for: container).height) + 2 * transcriptView.textContainerInset.height)
         transcriptView.setFrameSize(NSSize(width: width, height: height))
     }
@@ -393,8 +417,8 @@ final class MeetingTranscriptDrawer: NSView {
     func scrollTo(time: TimeInterval) {
         guard let range = transcript.rangeForRow(nearestTo: time) else { return }
         isGliding = false
-        sizeTranscript()
         follow.scrolled(lastRowVisible: false)
+        sizeTranscript()
         ignoringScroll {
             transcriptView.scrollRangeToVisible(range)
         }
@@ -597,6 +621,9 @@ final class MeetingTranscriptDrawer: NSView {
         transcriptView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         transcriptView.textContainerInset = NSSize(width: Layout.rowInset, height: 10)
         transcriptView.textContainer?.widthTracksTextView = true
+        transcriptView.layoutManager?.allowsNonContiguousLayout = true
+        // It would change the height of the text in the middle of a motion.
+        transcriptView.layoutManager?.backgroundLayoutEnabled = false
         transcriptView.setAccessibilityLabel(MeetingPanelCopy.transcriptLabel)
 
         scrollView.documentView = transcriptView

@@ -94,6 +94,7 @@ final class MeetingPanelMotion {
         put(content, at: place)
         if panel.frame != place.frame { panel.setFrame(place.frame, display: true) }
         view.layoutSubtreeIfNeeded()
+        view.body.drawer.isPanelMoving = false
         panel.invalidateShadow()
     }
 
@@ -133,6 +134,7 @@ final class MeetingPanelMotion {
         if content != .none { view.isPillJoined = true }
         setPictureOpacity(old)
         setBodyOpacity(opacity)
+        view.body.drawer.isPanelMoving = true
         put(content, at: place)
 
         let takesTurns = content != .none && view.picture != nil

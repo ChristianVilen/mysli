@@ -198,6 +198,31 @@ final class MeetingTranscriptMotionTests: XCTestCase {
         XCTAssertFalse(showsReturnToLive)
     }
 
+    func testAScrollWhileThePanelMovesKeepsItsPlaceWhenTheRestIsLaidOut() throws {
+        open(with: rows(200))
+        let manager = try XCTUnwrap(text.layoutManager)
+        drawer.isPanelMoving = true
+        window.setContentSize(NSSize(width: 460, height: 280))
+        drawer.layoutSubtreeIfNeeded()
+        XCTAssertLessThan(manager.firstUnlaidCharacterIndex(), (text.string as NSString).length)
+        XCTAssertLessThan(abs(distanceToEnd), 1)
+        XCTAssertFalse(showsReturnToLive)
+
+        clip.scroll(to: NSPoint(x: 0, y: clip.bounds.minY - 60))
+        XCTAssertTrue(showsReturnToLive)
+        func placeOfLastRow() -> CGFloat {
+            let glyph = manager.glyphIndexForCharacter(at: (text.string as NSString).range(of: "Row 199").location)
+            return manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY - clip.bounds.minY
+        }
+        let place = placeOfLastRow()
+        drawer.isPanelMoving = false
+
+        XCTAssertEqual(manager.firstUnlaidCharacterIndex(), (text.string as NSString).length)
+        XCTAssertEqual(placeOfLastRow(), place, accuracy: 1)
+        clip.scroll(to: .zero)
+        XCTAssertEqual(text.bounds.height, ceil(manager.usedRect(for: text.textContainer!).height) + 20, accuracy: 1)
+    }
+
     func testReduceMotionShowsTheEndAndTheNewRowAtOnce() {
         reduceMotion = true
         open(with: rows(12))

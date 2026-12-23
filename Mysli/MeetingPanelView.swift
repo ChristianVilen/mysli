@@ -176,7 +176,6 @@ final class MeetingPanelBody: NSView {
             oldValue?.removeFromSuperview()
             // Another window can take a view that leaves.
             oldValue?.isHidden = false
-            if let notes { addSubview(notes, positioned: .below, relativeTo: notesGrip) }
             showParts()
         }
     }
@@ -216,6 +215,8 @@ final class MeetingPanelBody: NSView {
     private func showParts() {
         drawer.isHidden = !content.showsTranscript
         drawer.hidesGrip = content == .transcriptAndNotes
+        // Notes join only when they show, so that nobody waits for a layout with another size.
+        if let notes, notes.superview !== self, content.showsNotes { addSubview(notes, positioned: .below, relativeTo: notesGrip) }
         notes?.isHidden = !content.showsNotes
         notesGrip.isHidden = !content.showsNotes
         splitDivider.isHidden = content != .transcriptAndNotes
