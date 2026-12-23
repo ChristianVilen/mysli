@@ -59,7 +59,11 @@ build-ui-tests:
 test-ui test="":
     scripts/test-ui.sh {{quote(test)}}
 
-# Run the same XCUITest smoke flows on this Mac (takes over mouse and keyboard)
+# Test the real, signed Mysli, or run one of these tests by name, in the Parallels test VM (safe while the desktop is in use)
+test-app test="":
+    scripts/test-app.sh {{quote(test)}}
+
+# Run the same XCUITest smoke flows as test-ui on this Mac (takes over mouse and keyboard)
 test-ui-here:
     scripts/test-ui-here.sh
 
