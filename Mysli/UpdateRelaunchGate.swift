@@ -17,7 +17,7 @@ final class UpdateRelaunchGate {
             switch dictation {
             case .startingMicrophone, .listening, .transcribing, .polishing, .stillWorking: return false
             case .disabled, .loading, .downloadingModel, .preparingModel, .idle, .pasted, .noSpeech, .microphoneSwitched, .unpolished,
-                 .error, .keyRejected, .focusChanged:
+                 .error, .keyRejected, .notPasted:
                 return true
             }
         }

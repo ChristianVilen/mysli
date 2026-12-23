@@ -61,7 +61,7 @@ final class DictationControllerTests: XCTestCase {
         await f.enable()
         f.paste.failure = DictationPasteError.write
         f.hold()
-        await f.waitFor(.error(.paste))
+        await f.waitUntilDone()
         XCTAssertTrue(f.controller.canPasteLast)
         f.controller.setEnabled(false)
         f.keys.fails = true
@@ -339,17 +339,43 @@ final class DictationControllerTests: XCTestCase {
             f.targeting.app = .init(pid: 2, name: "Chat")
             if atPolish { polishGate.resume(.polished(PasteText("polished")!)) } else { speechGate.resume(.text("as heard")) }
             await f.waitUntilDone()
-            XCTAssertEqual(f.controller.presentation, .focusChanged)
+            XCTAssertEqual(f.controller.presentation, .notPasted(.focusChanged, inHistory: true))
+            XCTAssertEqual(f.kept.map(\.value), ["polished"])
             XCTAssertTrue(f.paste.texts.isEmpty)
             XCTAssertEqual(f.polisher.requests.map(\.appName), ["Editor"])
             XCTAssertEqual(f.targeting.targetReads, [1])
             XCTAssertEqual(f.targeting.fieldReads, [])
             XCTAssertEqual(f.controller.lastDictation, LastDictation(heardText: "as heard", selectedText: PasteText("polished")!))
+            let shownAt = f.clock.now
+            f.clock.advance(to: shownAt + 3.9)
+            XCTAssertEqual(f.controller.presentation, .notPasted(.focusChanged, inHistory: true))
+            f.clock.advance(to: shownAt + 4)
+            XCTAssertEqual(f.controller.presentation, .idle)
             f.controller.pasteLastAgain()
             await f.waitUntilDone()
+            XCTAssertEqual(f.controller.presentation, .pasted)
             XCTAssertEqual(f.paste.texts.map(\.value), ["polished"])
+            XCTAssertEqual(f.kept.count, 1, "a pasted text is not kept")
             f.controller.shutdown()
         }
+    }
+
+    func testADictationCancelledDuringTheFieldCheckIsNotKept() async {
+        let f = DictationFixture()
+        let gate = DictationTestGate<Void>()
+        f.targeting.fieldGate = gate
+        await f.enable()
+        f.hold()
+        await gate.waitUntilEntered()
+        f.targeting.field = DictationTestTargeting.textField(2)
+        f.controller.cancel()
+        f.targeting.fieldGate = nil
+        gate.resume(())
+        // The next dictation ends after the cancelled one.
+        f.hold()
+        await f.waitFor(.pasted)
+        XCTAssertTrue(f.kept.isEmpty)
+        f.controller.shutdown()
     }
 
     func testAnotherFieldInTheSameAppStopsThePasteAndAFieldThatCannotBeReadLeavesTheAppCheck() async {
@@ -368,7 +394,7 @@ final class DictationControllerTests: XCTestCase {
             f.targeting.field = current
             polishGate.resume(.polished(PasteText("polished")!))
             await f.waitUntilDone()
-            XCTAssertEqual(f.controller.presentation, pastes ? .pasted : .focusChanged)
+            XCTAssertEqual(f.controller.presentation, pastes ? .pasted : .notPasted(.focusChanged, inHistory: true))
             XCTAssertEqual(f.paste.texts.count, pastes ? 1 : 0)
             XCTAssertEqual(f.targeting.fieldReads, released == nil ? [] : [1])
             f.controller.shutdown()
@@ -485,7 +511,7 @@ final class DictationControllerTests: XCTestCase {
         f.paste.failure = DictationTestError.failed
         await f.enable()
         f.hold()
-        await f.waitFor(.error(.paste))
+        await f.waitUntilDone()
         XCTAssertEqual(f.controller.lastDictation, LastDictation(heardText: "as heard", selectedText: PasteText("polished")!))
         f.controller.setEnabled(false)
         XCTAssertNotNil(f.controller.lastDictation)
@@ -517,10 +543,13 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertEqual(f.recorder.captures.count, 1)
         XCTAssertEqual(f.paste.texts.count, 1)
         f.paste.gate = nil
+        f.paste.failure = DictationTestError.failed
         gate.resume(())
         await f.paste.whenIdle()
+        f.paste.failure = nil
         f.controller.pasteLastAgain()
         await f.waitFor(.pasted)
+        XCTAssertTrue(f.kept.isEmpty, "a cancelled dictation is not kept")
         XCTAssertEqual(f.paste.texts.map(\.value), ["polished", "polished"])
         f.controller.shutdown()
     }
@@ -664,18 +693,46 @@ final class DictationControllerTests: XCTestCase {
         f.controller.shutdown()
     }
 
-    func testAPasteThatFailsTellsWhatHappenedToTheText() async {
-        for (error, problem) in [(DictationPasteError.snapshot, DictationProblem.clipboardNotSaved),
-                                 (.restore, .clipboardNotRestored), (.changed, .paste)] {
+    func testAPasteThatFailsKeepsTheTextAndTellsTheReasonAndThePlace() async {
+        let cases: [(any Error, DictationPasteBlock, Bool)] = [
+            (DictationPasteError.snapshot, .clipboardUnreadable, true),
+            (CGEventKeystrokeSender.Failure.notAllowed, .accessibilityOff, true),
+            (DictationPasteError.changed, .failed, true),
+            (DictationPasteError.changed, .failed, false),
+        ]
+        for (error, block, inHistory) in cases {
             let f = DictationFixture()
             f.paste.failure = error
+            f.historyTakesText = inHistory
             await f.enable()
             f.hold()
             await f.waitUntilDone()
-            XCTAssertEqual(f.controller.presentation, .error(problem))
-            XCTAssertTrue(f.controller.canPasteLast)
+            XCTAssertEqual(f.controller.presentation, .notPasted(block, inHistory: inHistory))
+            XCTAssertEqual(f.kept.map(\.value), ["polished"])
+
+            f.controller.pasteLastAgain()
+            await f.waitUntilDone()
+            XCTAssertEqual(f.controller.presentation, .notPasted(block, inHistory: inHistory))
+            XCTAssertEqual(f.kept.map(\.value), ["polished", "polished"])
+            let shownAt = f.clock.now
+            f.clock.advance(to: shownAt + 3.9)
+            XCTAssertEqual(f.controller.presentation, .notPasted(block, inHistory: inHistory))
+            f.clock.advance(to: shownAt + 4)
+            XCTAssertEqual(f.controller.presentation, .idle)
             f.controller.shutdown()
         }
+    }
+
+    func testAPastedTextWithALostClipboardIsNotKept() async {
+        let f = DictationFixture()
+        f.paste.failure = DictationPasteError.restore
+        await f.enable()
+        f.hold()
+        await f.waitUntilDone()
+        XCTAssertEqual(f.controller.presentation, .error(.clipboardNotRestored))
+        XCTAssertTrue(f.controller.canPasteLast)
+        XCTAssertTrue(f.kept.isEmpty)
+        f.controller.shutdown()
     }
 
     func testNoSpeechOffersQuickSwitchOnlyWhenAnotherMicrophoneIsConnected() async {

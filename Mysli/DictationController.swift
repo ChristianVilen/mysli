@@ -116,6 +116,8 @@ final class DictationController {
     private let now: () -> Double
     private let schedule: DictationSchedule
     private let prepareText: (String, String?, DictationTarget) async throws -> DictationPreparation?
+    /// Returns whether the text is now in Clipboard History.
+    private let keepUnpasted: (PasteText) -> Bool
     private var state = State.disabled
     private var hasAccess = true
     private var terminating = false
@@ -143,7 +145,8 @@ final class DictationController {
          speech: any DictationSpeechPreparing, polisher: any DictationPolishing,
          paster: any DictationPasting, targeting: any DictationTargeting, now: @escaping () -> Double,
          schedule: @escaping DictationSchedule,
-         prepareText: @escaping (String, String?, DictationTarget) async throws -> DictationPreparation?) {
+         prepareText: @escaping (String, String?, DictationTarget) async throws -> DictationPreparation?,
+         keepUnpasted: @escaping (PasteText) -> Bool) {
         self.keys = keys
         self.recorder = recorder
         self.microphones = microphones
@@ -155,6 +158,7 @@ final class DictationController {
         self.now = now
         self.schedule = schedule
         self.prepareText = prepareText
+        self.keepUnpasted = keepUnpasted
     }
 
     var presentation: DictationPresentation {
@@ -480,8 +484,10 @@ final class DictationController {
                 lastDictation = LastDictation(heardText: heard, selectedText: selected)
                 if let change = await focusChange(since: target) {
                     guard owns(work) else { return }
-                    Log.dictation.notice("Not pasted: \(change)")
-                    showNotice(.focusChanged, ready: ready)
+                    let inHistory = keepUnpasted(selected)
+                    Log.dictation.notice("Not pasted: \(change), kept in clipboard history=\(inHistory)")
+                    showNotice(.notPasted(.focusChanged, inHistory: inHistory), ready: ready,
+                               duration: NoticeDuration.instruction)
                     return
                 }
                 await deliver(selected, work: work, ready: ready, notice: notice)
@@ -525,8 +531,14 @@ final class DictationController {
         } catch {
             guard owns(work) else { return }
             let step = (error as? DictationPasteError).map { String(describing: $0) } ?? String(describing: type(of: error))
-            Log.dictation.error("Paste failed (\(step, privacy: .public))")
-            showNotice(.error(DictationProblem(pasting: error)), ready: ready, duration: NoticeDuration.instruction)
+            guard let block = DictationPasteBlock(error) else {
+                Log.dictation.error("Paste failed (\(step, privacy: .public))")
+                showNotice(.error(.clipboardNotRestored), ready: ready, duration: NoticeDuration.instruction)
+                return
+            }
+            let inHistory = keepUnpasted(text)
+            Log.dictation.error("Paste failed (\(step, privacy: .public)), kept in clipboard history=\(inHistory)")
+            showNotice(.notPasted(block, inHistory: inHistory), ready: ready, duration: NoticeDuration.instruction)
         }
     }
 

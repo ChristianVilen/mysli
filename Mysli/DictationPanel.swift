@@ -651,9 +651,12 @@ private extension DictationPresentation {
             let reason = "\(provider.title) did not accept the key"
             return .init(symbol: "exclamationmark.triangle", accessibilityLabel: "Dictation pasted without polish. \(reason)",
                          content: .message(reason))
-        case .focusChanged:
-            return .init(symbol: "hand.raised", accessibilityLabel: "Dictation not pasted because the focus changed",
-                         content: .message("Not pasted: the focus changed"))
+        case .notPasted(let block, let inHistory):
+            let isFailure = block != .focusChanged
+            return .init(symbol: isFailure ? "xmark.octagon" : "hand.raised",
+                         accessibilityLabel: block.accessibilityLabel(inHistory: inHistory),
+                         content: .message(block.message(inHistory: inHistory)),
+                         symbolColor: isFailure ? .systemRed : .labelColor)
         case .noSpeech(let microphone, let canSwitchMicrophone):
             return .init(symbol: "mic.slash",
                          accessibilityLabel: microphone.map { "No speech from \($0)" } ?? "No speech",

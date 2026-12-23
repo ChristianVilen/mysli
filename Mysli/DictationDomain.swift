@@ -320,28 +320,67 @@ enum DictationPresentation: Equatable {
     case stillWorking
     case error(DictationProblem)
     case keyRejected(LLMProvider)
-    /// The app or the field that had focus at key release lost it, so nothing was pasted.
+    /// Nothing was pasted. The text is the last dictation, and `inHistory` tells whether Clipboard History has it too.
+    case notPasted(DictationPasteBlock, inHistory: Bool)
+}
+
+/// Why nothing was pasted. A log can show the case name.
+enum DictationPasteBlock: String, CaseIterable, PublicLogValue {
+    /// The app or the field that had focus at key release lost it.
     case focusChanged
+    case accessibilityOff
+    /// The old clipboard has content that Mysli cannot read, so a paste would lose it.
+    case clipboardUnreadable
+    case failed
+
+    /// Nil when the text was pasted and only the old clipboard did not come back.
+    init?(_ error: Error) {
+        switch error {
+        case DictationPasteError.restore: return nil
+        case DictationPasteError.snapshot: self = .clipboardUnreadable
+        case CGEventKeystrokeSender.Failure.notAllowed: self = .accessibilityOff
+        default: self = .failed
+        }
+    }
+
+    var description: String { rawValue }
+
+    func message(inHistory: Bool) -> String {
+        let reason: String
+        switch self {
+        case .focusChanged, .failed:
+            return inHistory ? "Not pasted: saved in Clipboard History" : "Not pasted: see Last Dictation on Home"
+        // `MysliPermission.accessibility.title` does not fit: from macOS 27.3 it is System & App Protection Override.
+        case .accessibilityOff: reason = "no permission to paste"
+        // "the clipboard cannot be read" does not fit in the pill.
+        case .clipboardUnreadable: reason = "clipboard not readable"
+        }
+        return "Not pasted: \(reason). \(Self.place(inHistory: inHistory))"
+    }
+
+    func accessibilityLabel(inHistory: Bool) -> String {
+        let reason = switch self {
+        case .focusChanged: "the focus changed"
+        case .accessibilityOff: "\(Bundle.main.appName) has no permission to paste"
+        case .clipboardUnreadable: "the clipboard cannot be read"
+        case .failed: "the paste failed"
+        }
+        return "Dictation not pasted because \(reason). \(Self.place(inHistory: inHistory))"
+    }
+
+    private static func place(inHistory: Bool) -> String {
+        inHistory ? "Saved in Clipboard History" : "See Last Dictation on Home"
+    }
 }
 
 /// Why a dictation failed. A log can show the case name.
 enum DictationProblem: String, CaseIterable, PublicLogValue {
-    case microphonePermission, microphone, shortcut, speechModel, transcription, paste
-    /// The old clipboard has content that Mysli cannot read, so a paste would lose it.
-    case clipboardNotSaved
+    case microphonePermission, microphone, shortcut, speechModel, transcription
     /// The text was pasted, but the old clipboard did not come back.
     case clipboardNotRestored
 
     init(_ failure: DictationCaptureFailure) {
         self = failure == .permission ? .microphonePermission : .microphone
-    }
-
-    init(pasting error: Error) {
-        switch error as? DictationPasteError {
-        case .snapshot: self = .clipboardNotSaved
-        case .restore: self = .clipboardNotRestored
-        case .changed, .write, nil: self = .paste
-        }
     }
 
     var description: String { rawValue }
@@ -353,8 +392,6 @@ enum DictationProblem: String, CaseIterable, PublicLogValue {
         case .shortcut: "The dictation key is not available"
         case .speechModel: "The speech model did not load. Hold the key to try again"
         case .transcription: "The speech could not be turned into text"
-        case .paste: "Not pasted. Copy the text from Home in \(Bundle.main.appName)"
-        case .clipboardNotSaved: "Not pasted: the clipboard cannot be saved. Copy some text first"
         case .clipboardNotRestored: "Pasted, but the old clipboard is lost"
         }
     }

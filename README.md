@@ -400,9 +400,10 @@ If the selected API provider does not accept your key, Mysli pastes the text tha
 - After the paste, a triangle means that the text was pasted without polish. A cross means an error, and the pill tells the reason.
 - If the speech model does not load, hold the key again to try the load again.
 - **No speech** means that Mysli found no speech, so it pastes nothing. The notice names the microphone that it used. When another microphone is connected, the notice also offers **Switch** so you can pick a different microphone on the spot. This is the same choice as in Settings, so it also applies to meetings.
-- Mysli pastes only into the app and the field that had focus when you released the key. **Not pasted: the focus changed** means that you moved to another app or field before the paste. The text stays in memory.
+- Mysli pastes only into the app and the field that had focus when you released the key. If you move to another app or field before the paste, Mysli pastes nothing, and the pill shows a raised hand.
+- If Mysli does not paste a finished dictation, it saves the text as the newest item in [Clipboard History](#clipboard-history), and the pill shows **Not pasted: saved in Clipboard History**. This also applies when the paste fails. If the clipboard cannot be read or Mysli has no permission to paste, the pill also tells that reason. When the **Clipboard history** tool is off, or it does not take the text, the pill shows **Not pasted: see Last Dictation on Home**.
 - To use the last text again, click **Copy** under **Last Dictation** on **Home**, or choose **Paste Last Dictation** in [Launcher](#launcher). Neither sends a new request.
-- Mysli restores your previous clipboard after an app reads the text, or after about one second if no app reads it. It does not restore it if you copied something new. If Mysli cannot save the clipboard content first, it pastes nothing. Dictation adds nothing to clipboard history.
+- Mysli restores your previous clipboard after an app reads the text, or after about one second if no app reads it. It does not restore it if you copied something new. If Mysli cannot save the clipboard content first, it pastes nothing. Mysli does not add a pasted dictation to Clipboard History.
 
 ### Choose the microphone
 
@@ -511,7 +512,7 @@ Mysli tries again within a few seconds, and the rows change. It never changes ma
 
 Press `Shift+Command+C` to open a list of recent copies, newest first. Type to filter the list, select an item with the arrow keys, and press Return to paste it into the app that you used. A preview pane on the right shows the selected item — full scrollable text or a larger image preview — along with compact metadata such as character count or dimensions and when it was copied. For formatted text, Mysli first asks whether to keep the formatting. Paste without formatting is selected, so a second Return pastes plain text.
 
-Mysli records text and images, including its own screenshots. It skips empty copies, text that is only white space, and copies that a password manager marks as concealed or transient.
+Mysli records text and images, including its own screenshots. It also saves a [dictation](#dictate) that it could not paste. It skips empty copies, text that is only white space, and copies that a password manager marks as concealed or transient.
 
 The history stays in memory and is never written to disk, so a restart empties it. It holds at most 100 items and about 100 MB. Over 100 MB, it drops the oldest images first, and then the oldest text. Mysli does not record an item over 50 MB.
 
@@ -659,7 +660,7 @@ To watch the messages in the macOS log, run:
 
 - Mysli takes its shortcuts in every app while the tool is on, also in apps that use the same keys. Turn the tool off to give the keys back.
 - With the macOS screenshot shortcuts off, `Shift+Command+3` and `Shift+Command+4` do nothing after you quit Mysli. Turn them on again in System Settings.
-- Password fields and apps that block simulated paste can prevent automatic paste. For clipboard history, the selected item stays on the clipboard, so you can press Command-V. For dictation, Mysli restores the previous clipboard contents. To get the dictated text, click **Copy** under **Last Dictation** on **Home**.
+- Password fields and apps that block simulated paste can prevent automatic paste. For clipboard history, the selected item stays on the clipboard, so you can press Command-V. For dictation, Mysli restores the previous clipboard contents. Mysli cannot see that the app blocked the paste, so it does not save the text in Clipboard History. To get the dictated text, click **Copy** under **Last Dictation** on **Home**.
 - Some windows cannot be tiled: windows of apps that refuse Accessibility moves, and the panels of Mysli. The shortcut then does nothing.
 - On speakers, a repeated line of fewer than 3 words can stay in the transcript as yours.
 - A meeting recording is tied to a display. If that display goes away, the recording stops and Mysli makes notes from what it has.

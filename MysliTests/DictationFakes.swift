@@ -210,6 +210,7 @@ final class DictationTestTargeting: DictationTargeting {
     var field: DictationField? = textField(1)
     private(set) var targetReads: [Int32?] = []
     private(set) var fieldReads: [Int32] = []
+    var fieldGate: DictationTestGate<Void>?
     func frontApp() -> DictationFrontApp? { app }
     func target(in app: DictationFrontApp?) async -> DictationTarget {
         targetReads.append(app?.pid)
@@ -217,6 +218,7 @@ final class DictationTestTargeting: DictationTargeting {
     }
     func focusedField(pid: Int32) async -> DictationField? {
         fieldReads.append(pid)
+        if let fieldGate { await fieldGate.value() }
         return field
     }
 }
@@ -237,6 +239,9 @@ final class DictationFixture {
     var textGate: DictationTestGate<Void>?
     var noContent = false
     var finalText: PasteText?
+    var kept: [PasteText] = []
+    /// False stands for Clipboard History that is off or refuses the text.
+    var historyTakesText = true
     init() {
         microphones.devices = MicrophoneDevices(all: [], systemDefault: nil)
     }
@@ -252,6 +257,10 @@ final class DictationFixture {
             if let finalText = self.finalText { return .final(finalText) }
             return .polish(DictationPolishRequest(localText: PasteText("local")!, correctSpellings: ["Mysli"],
                                                 appName: target.app?.name ?? "", precedingText: nil))
+        },
+        keepUnpasted: {
+            self.kept.append($0)
+            return self.historyTakesText
         }
     )
 

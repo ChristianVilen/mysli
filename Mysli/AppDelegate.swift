@@ -101,7 +101,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                 language: { [settings] in settings.dictationLanguage }),
         polisher: dictationPolisher, paster: dictationPasteboard, targeting: dictationContext,
         now: { ProcessInfo.processInfo.systemUptime }, schedule: { DictationTimer.schedule($0, $1) },
-        prepareText: { [dictationContext] in await dictationContext.prepareText($0, languageCode: $1, for: $2) })
+        prepareText: { [dictationContext] in await dictationContext.prepareText($0, languageCode: $1, for: $2) },
+        keepUnpasted: { [clipboardHistory] in clipboardHistory.keep($0.value) })
     private lazy var dictationPanel = DictationPanel()
     private lazy var dictationSetup = DictationSetup(settings: settings, permissions: permissions, controller: dictation,
         configureKey: { [dictationKeys] in dictationKeys.configure(mode: $0) },

@@ -27,6 +27,7 @@ final class DictationPanelTests: XCTestCase {
         defer { panel.close() }
         let microphone = "Someone’s AirPods Pro"
         for state in DictationProblem.allCases.map(DictationPresentation.error)
+            + notPastedStates.map(\.state)
             + [.stillWorking, .noSpeech(microphone: microphone), .noSpeech(microphone: microphone, canSwitchMicrophone: true)] {
             panel.show(state)
             panel.contentView?.layoutSubtreeIfNeeded()
@@ -67,13 +68,13 @@ final class DictationPanelTests: XCTestCase {
                                    reduceTransparency: { true }, reduceMotion: { true })
         defer { panel.close() }
         var symbols: Set<String> = []
-        for notice in [DictationPresentation.unpolished, .error(.paste), .noSpeech(microphone: nil)] {
+        for notice in [DictationPresentation.unpolished, .notPasted(.failed, inHistory: true), .noSpeech(microphone: nil)] {
             panel.show(notice)
             symbols.insert(panel.stateSymbol)
             XCTAssertEqual(visibleText(panel).filter { !$0.isEmpty }.count, 1, "\(notice)")
         }
         XCTAssertEqual(symbols.count, 3)
-        panel.show(.error(.paste))
+        panel.show(.notPasted(.failed, inHistory: true))
         let noticeWidth = panel.frame.width
         panel.show(.transcribing)
         panel.layoutIfNeeded()
@@ -485,6 +486,13 @@ final class DictationPanelTests: XCTestCase {
         XCTAssertFalse(panel.checkmark.isShown)
     }
 
+    private var notPastedStates: [(name: String, state: DictationPresentation)] {
+        DictationPasteBlock.allCases.flatMap { block in
+            [("not-pasted-\(block)-history", .notPasted(block, inHistory: true)),
+             ("not-pasted-\(block)-home", .notPasted(block, inHistory: false))]
+        }
+    }
+
     private func waveStarts(_ panel: DictationPanel) -> [CFTimeInterval] {
         (panel.meter.layer?.sublayers ?? []).compactMap { $0.animation(forKey: DictationWaveformView.waveKey)?.beginTime }
     }
@@ -518,7 +526,8 @@ final class DictationPanelTests: XCTestCase {
                                   ("quiet", .noSpeech(microphone: "MacBook Pro Microphone")),
                                   ("quiet-switch", .noSpeech(microphone: "MacBook Pro Microphone", canSwitchMicrophone: true)),
                                   ("starting", .startingMicrophone), ("busy", .stillWorking)]
-                + DictationProblem.allCases.map({ ("error-\($0)", .error($0)) }) {
+                + DictationProblem.allCases.map({ ("error-\($0)", .error($0)) })
+                + notPastedStates {
                 panel.show(state)
                 for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                     panel.appearance = NSAppearance(named: appearance)
