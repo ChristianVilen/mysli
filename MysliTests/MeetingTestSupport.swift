@@ -1,9 +1,61 @@
+import AVFAudio
 import AppKit
 import XCTest
+import os
 @testable import Mysli
 
 struct TestError: LocalizedError {
     let errorDescription: String?
+}
+
+extension Log {
+    static func meeting(into lines: OSAllocatedUnfairLock<[LogLine]>) -> Log {
+        Log(category: "meeting", output: LogOutput(unified: { line in lines.withLock { $0.append(line) } }))
+    }
+}
+
+/// Equal samples in a row in a track file.
+struct SampleRun: Equatable, CustomStringConvertible {
+    let value: Int16
+    let count: Int
+    init(_ value: Int16, _ count: Int) { self.value = value; self.count = count }
+    var description: String { "\(value) × \(count)" }
+}
+
+extension XCTestCase {
+    /// A recording without a capture: the test calls its sample callback. An interruption fails the test.
+    @MainActor
+    func makeRecording(into meeting: MeetingFolder, clock: RecordingClock, log: Log = .meeting,
+                       hostNow: @escaping () -> HostTime = HostTime.now) throws -> ScreenCaptureRecording {
+        try ScreenCaptureRecording(meeting: meeting, clock: clock, log: log, hostNow: hostNow) { reason in
+            XCTFail("Synthetic audio interrupted the recording: \(reason)")
+        }
+    }
+
+    func runLengths(in url: URL) throws -> [SampleRun] {
+        try samples(in: url).reduce(into: []) { runs, sample in
+            if let last = runs.last, last.value == sample {
+                runs[runs.count - 1] = SampleRun(sample, last.count + 1)
+            } else {
+                runs.append(SampleRun(sample, 1))
+            }
+        }
+    }
+
+    /// Reads in a loop: one `read(into:)` of a 48 320-frame file returned only 47 104 frames.
+    func samples(in url: URL) throws -> [Int16] {
+        let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: true)
+        XCTAssertEqual(file.processingFormat.sampleRate, 16_000)
+        let chunk = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16_000))
+        var samples: [Int16] = []
+        while file.framePosition < file.length {
+            try file.read(into: chunk)
+            guard chunk.frameLength > 0 else { break }
+            samples += UnsafeBufferPointer(start: try XCTUnwrap(chunk.int16ChannelData)[0], count: Int(chunk.frameLength))
+        }
+        XCTAssertEqual(samples.count, Int(file.length), "frames read")
+        return samples
+    }
 }
 
 let defaultNotes = "## Summary\nShip Friday."

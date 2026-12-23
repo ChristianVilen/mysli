@@ -185,16 +185,10 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
     private let log: Log
     private let hostNow: () -> HostTime
 
-    typealias MicrophoneUpdate = @MainActor (String?) async throws -> Void
     /// How long after a change of the microphone its buffers can still overlap what is written.
     private static let realignTime: TimeInterval = 5
-    /// Capture IDs. Nil is the system default.
-    @MainActor private var requestedMicrophone: String?
-    @MainActor private var appliedMicrophone: String?
-    @MainActor private var isUpdatingMicrophone = false
-    @MainActor private var microphoneCaptureID: (String) -> String? = { $0 }
     /// Nil before the capture starts and after it stops.
-    @MainActor private var updateMicrophone: MicrophoneUpdate?
+    @MainActor private var microphoneSwitch: MicrophoneSwitch?
 
     /// The latest clock from the controller. Both outputs stamp buffers on the host clock
     /// (measured), so one clock cuts both tracks on one timeline. The queue copies it once
@@ -227,46 +221,21 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
     }
 
     /// `applied` is the microphone that the capture starts with. `captureID` gives the ID that macOS
-    /// takes for a CoreAudio UID, or nil when it has none. `update` changes the running stream.
+    /// takes for a CoreAudio UID, or nil when it has none. `update` changes the running stream, and
+    /// `limit` calls its argument when macOS had enough time to answer one update.
     @MainActor
-    func acceptMicrophoneChanges(from applied: String?, captureID: @escaping (String) -> String?,
-                                 update: @escaping MicrophoneUpdate) {
-        requestedMicrophone = applied
-        appliedMicrophone = applied
-        microphoneCaptureID = captureID
-        updateMicrophone = update
-    }
-
-    @MainActor
-    func useMicrophone(_ id: String?) {
-        requestedMicrophone = id.flatMap(microphoneCaptureID)
-        guard !isUpdatingMicrophone, updateMicrophone != nil, requestedMicrophone != appliedMicrophone else { return }
-        isUpdatingMicrophone = true
-        Task { await applyRequestedMicrophone() }
-    }
-
-    /// One update at a time, so that the last request wins. After a failure it stops, unless the user
-    /// chose another microphone in the meantime.
-    @MainActor
-    private func applyRequestedMicrophone() async {
-        defer { isUpdatingMicrophone = false }
-        while let updateMicrophone, requestedMicrophone != appliedMicrophone {
-            let id = requestedMicrophone
-            // Never the ID: it can hold the name of the device.
-            let name = id == nil ? "system default" : "chosen microphone"
-            do {
-                try await updateMicrophone(id)
-            } catch {
-                log.error("The recording could not change to the \(name, privacy: .public): \(ErrorTag(error))")
-                guard requestedMicrophone != id else { return }
-                continue
-            }
-            guard self.updateMicrophone != nil else { return }
-            appliedMicrophone = id
+    func acceptMicrophoneChanges(
+        from applied: String?, captureID: @escaping (String) -> String?, update: @escaping MicrophoneSwitch.Update,
+        limit: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = { MeetingRecorder.after(15, $0) }) {
+        microphoneSwitch = MicrophoneSwitch(from: applied, captureID: captureID, update: update,
+                                            limit: limit, log: log) { [weak self] in
+            guard let self else { return }
             microphoneChanged(at: hostNow())
-            log.notice("The recording changed to the \(name, privacy: .public)")
         }
     }
+
+    @MainActor
+    func useMicrophone(_ id: String?) { microphoneSwitch?.request(id) }
 
     /// Buffers of the new device can come before this runs, and buffers of the old one a little after it.
     private func microphoneChanged(at time: HostTime) {
@@ -460,7 +429,8 @@ final class ScreenCaptureRecording:NSObject, ActiveRecording, SCStreamOutput, SC
 
     @MainActor
     private func stopStream() {
-        updateMicrophone = nil
+        microphoneSwitch?.stop()
+        microphoneSwitch = nil
         stream?.stopCapture { [log] error in
             if let error { log.error("Could not stop the capture stream: \(ErrorTag(error))") }
         }

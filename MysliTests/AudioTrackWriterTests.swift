@@ -399,109 +399,11 @@ final class AudioTrackWriterTests: XCTestCase {
     }
 
     @MainActor
-    func testTheRecordingAppliesTheLatestMicrophoneOneUpdateAtATimeAndNoneForTheOneInUse() async throws {
-        let recording = try makeRecording(
-            into: MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: Date()),
-            clock: RecordingClock(origin: HostTime(seconds: 0)))
-        defer { recording.stop() }
-        let updates = FakeMicrophoneUpdates()
-        recording.acceptMicrophoneChanges(from: nil, captureID: { $0 == "unknown" ? nil : $0 }, update: updates.update)
-
-        recording.useMicrophone(nil)
-        recording.useMicrophone("unknown")
-        recording.useMicrophone("desk")
-        await waitUntil { !updates.ids.isEmpty }
-        recording.useMicrophone("usb")
-        recording.useMicrophone("headset")
-        XCTAssertEqual(updates.ids, ["desk"], "System Default is in use already, and an update waits for the last one")
-        await updates.finish()
-        await updates.finish()
-        XCTAssertEqual(updates.ids, ["desk", "headset"])
-
-        recording.useMicrophone(nil)
-        await waitUntil { updates.ids.count == 3 }
-        recording.stop()
-        recording.useMicrophone("desk")
-        await updates.finish()
-        for _ in 0..<10 { await Task.yield() }
-        XCTAssertEqual(updates.ids, ["desk", "headset", nil], "nothing after Stop")
-    }
-
-    @MainActor
-    func testAFailedMicrophoneUpdateKeepsTheRecordingAndTheNextCheckTriesAgain() async throws {
-        let meeting = try MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: Date())
-        let logged = OSAllocatedUnfairLock(initialState: [LogLine]())
-        let recording = try makeRecording(into: meeting, clock: RecordingClock(origin: HostTime(seconds: 0)),
-                                          log: log(into: logged))
-        let updates = FakeMicrophoneUpdates()
-        recording.acceptMicrophoneChanges(from: nil, captureID: { $0 }, update: updates.update)
-        let microphone = try buffer([1_000, 1_000, 1_000, 1_000], at: 0)
-
-        recording.useMicrophone("desk")
-        await updates.finish(throwing: TestError(errorDescription: "Desk Mic is busy"))
-        await waitUntil { logged.withLock { $0.contains { $0.level == .error } } }
-        recording.queue.sync { recording.stream(stream, didOutputSampleBuffer: microphone, of: .microphone) }
-        XCTAssertNil(recording.endInterruption)
-        recording.useMicrophone("desk")
-        await updates.finish()
-        recording.stop()
-
-        XCTAssertEqual(updates.ids, ["desk", "desk"])
-        XCTAssertEqual(try runLengths(in: meeting.audioURL(.microphone)), [SampleRun(1_000, 4)])
-        for line in logged.withLock({ $0 }) {
-            XCTAssertFalse(line.message.lowercased().contains("desk"), "a device in the log: \(line.message)")
-        }
-    }
-
-    /// A headset hears no echo. The filter of the speakers would put an inverted echo into its silence.
-    @MainActor
-    func testAMicrophoneOfTheSameFormatStartsWithoutTheEchoFilterOfTheOldOneAndLosesNoSamples() async throws {
-        let meeting = try MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: Date())
-        let logged = OSAllocatedUnfairLock(initialState: [LogLine]())
-        let change = 16_000, end = 19_200, chunk = 320
-        let recording = try makeRecording(into: meeting, clock: RecordingClock(origin: HostTime(seconds: 0)),
-                                          log: log(into: logged), hostNow: { HostTime(seconds: 1) })
-        recording.acceptMicrophoneChanges(from: nil, captureID: { $0 }) { _ in }
-        var state: UInt64 = 42
-        let system = (0..<end).map { _ -> Int16 in
-            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int16(Double(Int32(bitPattern: UInt32(truncatingIfNeeded: state >> 32))) / 2_147_483_648 * 12_000)
-        }
-        let speakers = (0..<change).map { $0 < 160 ? 0 : system[$0 - 160] / 2 }
-        func send(_ samples: [Int16], from start: Int, of type: SCStreamOutputType) throws {
-            let buffer = try buffer(Array(samples[start..<start + chunk]), at: Double(start) / 16_000)
-            recording.queue.sync { recording.stream(stream, didOutputSampleBuffer: buffer, of: type) }
-        }
-
-        for start in stride(from: 0, to: change - chunk, by: chunk) {
-            try send(system, from: start, of: .audio)
-            try send(speakers, from: start, of: .microphone)
-        }
-        // The canceller holds this buffer back, because the system audio of that time is not there yet.
-        try send(speakers, from: change - chunk, of: .microphone)
-        let lines = logged.withLock { $0.count }
-        recording.useMicrophone("headset")
-        await waitUntil { logged.withLock { $0.count > lines } }
-        try send(system, from: change - chunk, of: .audio)
-        let headset = [Int16](repeating: 0, count: end)
-        for start in stride(from: change - 4 * chunk, to: end, by: chunk) {
-            if start >= change { try send(system, from: start, of: .audio) }
-            try send(headset, from: start, of: .microphone)
-        }
-        recording.stop()
-
-        let written = try samples(in: meeting.audioURL(.microphone))
-        XCTAssertEqual(written.count, end, "the overlap of 80 ms is dropped")
-        XCTAssertTrue(written[(change - chunk)..<change].contains { $0 != 0 }, "the held samples are in the file")
-        XCTAssertLessThan(written[change...].map { abs(Int32($0)) }.max() ?? 0, 10, "echo in the silence of the headset")
-    }
-
-    @MainActor
     func testTheLogGivesTheFormatOfTheFirstBufferAndEachChangeOnce() throws {
         let logged = OSAllocatedUnfairLock(initialState: [LogLine]())
         let recording = try makeRecording(
             into: MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: Date()),
-            clock: RecordingClock(origin: HostTime(seconds: 0)), log: log(into: logged))
+            clock: RecordingClock(origin: HostTime(seconds: 0)), log: .meeting(into: logged))
         defer { recording.stop() }
         let samples = [Int16](repeating: 100, count: 160)
         let buffers = try [
@@ -550,7 +452,7 @@ final class AudioTrackWriterTests: XCTestCase {
         let interrupted = expectation(description: "the recording stopped")
         let recording = try ScreenCaptureRecording(
             meeting: MeetingFolder.create(in: makeTemporaryDirectory(), startingAt: Date()),
-            clock: RecordingClock(origin: HostTime(seconds: 0)), log: log(into: logged)) { _ in interrupted.fulfill() }
+            clock: RecordingClock(origin: HostTime(seconds: 0)), log: .meeting(into: logged)) { _ in interrupted.fulfill() }
         defer { recording.stop() }
         var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 16_000),
                                         presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
@@ -783,39 +685,6 @@ final class AudioTrackWriterTests: XCTestCase {
     /// Never started: tests call the recording's sample callback on its queue themselves.
     private lazy var stream = SCStream(filter: SCContentFilter(), configuration: SCStreamConfiguration(), delegate: nil)
 
-    @MainActor
-    private func makeRecording(into meeting: MeetingFolder, clock: RecordingClock, log: Log = .meeting,
-                               hostNow: @escaping () -> HostTime = HostTime.now) throws -> ScreenCaptureRecording {
-        try ScreenCaptureRecording(meeting: meeting, clock: clock, log: log, hostNow: hostNow) { reason in
-            XCTFail("Synthetic audio interrupted the recording: \(reason)")
-        }
-    }
-
-    /// Fake of `SCStream.updateConfiguration`. That it can fail and that it answers late is from the Apple
-    /// documentation. Not verified in a real recording.
-    @MainActor
-    private final class FakeMicrophoneUpdates {
-        private(set) var ids: [String?] = []
-        private var answer: CheckedContinuation<Void, any Error>?
-
-        func update(_ id: String?) async throws {
-            ids.append(id)
-            try await withCheckedThrowingContinuation { answer = $0 }
-        }
-
-        /// Waits for the update that runs, and ends it.
-        func finish(throwing error: (any Error)? = nil) async {
-            await waitUntil { answer != nil }
-            guard let answer else { return XCTFail("No update runs") }
-            self.answer = nil
-            if let error { answer.resume(throwing: error) } else { answer.resume() }
-        }
-    }
-
-    private func log(into lines: OSAllocatedUnfairLock<[LogLine]>) -> Log {
-        Log(category: "meeting", output: LogOutput(unified: { line in lines.withLock { $0.append(line) } }))
-    }
-
     /// The whole input through a new converter, ended with `.endOfStream`.
     private func converted(_ samples: [Int16], sampleRate: Double) throws -> [Int16] {
         let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: sampleRate,
@@ -849,40 +718,8 @@ final class AudioTrackWriterTests: XCTestCase {
             + " instead of \(expected.count > index ? "\(expected[index])" : "none")"
     }
 
-    private struct SampleRun: Equatable, CustomStringConvertible {
-        let value: Int16
-        let count: Int
-        init(_ value: Int16, _ count: Int) { self.value = value; self.count = count }
-        var description: String { "\(value) × \(count)" }
-    }
-
-    private func runLengths(in url: URL) throws -> [SampleRun] {
-        try samples(in: url).reduce(into: []) { runs, sample in
-            if let last = runs.last, last.value == sample {
-                runs[runs.count - 1] = SampleRun(sample, last.count + 1)
-            } else {
-                runs.append(SampleRun(sample, 1))
-            }
-        }
-    }
-
     private func frameCount(in url: URL) throws -> AVAudioFramePosition {
         try AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: true).length
-    }
-
-    /// Reads in a loop: one `read(into:)` of a 48 320-frame file returned only 47 104 frames.
-    private func samples(in url: URL) throws -> [Int16] {
-        let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: true)
-        XCTAssertEqual(file.processingFormat.sampleRate, 16_000)
-        let chunk = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16_000))
-        var samples: [Int16] = []
-        while file.framePosition < file.length {
-            try file.read(into: chunk)
-            guard chunk.frameLength > 0 else { break }
-            samples += UnsafeBufferPointer(start: try XCTUnwrap(chunk.int16ChannelData)[0], count: Int(chunk.frameLength))
-        }
-        XCTAssertEqual(samples.count, Int(file.length), "frames read")
-        return samples
     }
 
     private func buffer(_ samples: [Int16], at seconds: Double, sampleRate: Double = 16_000) throws -> CMSampleBuffer {
