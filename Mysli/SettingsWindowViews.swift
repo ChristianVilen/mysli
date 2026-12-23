@@ -241,6 +241,8 @@ final class SettingsGlass: NSView {
 enum SettingsLayout {
     static let groupInset: CGFloat = 14
     static let popUpWidth: CGFloat = 180
+    /// Fits "System Default (MacBook Pro Microphone)".
+    static let microphonePopUpWidth: CGFloat = 264
     static let pageMaxWidth: CGFloat = 640
 
     static func stack(_ views: [NSView] = [], spacing: CGFloat = 12) -> NSStackView {
@@ -300,8 +302,8 @@ enum SettingsLayout {
     }
 
     /// Resizes the control it is given: small size, and pop-up buttons to one width.
-    static func row(_ title: String, detail: String? = nil, control: NSView) -> NSView {
-        row(title, secondLine: detail.map { label($0, size: 11, secondary: true) }, control: control)
+    static func row(_ title: String, detail: String? = nil, control: NSView, popUpWidth: CGFloat = SettingsLayout.popUpWidth) -> NSView {
+        row(title, secondLine: detail.map { label($0, size: 11, secondary: true) }, control: control, popUpWidth: popUpWidth)
     }
 
     /// A row with a value, such as a path, below its title. The value stays on one line and truncates in the middle.
@@ -315,7 +317,7 @@ enum SettingsLayout {
     }
 
     /// A row whose second line the caller makes and can change later.
-    static func row(_ title: String, secondLine: NSTextField?, control: NSView) -> NSView {
+    static func row(_ title: String, secondLine: NSTextField?, control: NSView, popUpWidth: CGFloat = SettingsLayout.popUpWidth) -> NSView {
         let copy = stack(spacing: 4)
         add(label(title), to: copy)
         if let secondLine { add(secondLine, to: copy) }
@@ -325,7 +327,7 @@ enum SettingsLayout {
         control.setContentHuggingPriority(.required, for: .horizontal)
         control.setContentCompressionResistancePriority(.required, for: .horizontal)
         (control as? NSStackView)?.setHuggingPriority(.required, for: .horizontal)
-        matchRowControls(in: control)
+        matchRowControls(in: control, popUpWidth: popUpWidth)
         let row = NSStackView(views: [copy, control])
         row.alignment = .centerY
         row.distribution = .fill
@@ -335,7 +337,7 @@ enum SettingsLayout {
     }
 
     /// Gives the switches, buttons, and pop-up buttons of a row one height, and every pop-up button one width.
-    private static func matchRowControls(in view: NSView) {
+    private static func matchRowControls(in view: NSView, popUpWidth: CGFloat) {
         for case let control as NSControl in [view] + view.subviews {
             // System Settings rows use the mini switch beside small buttons and pop-up buttons.
             control.controlSize = control is NSSwitch ? .mini : .small

@@ -745,6 +745,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         dictationKey.onChoose = { [weak self] in self?.setDictationKey($0) }
         // An unplugged choice keeps the disabled state that MicrophoneOption gives it.
         microphone.autoenablesItems = false
+        // The names are long, and a small control does not make its font small by itself.
+        microphone.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         calendarReminderTime.onChoose = { [weak self] in self?.setCalendarReminderTime($0) }
         calendarReminderEvents.addItems([("All events", false), ("Only events with a video meeting link", true)])
         summaryStyle.addItems(SummaryStyle.allCases.map { ($0.title, $0) })
@@ -761,9 +763,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         var destinations: [SettingsSearchDestination] = []
         /// Search finds the row at once. Its page makes the view.
         func row(_ page: SettingsPage, _ title: String, detail: String? = nil, value: NSTextField? = nil,
-                 control: NSView, focus: NSView? = nil, keywords: [String] = []) -> SettingsLazy<NSView> {
+                 control: NSView, popUpWidth: CGFloat = SettingsLayout.popUpWidth, focus: NSView? = nil,
+                 keywords: [String] = []) -> SettingsLazy<NSView> {
             let view = SettingsLazy { value.map { SettingsLayout.row(title, value: $0, control: control) }
-                ?? SettingsLayout.row(title, detail: detail, control: control) }
+                ?? SettingsLayout.row(title, detail: detail, control: control, popUpWidth: popUpWidth) }
             destinations.append(.init(item: .init(page: page, title: title, detail: detail ?? "", keywords: keywords)) {
                 .init(view: view.value, control: focus ?? control)
             })
@@ -793,7 +796,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
                                   view: dictationKeyboard, control: dictationKeyboard))
         let launch = row(.general, "Launch at login", control: launchAtLogin, keywords: ["startup start automatically boot"])
         let microphoneRow = row(.general, "Microphone", detail: "For meetings and dictation.", control: microphone,
-                                keywords: ["input device headset usb audio"])
+                                popUpWidth: SettingsLayout.microphonePopUpWidth, keywords: ["input device headset usb audio"])
         let setup = row(.general, "Setup guide", detail: "Go through the first-launch setup again. Your settings stay as they are until you change them.",
                         control: restartSetup, keywords: [restartSetup.title, "onboarding welcome"])
         let whatsNew = row(.general, "What’s new", detail: "See highlights of recent features and optional setup steps.",
