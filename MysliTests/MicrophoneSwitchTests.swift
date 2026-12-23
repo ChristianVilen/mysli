@@ -80,6 +80,8 @@ final class MicrophoneSwitchTests: XCTestCase {
         limits[0]()
         sut.request("usb")
         await updates.finish(update: 1)
+        // Without this wait, the two answers can arrive in the other order, and then nothing more is sent.
+        await waitUntil { changes == 2 }
 
         await updates.finish(update: 0)
         await updates.finish(update: 2)
