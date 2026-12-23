@@ -1,5 +1,20 @@
 import CoreGraphics
 
+/// Where the window and the pill in it are.
+struct MeetingPanelPlace {
+    let frame: CGRect
+    let pillHeight: CGFloat
+    let pillTopRight: CGPoint
+    /// Where the drawer is, or would be when it opens.
+    var drawerAbove: Bool
+
+    /// Only the pill, where it is now.
+    var closed: MeetingPanelPlace {
+        MeetingPanelPlace(frame: CGRect(x: frame.minX, y: pillTopRight.y - pillHeight, width: frame.width, height: pillHeight),
+                          pillHeight: pillHeight, pillTopRight: pillTopRight, drawerAbove: drawerAbove)
+    }
+}
+
 /// Pure geometry for the pill and its drawer, in NS coordinates (bottom-left origin).
 enum MeetingPanelPlacement {
     static let inset: CGFloat = 16

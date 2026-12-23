@@ -856,13 +856,32 @@ final class MeetingControlsPanelTests: XCTestCase {
     }
 
     private var drawer: MeetingTranscriptDrawer { allViews.lazy.compactMap { $0 as? MeetingTranscriptDrawer }.first! }
-    private var pictures: [MeetingPanelPicture] { allViews.compactMap { $0 as? MeetingPanelPicture } }
-    private var picturesOfNotes: [NSView] { pictures.filter { $0.source is MeetingTypedNotesView } }
-    private var cover: NSView? { allViews.first { $0 is MeetingPanelCover } }
+    private var panelView: MeetingPanelView { sut.contentView as! MeetingPanelView }
+    /// The body as it was, while it fades out.
+    private var picture: CALayer? { panelView.picture?.layer }
+    private var bodyOnScreen: CGRect { sut.convertToScreen(panelView.body.convert(panelView.body.bounds, to: nil)) }
+    private var pictureOnScreen: CGRect? {
+        picture.map { sut.convertToScreen(panelView.body.superview!.convert($0.frame, to: nil)) }
+    }
+    private var nothingIsLeftOfAMotion: Bool { picture == nil && panelView.body.alphaValue == 1 }
 
-    /// The opacity that the user sees, with every view around it.
-    private func opacity(of view: NSView) -> CGFloat {
-        sequence(first: view, next: \.superview).reduce(1) { $1.isHidden ? 0 : $0 * $1.alphaValue }
+    /// The old text shows alone, where it was.
+    private func assertOnlyThePictureShows(at place: CGRect, opacity: Float = 1, line: UInt = #line) {
+        XCTAssertEqual(pictureOnScreen, place, line: line)
+        XCTAssertEqual(picture?.opacity ?? 0, opacity, accuracy: 0.001, line: line)
+        XCTAssertTrue(pictureIsInFront, line: line)
+        XCTAssertTrue(panelView.body.alphaValue == 0 || panelView.body.content == .none, line: line)
+    }
+
+    /// AppKit can put the layers of the views in order again when it draws the window.
+    private var pictureIsInFront: Bool {
+        sut.displayIfNeeded()
+        guard let backdrop = panelView.body.superview?.layer, var layer = picture else { return false }
+        while let parent = layer.superlayer, parent !== backdrop {
+            guard parent.sublayers?.last === layer else { return false }
+            layer = parent
+        }
+        return backdrop.sublayers?.last === layer
     }
 
     /// A recording with one live row and a compact panel, from where every open and close is a motion.
@@ -885,7 +904,7 @@ final class MeetingControlsPanelTests: XCTestCase {
         sut.contentView?.layoutSubtreeIfNeeded()
     }
 
-    func testTheTranscriptOpensWithItsRowsAndKeepsThemUntilTheCloseEnds() async {
+    func testTheTranscriptOpensWithItsRowsAndLeavesAsAPicture() async {
         await startMeetingWithMotion()
         await deliver(.microphone, String(repeating: "Many words fill the drawer. ", count: 60), from: 3, to: 5)
 
@@ -897,38 +916,36 @@ final class MeetingControlsPanelTests: XCTestCase {
         let clip = transcript.enclosingScrollView!.contentView.bounds
         XCTAssertGreaterThan(transcript.bounds.height, clip.height)
         XCTAssertGreaterThanOrEqual(clip.maxY, transcript.bounds.maxY - 4, "it opens at the newest row")
+        XCTAssertNil(picture, "nothing leaves, so the text does not wait")
         motions.finish()
         XCTAssertEqual(sut.frame.height, pillHeight + 280)
-        func aClickReachesTheDrawer() -> Bool {
-            let middle = drawer.convert(CGPoint(x: drawer.bounds.midX, y: drawer.bounds.midY), to: nil)
-            return sut.contentView!.hitTest(middle)?.isDescendant(of: drawer) == true
-        }
-        XCTAssertTrue(aClickReachesTheDrawer())
+        let place = bodyOnScreen
 
         sut.cancelOperation(nil)
         XCTAssertEqual(motions.count, 2)
         XCTAssertEqual(sut.frame.height, pillHeight + 280)
-        XCTAssertTrue(transcriptIsShown)
-        XCTAssertTrue(rowTexts().contains("Let's ship on Friday."))
-        XCTAssertFalse(aClickReachesTheDrawer())
-        motions.finish()
         XCTAssertFalse(transcriptIsShown)
         XCTAssertEqual(transcript.string, "")
+        assertOnlyThePictureShows(at: place)
+        motions.finish()
+        XCTAssertTrue(nothingIsLeftOfAMotion)
         XCTAssertEqual(sut.frame.height, pillHeight)
     }
 
-    func testClosingTheNotesKeepsThemUntilTheEndButTakesTheirKeyboardFocusAtOnce() async throws {
+    func testClosedNotesLoseTheKeyboardAtOnceAndLeaveAsAPicture() async throws {
         await startMeetingWithMotion()
         let notes = try attachNotes()
         XCTAssertTrue((sut.firstResponder as? NSView)?.isDescendant(of: notes) == true)
         motions.finish()
+        let place = bodyOnScreen
 
         sut.cancelOperation(nil)
-        XCTAssertFalse(notes.isHidden)
+        XCTAssertTrue(notes.isHidden)
         XCTAssertFalse((sut.firstResponder as? NSView)?.isDescendant(of: notes) == true)
+        assertOnlyThePictureShows(at: place)
         motions.finish()
 
-        XCTAssertTrue(notes.isHidden)
+        XCTAssertTrue(nothingIsLeftOfAMotion)
         XCTAssertEqual(sut.frame.height, pillHeight)
     }
 
@@ -939,9 +956,12 @@ final class MeetingControlsPanelTests: XCTestCase {
         let open = sut.frame
         sut.cancelOperation(nil)
         moveWindow(to: CGRect(x: open.minX, y: open.maxY - 150, width: open.width, height: 150))
+        picture?.opacity = 0.4
 
         sut.openTranscript()
         XCTAssertEqual(sut.frame.height, 150, "the new motion starts where the window is")
+        XCTAssertNil(picture)
+        XCTAssertEqual(panelView.body.alphaValue, 0.4, accuracy: 0.001, "the same text goes on from the opacity of its picture")
         motions.completeLate(1)
         XCTAssertTrue(transcriptIsShown)
         XCTAssertEqual(sut.frame.height, 150)
@@ -949,6 +969,32 @@ final class MeetingControlsPanelTests: XCTestCase {
 
         XCTAssertTrue(transcriptIsShown)
         XCTAssertEqual(sut.frame, open)
+        XCTAssertTrue(nothingIsLeftOfAMotion)
+    }
+
+    func testAnotherChangeInTheMiddleStartsFromTheTextOnScreen() async throws {
+        await startMeetingWithMotion()
+        sut.openTranscript()
+        motions.finish()
+        let transcriptPlace = bodyOnScreen
+        let notes = try attachNotes()
+        picture?.opacity = 0.7
+
+        sut.detachNotes()
+        XCTAssertNil(picture, "the old text comes back")
+        XCTAssertEqual(panelView.body.alphaValue, 0.7, accuracy: 0.001)
+        XCTAssertEqual(bodyOnScreen, transcriptPlace)
+
+        sut.attachNotes(notes)
+        assertOnlyThePictureShows(at: transcriptPlace, opacity: 0.7)
+        let bothPlace = bodyOnScreen
+        // Later in the motion, the old text is gone and the new text shows.
+        picture?.opacity = 0
+        panelView.body.alphaValue = 0.5
+        sut.detachNotes()
+        assertOnlyThePictureShows(at: bothPlace, opacity: 0.5)
+        motions.finish()
+        XCTAssertTrue(nothingIsLeftOfAMotion)
     }
 
     func testATickInTheMiddleOfAMotionStartsNoOther() async {
@@ -973,11 +1019,11 @@ final class MeetingControlsPanelTests: XCTestCase {
         motions.finish()
 
         capture.interrupt(reason: "The microphone was disconnected.")
-        XCTAssertFalse(notes.isHidden)
-        XCTAssertTrue(rowTexts().contains("Let's ship on Friday."))
+        let leaving = try XCTUnwrap(picture)
         recorder.setScreenSharing(true)
 
         XCTAssertTrue(sut.isVisible, "the notice stays")
+        XCTAssertNil(leaving.superlayer)
         XCTAssertFalse(transcriptIsShown)
         XCTAssertEqual(transcript.string, "")
         XCTAssertTrue(notes.isHidden)
@@ -999,146 +1045,59 @@ final class MeetingControlsPanelTests: XCTestCase {
         XCTAssertEqual(motions.count, running)
         XCTAssertFalse(transcriptIsShown)
         XCTAssertTrue(notes.isHidden)
-        XCTAssertTrue(picturesOfNotes.isEmpty)
+        XCTAssertNil(picture)
     }
 
-    func testDetachedNotesAreFreeAtOnceAndAPictureLeavesInTheirPlace() async throws {
+    func testDetachedNotesAreFreeAtOnceAndLeaveAsAPicture() async throws {
         await startMeetingWithMotion()
         let notes = try attachNotes()
         motions.finish()
-        let place = notes.frame
+        let place = bodyOnScreen
 
         for closesFirst in [false, true] {
             if closesFirst { sut.cancelOperation(nil) }
             sut.detachNotes()
             XCTAssertNil(notes.superview)
             XCTAssertFalse(notes.isHidden)
-            XCTAssertEqual(notes.alphaValue, 1)
-            XCTAssertEqual(picturesOfNotes.map(\.frame), [place])
-            motions.finish()
-            sut.contentView?.layoutSubtreeIfNeeded()
+            assertOnlyThePictureShows(at: place)
             if closesFirst { break }
-            XCTAssertTrue(picturesOfNotes.isEmpty)
+            motions.finish()
+            XCTAssertTrue(nothingIsLeftOfAMotion)
             XCTAssertEqual(sut.frame.height, pillHeight)
 
             sut.attachNotes(notes)
             motions.finish()
             XCTAssertFalse(notes.isHiddenOrHasHiddenAncestor)
-            XCTAssertEqual(notes.frame, place)
         }
-
-        recorder.setScreenSharing(true)
-        XCTAssertTrue(picturesOfNotes.isEmpty)
     }
 
-    /// A recording with the transcript and the notes open, below the pill or above it.
-    private func openTranscriptAndNotes(above: Bool = false) async throws -> MeetingTypedNotesView {
+    func testTheOldTextIsGoneBeforeTheNewTextShows() async throws {
+        try await assertTheOldTextLeavesFirst(above: false)
+    }
+
+    func testTheOldTextAboveThePillIsGoneBeforeTheNewTextShows() async throws {
+        try await assertTheOldTextLeavesFirst(above: true)
+    }
+
+    private func assertTheOldTextLeavesFirst(above: Bool) async throws {
         settings.meetingControlsTopRight = above ? CGPoint(x: 1424, y: 80) : nil
         await startMeetingWithMotion()
         sut.openTranscript()
-        let notes = try attachNotes()
         motions.finish()
-        XCTAssertTrue(nothingIsLeftOfAMotion)
-        return notes
-    }
-
-    private var nothingIsLeftOfAMotion: Bool { pictures.isEmpty && cover == nil && opacity(of: transcript) == (transcriptIsShown ? 1 : 0) }
-
-    func testNotesThatCloseAreGoneBeforeTheTranscriptShowsInTheirPlace() async throws {
-        try await notesLeaveBeforeTheTranscriptShows(above: false) {
-            try XCTUnwrap(self.button("Write meeting notes")).performClick(nil)
+        func click(_ label: String) throws { try XCTUnwrap(button(label)).performClick(nil) }
+        let changes: [() throws -> Void] = [
+            { _ = try self.attachNotes() },
+            { try click("Hide live transcript") },
+            { try click("Show live transcript") },
+            { self.sut.detachNotes() },
+        ]
+        for change in changes {
+            let place = bodyOnScreen
+            try change()
+            assertOnlyThePictureShows(at: place)
+            motions.finish()
+            XCTAssertTrue(nothingIsLeftOfAMotion)
         }
-    }
-
-    func testDetachedNotesAreGoneBeforeATranscriptAboveThePillShowsInTheirPlace() async throws {
-        try await notesLeaveBeforeTheTranscriptShows(above: true) { self.sut.detachNotes() }
-    }
-
-    private func notesLeaveBeforeTheTranscriptShows(above: Bool, close: () throws -> Void) async throws {
-        let notes = try await openTranscriptAndNotes(above: above)
-        let place = notes.frame
-        try close()
-
-        let leaving = try XCTUnwrap(picturesOfNotes.first ?? notes)
-        XCTAssertEqual(opacity(of: leaving), 1)
-        XCTAssertEqual(opacity(of: transcript), 0)
-        let cover = try XCTUnwrap(cover)
-        XCTAssertTrue(cover.frame.contains(place))
-        XCTAssertEqual(opacity(of: cover), 1)
-        let order = try XCTUnwrap(sut.contentView).subviews
-        XCTAssertLessThan(order.firstIndex(of: drawer)!, order.firstIndex(of: cover)!)
-        XCTAssertLessThan(order.firstIndex(of: cover)!, order.firstIndex(of: leaving)!)
-        motions.finish()
-
-        XCTAssertEqual(opacity(of: transcript), 1)
-        XCTAssertTrue(nothingIsLeftOfAMotion)
-    }
-
-    func testATranscriptThatClosesIsGoneBeforeTheNotesShowInItsPlace() async throws {
-        try await theTranscriptLeavesBeforeTheNotesShow(above: false)
-    }
-
-    func testATranscriptAboveThePillThatClosesIsGoneBeforeTheNotesShowInItsPlace() async throws {
-        try await theTranscriptLeavesBeforeTheNotesShow(above: true)
-    }
-
-    private func theTranscriptLeavesBeforeTheNotesShow(above: Bool) async throws {
-        let notes = try await openTranscriptAndNotes(above: above)
-        let place = notes.frame
-        try XCTUnwrap(button("Hide live transcript")).performClick(nil)
-
-        XCTAssertEqual(opacity(of: transcript), 1)
-        XCTAssertEqual(opacity(of: notes), 0)
-        XCTAssertEqual(picturesOfNotes.map(\.frame), [place], "the notes stay readable in their old place")
-        motions.finish()
-
-        XCTAssertEqual(opacity(of: notes), 1)
-        XCTAssertTrue(nothingIsLeftOfAMotion)
-    }
-
-    func testNotesThatOpenWaitUntilTheOldTranscriptTextIsGone() async throws {
-        await startMeetingWithMotion()
-        sut.openTranscript()
-        motions.finish()
-        let notes = try attachNotes()
-        XCTAssertEqual(opacity(of: notes), 0)
-        XCTAssertEqual(opacity(of: transcript), 0)
-        XCTAssertFalse(pictures.isEmpty, "the old text stays readable in its old place")
-        motions.finish()
-        XCTAssertEqual(opacity(of: notes), 1)
-        XCTAssertTrue(nothingIsLeftOfAMotion)
-    }
-
-    func testATranscriptThatOpensWaitsUntilTheOldNotesTextIsGone() async throws {
-        await startMeetingWithMotion()
-        let notes = try attachNotes()
-        motions.finish()
-        sut.openTranscript()
-        XCTAssertEqual(opacity(of: notes), 0)
-        XCTAssertEqual(opacity(of: transcript), 0)
-        XCTAssertEqual(picturesOfNotes.count, 1)
-        motions.finish()
-        XCTAssertEqual(opacity(of: notes), 1)
-        XCTAssertTrue(nothingIsLeftOfAMotion)
-    }
-
-    func testNothingOfTheCoverIsLeftAfterAReversalOrAPrivacyHide() async throws {
-        let notes = try await openTranscriptAndNotes()
-        let open = sut.frame
-        try XCTUnwrap(button("Write meeting notes")).performClick(nil)
-        XCTAssertNotNil(cover)
-        sut.attachNotes(notes)
-        motions.finish()
-        XCTAssertEqual(opacity(of: notes), 1)
-        XCTAssertEqual(sut.frame, open)
-        XCTAssertTrue(nothingIsLeftOfAMotion)
-
-        try XCTUnwrap(button("Write meeting notes")).performClick(nil)
-        XCTAssertFalse(pictures.isEmpty)
-        recorder.setScreenSharing(true)
-        XCTAssertTrue(pictures.isEmpty)
-        XCTAssertNil(cover)
-        XCTAssertEqual(transcript.string, "")
     }
 
     func testTheContentKeepsItsFinalSizeWhileTheWindowUncoversIt() async throws {
@@ -1156,11 +1115,10 @@ final class MeetingControlsPanelTests: XCTestCase {
 
             motions.finish()
             XCTAssertEqual(placesOnScreen(), opening)
-            let closed = motions.count
+            let open = bodyOnScreen
             sut.cancelOperation(nil)
-            XCTAssertEqual(motions.count, closed + 1)
             moveWindow(to: CGRect(x: pill.maxX - 400, y: grows ? pill.minY : pill.maxY - 200, width: 400, height: 200))
-            XCTAssertEqual(placesOnScreen(), opening)
+            assertOnlyThePictureShows(at: open)
             motions.finish()
 
             XCTAssertEqual(sut.frame, pill)
@@ -1344,7 +1302,7 @@ final class MeetingControlsPanelTests: XCTestCase {
         motions.finish()
         recorder.stopRecording()
         recorder.dismissControls()
-        XCTAssertTrue(rowTexts().contains("Let's ship on Friday."))
+        XCTAssertNotNil(picture)
         let old = motions.count
         XCTAssertEqual(old, 3, "the open, the close, and the fade")
 
@@ -1353,6 +1311,7 @@ final class MeetingControlsPanelTests: XCTestCase {
 
         XCTAssertTrue(sut.isVisible)
         XCTAssertFalse(transcriptIsShown)
+        XCTAssertNil(picture)
         XCTAssertEqual(transcript.string, "")
         XCTAssertEqual(sut.frame.height, pillHeight)
     }

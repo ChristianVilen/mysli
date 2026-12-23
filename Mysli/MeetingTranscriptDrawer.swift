@@ -1,15 +1,5 @@
 import Cocoa
 
-/// Tells its owner when its subviews have their frames.
-final class MeetingDrawerContent: NSView {
-    var onLayout: (() -> Void)?
-
-    override func layout() {
-        super.layout()
-        onLayout?()
-    }
-}
-
 /// AppKit treats an animated window frame as a live resize. At its end, a text view scrolls by itself (seen on
 /// macOS 27.3), which would look like a scroll by the user.
 private final class MeetingTranscriptTextView: NSTextView {
@@ -42,18 +32,6 @@ final class MeetingTranscriptDrawer: NSView {
     private var stopTicks: (() -> Void)?
     private var lastTick: CFTimeInterval?
 
-    private let glassBackground: NSVisualEffectView = {
-        let view = NSVisualEffectView()
-        view.material = .hudWindow
-        view.blendingMode = .behindWindow
-        view.state = .active
-        return view
-    }()
-    private let background = MeetingPanelFill(color: Colors.drawer, radius: Layout.cornerRadius, rounded: .bottom)
-    /// All that fades when the drawer opens or closes. The background does not fade, because the window behind it is clear.
-    let fadingContent = MeetingDrawerContent()
-    /// The parts of `fadingContent` that can each get another place when the drawer changes its size.
-    var movableParts: [NSView] { header.views + [topStack, scrollView, returnToLiveButton] }
     private let pillEdge = MeetingAuroraSeamView()
     private let header = NSStackView()
     private let draftLabel = NSTextField.makeLabel(size: 11.5, color: .secondaryLabelColor)
@@ -114,23 +92,18 @@ final class MeetingTranscriptDrawer: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// Switches between frosted Apple glass and solid backing for Reduce Transparency.
-    func setReduceTransparency(_ solid: Bool) {
-        glassBackground.isHidden = solid
-        background.isHidden = !solid
-        transcriptFade.isHidden = !solid
-    }
-
-    /// The background can be larger than the drawer while the window still shows more than the final size of the drawer.
-    func setBackgroundFrame(_ frame: NSRect) {
-        for view in [glassBackground, background] where view.frame != frame { view.frame = frame }
-    }
+    /// The fade at the top has the colour of the solid background.
+    func setReduceTransparency(_ solid: Bool) { transcriptFade.isHidden = !solid }
 
     /// The header always lies next to the pill and the grip at the far edge.
     func setAbovePill(_ above: Bool) {
         NSLayoutConstraint.deactivate(above ? belowPillConstraints : abovePillConstraints)
         NSLayoutConstraint.activate(above ? abovePillConstraints : belowPillConstraints)
-        background.rounded = above ? .top : .bottom
+    }
+
+    var hidesGrip: Bool {
+        get { grip.isHidden }
+        set { grip.isHidden = newValue }
     }
 
     func showMessage(for status: LiveTranscript.Status?) {
@@ -385,7 +358,8 @@ final class MeetingTranscriptDrawer: NSView {
     }
 
     /// The new size of the text can move the scroll position, so a transcript that follows goes back to its end.
-    private func contentLaidOut() {
+    override func layout() {
+        super.layout()
         let size = scrollView.contentSize
         // A layout without a new size, for example of the header, does not stop a glide.
         if isGliding, size == laidOutSize { return }
@@ -638,26 +612,13 @@ final class MeetingTranscriptDrawer: NSView {
         grip.toolTip = MeetingPanelCopy.heightGripTooltip
         returnToLiveButton.isHidden = true
 
-        glassBackground.frame = bounds
-        glassBackground.autoresizingMask = [.width, .height]
-        addSubview(glassBackground)
-        background.frame = bounds
-        background.autoresizingMask = [.width, .height]
-        background.isHidden = true
-        addSubview(background)
         transcriptFade.isHidden = true
         let body = NSLayoutGuide()
         addLayoutGuide(body)
-        fadingContent.onLayout = { [weak self] in self?.contentLaidOut() }
-        fadingContent.frame = bounds
-        fadingContent.autoresizingMask = [.width, .height]
-        addSubview(fadingContent)
-        for view in [pillEdge, header, topStack, scrollView, transcriptFade, returnToLiveButton] as [NSView] {
+        for view in [pillEdge, header, topStack, scrollView, transcriptFade, returnToLiveButton, grip] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
-            fadingContent.addSubview(view)
+            addSubview(view)
         }
-        grip.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(grip)
         // Before it opens for the first time, the drawer can be shorter than its parts.
         let gripAtFarEdgeBelow = grip.bottomAnchor.constraint(equalTo: bottomAnchor)
         let headerAtFarEdgeAbove = header.bottomAnchor.constraint(equalTo: bottomAnchor)
