@@ -198,15 +198,19 @@ final class MeetingTranscriptMotionTests: XCTestCase {
         XCTAssertFalse(showsReturnToLive)
     }
 
-    func testAScrollWhileThePanelMovesKeepsItsPlaceWhenTheRestIsLaidOut() throws {
+    func testTheTextStaysInPlaceWhenTheRestIsLaidOutAfterAMotionOfThePanel() throws {
         open(with: rows(200))
         let manager = try XCTUnwrap(text.layoutManager)
-        drawer.isPanelMoving = true
-        window.setContentSize(NSSize(width: 460, height: 280))
-        drawer.layoutSubtreeIfNeeded()
-        XCTAssertLessThan(manager.firstUnlaidCharacterIndex(), (text.string as NSString).length)
-        XCTAssertLessThan(abs(distanceToEnd), 1)
-        XCTAssertFalse(showsReturnToLive)
+        for width in [CGFloat(460), 380] {
+            drawer.isPanelMoving = true
+            window.setContentSize(NSSize(width: width, height: 280))
+            drawer.layoutSubtreeIfNeeded()
+            XCTAssertLessThan(manager.firstUnlaidCharacterIndex(), (text.string as NSString).length)
+            XCTAssertLessThan(abs(distanceToEnd), 1)
+            if width == 460 { drawer.isPanelMoving = false }
+            XCTAssertLessThan(abs(distanceToEnd), 1)
+            XCTAssertFalse(showsReturnToLive)
+        }
 
         clip.scroll(to: NSPoint(x: 0, y: clip.bounds.minY - 60))
         XCTAssertTrue(showsReturnToLive)

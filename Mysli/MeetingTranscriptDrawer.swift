@@ -384,13 +384,8 @@ final class MeetingTranscriptDrawer: NSView {
     var isPanelMoving = false {
         didSet {
             guard oldValue, !isPanelMoving, !isHidden else { return }
-            let clip = scrollView.contentView
-            let fromEnd = end.y - clip.bounds.minY
-            ignoringScroll {
-                sizeTranscript()
-                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: end.y - fromEnd))
-                scrollView.reflectScrolledClipView(clip)
-            }
+            // AppKit keeps the text on screen in place when the text above it gets its layout.
+            ignoringScroll { sizeTranscript() }
         }
     }
 
