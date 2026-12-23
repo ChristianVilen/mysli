@@ -137,7 +137,7 @@ struct MeetingFolder: Hashable {
     /// `URL.resolvingSymlinksInPath()` is not used: it removes "/private" only from a path that
     /// exists, and it resolves nothing in a path that does not exist yet. The parts at the end that
     /// do not exist yet are kept as given.
-    private static func resolved(_ folder: URL) -> URL {
+    static func resolved(_ folder: URL) -> URL {
         let path = folder.standardizedFileURL.path
         if let real = realpath(path, nil) {
             defer { free(real) }
@@ -149,6 +149,10 @@ struct MeetingFolder: Hashable {
     }
 
     var name: String { url.lastPathComponent }
+
+    func isDirectly(in root: URL) -> Bool {
+        MeetingFolder(url: root.appendingPathComponent(name, isDirectory: true)) == self
+    }
 
     private struct Metadata: Codable {
         let version: Int

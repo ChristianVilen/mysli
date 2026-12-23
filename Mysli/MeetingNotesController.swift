@@ -74,6 +74,8 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
     /// Meetings that failed in this run of the app, but whose `error.md` could not be written, for
     /// example on a full disk. Their files say that they only wait.
     private var unwrittenFailures: Set<MeetingFolder> = []
+    /// Not part of `isBusy`, because a cleanup is no work on the notes of a meeting. An update restart waits for both.
+    private(set) var isCleaningUpAudio = false
     /// The last listing that arrived. The menu shows it at once when it opens.
     private var listing = MeetingListing()
     private var listingRequest = 0
@@ -355,6 +357,33 @@ final class MeetingNotesController: NSObject, NSMenuItemValidation, MenuSection 
         onMovedToTrash?(meeting)
         reloadFromDisk()
         onMeetingsChanged?()
+    }
+
+    /// Nil when the meetings folder cannot be read.
+    func audioUsage() async -> MeetingAudioUsage? {
+        let root = root()
+        return await offMainActor { MeetingAudioUsage.count(in: root) }?.without(isHandledHere)
+    }
+
+    /// Moves the audio of the meetings in `usage` to the Trash, which are the ones that the user saw.
+    /// Nil, and nothing moves, while another cleanup runs.
+    func cleanUpAudio(_ usage: MeetingAudioUsage) async -> MeetingAudioCleanupResult? {
+        guard !isCleaningUpAudio else { return nil }
+        isCleaningUpAudio = true
+        defer { isCleaningUpAudio = false }
+        var result = MeetingAudioCleanupResult()
+        for meeting in usage.cleanable {
+            result.add(moveAudio(of: meeting.folder, countedIn: usage.root))
+            await Task.yield()
+        }
+        Log.meeting.notice("Audio cleanup: moved \(result.moved) meetings (\(result.movedBytes) bytes), skipped \(result.skipped), failed \(result.failed)")
+        return result
+    }
+
+    /// Stays on the main actor from the check to the end, so no job can start in between.
+    private func moveAudio(of meeting: MeetingFolder, countedIn countedRoot: URL) -> MeetingAudioCleanup.Outcome {
+        guard MeetingFolder.resolved(root()) == countedRoot, !isHandledHere(meeting) else { return .skipped }
+        return MeetingAudioCleanup.move(meeting, in: countedRoot, trashItem: trashItem)
     }
 
     /// A job for `meeting` waits in the queue or runs.

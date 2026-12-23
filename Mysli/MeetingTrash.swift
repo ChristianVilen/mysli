@@ -45,9 +45,7 @@ enum MeetingTrash {
     /// `holdsNotesLock`: a notes session of this Mysli has the notes lock, so it is not taken here.
     static func move(_ meeting: MeetingFolder, in root: URL, holdsNotesLock: Bool,
                      trashItem: Mover) throws(MeetingTrashError) {
-        guard MeetingFolder(url: root.appendingPathComponent(meeting.name, isDirectory: true)) == meeting else {
-            throw .notInMeetingsFolder
-        }
+        guard meeting.isDirectly(in: root) else { throw .notInMeetingsFolder }
         guard !isGone(meeting.url) else { return }
         guard MeetingFolder.all(in: root).contains(where: { $0.0 == meeting }) else { throw .notInMeetingsFolder }
         var locks: [FileLock] = []
@@ -81,9 +79,14 @@ enum MeetingTrashAlert {
     static let menuItemTitle = "Move to Trash…"
 
     static func make(title: String) -> NSAlert {
+        make(question: "Move “\(title)” to the Trash?",
+             detail: "The recording, the transcript, the summary, and your notes go to the Trash. You can put them back from there.")
+    }
+
+    static func make(question: String, detail: String) -> NSAlert {
         let alert = NSAlert()
-        alert.messageText = "Move “\(title)” to the Trash?"
-        alert.informativeText = "The recording, the transcript, the summary, and your notes go to the Trash. You can put them back from there."
+        alert.messageText = question
+        alert.informativeText = detail
         // The first button gets Return, unless it has another key. So Return does nothing here.
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         alert.addButton(withTitle: "Move to Trash").hasDestructiveAction = true
@@ -91,6 +94,10 @@ enum MeetingTrashAlert {
     }
 
     static func show(on window: NSWindow, title: String, answered: @escaping @MainActor (Bool) -> Void) {
-        make(title: title).beginSheetModal(for: window) { answered($0 == .alertSecondButtonReturn) }
+        show(make(title: title), on: window, answered: answered)
+    }
+
+    static func show(_ alert: NSAlert, on window: NSWindow, answered: @escaping @MainActor (Bool) -> Void) {
+        alert.beginSheetModal(for: window) { answered($0 == .alertSecondButtonReturn) }
     }
 }
