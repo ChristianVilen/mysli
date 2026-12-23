@@ -95,6 +95,9 @@ private final class StoppedMotion {
 /// Pictures of points in the middle of each motion of the meeting panel, one sheet for each motion. They show what is
 /// readable at the same time, and where the pill is. They do not show how smooth the motion is.
 ///
+/// The sheets with "glass" in their name show only the places, the text, and the drawer colour. Real glass is not in a
+/// picture of the layers, so its look, and how the drop joins the pill and lets go, need a look at the real app.
+///
 ///     just snapshots panel-motion "$HOME/panel-motion-snapshots"
 @MainActor
 final class MeetingPanelMotionPictureTests: XCTestCase {
@@ -102,6 +105,7 @@ final class MeetingPanelMotionPictureTests: XCTestCase {
     private var recorder: MeetingRecorder!
     private var settings: Settings!
     private var motion: StoppedMotion?
+    private var isSolid = true
 
     func testWritesPicturesOfEachMotion() async throws {
         let folder = try pictureFolder("MYSLI_PANEL_MOTION_SNAPSHOTS",
@@ -118,25 +122,30 @@ final class MeetingPanelMotionPictureTests: XCTestCase {
         }
         func click(_ label: String) throws { try button(label).performClick(nil) }
 
-        for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            panel.appearance = NSAppearance(named: appearance)
-            for (side, y) in [("below", CGFloat(40_800)), ("above", 40_100)] {
-                settings.meetingControlsTopRight = CGPoint(x: 40_700, y: y)
-                NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
-                func write(_ name: String, turnsAt turn: Double? = nil, _ change: () throws -> Void, back: () throws -> Void = {}) throws {
-                    try writeSheet(to: folder.appendingPathComponent("\(side)-\(name)-\(look).png"), turnsAt: turn, change, back: back)
+        for (style, solid) in [("", true), ("glass-", false)] {
+            isSolid = solid
+            NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                                                       object: NSWorkspace.shared)
+            for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                panel.appearance = NSAppearance(named: appearance)
+                for (side, y) in [("below", CGFloat(40_800)), ("above", 40_100)] {
+                    settings.meetingControlsTopRight = CGPoint(x: 40_700, y: y)
+                    NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
+                    func write(_ name: String, turnsAt turn: Double? = nil, _ change: () throws -> Void, back: () throws -> Void = {}) throws {
+                        try writeSheet(to: folder.appendingPathComponent("\(side)-\(name)-\(style)\(look).png"), turnsAt: turn, change, back: back)
+                    }
+                    try write("1-transcript-opens") { try click("Show live transcript") }
+                    try write("2-notes-open-next-to-it") { panel.attachNotes(notes) }
+                    try write("3-transcript-closes-notes-stay") { try click("Hide live transcript") }
+                    try write("4-transcript-opens-next-to-notes") { try click("Show live transcript") }
+                    try write("5-notes-close-transcript-stays") { try click("Write meeting notes") }
+                    try write("6-notes-open-and-close-again-early", turnsAt: 0.25) { panel.attachNotes(notes) } back: { try click("Write meeting notes") }
+                    try write("7-notes-open-and-close-again-late", turnsAt: 0.75) { panel.attachNotes(notes) } back: { try click("Write meeting notes") }
+                    panel.attachNotes(notes)
+                    motion?.finish()
+                    try write("8-notes-go-to-another-window") { panel.detachNotes() }
+                    try write("9-transcript-closes") { try click("Hide live transcript") }
                 }
-                try write("1-transcript-opens") { try click("Show live transcript") }
-                try write("2-notes-open-next-to-it") { panel.attachNotes(notes) }
-                try write("3-transcript-closes-notes-stay") { try click("Hide live transcript") }
-                try write("4-transcript-opens-next-to-notes") { try click("Show live transcript") }
-                try write("5-notes-close-transcript-stays") { try click("Write meeting notes") }
-                try write("6-notes-open-and-close-again-early", turnsAt: 0.25) { panel.attachNotes(notes) } back: { try click("Write meeting notes") }
-                try write("7-notes-open-and-close-again-late", turnsAt: 0.75) { panel.attachNotes(notes) } back: { try click("Write meeting notes") }
-                panel.attachNotes(notes)
-                motion?.finish()
-                try write("8-notes-go-to-another-window") { panel.detachNotes() }
-                try write("9-transcript-closes") { try click("Hide live transcript") }
             }
         }
     }
@@ -153,7 +162,7 @@ final class MeetingPanelMotionPictureTests: XCTestCase {
             hostNow: { HostTime(seconds: 1_030) }, closeSavedNoticeLater: { _ in })
         panel = MeetingControlsPanel(
             recorder: recorder, settings: settings, screens: FarScreen(), liveTranslator: FixedLiveTranslator.sample,
-            announce: { _, _ in }, displayOptions: { (false, true) }, constrainFrame: { $0 },
+            announce: { _, _ in }, displayOptions: { [unowned self] in (false, isSolid) }, constrainFrame: { $0 },
             runMotion: { [unowned self] in motion = StoppedMotion(panel, $0, $1, $2) })
         panel.bindRecorder()
         await recorder.toggleRecording()

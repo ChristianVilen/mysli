@@ -135,19 +135,21 @@ final class MeetingPanelMotion {
         setPictureOpacity(old)
         setBodyOpacity(opacity)
         view.body.drawer.isPanelMoving = true
+        let isDrop = place.gap > 0 && (view.body.content == .none) != (content == .none)
+        let duration = isDrop ? Layout.dropDuration : Layout.resizeDuration
         put(content, at: place)
 
         let takesTurns = content != .none && view.picture != nil
-        let leaving = takesTurns ? Layout.resizeDuration * Layout.leavingShare : Layout.resizeDuration
+        let leaving = takesTurns ? duration * Layout.leavingShare : duration
         let wait = takesTurns ? leaving : 0
         let timing = takesTurns ? Motion.easeOut : Motion.easeInOut
-        start(Layout.resizeDuration, State.resizing) { [self] in
+        start(duration, State.resizing) { [self] in
             NSAnimationContext.current.timingFunction = Motion.easeInOut
             panel.animator().setFrame(place.frame, display: true)
             setPictureOpacity(0)
             view.picture?.layer.animate("opacity", from: old, duration: leaving, timing: timing)
             setBodyOpacity(1)
-            view.body.layer?.animate("opacity", from: opacity, duration: Layout.resizeDuration - wait, delay: wait, timing: timing)
+            view.body.layer?.animate("opacity", from: opacity, duration: duration - wait, delay: wait, timing: timing)
         }
     }
 

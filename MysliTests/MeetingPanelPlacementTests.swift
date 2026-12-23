@@ -48,7 +48,7 @@ final class MeetingPanelPlacementTests: XCTestCase {
 
     func testAClosedDrawerGivesThePillAlone() {
         let placed = MeetingPanelPlacement.frame(pillTopRight: CGPoint(x: 1424, y: 859), pillSize: pill,
-                                                 drawerHeight: nil, screens: [primary])
+                                                 drawerHeight: nil, gap: 8, screens: [primary])
 
         XCTAssertEqual(placed.frame, CGRect(x: 1192, y: 817, width: 232, height: 42))
         XCTAssertFalse(placed.drawerAbove)
@@ -57,7 +57,7 @@ final class MeetingPanelPlacementTests: XCTestCase {
     func testTheDrawerOpensBelowThePill() {
         let placed = MeetingPanelPlacement.frame(pillTopRight: CGPoint(x: 1424, y: 859),
                                                  pillSize: CGSize(width: 380, height: 42),
-                                                 drawerHeight: 280, screens: [primary])
+                                                 drawerHeight: 280, gap: 0, screens: [primary])
 
         XCTAssertEqual(placed.frame, CGRect(x: 1044, y: 537, width: 380, height: 322))
         XCTAssertFalse(placed.drawerAbove)
@@ -66,10 +66,46 @@ final class MeetingPanelPlacementTests: XCTestCase {
     func testTheDrawerOpensAboveThePillWhenItWouldNotFitBelow() {
         let placed = MeetingPanelPlacement.frame(pillTopRight: CGPoint(x: 1424, y: 300),
                                                  pillSize: CGSize(width: 380, height: 42),
-                                                 drawerHeight: 280, screens: [primary])
+                                                 drawerHeight: 280, gap: 0, screens: [primary])
 
         XCTAssertEqual(placed.frame, CGRect(x: 1044, y: 258, width: 380, height: 322))
         XCTAssertTrue(placed.drawerAbove)
+    }
+
+    func testTheWindowAlsoHoldsTheGapOnTheSideOfTheDrawer() {
+        func place(top: CGFloat) -> (frame: CGRect, drawerAbove: Bool) {
+            MeetingPanelPlacement.frame(pillTopRight: CGPoint(x: 1424, y: top), pillSize: CGSize(width: 380, height: 42),
+                                        drawerHeight: 280, gap: 8, screens: [primary])
+        }
+
+        XCTAssertEqual(place(top: 859).frame, CGRect(x: 1044, y: 529, width: 380, height: 330))
+        XCTAssertEqual(place(top: 300).frame, CGRect(x: 1044, y: 258, width: 380, height: 330))
+    }
+
+    func testADrawerThatFitsBelowOnlyWithoutItsGapOpensAbove() {
+        func isAbove(gap: CGFloat) -> Bool {
+            MeetingPanelPlacement.frame(pillTopRight: CGPoint(x: 1424, y: 42 + 284), pillSize: CGSize(width: 380, height: 42),
+                                        drawerHeight: 280, gap: gap, screens: [primary]).drawerAbove
+        }
+
+        XCTAssertFalse(isAbove(gap: 0))
+        XCTAssertTrue(isAbove(gap: 8))
+    }
+
+    func testTheDropStartsInsideThePillAndRestsWithTheWholeGap() {
+        for (extent, start, openness) in [(0, -36, 0), (70, -14, 0.5), (140, 8, 1), (288, 8, 1)] as [(CGFloat, CGFloat, CGFloat)] {
+            let drop = MeetingPanelPlacement.drop(extent: extent, gap: 8)
+            XCTAssertEqual(drop.start, start, "extent \(extent)")
+            XCTAssertEqual(drop.openness, openness, "extent \(extent)")
+        }
+    }
+
+    func testADrawerWithoutAGapAlwaysStartsAtThePill() {
+        for extent in [0, 70, 280] as [CGFloat] {
+            let drop = MeetingPanelPlacement.drop(extent: extent, gap: 0)
+            XCTAssertEqual(drop.start, 0, "extent \(extent)")
+            XCTAssertEqual(drop.openness, 1, "extent \(extent)")
+        }
     }
 
     func testTheDrawerOpensBelowWhenItFitsOnTheScreenThePillIsOn() {
@@ -78,7 +114,7 @@ final class MeetingPanelPlacementTests: XCTestCase {
 
         let placed = MeetingPanelPlacement.frame(pillTopRight: CGPoint(x: 3000, y: 200),
                                                  pillSize: CGSize(width: 380, height: 42),
-                                                 drawerHeight: 280, screens: [primary, lower])
+                                                 drawerHeight: 280, gap: 0, screens: [primary, lower])
 
         XCTAssertFalse(placed.drawerAbove)
         XCTAssertEqual(placed.frame.minY, -122)

@@ -17,6 +17,8 @@ final class MeetingTypedNotesView: NSView {
     var showsPinButton = false {
         didSet { updateActionButtons() }
     }
+    /// Off in the floating panel, where the drawer has its own background.
+    var drawsBackground = true { didSet { needsDisplay = true } }
     /// Fired whenever the number of non-empty notes or screenshots changes.
     var onContentCountChanged: ((Int) -> Void)?
     /// Fires when a note row comes or goes, so `keyViews` changed.
@@ -257,6 +259,7 @@ final class MeetingTypedNotesView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        guard drawsBackground else { return }
         MeetingControlsPanel.Colors.drawer.setFill()
         dirtyRect.fill()
     }

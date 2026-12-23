@@ -32,9 +32,11 @@ private final class ImmediateWhisperLiveTranscriber: AutomaticLiveTranscribing, 
 @MainActor
 final class HeldMotions {
     private var held: [(changes: () -> Void, completion: () -> Void)] = []
+    private(set) var durations: [TimeInterval] = []
     var count: Int { held.count }
 
     func run(_ duration: TimeInterval, _ changes: @escaping () -> Void, _ completion: @escaping () -> Void) {
+        durations.append(duration)
         held.append((changes, completion))
     }
 
@@ -70,6 +72,8 @@ final class MeetingControlsPanelTests: XCTestCase {
                                        visibleFrame: CGRect(x: 1440, y: 0, width: 1920, height: 1055))
     /// The pill's height in every state without a note.
     private let pillHeight: CGFloat = 42
+    /// Between the pill and an open drawer, unless Reduce Transparency is on.
+    private let gap: CGFloat = 8
 
     private var root: URL!
     private var capture: FakeMeetingAudioCapture!
@@ -392,7 +396,7 @@ final class MeetingControlsPanelTests: XCTestCase {
 
         sut.openTranscript()
         XCTAssertTrue(transcriptIsShown)
-        XCTAssertEqual(sut.frame.height, pillHeight + 280)
+        XCTAssertEqual(sut.frame.height, pillHeight + gap + 280)
 
         recorder.stopRecording()
         recorder.dismissControls()
@@ -567,17 +571,21 @@ final class MeetingControlsPanelTests: XCTestCase {
 
         XCTAssertLessThan(Date().timeIntervalSince(start), 0.1)
         XCTAssertEqual(motions.count, 0)
-        XCTAssertEqual(sut.frame.height, closed.height + 280)
+        XCTAssertEqual(sut.frame.height, closed.height + gap + 280)
         XCTAssertEqual(sut.frame.maxY, closed.maxY)
+    }
+
+    private func setReduceTransparency(_ isOn: Bool) {
+        reduceTransparency = isOn
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                                                   object: NSWorkspace.shared)
     }
 
     func testWithReduceTransparencyThePillHasNoGlass() async {
         await startMeeting()
         XCTAssertTrue(allViews.contains { $0 is NSGlassEffectView })
 
-        reduceTransparency = true
-        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
-                                                   object: NSWorkspace.shared)
+        setReduceTransparency(true)
 
         XCTAssertFalse(allViews.contains { $0 is NSGlassEffectView })
         XCTAssertNotNil(button("Pause recording"))
@@ -652,12 +660,12 @@ final class MeetingControlsPanelTests: XCTestCase {
 
         mouse(.leftMouseDown, at: grip)
         mouse(.leftMouseDragged, at: CGPoint(x: grip.x, y: grip.y - 40))
-        XCTAssertEqual(sut.frame.height, pillHeight + 320)
+        XCTAssertEqual(sut.frame.height, pillHeight + gap + 320)
         XCTAssertNil(defaults.object(forKey: "meetingTranscriptHeight"), "nothing is written while resizing")
         mouse(.leftMouseDragged, at: CGPoint(x: grip.x, y: grip.y - 60))
         mouse(.leftMouseUp, at: CGPoint(x: grip.x, y: grip.y - 60))
 
-        XCTAssertEqual(sut.frame.height, pillHeight + 340)
+        XCTAssertEqual(sut.frame.height, pillHeight + gap + 340)
         XCTAssertEqual(settings.meetingTranscriptHeight, 340)
     }
 
@@ -667,7 +675,7 @@ final class MeetingControlsPanelTests: XCTestCase {
 
         sut.openTranscript()
 
-        XCTAssertEqual(sut.frame.height, pillHeight + 350)
+        XCTAssertEqual(sut.frame.height, pillHeight + gap + 350)
     }
 
     func testRestoreDefaultPositionMovesThePillBackAndForgetsTheSavedOne() async {
@@ -923,12 +931,12 @@ final class MeetingControlsPanelTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(clip.maxY, transcript.bounds.maxY - 4, "it opens at the newest row")
         XCTAssertNil(picture, "nothing leaves, so the text does not wait")
         motions.finish()
-        XCTAssertEqual(sut.frame.height, pillHeight + 280)
+        XCTAssertEqual(sut.frame.height, pillHeight + gap + 280)
         let place = bodyOnScreen
 
         sut.cancelOperation(nil)
         XCTAssertEqual(motions.count, 2)
-        XCTAssertEqual(sut.frame.height, pillHeight + 280)
+        XCTAssertEqual(sut.frame.height, pillHeight + gap + 280)
         XCTAssertFalse(transcriptIsShown)
         XCTAssertEqual(transcript.string, "")
         assertOnlyThePictureShows(at: place)
@@ -1133,6 +1141,132 @@ final class MeetingControlsPanelTests: XCTestCase {
         motions.finish()
 
         XCTAssertEqual(sut.frame, pill)
+    }
+
+    private func onScreen(_ view: NSView) -> CGRect { sut.convertToScreen(view.convert(view.bounds, to: nil)) }
+    private var pillOnScreen: CGRect { onScreen(allViews.first { $0 is MeetingPillView }!) }
+    /// The view that clips the body has the shape of the drawer.
+    private var drawerOnScreen: CGRect { onScreen(panelView.body.superview!) }
+
+    /// Puts the pill far outside every real screen.
+    private func startMeetingFarAway(drawerAbove: Bool) async {
+        let screen = CGRect(x: 40_000, y: 40_000, width: 1440, height: 900)
+        screens.all = [ScreenGeometry(frame: screen, visibleFrame: screen)]
+        settings.meetingControlsTopRight = CGPoint(x: 40_700, y: drawerAbove ? 40_100 : 40_800)
+        await startMeetingWithMotion()
+    }
+
+    /// The window at one step of a motion, where it reaches `extent` beyond the pill.
+    private func moveWindow(beyond pill: CGRect, by extent: CGFloat, above: Bool) {
+        moveWindow(to: CGRect(x: pill.maxX - 330, y: above ? pill.minY : pill.minY - extent, width: 330, height: pill.height + extent))
+    }
+
+    private func distance(from pill: CGRect, above: Bool) -> CGFloat {
+        above ? drawerOnScreen.minY - pill.maxY : pill.minY - drawerOnScreen.maxY
+    }
+
+    func testTheDrawerComesOutOfThePillAndRestsBelowItWithAGap() async {
+        await assertTheDrawerComesOutOfThePill(above: false)
+    }
+
+    func testTheDrawerComesOutOfThePillAndRestsAboveItWithAGap() async {
+        await assertTheDrawerComesOutOfThePill(above: true)
+    }
+
+    private func assertTheDrawerComesOutOfThePill(above: Bool) async {
+        await startMeetingFarAway(drawerAbove: above)
+        let pill = pillOnScreen
+        func assertThePillIsStill(line: UInt = #line) {
+            XCTAssertEqual(CGPoint(x: pillOnScreen.maxX, y: pillOnScreen.minY), CGPoint(x: pill.maxX, y: pill.minY), line: line)
+            XCTAssertEqual(pillOnScreen.height, pill.height, line: line)
+        }
+        func assertTheDrawerIsHalfOut(line: UInt = #line) {
+            assertThePillIsStill(line: line)
+            XCTAssertNotNil(panelView.auroraRim.layer?.mask, "no rim line across the joined glass", line: line)
+            XCTAssertEqual(distance(from: pill, above: above), -14, accuracy: 0.5, line: line)
+            XCTAssertEqual(above ? drawerOnScreen.maxY : drawerOnScreen.minY, above ? sut.frame.maxY : sut.frame.minY, line: line)
+        }
+
+        sut.openTranscript()
+        XCTAssertTrue(pill.contains(drawerOnScreen))
+        moveWindow(beyond: pill, by: 70, above: above)
+        assertTheDrawerIsHalfOut()
+        motions.finish()
+        assertThePillIsStill()
+        XCTAssertNil(panelView.auroraRim.layer?.mask)
+        XCTAssertEqual(distance(from: pill, above: above), gap)
+        XCTAssertEqual(drawerOnScreen.height, 280)
+
+        sut.cancelOperation(nil)
+        moveWindow(beyond: pill, by: 70, above: above)
+        assertTheDrawerIsHalfOut()
+        motions.finish()
+        assertThePillIsStill()
+        XCTAssertNil(panelView.auroraRim.layer?.mask)
+        XCTAssertEqual(sut.frame, pill)
+    }
+
+    func testTheDropTakesItsOwnTimeToOpenAndToClose() async {
+        await startMeetingWithMotion()
+        sut.openTranscript()
+        XCTAssertEqual(motions.durations.last, MeetingControlsPanel.Layout.dropDuration)
+        motions.finish()
+        sut.cancelOperation(nil)
+        XCTAssertEqual(motions.durations.last, MeetingControlsPanel.Layout.dropDuration)
+    }
+
+    func testNotesThatJoinAnOpenDrawerTakeTheTimeOfAResize() async throws {
+        await startMeetingWithMotion()
+        sut.openTranscript()
+        motions.finish()
+        _ = try attachNotes()
+        XCTAssertEqual(motions.durations.last, MeetingControlsPanel.Layout.resizeDuration)
+    }
+
+    func testOneSolidShapeHasNoDropTime() async {
+        await startMeetingWithMotion()
+        setReduceTransparency(true)
+        sut.openTranscript()
+        XCTAssertEqual(motions.durations.last, MeetingControlsPanel.Layout.resizeDuration, "one solid shape has no drop")
+        motions.finish()
+        sut.cancelOperation(nil)
+        XCTAssertEqual(motions.durations.last, MeetingControlsPanel.Layout.resizeDuration)
+    }
+
+    func testNotesInThePanelLeaveTheBackgroundToTheDrawer() async throws {
+        await startMeeting()
+        let notes = try attachNotes()
+        XCTAssertFalse(notes.drawsBackground)
+
+        sut.detachNotes()
+        XCTAssertTrue(notes.drawsBackground, "another window can take the view")
+    }
+
+    func testWithReduceTransparencyTheDrawerTouchesThePill() async {
+        await startMeetingFarAway(drawerAbove: false)
+        let pill = pillOnScreen
+        sut.openTranscript()
+        motions.finish()
+
+        setReduceTransparency(true)
+        XCTAssertEqual(distance(from: pill, above: false), 0)
+        motions.finish()
+        XCTAssertEqual(distance(from: pill, above: false), 0)
+        XCTAssertEqual(sut.frame.height, pillHeight + 280)
+        XCTAssertEqual(drawerOnScreen.height, 280)
+        sut.cancelOperation(nil)
+        moveWindow(beyond: pill, by: 70, above: false)
+        XCTAssertEqual(distance(from: pill, above: false), 0)
+        XCTAssertEqual(drawerOnScreen.height, 70)
+        XCTAssertNil(panelView.auroraRim.layer?.mask, "one shape keeps the whole rim")
+        motions.finish()
+        XCTAssertNil(panelView.auroraRim.layer?.mask)
+
+        setReduceTransparency(false)
+        sut.openTranscript()
+        motions.finish()
+        XCTAssertEqual(distance(from: pill, above: false), gap)
+        XCTAssertEqual(pillOnScreen.minY, pill.minY)
     }
 
     /// The saved notice is taller than the pill of a recording, and it grows down from its top right corner.
@@ -1369,7 +1503,7 @@ final class MeetingControlsPanelTests: XCTestCase {
         let splitDivider = try XCTUnwrap(allViews.compactMap { $0 as? MeetingDrawerGrip }
             .first { $0.accessibilityLabel() == "Resize transcript and notes split" })
 
-        XCTAssertEqual(drawer.frame.minY, pillHeight, accuracy: 0.5)
+        XCTAssertEqual(drawer.frame.minY, pillHeight + gap, accuracy: 0.5)
         XCTAssertEqual(splitDivider.frame.minY, drawer.frame.maxY, accuracy: 0.5)
         XCTAssertEqual(notesView.frame.minY, splitDivider.frame.maxY, accuracy: 0.5)
         XCTAssertEqual(notesGrip.frame.maxY, rootView.bounds.height, accuracy: 0.5)

@@ -33,6 +33,8 @@ extension MeetingControlsPanel {
         static let textSize: CGFloat = 13
         static let fadeDuration: TimeInterval = 0.15
         static let resizeDuration: TimeInterval = 0.2
+        /// For a drawer that comes out of the pill or goes back into it on glass.
+        static let dropDuration: TimeInterval = 0.32
         /// The part of the motion in which old text fades out, before new text shows.
         static let leavingShare = 1.0 / 3
     }

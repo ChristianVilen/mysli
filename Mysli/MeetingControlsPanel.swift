@@ -88,7 +88,13 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private lazy var openNotesButton = MeetingPanelButton(target: self, action: #selector(openNotesClicked))
     private lazy var reportProblemButton = MeetingPanelButton(target: self, action: #selector(reportProblemClicked))
     private let drawer: MeetingTranscriptDrawer
-    private var notesView: MeetingTypedNotesView? { didSet { root.body.notes = notesView } }
+    private var notesView: MeetingTypedNotesView? {
+        didSet {
+            oldValue?.drawsBackground = true
+            notesView?.drawsBackground = false
+            root.body.notes = notesView
+        }
+    }
     private var isClosingNotes = false
     var onCloseNotes: (() -> Void)?
 
@@ -499,17 +505,19 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         let layout = screens.all
         guard let corner = MeetingPanelPlacement.pillTopRight(saved: dragCorner ?? settings.meetingControlsTopRight,
                                                               pillSize: size, screens: layout) else { return nil }
+        let gap = displayOptions().reduceTransparency ? 0 : MeetingPanelPlacement.drawerGap
         let open = MeetingPanelPlacement.frame(pillTopRight: corner, pillSize: size,
-                                               drawerHeight: drawerHeight(for: shape), screens: layout)
+                                               drawerHeight: drawerHeight(for: shape), gap: gap, screens: layout)
         var frame = shape.isOpen
             ? open.frame
-            : MeetingPanelPlacement.frame(pillTopRight: corner, pillSize: size, drawerHeight: nil, screens: layout).frame
+            : MeetingPanelPlacement.frame(pillTopRight: corner, pillSize: size, drawerHeight: nil, gap: gap, screens: layout).frame
         var pillTopRight = corner
         if shape.content.showsNotes {
             (frame, pillTopRight) = MeetingPanelPlacement.fitted(frame, pillTopRight: corner,
                                                                  drawerAbove: open.drawerAbove, screens: layout)
         }
-        return MeetingPanelPlace(frame: frame, pillHeight: size.height, pillTopRight: pillTopRight, drawerAbove: open.drawerAbove)
+        return MeetingPanelPlace(frame: frame, pillHeight: size.height, gap: gap, pillTopRight: pillTopRight,
+                                 drawerAbove: open.drawerAbove)
     }
 
     private func relayout(_ shape: Shape, animated: Bool) {
@@ -633,7 +641,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private func splitMoved(by offset: CGSize) {
         guard let start = splitStartRatio, let place = motion.place else { return }
         motion.finish()
-        let delta = (place.drawerAbove ? -offset.height : offset.height) / max(1, place.frame.height - place.pillHeight)
+        let delta = (place.drawerAbove ? -offset.height : offset.height) / max(1, place.drawerHeight)
         root.body.notesRatio = min(max(start + delta, 0.25), 0.75)
     }
 

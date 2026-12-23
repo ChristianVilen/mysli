@@ -92,8 +92,12 @@ final class MeetingTranscriptDrawer: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// The fade at the top has the colour of the solid background.
-    func setReduceTransparency(_ solid: Bool) { transcriptFade.isHidden = !solid }
+    /// The fade at the top has the colour of the solid background. The line at the pill marks the edge between two parts
+    /// of one shape, and the glass has a gap there.
+    func setReduceTransparency(_ solid: Bool) {
+        transcriptFade.isHidden = !solid
+        pillEdge.isHidden = !solid
+    }
 
     /// The header always lies next to the pill and the grip at the far edge.
     func setAbovePill(_ above: Bool) {

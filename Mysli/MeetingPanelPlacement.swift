@@ -4,14 +4,18 @@ import CoreGraphics
 struct MeetingPanelPlace {
     let frame: CGRect
     let pillHeight: CGFloat
+    /// Between the pill and an open drawer. Also set while the drawer is closed, because it can still be on its way in.
+    let gap: CGFloat
     let pillTopRight: CGPoint
     /// Where the drawer is, or would be when it opens.
     var drawerAbove: Bool
 
+    var drawerHeight: CGFloat { max(0, frame.height - pillHeight - gap) }
+
     /// Only the pill, where it is now.
     var closed: MeetingPanelPlace {
         MeetingPanelPlace(frame: CGRect(x: frame.minX, y: pillTopRight.y - pillHeight, width: frame.width, height: pillHeight),
-                          pillHeight: pillHeight, pillTopRight: pillTopRight, drawerAbove: drawerAbove)
+                          pillHeight: pillHeight, gap: gap, pillTopRight: pillTopRight, drawerAbove: drawerAbove)
     }
 }
 
@@ -22,6 +26,8 @@ enum MeetingPanelPlacement {
     /// the transcript, pill included, inside a 13-inch MacBook Air's visible height (about 860 points).
     static let drawerHeights: ClosedRange<CGFloat> = 140...800
     static let defaultDrawerHeight: CGFloat = 280
+    /// Between the two pieces of glass. The solid panel is one shape and has no gap.
+    static let drawerGap: CGFloat = 8
 
     /// The pill's top-right corner: the saved corner, moved so the whole pill lies in the
     /// visible frame of the screen it is on. With no saved corner, or one on no screen (a
@@ -40,15 +46,27 @@ enum MeetingPanelPlacement {
 
     /// The window frame for the pill plus, when open, the drawer. The drawer opens below the
     /// pill, or above it when it would not fit below on the pill's screen.
-    static func frame(pillTopRight: CGPoint, pillSize: CGSize, drawerHeight: CGFloat?,
+    static func frame(pillTopRight: CGPoint, pillSize: CGSize, drawerHeight: CGFloat?, gap: CGFloat,
                       screens: [ScreenGeometry]) -> (frame: CGRect, drawerAbove: Bool) {
         let pill = pillRect(topRight: pillTopRight, size: pillSize)
         guard let drawerHeight else { return (pill, false) }
         let bottom = screen(of: pill, in: screens)?.visibleFrame.minY ?? -.infinity
-        let drawerAbove = pill.minY - drawerHeight < bottom
-        let frame = CGRect(x: pill.minX, y: drawerAbove ? pill.minY : pill.minY - drawerHeight,
-                           width: pill.width, height: pill.height + drawerHeight)
+        let extent = gap + drawerHeight
+        let drawerAbove = pill.minY - extent < bottom
+        let frame = CGRect(x: pill.minX, y: drawerAbove ? pill.minY : pill.minY - extent,
+                           width: pill.width, height: pill.height + extent)
         return (frame, drawerAbove)
+    }
+
+    /// The drawer on its way out of the pill, while the window reaches `extent` beyond the inner edge of the pill.
+    /// `start` is the distance from that edge to the drawer, and less than 0 is inside the pill. The drawer ends at the
+    /// edge of the window. A drawer without a gap does not come out as a drop: it always starts at the pill.
+    static func drop(extent: CGFloat, gap: CGFloat) -> (start: CGFloat, openness: CGFloat) {
+        guard gap > 0 else { return (0, 1) }
+        let openness = min(max(extent / drawerHeights.lowerBound, 0), 1)
+        // A shorter piece has smaller corners, and they would stick out of the corners of the pill.
+        let inside = 2 * MeetingControlsPanel.Layout.cornerRadius
+        return ((gap + inside) * openness - inside, openness)
     }
 
     static func clampedDrawerHeight(_ height: CGFloat) -> CGFloat {
