@@ -1,6 +1,53 @@
 {
 	"releases": [
 		{
+			"version": "1.6.0",
+			"tag": "V1.6.0",
+			"date": "2026-12-23",
+			"title": "A simpler menu, one microphone, and smoother motion",
+			"summary": "Mysli 1.6.0 has a shorter menu that records your next meeting with one click. You choose your microphone in one place, and the app moves more smoothly.",
+			"sections": [
+				{
+					"heading": "New",
+					"items": [
+						{
+							"lead": "Record your next meeting",
+							"text": "With Calendar access, the menu shows your next meeting. When it is less than an hour away, or has already started, one click records it. The menu also opens your latest notes."
+						},
+						{
+							"lead": "One microphone for everything",
+							"text": "Meetings and dictation now use the same microphone. Choose it on the General page of Settings or in the menu, also while you record. If you chose a microphone for dictation before, meetings now use it too."
+						},
+						{
+							"lead": "Private menu while you share",
+							"text": "When Mysli sees that you share your screen, the menu hides the titles of your meetings."
+						}
+					]
+				},
+				{
+					"heading": "Improved",
+					"items": [
+						{
+							"lead": "Shorter menu",
+							"text": "The menu now has only what you use most. The dictation options, the thumbnail time, and Keep screen on are in Settings. Check for Updates is under Help."
+						},
+						{
+							"lead": "Smoother meeting panel",
+							"text": "The recording controls and the notes or transcript are now two pieces of Liquid Glass that open and close smoothly. New lines in the live transcript fade in softly."
+						},
+						{
+							"lead": "See where things go",
+							"text": "A screenshot that you attach to a meeting flies into the Notes button, and a saved recording flies into the menu bar icon. When you tile a window, the outline glides from the old place to the new one."
+						},
+						{
+							"lead": "Calmer dictation pill",
+							"text": "The dictation pill now changes smoothly from listening to finished text, as one shape."
+						}
+					]
+				}
+			]
+		},
+		{
 			"version": "1.5.1",
 			"tag": "V1.5.1",
 			"date": "2026-12-22",
