@@ -15,9 +15,10 @@ Have a fresh agent that did not write the change verify the branch against writt
 
 - Start a fresh subagent with no shared conversation history.
 - The verifier edits no tracked files and makes no commits.
-- Give the verifier only the base branch or commit range, the stated goal, the pass and fail criteria, and whether the desktop is free for `just test-ui`.
+- Give the verifier only the base branch or commit range, the stated goal, and the pass and fail criteria.
 - Wrap every `xcodebuild` and `just test*` call with `lockf /tmp/mysli-xcodebuild.lock`.
-- Never run `just test-ui` unless the brief says the desktop is free.
+- Run `just test-ui` when the change needs it. It runs in the test VM and does not disturb the user.
+- Never run `just test-ui-here` unless the brief says that the user confirmed a free desktop.
 - Never touch `/Applications`, running Mysli or Mysli RC, Keychain, `~/mysli-meetings`, or macOS preferences.
 
 ## 2. Checks the verifier runs
@@ -32,7 +33,7 @@ Then run the checks that match the changed files:
 | UI views, windows, sheets, or layout in `Mysli/` | `lockf /tmp/mysli-xcodebuild.lock just snapshots <surface> <out-dir>` and inspect light and dark PNGs with `read_file` against the five visual checks in `.agents/skills/mysli-verify/SKILL.md` |
 | macOS adapters, fakes, or `*ContractTests.swift` | `lockf /tmp/mysli-xcodebuild.lock just test-contract` |
 | Locks, async tasks, audio callbacks, or shared test doubles | `lockf /tmp/mysli-xcodebuild.lock just test-stress --only <TestClass> --iterations 2` (or full `just test-stress` before merging) |
-| Windows, sheets, menus, focus, or `MysliUITests/` | `lockf /tmp/mysli-xcodebuild.lock just build-ui-tests`, plus `lockf /tmp/mysli-xcodebuild.lock just test-ui` only when the brief says the desktop is free |
+| Windows, sheets, menus, focus, or `MysliUITests/` | `lockf /tmp/mysli-xcodebuild.lock just test-ui` |
 | Website files in `site/` | `just site-check` |
 
 ## 3. Diff audit checklist
@@ -51,7 +52,7 @@ Return four sections:
 1. **Verdict.** `PASS` or `FAIL`. Any failed command, visual defect, broken doc claim, or rule violation makes the verdict `FAIL`.
 2. **Criteria checked.** One line per pass or fail criterion with concrete evidence: exact command, exit code, test count, and PNG paths inspected.
 3. **Defects found.** File path, line number, and exact failure for each problem. Write `None` when clean.
-4. **Not checked.** List checks that did not run, including manual checks in the signed app (real `AppDelegate` startup, capture, tiling, paste, global hotkeys, and VoiceOver) and `just test-ui` if the desktop was not free.
+4. **Not checked.** List checks that did not run, including manual checks in the signed app (real `AppDelegate` startup, capture, tiling, paste, global hotkeys, and VoiceOver) and `just test-ui` if the test VM did not work.
 
 ## 5. Brief template for spawning the verifier
 
@@ -65,7 +66,7 @@ Pass and fail criteria:
 - <observable requirement 1>
 - <observable requirement 2>
 
-Desktop status: <free for `just test-ui` | busy, do NOT run `just test-ui`>
+Do not run `just test-ui-here`. Use `just test-ui`, which runs in the test VM.
 
 Do not edit any tracked files. Return the four-section verifier report.
 ```

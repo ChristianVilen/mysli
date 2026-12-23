@@ -4,7 +4,7 @@ import XCTest
 /// Small XCUITest smoke suite against the isolated `--uitesting` preview host
 /// (`SettingsPreviewAppDelegate` with `Mysli.TestHost` defaults and synthetic data).
 ///
-/// Run only when the desktop is free (UI tests drive the real mouse and keyboard):
+/// UI tests drive the real mouse and keyboard, so run them in the test VM:
 ///   just test-ui
 @MainActor
 final class MysliUITests: XCTestCase {

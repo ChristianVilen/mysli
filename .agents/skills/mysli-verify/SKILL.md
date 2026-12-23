@@ -17,7 +17,7 @@ just test                             # full fast XCTest suite + scripts/check-t
 just test-stress                      # Thread Sanitizer + Main Thread Checker + random order
 just test-contract                    # opt-in macOS contract tests (fakes + real adapters, no prompts)
 just build-ui-tests                   # compile MysliUITests without touching the desktop
-just test-ui                          # run XCUITest smoke flows (ONLY when desktop is free!)
+just test-ui                          # run XCUITest smoke flows in the test VM (safe at any time)
 just site-check                       # when touching site/ (Biome + Astro build)
 ```
 
@@ -69,7 +69,8 @@ Never treat a passing snapshot test as visual approval, and never inspect only t
 
 - Build Debug first (`just build`), then launch the built binary explicitly with `--uitesting` (starts `SettingsPreviewAppDelegate` with isolated `Mysli.TestHost` defaults, inert login item, and static menu).
 - `just build-ui-tests` compiles `MysliUITests` (`MysliUITests.xcscheme`) safely while the desktop is in use.
-- `just test-ui` launches `--uitesting` and drives real mouse and keyboard events for window activation, `.regular`/`.accessory` policy, keyboard tab/Find navigation, and `Escape`/`Command+W`. **Never run `just test-ui` while the user is using the desktop**; wait for explicit confirmation.
+- `just test-ui` launches `--uitesting` in the Parallels test VM and checks window activation, `.regular`/`.accessory` policy, keyboard tab/Find navigation, and `Escape`/`Command+W`. Run it yourself, without a question to the user. The result is `build/vm-tests/Results.xcresult`.
+- `just test-ui-here` runs the same tests on this Mac and takes over the real mouse and keyboard. **Never run `just test-ui-here` until the user confirms that the desktop is free.** If `just test-ui` fails because of the VM, report that. Do not switch to `just test-ui-here`.
 - Never bind computer-use tools to an absent app — `getApp` can launch Mysli without `--uitesting`.
 - To test capture in a real build, run from a folder outside `/private/tmp` (macOS does not add apps in `/private/tmp` to Screen Recording).
 - To test a branch as a real installed app without touching `/Applications/Mysli.app`, use `just install-local` (installs `/Applications/Mysli RC.app`).
