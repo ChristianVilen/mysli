@@ -334,14 +334,21 @@ final class EditorWindowTests: XCTestCase {
         XCTAssertEqual(editor.contentView?.frame.width, EditorWindow.minimumContentWidth)
     }
 
-    func testThePictureOnScreenIsTheCropBoxWhenThereIsOne() {
-        let whole = editor.pictureScreenFrame
+    func testAttachToMeetingGivesTheFrameOfThePictureOrOfItsCropBox() throws {
+        var frames: [CGRect] = []
+        let window = EditorWindow(image: bitmapImage(side: 20), fileURL: fileURL, store: store, screens: screens,
+                                  liveText: FakeEditorLiveText(), activation: .fake(), canAttachToMeeting: true,
+                                  onAttachToMeeting: { _, frame in frames.append(frame); return false })
+        defer { window.close() }
+
+        window.attachToMeetingTapped()
+        let whole = try XCTUnwrap(frames.first)
         XCTAssertEqual(whole.size, CGSize(width: 20, height: 20))
-        XCTAssertTrue(editor.frame.contains(whole))
+        XCTAssertTrue(window.frame.contains(whole))
 
-        editor.cropRect = CGRect(x: 4, y: 6, width: 10, height: 8)
-
-        XCTAssertEqual(editor.pictureScreenFrame, CGRect(x: whole.minX + 4, y: whole.minY + 6, width: 10, height: 8))
+        window.cropRect = CGRect(x: 4, y: 6, width: 10, height: 8)
+        window.attachToMeetingTapped()
+        XCTAssertEqual(frames.last, CGRect(x: whole.minX + 4, y: whole.minY + 6, width: 10, height: 8))
     }
 
     func testAttachToMeetingSavesEditedCompositeToStoredFileBeforeAttaching() throws {
@@ -357,7 +364,7 @@ final class EditorWindowTests: XCTestCase {
         var closed = 0
         let window = EditorWindow(image: image, fileURL: fileURL, store: store, screens: screens,
                                   liveText: FakeEditorLiveText(), activation: .fake(), canAttachToMeeting: true,
-                                  onAttachToMeeting: { [unowned self] img in
+                                  onAttachToMeeting: { [unowned self] img, _ in
                                       savedCountAtAttach = self.store.annotatedCalls.count
                                       attached = img
                                       return true
@@ -402,7 +409,7 @@ final class EditorWindowTests: XCTestCase {
             liveText: FakeEditorLiveText(),
             activation: .fake(),
             canAttachToMeeting: true,
-            onAttachToMeeting: { _ in attachedCount += 1; return true }
+            onAttachToMeeting: { _, _ in attachedCount += 1; return true }
         )
         window.onClose = { closed += 1 }
         defer { window.close() }
@@ -428,7 +435,7 @@ final class EditorWindowTests: XCTestCase {
             liveText: FakeEditorLiveText(),
             activation: .fake(),
             canAttachToMeeting: true,
-            onAttachToMeeting: { _ in attachCalled = true; return true },
+            onAttachToMeeting: { _, _ in attachCalled = true; return true },
             showSaveFailure: { _, error in shownSaveErrors.append(error.localizedDescription) }
         )
         window.onClose = { closed += 1 }
@@ -453,7 +460,7 @@ final class EditorWindowTests: XCTestCase {
             liveText: FakeEditorLiveText(),
             activation: .fake(),
             canAttachToMeeting: true,
-            onAttachToMeeting: { _ in throw MeetingStepError("Disk full") },
+            onAttachToMeeting: { _, _ in throw MeetingStepError("Disk full") },
             showAttachFailure: { _, error in shownFailures.append(error.localizedDescription) }
         )
         window.onClose = { closed += 1 }

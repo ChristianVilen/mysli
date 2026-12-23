@@ -129,7 +129,7 @@ final class ScreenshotAttachToMeetingTests: MeetingNotesTestCase {
             liveText: StubEditorLiveText(),
             activation: .fake(),
             canAttachToMeeting: true,
-            onAttachToMeeting: { [unowned self] image in
+            onAttachToMeeting: { [unowned self] image, _ in
                 try self.sut.attachScreenshotToActiveMeeting(image)
             }
         )

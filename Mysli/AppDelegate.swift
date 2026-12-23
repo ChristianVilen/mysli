@@ -171,7 +171,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var meetingControlsPanel = MeetingControlsPanel(
         recorder: meetingRecorder, settings: settings,
         liveRemoteWorker: LiveRemoteWhisperWorker(recognizer: WhisperLiveRemoteRecognizer(transcriber: whisperTranscriber)))
-    private lazy var screenshotFlights = ScreenshotFlights(controls: meetingControlsPanel, recorder: meetingRecorder)
+    private lazy var screenshotFlights = ScreenshotFlights(controls: meetingControlsPanel, recorder: meetingRecorder,
+                                                           save: meetingNotes.attachScreenshotToActiveMeeting)
     private lazy var notesHosting = MeetingNotesHosting(panel: meetingControlsPanel, recorder: meetingRecorder,
                                                         notes: meetingNotes,
                                                         showInViewer: { [weak self] in self?.viewMeeting($0, pane: .notes) })
@@ -1129,21 +1130,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func openEditor(result: CaptureResult, from sourceFrame: NSRect? = nil) {
-        weak var openedEditor: EditorWindow?
         let editor = EditorWindow(
             image: result.image,
             fileURL: result.fileURL,
             store: imageStore,
             liveText: VisionKitLiveText(),
             canAttachToMeeting: meetingRecorder.phase.isCapturing,
-            onAttachToMeeting: { [weak self] image in
-                guard let self else { return false }
-                let attached = try self.meetingNotes.attachScreenshotToActiveMeeting(image)
-                if attached { self.screenshotFlights.attached(image, from: openedEditor?.pictureScreenFrame) }
-                return attached
-            }
+            onAttachToMeeting: screenshotFlights.attach
         )
-        openedEditor = editor
         editorWindows.append(editor)
 
         // Release the image when this editor closes without disturbing other open editors.
@@ -1161,15 +1155,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func snapScreenshotToActiveMeeting() {
         guard meetingRecorder.phase.isCapturing else { return }
         startCapture(.interactive) { [weak self] result in
-            _ = self?.attachScreenshotToActiveMeeting(result.image)
+            _ = self?.attachScreenshotToActiveMeeting(result.image, from: nil)
         }
     }
 
-    private func attachScreenshotToActiveMeeting(_ image: NSImage, from sourceFrame: NSRect? = nil) -> Bool {
+    private func attachScreenshotToActiveMeeting(_ image: NSImage, from sourceFrame: NSRect?) -> Bool {
         do {
-            let attached = try meetingNotes.attachScreenshotToActiveMeeting(image)
-            if attached { screenshotFlights.attached(image, from: sourceFrame) }
-            return attached
+            return try screenshotFlights.attach(image, from: sourceFrame)
         } catch {
             Log.meeting.error("Could not attach screenshot to meeting: \(ErrorTag(error), privacy: .public)")
             let alert = NSAlert()

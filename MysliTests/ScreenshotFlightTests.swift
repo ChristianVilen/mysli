@@ -53,6 +53,7 @@ final class ScreenshotFlightTests: MeetingNotesTestCase {
         mainIndex: 0)
     private let thumbnail = CGRect(x: 1200, y: 16, width: 200, height: 100)
     private var reduceMotion = false
+    private var save: (NSImage) throws -> Bool = { _ in false }
     private var controls: MeetingControlsPanel!
     private var flights: ScreenshotFlights!
     private var started: [(flight: WeakFlight, complete: @MainActor () -> Void)] = []
@@ -60,8 +61,8 @@ final class ScreenshotFlightTests: MeetingNotesTestCase {
     @MainActor
     private struct WeakFlight {
         weak var panel: ScreenshotFlightPanel?
-        weak var picture: CALayer?
-        var isShown: Bool { panel?.isVisible == true && picture?.contents != nil }
+        weak var pixels: CALayer?
+        var isShown: Bool { panel?.isVisible == true && pixels?.contents != nil }
     }
 
     override func setUpWithError() throws {
@@ -71,10 +72,12 @@ final class ScreenshotFlightTests: MeetingNotesTestCase {
                                         liveTranslator: FixedLiveTranslator.sample, announce: { _, _ in },
                                         displayOptions: { (true, true) }, constrainFrame: { $0 })
         controls.bindRecorder()
+        save = { [unowned self] in try sut.attachScreenshotToActiveMeeting($0) }
         flights = ScreenshotFlights(
-            controls: controls, recorder: recorder, screens: screens, reduceMotion: { [unowned self] in reduceMotion },
+            controls: controls, recorder: recorder, save: { [unowned self] in try save($0) }, screens: screens,
+            reduceMotion: { [unowned self] in reduceMotion },
             run: { [unowned self] flight, completion in
-                started.append((WeakFlight(panel: flight, picture: flight.picture), completion))
+                started.append((WeakFlight(panel: flight, pixels: flight.pixels), completion))
             })
     }
 
@@ -85,10 +88,11 @@ final class ScreenshotFlightTests: MeetingNotesTestCase {
         controls = nil
     }
 
+    private let image = NSImage(cgImage: MockScreenCapture.makeImage(width: 400, height: 200),
+                                size: NSSize(width: 400, height: 200))
+
     private func attach(from source: CGRect?) throws {
-        let image = NSImage(cgImage: MockScreenCapture.makeImage(width: 400, height: 200), size: NSSize(width: 400, height: 200))
-        XCTAssertTrue(try sut.attachScreenshotToActiveMeeting(image))
-        flights.attached(image, from: source)
+        XCTAssertTrue(try flights.attach(image, from: source))
     }
 
     private func openNotes() throws -> MeetingTypedNotesSession {
@@ -98,10 +102,30 @@ final class ScreenshotFlightTests: MeetingNotesTestCase {
         return session
     }
 
-    private var number: String? {
+    private var notesButton: NSButton? {
         func buttons(_ view: NSView) -> [NSButton] { view.subviews.flatMap { [$0 as? NSButton].compactMap { $0 } + buttons($0) } }
-        return controls.contentView.map(buttons)?
-            .first { $0.accessibilityLabel() == MeetingPanelCopy.notesButton.label }?.title
+        return controls.contentView.map(buttons)?.first { $0.accessibilityLabel() == MeetingPanelCopy.notesButton.label }
+    }
+
+    private var number: String? { notesButton?.title }
+
+    func testThePanelKeepsItsWidthUntilThePictureArrives() async throws {
+        await recorder.toggleRecording()
+        _ = try openNotes()
+        try XCTUnwrap(notesButton).performClick(nil)
+        XCTAssertEqual(controls.frame.height, 42, "the notes are folded away")
+        // A long time leaves no free room in the pill, so a number on the button makes the pill wider.
+        hostTime = hostTime + 45_296
+        recorder.pause()
+        let widthWithoutNumber = controls.frame.width
+        let resizes = expectation(forNotification: NSWindow.didResizeNotification, object: controls)
+        resizes.isInverted = true
+
+        try attach(from: thumbnail)
+
+        await fulfillment(of: [resizes], timeout: 0)
+        started[0].complete()
+        XCTAssertGreaterThan(controls.frame.width, widthWithoutNumber)
     }
 
     func testTheNumberChangesWhenThePictureArrives() async throws {
@@ -133,6 +157,38 @@ final class ScreenshotFlightTests: MeetingNotesTestCase {
         recorder.dismissControls()
         try attach(from: thumbnail)
         XCTAssertEqual(number, "3")
+        XCTAssertTrue(started.isEmpty)
+    }
+
+    func testAnAttachThatIsNotSavedKeepsTheNumberAndStartsNoFlight() async throws {
+        await recorder.toggleRecording()
+        let realSave = save
+        let failures: [(NSImage) throws -> Bool] = [{ _ in false }, { _ in throw MeetingStepError("Disk full") }]
+
+        for before in ["", "1"] {
+            for failure in failures {
+                save = failure
+                XCTAssertNotEqual(try? flights.attach(image, from: thumbnail), true)
+                XCTAssertEqual(number, before)
+            }
+            XCTAssertTrue(started.isEmpty)
+            save = realSave
+            try attach(from: nil)
+        }
+        XCTAssertEqual(number, "2", "a failed attach leaves nothing behind")
+    }
+
+    func testWithOpenNotesAnAttachThatIsNotSavedKeepsTheNumber() async throws {
+        await recorder.toggleRecording()
+        let session = try openNotes()
+        session.appendPinnedMoment()
+        save = { _ in throw MeetingStepError("Disk full") }
+
+        XCTAssertThrowsError(try flights.attach(image, from: thumbnail))
+        XCTAssertEqual(number, "1")
+
+        session.appendPinnedMoment()
+        XCTAssertEqual(number, "2")
         XCTAssertTrue(started.isEmpty)
     }
 
@@ -241,6 +297,6 @@ final class ScreenshotFlightTests: MeetingNotesTestCase {
 
         XCTAssertNil(started[0].flight.panel)
         // Core Animation can hold the empty layer until its next commit.
-        XCTAssertNil(started[0].flight.picture?.contents)
+        XCTAssertNil(started[0].flight.pixels?.contents)
     }
 }

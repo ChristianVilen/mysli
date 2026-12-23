@@ -11,10 +11,15 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     /// What the user asked to see. Transcript and Notes toggle independently; each new recording starts compact.
     private var showsTranscript = false
     private var showsNotes = false
-    private var notesCount = 0
-    /// Attachments that `notesCount` has and the button does not show yet, because their pictures still fly to it.
-    private var attachmentsInFlight = 0
-    private var shownNotesCount = 0
+    private struct NotesCount {
+        var total = 0
+        /// Attachments in `total` that the button does not show yet.
+        var inFlight = 0
+        var shown: Int { max(0, total - inFlight) }
+    }
+    private var notesCount = NotesCount() {
+        didSet { if notesCount.shown != oldValue.shown { showNotesCount() } }
+    }
     /// Runs after each redraw that a change of the recorder causes.
     var onControlsReloaded: (() -> Void)?
     private var splitStartRatio: CGFloat?
@@ -93,8 +98,8 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         view.showsPinButton = isCapturing
         view.onSnapScreenshot = isCapturing ? onSnapScreenshot : nil
         view.onTimestampClick = isCapturing ? { [weak self] time in self?.jumpLiveTranscript(to: time) } : nil
-        view.onContentCountChanged = { [weak self] count in self?.updateNotesCount(count) }
-        updateNotesCount(view.session.contentCount)
+        view.onContentCountChanged = { [weak self] count in self?.notesCount.total = count }
+        notesCount.total = view.session.contentCount
         showsNotes = true
         drawnShape = nil
         reload()
@@ -112,7 +117,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         view.onTimestampClick = nil
         view.onContentCountChanged = nil
         showsNotes = false
-        updateNotesCount(0)
+        notesCount.total = 0
         drawnShape = nil
         reload()
     }
@@ -123,27 +128,20 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         return convertToScreen(notesButton.convert(notesButton.bounds, to: nil))
     }
 
-    /// Brief visual feedback on the Notes button when a screenshot is attached while recording. With `inFlight`,
-    /// the button changes only at the matching `attachmentLanded()`.
-    func noteAttached(count: Int? = nil, inFlight: Bool = false) {
-        if inFlight { attachmentsInFlight += 1 }
-        if let count {
-            updateNotesCount(count)
-        } else if let view = notesView {
-            updateNotesCount(view.session.contentCount)
-        } else {
-            updateNotesCount(notesCount + 1)
-        }
-        if !inFlight { popNotesButton() }
+    /// Call before the save, because open notes report their new count during it. The button shows the attachment
+    /// only at the matching `attachmentLanded()`.
+    func expectAttachment() {
+        notesCount = NotesCount(total: notesCount.total + 1, inFlight: notesCount.inFlight + 1)
     }
 
+    func attachmentFailed() {
+        notesCount = NotesCount(total: notesView?.session.contentCount ?? max(0, notesCount.total - 1),
+                                inFlight: notesCount.inFlight - 1)
+    }
+
+    /// Shows the attachment in the number on the Notes button, with a short pop.
     func attachmentLanded() {
-        attachmentsInFlight -= 1
-        updateNotesCount(notesCount)
-        popNotesButton()
-    }
-
-    private func popNotesButton() {
+        notesCount.inFlight -= 1
         guard !displayOptions().reduceMotion, let layer = notesButton.layer else { return }
         let pop = CASpringAnimation(keyPath: "transform.scale")
         pop.fromValue = 1.22
@@ -309,7 +307,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
             showsNotes = false
             // The text of the meeting before leaves without a fade.
             motion.clear()
-            updateNotesCount(0)
+            notesCount.total = 0
             liveTranslation.reset()
         }
         if releaseHiddenStoppedNotesIfNeeded() { return }
@@ -590,12 +588,8 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         drawer.scrollTo(time: time)
     }
 
-    private func updateNotesCount(_ count: Int) {
-        notesCount = count
-        let shown = max(0, count - attachmentsInFlight)
-        guard shownNotesCount != shown else { return }
-        shownNotesCount = shown
-        let title = shown > 0 ? "\(shown)" : nil
+    private func showNotesCount() {
+        let title = notesCount.shown > 0 ? "\(notesCount.shown)" : nil
         notesButton.configure(
             symbol: MeetingPanelSymbol(name: "square.and.pencil", size: 12),
             copy: MeetingPanelCopy.Button(title: title,

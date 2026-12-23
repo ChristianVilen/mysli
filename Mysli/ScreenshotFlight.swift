@@ -1,8 +1,8 @@
 import Cocoa
 
 /// The way of a small picture from a screenshot to the Notes button, in global NS coordinates.
-struct ScreenshotFlightPath: Equatable {
-    static let maxPictureSide: CGFloat = 200
+struct ScreenshotFlightPath {
+    private static let maxPictureSide: CGFloat = 200
 
     /// The picture before it moves.
     let start: CGRect
@@ -69,35 +69,54 @@ final class ScreenshotFlights {
 
     private let controls: MeetingControlsPanel
     private let recorder: MeetingRecorder
+    private let save: @MainActor (NSImage) throws -> Bool
     private let screens: Screens
     private let reduceMotion: () -> Bool
     private let run: Runner
     /// The oldest is first.
     private var flights: [ScreenshotFlightPanel] = []
 
-    init(controls: MeetingControlsPanel, recorder: MeetingRecorder, screens: Screens = SystemScreens(),
+    /// `save` puts the picture into the notes, and returns false when no meeting takes it.
+    init(controls: MeetingControlsPanel, recorder: MeetingRecorder,
+         save: @escaping @MainActor (NSImage) throws -> Bool,
+         screens: Screens = SystemScreens(),
          reduceMotion: @escaping () -> Bool = { Motion.isReduced },
          run: @escaping Runner = { flight, completion in flight.animate(completion: completion) }) {
         self.controls = controls
         self.recorder = recorder
+        self.save = save
         self.screens = screens
         self.reduceMotion = reduceMotion
         self.run = run
         controls.onControlsReloaded = { [weak self] in self?.endFlightsThatMayNotShow() }
     }
 
-    /// Call after `image` is in the notes. `sourceFrame` is where the user saw it, in screen coordinates.
-    func attached(_ image: NSImage, from sourceFrame: CGRect?) {
-        guard let path = ScreenshotFlightPath.resolve(
+    /// Saves `image`, and then shows the attachment. `sourceFrame` is where the user saw the picture, in screen
+    /// coordinates. Returns false when no meeting took it.
+    func attach(_ image: NSImage, from sourceFrame: CGRect?) throws -> Bool {
+        controls.expectAttachment()
+        do {
+            guard try save(image) else {
+                controls.attachmentFailed()
+                return false
+            }
+        } catch {
+            controls.attachmentFailed()
+            throw error
+        }
+        if let path = ScreenshotFlightPath.resolve(
             imageSize: image.size, from: sourceFrame, to: controls.notesButtonScreenFrame, in: screens.all,
             reduceMotion: reduceMotion(), hidesMeetingText: recorder.hidesMeetingText
-        ) else {
-            controls.noteAttached()
-            return
+        ) {
+            fly(image, along: path)
+        } else {
+            controls.attachmentLanded()
         }
-        if flights.count >= Self.limit { finish(flights[0]) }
+        return true
+    }
 
-        controls.noteAttached(inFlight: true)
+    private func fly(_ image: NSImage, along path: ScreenshotFlightPath) {
+        if flights.count >= Self.limit { finish(flights[0]) }
         let flight = ScreenshotFlightPanel(image: image, path: path)
         flights.append(flight)
         flight.orderFrontRegardless()
@@ -131,7 +150,9 @@ final class ScreenshotFlightPanel: FloatingPanel {
         static let shadowMargin: CGFloat = 26
     }
 
-    let picture = CALayer()
+    /// Moves, and carries the shadow. A layer that clips its corners also clips its shadow, so `pixels` is apart.
+    private let picture = CALayer()
+    let pixels = CALayer()
     private let path: ScreenshotFlightPath
 
     override var canBecomeKey: Bool { false }
@@ -159,12 +180,17 @@ final class ScreenshotFlightPanel: FloatingPanel {
         Motion.withoutAnimation {
             picture.bounds = CGRect(origin: .zero, size: path.start.size)
             picture.position = CGPoint(x: path.start.midX - frame.minX, y: path.start.midY - frame.minY)
-            picture.contentsScale = backingScaleFactor
-            picture.contents = Self.smallCopy(of: image, size: path.start.size, scale: backingScaleFactor)
-            picture.shadowPath = CGPath(rect: picture.bounds, transform: nil)
+            // `CGPath(roundedRect:)` stops the app when a very flat picture has no room for the radius.
+            picture.shadowPath = NSBezierPath(roundedRect: picture.bounds, xRadius: Layout.cornerRadius,
+                                              yRadius: Layout.cornerRadius).cgPath
             picture.shadowOpacity = 0.3
             picture.shadowRadius = Layout.shadowRadius
             picture.shadowOffset = Layout.shadowOffset
+            pixels.frame = picture.bounds
+            pixels.contents = ThumbnailPanel.downscaled(image, to: path.start.size)
+            pixels.cornerRadius = Layout.cornerRadius
+            pixels.masksToBounds = true
+            picture.addSublayer(pixels)
             content.layer?.addSublayer(picture)
         }
     }
@@ -200,29 +226,9 @@ final class ScreenshotFlightPanel: FloatingPanel {
 
     func removePicture() {
         Motion.withoutAnimation {
-            picture.removeAllAnimations()
-            picture.contents = nil
+            pixels.contents = nil
             picture.removeFromSuperlayer()
         }
         close()
-    }
-
-    /// Has round corners in its pixels, because a layer that clips its corners also clips its shadow.
-    private static func smallCopy(of image: NSImage, size: CGSize, scale: CGFloat) -> CGImage? {
-        guard let bitmap = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: max(1, Int((size.width * scale).rounded())),
-            pixelsHigh: max(1, Int((size.height * scale).rounded())),
-            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
-        bitmap.size = size
-        let bounds = NSRect(origin: .zero, size: size)
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-        NSGraphicsContext.current?.imageInterpolation = .high
-        NSBezierPath(roundedRect: bounds, xRadius: Layout.cornerRadius, yRadius: Layout.cornerRadius).addClip()
-        image.draw(in: bounds)
-        return bitmap.cgImage
     }
 }

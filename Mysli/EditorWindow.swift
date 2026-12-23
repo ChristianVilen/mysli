@@ -50,7 +50,7 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
     private let imageDisplaySize: NSSize
     private let fileURL: URL
     private let store: ImageStoring
-    private let onAttachToMeeting: (@MainActor (NSImage) throws -> Bool)?
+    private let onAttachToMeeting: (@MainActor (NSImage, CGRect) throws -> Bool)?
     private let showSaveFailure: @MainActor (NSWindow, Error) -> Void
     private let showAttachFailure: @MainActor (NSWindow, Error) -> Void
     private let showDeleteFailure: @MainActor (NSWindow, Error) -> Void
@@ -103,7 +103,7 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
     }
 
     /// Where the picture that Attach to Meeting sends is on screen.
-    var pictureScreenFrame: NSRect {
+    private var pictureScreenFrame: NSRect {
         convertToScreen(drawingView.convert(cropRect ?? drawingView.bounds, to: nil))
     }
 
@@ -111,7 +111,7 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
          liveText: any EditorLiveText,
          activation: OrdinaryWindowActivation = .shared,
          canAttachToMeeting: Bool = false,
-         onAttachToMeeting: (@MainActor (NSImage) throws -> Bool)? = nil,
+         onAttachToMeeting: (@MainActor (NSImage, CGRect) throws -> Bool)? = nil,
          showSaveFailure: @escaping @MainActor (NSWindow, Error) -> Void = EditorWindow.showSaveFailureSheet,
          showAttachFailure: @escaping @MainActor (NSWindow, Error) -> Void = EditorWindow.showAttachFailureSheet,
          showDeleteFailure: @escaping @MainActor (NSWindow, Error) -> Void = EditorWindow.showDeleteFailureSheet,
@@ -425,7 +425,7 @@ final class EditorWindow: NSWindow, NSWindowDelegate {
             if edited == nil { return }
         }
         do {
-            guard try onAttachToMeeting(edited ?? compositedImage()) else { return }
+            guard try onAttachToMeeting(edited ?? compositedImage(), pictureScreenFrame) else { return }
         } catch {
             Log.meeting.error("Edited screenshot not attached to meeting: \(ErrorTag(error))")
             showAttachFailure(self, error)
