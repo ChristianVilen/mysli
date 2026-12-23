@@ -224,6 +224,11 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         super.sendEvent(event)
     }
 
+    /// Key equivalents do not come through `sendEvent`. The main menu gets the ones that the key window does not take.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        motion.isLeaving || super.performKeyEquivalent(with: event)
+    }
+
     /// AppKit moves a frame that overlaps the menu bar of a real screen down below it. A test
     /// gives its own rule, because its fake `screens` can put the panel where a real menu bar is.
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {

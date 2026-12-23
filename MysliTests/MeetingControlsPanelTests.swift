@@ -1281,6 +1281,21 @@ final class MeetingControlsPanelTests: XCTestCase {
         XCTAssertEqual(events.received, [.leftMouseDown, .keyDown])
     }
 
+    /// NSApplication asks the key window for a key equivalent before the main menu, which would paste into the notes.
+    func testAPanelThatFadesOutKeepsKeyEquivalentsFromTheMenu() async throws {
+        await startMeetingWithMotion()
+        let paste = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: sut.windowNumber, context: nil,
+            characters: "v", charactersIgnoringModifiers: "v", isARepeat: false, keyCode: UInt16(kVK_ANSI_V)))
+        XCTAssertFalse(sut.performKeyEquivalent(with: paste))
+
+        recorder.dismissControls()
+        XCTAssertTrue(sut.performKeyEquivalent(with: paste))
+        motions.finish()
+
+        XCTAssertFalse(sut.performKeyEquivalent(with: paste))
+    }
+
     func testShowingTheControlsAgainInTheMiddleOfTheFadeKeepsThePanel() async {
         await startMeetingWithMotion()
         sut.openTranscript()
