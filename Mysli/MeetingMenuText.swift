@@ -4,8 +4,9 @@ import Cocoa
 /// title never stretches the menu and a hidden title is nowhere in the row.
 struct MeetingMenuText: Equatable {
     /// In points, for the whole row. With the default shortcuts, a row with more than about 248 points makes the
-    /// menu wider than the Keep Awake row does (measured with `NSMenu.size` on macOS 27.3).
-    private static let widthLimit: CGFloat = 245
+    /// menu wider than the Keep Awake row does (measured with `NSMenu.size` on macOS 27.3). macOS 26 adds 22 points
+    /// more around the text, and its Keep Awake row is 5 points narrower (measured in the tests on GitHub).
+    private static let widthLimit: CGFloat = if #available(macOS 27, *) { 245 } else { 218 }
 
     let shown: String
     /// The whole title, for the tooltip. Nil when the row names no meeting.

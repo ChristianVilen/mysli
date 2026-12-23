@@ -215,14 +215,14 @@ final class StatusMenuRowsTests: MeetingNotesTestCase {
     func testTheRecordingMenu() async throws {
         try doneMeeting("Daily sync", at: localDate(2026, 10, 23, 9, 0))
         upcoming = [meeting("Budget review", startsIn: 5)]
-        _ = await recorder.startRecording(title: "Release planning")
+        _ = await recorder.startRecording(title: "Release plan")
         open()
-        XCTAssertEqual(firstGroup, ["● Recording · 0:00 · Release planning", "<RecordingAudioMeterView>", "Pause Recording",
+        XCTAssertEqual(firstGroup, ["● Recording · 0:00 · Release plan", "<RecordingAudioMeterView>", "Pause Recording",
                                     "Stop Recording Meeting", "Write Meeting Notes…", "Hide Meeting Controls",
                                     "Restore Default Position", "Latest Notes", "Daily sync",
                                     "Recent Meeting Notes", "Meetings…"])
         let recent = try recentNotes.items.map { $0.isSeparatorItem ? "-" : $0.title }
-        XCTAssertEqual(recent, ["Release planning", "Daily sync", "-", "Open Meetings Folder"])
+        XCTAssertEqual(recent, ["Release plan", "Daily sync", "-", "Open Meetings Folder"])
     }
 
     // MARK: - Microphone
