@@ -26,11 +26,11 @@ final class MicrophoneMenuSection: NSObject, MenuSection {
     func buildMenuSection(into menu: NSMenu) { menu.addItem(item) }
 
     func menuWillOpen() {
-        let selected = selected()
+        let current = selected()
         let devices = microphones.inputDevices()
         item.isHidden = devices.all.count < 2
-            && !MicrophoneChoice(selected: selected, devices: devices).selectionMissing
-        choices.items = MicrophoneOption.menuItems(selected: selected, devices: devices,
+            && !MicrophoneChoice(selected: current, devices: devices).selectionMissing
+        choices.items = MicrophoneOption.menuItems(selected: current, devices: devices,
                                                    target: self, action: #selector(microphoneClicked))
     }
 

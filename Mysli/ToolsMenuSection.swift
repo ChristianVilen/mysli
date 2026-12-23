@@ -39,10 +39,10 @@ final class ToolsMenuSection: NSObject, MenuSection {
     }
 
     func menuWillOpen() {
-        let combinations = combinations()
+        let current = combinations()
         for (row, item) in zip(Self.rows, items) {
             item.isHidden = !isOn(row.tool)
-            let combination = combinations[row.shortcut]
+            let combination = current[row.shortcut]
             let key = combination?.menuKeyEquivalent
             item.keyEquivalent = key ?? ""
             item.keyEquivalentModifierMask = key == nil ? [] : combination?.modifierFlags ?? []

@@ -796,10 +796,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         hotkeyManager.start()
     }
 
-    private func perform(_ action: HotkeyAction) {
+    private func perform(_ action: HotkeyAction, fromMenuRow: Bool = false) {
         switch action {
-        case .captureArea: startCapture(.interactive)
-        case .captureFullScreen: startCapture(.fullScreen)
+        case .captureArea: startCapture(.interactive, fromMenuRow: fromMenuRow)
+        case .captureFullScreen: startCapture(.fullScreen, fromMenuRow: fromMenuRow)
         case .tile(let tilingAction): tile(tilingAction)
         case .showClipboardHistory: afterMenuTracking { [weak self] in self?.toggleClipboardPanel() }
         case .toggleLauncher: afterMenuTracking { [weak self] in self?.toggleLauncherPanel() }
@@ -811,11 +811,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func startFromMenuRow(_ shortcut: HotkeyShortcut) {
         guard case .action(let action) = shortcut.binding else { return }
-        switch action {
-        case .captureArea: startCapture(.interactive, fromMenuRow: true)
-        case .captureFullScreen: startCapture(.fullScreen, fromMenuRow: true)
-        default: perform(action)
-        }
+        perform(action, fromMenuRow: true)
     }
 
     /// A panel that opens while the menu tracks the mouse and the keys gets no keys, so the menu ends first.
