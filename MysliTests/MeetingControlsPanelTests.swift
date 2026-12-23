@@ -90,6 +90,11 @@ final class MeetingControlsPanelTests: XCTestCase {
     private var recorder: MeetingRecorder!
     private var sut: MeetingControlsPanel!
 
+    override class func setUp() {
+        super.setUp()
+        do { try MainActor.assumeIsolated { try loadMeetingPanelViews() } } catch { XCTFail("\(error)") }
+    }
+
     override func setUpWithError() throws {
         root = try makeTemporaryDirectory().appendingPathComponent("Meetings", isDirectory: true)
         capture = FakeMeetingAudioCapture()
@@ -1101,32 +1106,33 @@ final class MeetingControlsPanelTests: XCTestCase {
     }
 
     func testTheContentKeepsItsFinalSizeWhileTheWindowUncoversIt() async throws {
-        for corner in [CGPoint(x: 1424, y: 859), CGPoint(x: 1424, y: 80)] {
-            settings.meetingControlsTopRight = corner
-            reduceMotion = true
-            await startMeetingWithMotion()
-            let pill = sut.frame
-            sut.openTranscript()
-            let notes = try attachNotes()
-            let grows = corner.y == 80
-            moveWindow(to: CGRect(x: pill.maxX - 400, y: grows ? pill.minY : pill.maxY - 200, width: 400, height: 200))
-            func placesOnScreen() -> [CGRect] { [drawer, notes].map { sut.convertToScreen($0.convert($0.bounds, to: nil)) } }
-            let opening = placesOnScreen()
+        try await assertTheContentKeepsItsFinalSize(above: false)
+    }
 
-            motions.finish()
-            XCTAssertEqual(placesOnScreen(), opening)
-            let open = bodyOnScreen
-            sut.cancelOperation(nil)
-            moveWindow(to: CGRect(x: pill.maxX - 400, y: grows ? pill.minY : pill.maxY - 200, width: 400, height: 200))
-            assertOnlyThePictureShows(at: open)
-            motions.finish()
+    func testTheContentAboveThePillKeepsItsFinalSizeWhileTheWindowUncoversIt() async throws {
+        try await assertTheContentKeepsItsFinalSize(above: true)
+    }
 
-            XCTAssertEqual(sut.frame, pill)
-            sut.detachNotes()
-            reduceMotion = true
-            recorder.stopRecording()
-            recorder.dismissControls()
-        }
+    private func assertTheContentKeepsItsFinalSize(above: Bool) async throws {
+        settings.meetingControlsTopRight = CGPoint(x: 1424, y: above ? 80 : 859)
+        await startMeetingWithMotion()
+        let pill = sut.frame
+        let halfway = CGRect(x: pill.maxX - 400, y: above ? pill.minY : pill.maxY - 200, width: 400, height: 200)
+        sut.openTranscript()
+        let notes = try attachNotes()
+        moveWindow(to: halfway)
+        func placesOnScreen() -> [CGRect] { [drawer, notes].map { sut.convertToScreen($0.convert($0.bounds, to: nil)) } }
+        let opening = placesOnScreen()
+
+        motions.finish()
+        XCTAssertEqual(placesOnScreen(), opening)
+        let open = bodyOnScreen
+        sut.cancelOperation(nil)
+        moveWindow(to: halfway)
+        assertOnlyThePictureShows(at: open)
+        motions.finish()
+
+        XCTAssertEqual(sut.frame, pill)
     }
 
     /// The saved notice is taller than the pill of a recording, and it grows down from its top right corner.

@@ -220,6 +220,20 @@ class MeetingProcessorTestCase: XCTestCase {
     }
 }
 
+/// Call from the class `setUp`. Measured in this test host: the first panel view and the first notes view of a process
+/// take 30 to 50 ms more than the next ones, and the first test that needs them would get that time.
+@MainActor
+func loadMeetingPanelViews() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("MysliTests-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let meeting = try MeetingFolder.create(in: folder, startingAt: localDate(2026, 10, 23, 14, 2))
+    let session = try MeetingTypedNotesSession(meeting: meeting)
+    _ = MeetingTypedNotesView(session: session, requestUpdate: {})
+    let drawer = MeetingTranscriptDrawer(mouseLocation: { .zero }, reduceMotion: { true })
+    _ = MeetingPanelView(pill: MeetingPillView(), body: MeetingPanelBody(drawer: drawer))
+    XCTAssertTrue(session.close())
+}
+
 @MainActor
 class MeetingNotesTestCase: XCTestCase {
     var root: URL!

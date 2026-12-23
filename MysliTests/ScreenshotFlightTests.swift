@@ -69,6 +69,11 @@ final class ScreenshotFlightTests: MeetingNotesTestCase {
         var isShown: Bool { panel?.isVisible == true && picture?.window != nil }
     }
 
+    override class func setUp() {
+        super.setUp()
+        do { try MainActor.assumeIsolated { try loadMeetingPanelViews() } } catch { XCTFail("\(error)") }
+    }
+
     override func setUpWithError() throws {
         try super.setUpWithError()
         settings = Settings(defaults: UserDefaults(suiteName: UUID().uuidString)!, loginItem: FakeLoginItem())
@@ -87,8 +92,10 @@ final class ScreenshotFlightTests: MeetingNotesTestCase {
     }
 
     override func tearDown() {
-        super.tearDown()
+        // The run loop in `super` would draw a panel that is still open.
+        recorder.onControlsChange = nil
         controls.close()
+        super.tearDown()
         flights = nil
         controls = nil
     }
