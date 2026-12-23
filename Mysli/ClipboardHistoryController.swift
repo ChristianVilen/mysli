@@ -208,6 +208,15 @@ final class ClipboardHistoryController {
         lastSeenChangeCount = changeCount
     }
 
+    /// Adds a text that never was on the pasteboard, such as a dictation that could not be pasted.
+    /// Returns whether the text is now in the history. The poll state stays as it is, so that a copy
+    /// which waits for the next poll is still recorded.
+    func keep(_ text: String) -> Bool {
+        guard isEnabled, history.add(.text(plain: text, copiedAt: Date())) else { return false }
+        refilter()
+        return true
+    }
+
     // MARK: - Panel entry points
 
     /// Resets to a fresh, unfiltered view before the panel is shown: the

@@ -26,8 +26,9 @@ final class ClipboardHistoryTests: XCTestCase {
             var history = ClipboardHistory()
             history.add(text("keeper"))
 
-            history.add(text(plain, rtf: Data([0x01]), html: Data([0x02]), at: 1))
+            let added = history.add(text(plain, rtf: Data([0x01]), html: Data([0x02]), at: 1))
 
+            XCTAssertFalse(added, "Copy: \(plain.debugDescription)")
             XCTAssertEqual(history.items.map(\.previewLabel), ["keeper"], "Copy: \(plain.debugDescription)")
         }
     }
@@ -135,9 +136,9 @@ final class ClipboardHistoryTests: XCTestCase {
         let keeper = text("keeper", at: 0)
         history.add(keeper)
         let tooBigImage = image(bytes: 51, at: 1)
-        history.add(tooBigImage)
+        XCTAssertFalse(history.add(tooBigImage))
         let tooBigRichText = text("hi", rtf: Data(repeating: 0x01, count: 30), html: Data(repeating: 0x02, count: 20), at: 2)
-        history.add(tooBigRichText)
+        XCTAssertFalse(history.add(tooBigRichText))
         XCTAssertEqual(history.items.map(\.contentHash), [keeper.contentHash])
     }
 

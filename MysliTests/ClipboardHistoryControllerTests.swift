@@ -185,6 +185,46 @@ final class ClipboardHistoryControllerTests: XCTestCase {
         freshController.disable()
     }
 
+    // MARK: - Texts that Mysli keeps
+
+    func testKeepMakesTheTextTheNewestItemOnceAndLeavesTheWaitingCopyToThePoll() {
+        controller.enable()
+        var listChanges = 0
+        controller.onListChanged = { listChanges += 1 }
+        copyToPasteboard(text("copied"))
+
+        XCTAssertTrue(controller.keep("dictated"))
+        XCTAssertEqual(controller.visibleItems.map(\.previewLabel), ["dictated"])
+        XCTAssertEqual(listChanges, 1)
+
+        controller.pollNow()
+        XCTAssertEqual(controller.visibleItems.map(\.previewLabel), ["copied", "dictated"])
+
+        XCTAssertTrue(controller.keep("dictated"))
+        XCTAssertEqual(controller.visibleItems.map(\.previewLabel), ["dictated", "copied"])
+        XCTAssertTrue(pasteboard.writes.isEmpty)
+    }
+
+    func testKeepRefusesATextThatTheHistoryDoesNotTakeAndEveryTextWhileOff() {
+        XCTAssertFalse(controller.keep("dictated"))
+        controller.enable()
+        XCTAssertFalse(controller.hasHistory)
+
+        XCTAssertFalse(controller.keep("\n"))
+        XCTAssertFalse(controller.hasHistory)
+    }
+
+    func testAKeptTextThatTheUserRemovesDoesNotComeBack() {
+        controller.enable()
+        _ = controller.keep("dictated")
+        XCTAssertTrue(controller.hasHistory)
+
+        controller.removeItem(hash: text("dictated").contentHash)
+        controller.pollNow()
+
+        XCTAssertFalse(controller.hasHistory)
+    }
+
     // MARK: - Enable / disable
 
     func testEnableStartsInjectedPollTimerAndDisableCancelsIt() {
