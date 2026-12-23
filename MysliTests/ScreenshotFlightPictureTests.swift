@@ -17,7 +17,7 @@ final class ScreenshotFlightPictureTests: XCTestCase {
         let folder = try pictureFolder("MYSLI_FLIGHT_SNAPSHOTS",
                                        skipMessage: "Set MYSLI_FLIGHT_SNAPSHOTS to a folder to write pictures of a screenshot flight.")
         let image = CapturePreview.sampleImage()
-        let path = try XCTUnwrap(ScreenshotFlightPath.resolve(
+        let path = try XCTUnwrap(FlightPath.resolve(
             imageSize: image.size, from: CGRect(x: 1200, y: 100, width: 200, height: 124),
             to: CGRect(x: 1330, y: 500, width: 28, height: 28), in: [screen], reduceMotion: false, hidesMeetingText: false))
 
@@ -28,7 +28,7 @@ final class ScreenshotFlightPictureTests: XCTestCase {
             let sheet = CALayer()
             sheet.backgroundColor = desktop
             for (index, progress) in [0, 0.25, 0.5, 0.75, 0.9].enumerated() {
-                let window = try stoppedFlight(of: image, along: path, at: progress)
+                let window = try stoppedFlight(FlightPanel(screenshot: image, along: path), at: progress)
                 window.frame.origin = CGPoint(x: CGFloat(index) * window.frame.width, y: 0)
                 sheet.addSublayer(window)
                 sheet.frame.size = CGSize(width: window.frame.maxX, height: window.frame.height)
@@ -37,7 +37,7 @@ final class ScreenshotFlightPictureTests: XCTestCase {
 
             let start = CALayer()
             start.backgroundColor = desktop
-            let window = try stoppedFlight(of: image, along: path, at: 0)
+            let window = try stoppedFlight(FlightPanel(screenshot: image, along: path), at: 0)
             // Shows some desktop below and beside the window, so that a cut shadow shows as a line.
             window.frame.origin = CGPoint(x: 20, y: 20)
             start.addSublayer(window)
@@ -47,16 +47,17 @@ final class ScreenshotFlightPictureTests: XCTestCase {
     }
 
     /// The layers of a real flight panel, in a layer that cuts at the edge of the window as the window does.
-    private func stoppedFlight(of image: NSImage, along path: ScreenshotFlightPath, at progress: Double) throws -> CALayer {
-        let panel = ScreenshotFlightPanel(image: image, path: path)
+    private func stoppedFlight(_ panel: FlightPanel, at progress: Double) throws -> CALayer {
         defer { panel.close() }
+        // AppKit connects the layers of the views only now.
+        panel.displayIfNeeded()
         let picture = try XCTUnwrap(panel.contentView?.layer?.sublayers?.first)
         let window = CALayer()
         window.frame.size = panel.frame.size
         window.masksToBounds = true
 
         let ring = CALayer()
-        ring.frame = path.button.offsetBy(dx: -panel.frame.minX, dy: -panel.frame.minY)
+        ring.frame = panel.path.target.offsetBy(dx: -panel.frame.minX, dy: -panel.frame.minY)
         ring.cornerRadius = ring.frame.height / 2
         ring.borderWidth = 1
         ring.borderColor = NSColor.systemGray.cgColor

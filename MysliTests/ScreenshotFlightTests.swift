@@ -12,9 +12,9 @@ final class ScreenshotFlightPathTests: XCTestCase {
     private func path(imageSize: CGSize = CGSize(width: 1600, height: 800),
                       from source: CGRect? = CGRect(x: 100, y: 100, width: 800, height: 600),
                       to button: CGRect?, reduceMotion: Bool = false,
-                      hidesMeetingText: Bool = false) -> ScreenshotFlightPath? {
-        ScreenshotFlightPath.resolve(imageSize: imageSize, from: source, to: button, in: [left, right],
-                                     reduceMotion: reduceMotion, hidesMeetingText: hidesMeetingText)
+                      hidesMeetingText: Bool = false) -> FlightPath? {
+        FlightPath.resolve(imageSize: imageSize, from: source, to: button, in: [left, right],
+                           reduceMotion: reduceMotion, hidesMeetingText: hidesMeetingText)
     }
 
     func testTheFlightStartsWithASmallPictureInTheMiddleOfTheSourceAndEndsAtTheButton() throws {
@@ -64,9 +64,9 @@ final class ScreenshotFlightTests: MeetingNotesTestCase {
 
     @MainActor
     private struct WeakFlight {
-        weak var panel: ScreenshotFlightPanel?
-        weak var pixels: CALayer?
-        var isShown: Bool { panel?.isVisible == true && pixels?.contents != nil }
+        weak var panel: FlightPanel?
+        weak var picture: NSView?
+        var isShown: Bool { panel?.isVisible == true && picture?.window != nil }
     }
 
     override func setUpWithError() throws {
@@ -82,7 +82,7 @@ final class ScreenshotFlightTests: MeetingNotesTestCase {
             controls: controls, recorder: recorder, save: { [unowned self] in try save($0) }, screens: screens,
             reduceMotion: { [unowned self] in reduceMotion },
             run: { [unowned self] flight, completion in
-                started.append((WeakFlight(panel: flight, pixels: flight.pixels), completion))
+                started.append((WeakFlight(panel: flight, picture: flight.picture), completion))
             })
     }
 
@@ -273,7 +273,7 @@ final class ScreenshotFlightTests: MeetingNotesTestCase {
 
         try change()
         try attach(from: thumbnail)
-        let end = try XCTUnwrap(started.last?.flight.panel?.path.button)
+        let end = try XCTUnwrap(started.last?.flight.panel?.path.target)
         XCTAssertEqual(panelMotions.count, 1)
         panelMotions.finish()
 
@@ -358,7 +358,6 @@ final class ScreenshotFlightTests: MeetingNotesTestCase {
         }
 
         XCTAssertNil(started[0].flight.panel)
-        // Core Animation can hold the empty layer until its next commit.
-        XCTAssertNil(started[0].flight.pixels?.contents)
+        XCTAssertNil(started[0].flight.picture)
     }
 }
