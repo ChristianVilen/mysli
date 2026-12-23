@@ -5,8 +5,8 @@ class ThumbnailStackManager {
     private(set) var entries: [(panel: ThumbnailPanel, result: CaptureResult)] = []
     private(set) var canAttachToMeeting = false
     var onEdit: ((CaptureResult, NSRect) -> Void)?
-    /// Returns `true` when the screenshot was attached and the thumbnail should be dismissed.
-    var onAttachToMeeting: ((CaptureResult) -> Bool)?
+    /// Gets the frame of the thumbnail. Returns `true` when the screenshot was attached and the thumbnail should be dismissed.
+    var onAttachToMeeting: ((CaptureResult, NSRect) -> Bool)?
     private let store: ImageStoring
     private let screens: Screens
     private let alertSaveFailure: @MainActor (Error) -> Void
@@ -257,7 +257,7 @@ class ThumbnailStackManager {
         panel.onAttachToMeeting = { [weak self, weak panel] in
             guard let self, let panel,
                   let result = self.entries.first(where: { $0.panel === panel })?.result else { return }
-            if self.onAttachToMeeting?(result) == true {
+            if self.onAttachToMeeting?(result, panel.frame) == true {
                 self.remove(panel: panel)
             }
         }

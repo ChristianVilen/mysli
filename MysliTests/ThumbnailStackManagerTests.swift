@@ -230,21 +230,26 @@ final class ThumbnailStackManagerTests: XCTestCase {
         sut.setCanAttachToMeeting(true)
         add(result)
 
+        let thumbnailFrame = sut.entries[0].panel.frame
         var attached: [URL] = []
-        sut.onAttachToMeeting = { capture in
+        var sourceFrames: [NSRect] = []
+        sut.onAttachToMeeting = { capture, sourceFrame in
             attached.append(capture.fileURL)
+            sourceFrames.append(sourceFrame)
             return false
         }
         sut.entries[0].panel.attachToMeeting()
         XCTAssertEqual(attached, [result.fileURL])
         XCTAssertEqual(sut.entries.count, 1, "failed attach keeps the thumbnail visible")
 
-        sut.onAttachToMeeting = { capture in
+        sut.onAttachToMeeting = { capture, sourceFrame in
             attached.append(capture.fileURL)
+            sourceFrames.append(sourceFrame)
             return true
         }
         sut.entries[0].panel.attachToMeeting()
         XCTAssertEqual(attached, [result.fileURL, result.fileURL])
+        XCTAssertEqual(sourceFrames, [thumbnailFrame, thumbnailFrame])
         XCTAssertTrue(sut.entries.isEmpty)
     }
 
