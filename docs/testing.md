@@ -16,7 +16,7 @@ Mysli splits verification into separate layers so that fast checks stay fast whi
 | Opt-in real model and pasteboard tests | `just test-real`, `Real*Tests` | Seconds to minutes | Real Whisper or Apple speech transcription on audio fixtures, and real named `NSPasteboard` behavior (`RealDictationPasteboardTests`). | Live ScreenCaptureKit streams, Teams Accessibility trees, or real cloud APIs. |
 | Native UI snapshots | `just snapshots <surface> <dir>` | Seconds | Light and dark AppKit and SwiftUI rendering, padding, alignment rails, and clipping with synthetic data. | Window ordering, keyboard routing, live sheets, Liquid Glass compositing in off-screen renders, or VoiceOver. |
 | XCUITest smoke suite, in a VM | `just build-ui-tests`, `just test-ui` | ~20 s of tests, ~1.5 min with the start and stop of the VM | Real window server behavior in the `--uitesting` preview host: window opens active in front, `.regular` and `.accessory` activation policy switches, keyboard tab navigation, `Command+F`, `Command+,`, `Escape` on sheets and find bars, and `Command+W`. | Real `AppDelegate` startup, onboarding, real hotkeys, ScreenCaptureKit capture, dictation, tiling, clipboard history, Launcher, or user preferences. |
-| Tests of the real app, in a VM | `just test-app` | ~30 s of tests, ~1.7 min with the build and the VM | The real, signed Mysli with its production `AppDelegate` and real macOS permissions: first start, clipboard history and paste, full screen capture, tiling left and right, opening an app from Launcher, and one saved setting. | Dictation, meeting recording, Teams, real microphones, more than one display, Spaces, the status menu, updates, or VoiceOver. |
+| Tests of the real app, in a VM | `just test-app` | ~30 s of tests, ~1.7 min with the build and the VM | The real, signed Mysli with its production `AppDelegate` and real macOS permissions: first start, clipboard history and paste, full screen capture, tiling left and right, opening an app from Launcher, one saved setting, and opening the status menu. | Dictation, meeting recording, Teams, real microphones, more than one display, Spaces, the items of the status menu, updates, or VoiceOver. |
 | Manual check in Mysli RC | `just install-local` | Minutes | End-to-end behavior in the signed app with real permissions, audio devices, Spaces, global hotkeys, paste, and VoiceOver. | Automated regression coverage across every change. |
 
 ## Layer 1: Fast suite (`just test`)
@@ -84,6 +84,7 @@ The tests check these flows:
 4. The tiling shortcuts move a TextEdit window to the right half, and then to the left half.
 5. The Launcher shortcut, the name of an app, and Return start that app.
 6. A setting that the user changes is still changed after Mysli quits and starts again.
+7. A click on the status item opens the status menu while TextEdit is in front.
 
 To run one test, add its name: `just test-app testLauncherStartsAnApp`. The result is `build/vm-app/Results.xcresult`. When a test fails, the logs of Mysli are in `build/vm-app/MysliLogs/`.
 
@@ -120,4 +121,4 @@ Before merging a non-trivial change, a fresh agent that did not write the code c
 ## Next steps not included yet
 
 1. **VoiceOver spoken-text checks inside `MysliUITests`.** `XCUIVoiceOverService` ([Apple docs](https://developer.apple.com/documentation/xcuiautomation/xcuivoiceoverservice)) was tested on macOS 27.3 (`26C62`), where `enable()` times out because macOS blocks its own test runner from turning VoiceOver on automatically. Revisit once macOS fixes programmatic VoiceOver startup.
-2. **More flows in `RealAppTests`.** Dictation, meeting recording, and the status menu have no test in the real app.
+2. **More flows in `RealAppTests`.** Dictation, meeting recording, and the items of the status menu have no test in the real app.

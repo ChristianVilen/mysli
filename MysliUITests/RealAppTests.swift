@@ -142,7 +142,7 @@ final class RealAppTests: XCTestCase {
 
         pressMysliKey(" ", .command)
         XCTAssertTrue(waitForElement(mysli.textFields["Search Launcher"], timeout: 3), "The Launcher did not open")
-        whileMysliTakesTheKeys { textEdit.typeText("Calculator") }
+        whileMysliTakesTheInput { textEdit.typeText("Calculator") }
         let result = mysli.tables["Launcher results"].staticTexts
             .matching(NSPredicate(format: "value BEGINSWITH 'Calculator, Application'")).firstMatch
         XCTAssertTrue(waitForElement(result, timeout: 5), "The Launcher did not find Calculator")
@@ -162,10 +162,20 @@ final class RealAppTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 3) { setting.value as? Int != before }, "The click did not change the switch")
         let changed = setting.value as? Int
 
-        whileMysliTakesTheKeys { mysli.typeKey("q", modifierFlags: .command) }
+        whileMysliTakesTheInput { mysli.typeKey("q", modifierFlags: .command) }
         XCTAssertTrue(waitUntil(timeout: 5) { !isRunning(Self.mysliIdentifier) }, "Mysli did not quit")
         mysli.launch()
         XCTAssertEqual(openKeepScreenOnSetting().value as? Int, changed, "Mysli forgot the change")
+    }
+
+    func testClickOnTheStatusItemOpensTheMenu() {
+        mysli.launch()
+        openTextEditDocument()
+        let menuItem = mysli.menuItems["Open Mysli"]
+        XCTAssertFalse(menuItem.exists && menuItem.isHittable, "The menu is open before the click")
+
+        clickStatusItem()
+        XCTAssertTrue(waitUntil(timeout: 3) { menuItem.exists && menuItem.isHittable }, "The click opened no menu")
     }
 
     // MARK: - Helpers
@@ -232,27 +242,38 @@ final class RealAppTests: XCTestCase {
     /// Presses a key in TextEdit, as a user does, for a shortcut or an open panel of Mysli.
     /// A key press on an element of Mysli can make Mysli the front app, which hides real focus problems.
     private func pressMysliKey(_ key: String, _ modifiers: XCUIElement.KeyModifierFlags = []) {
-        whileMysliTakesTheKeys { textEdit.typeKey(key, modifierFlags: modifiers) }
+        whileMysliTakesTheInput { textEdit.typeKey(key, modifierFlags: modifiers) }
     }
 
-    /// TextEdit never confirms a key that Mysli takes, and XCTest waits 5 s for each press and each release.
+    /// TextEdit never confirms a key or a click that Mysli takes, and XCTest waits 5 s for each press and each release.
     /// Only a private property of XCTest changes that time. If an Xcode update removes it, shortcuts are slow,
     /// and typing a word in the Launcher can fail.
-    private func whileMysliTakesTheKeys(_ typeKeys: () -> Void) {
+    private func whileMysliTakesTheInput(_ sendInput: () -> Void) {
         let interval = "implicitEventConfirmationIntervalForCurrentContext"
         let sharedSession = "sharedSession"
         guard let type = NSClassFromString("XCTRunnerDaemonSession") as? NSObject.Type,
               type.responds(to: NSSelectorFromString(sharedSession)),
               let session = type.value(forKey: sharedSession) as? NSObject,
-              session.responds(to: NSSelectorFromString(interval)) else { return typeKeys() }
+              session.responds(to: NSSelectorFromString(interval)) else { return sendInput() }
         let normal = session.value(forKey: interval)
         session.setValue(0.1, forKey: interval)
         defer { session.setValue(normal, forKey: interval) }
-        typeKeys()
+        sendInput()
     }
 
-    /// Opens Mysli again while it runs, as from Finder, which shows its window. The status menu is not reliable here:
-    /// after a restart of Mysli, about 1 click of 10 on the status item opened no menu.
+    /// Clicks through TextEdit, as a user does while another app is in front. `statusItems.firstMatch.click()` first makes
+    /// Mysli the active app, also without a window. The press then takes that away again, and when Mysli hears of it only
+    /// after the menu opened, macOS closes the menu at once. That happened in 3 of 40 clicks.
+    private func clickStatusItem() {
+        let item = mysli.statusItems.firstMatch
+        XCTAssertTrue(waitForElement(item, timeout: 3), "The status item is missing")
+        let window = textEdit.windows.firstMatch
+        let offset = CGVector(dx: item.frame.midX - window.frame.minX, dy: item.frame.midY - window.frame.minY)
+        whileMysliTakesTheInput { window.coordinate(withNormalizedOffset: .zero).withOffset(offset).click() }
+    }
+
+    /// Opens Mysli again while it runs, as from Finder, which shows its window. The status menu also opens Settings,
+    /// but a click on the status item needs TextEdit in front. See `clickStatusItem()`.
     private func openKeepScreenOnSetting() -> XCUIElement {
         NSWorkspace.shared.openApplication(at: Self.mysliURL, configuration: NSWorkspace.OpenConfiguration())
         XCTAssertTrue(waitForElement(mysli.windows["Mysli"], timeout: 5), "The Mysli window did not open")
