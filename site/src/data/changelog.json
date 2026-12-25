@@ -1,6 +1,50 @@
 {
 	"releases": [
 		{
+			"version": "1.6.1",
+			"tag": "V1.6.1",
+			"date": "2026-12-25",
+			"title": "Local meeting summaries and easier audio cleanup",
+			"summary": "Mysli can now summarize meetings with Ollama, right on your Mac, and help you clear out old meeting audio. Dictation and setup are a little kinder too.",
+			"sections": [
+				{
+					"heading": "New",
+					"items": [
+						{
+							"lead": "Summaries with Ollama",
+							"text": "You can now choose Ollama to summarize your meetings, and your meeting text stays on your Mac. Install Ollama and a model first, then pick them on the AI page."
+						},
+						{
+							"lead": "Clean up meeting audio",
+							"text": "The Meetings page now shows how much space your meeting audio takes. Mysli can move audio from finished meetings to the Trash, and it always asks first."
+						}
+					]
+				},
+				{
+					"heading": "Improved",
+					"items": [
+						{
+							"lead": "Keep unpasted dictations",
+							"text": "If Mysli can't paste your dictation, it saves the text and tells you where to find it. Look in clipboard history, or under Last Dictation on Home."
+						},
+						{
+							"lead": "A friendlier install window",
+							"text": "The window you see when installing Mysli has a fresh new look. It also shows you clearly where to drag the app."
+						}
+					]
+				},
+				{
+					"heading": "Fixed",
+					"items": [
+						{
+							"lead": "No early downloads",
+							"text": "During first-time setup, Mysli now waits until you choose your tools before downloading any speech model."
+						}
+					]
+				}
+			]
+		},
+		{
 			"version": "1.6.0",
 			"tag": "V1.6.0",
 			"date": "2026-12-23",
