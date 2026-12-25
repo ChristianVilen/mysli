@@ -719,6 +719,7 @@ The tests use fakes and temporary folders. They never capture the screen, touch 
 - A failed test on your Mac stops the release before it publishes a file. The release does not wait for tests on GitHub.
 - After a stop, run `just release` again on the same commit. It keeps the version and does only the missing steps.
 - `just release --dry-run` makes the signed and notarized files, but publishes nothing.
+- It copies the window picture and the Finder layout of `Mysli.dmg` from `scripts/dmg/`. After a change of that design, run `scripts/dmg/make.sh` to make both files again, and commit them.
 - It needs the Developer ID certificate, the Sparkle key (account `mysli`), and the notary profile `mysli-notary` in your keychain, and `gh` with write access to both repositories.
 
 A push to `main` makes no release. When your Mac cannot make a release, start `.github/workflows/release.yml` by hand. It runs the tests itself. The Tests workflow runs only for pull requests and when you start it by hand.

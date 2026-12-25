@@ -32,6 +32,10 @@ STAGING=$(mktemp -d)
 trap 'rm -rf "$STAGING"' EXIT
 ditto "$APP" "$STAGING/Mysli.app"
 ln -s /Applications "$STAGING/Applications"
+# The Finder layout refers to the picture and the items by these names, and to
+# the volume name Mysli. scripts/dmg/make.sh makes both files.
+cp scripts/dmg/background.png "$STAGING/.background.png"
+cp scripts/dmg/DS_Store "$STAGING/.DS_Store"
 
 hdiutil create -volname Mysli -srcfolder "$STAGING" -format UDZO -ov "$DMG"
 codesign --sign "$IDENTITY" --timestamp "$DMG"
