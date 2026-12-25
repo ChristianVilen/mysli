@@ -148,6 +148,7 @@ Available from the Meeting Viewer toolbar / **More** menu for finished meetings 
   - `KnowledgeBaseSetupAssistant`: bounded manifest collection, generic candidate discovery, structured JSON parsing, malformed-reply fallback.
   - Inbound: KB context ranking & byte-budget trimming, prompt delimiter escaping, `MeetingAsk` multi-scope selection & citation parsing, glossary term extraction & append-only `KnownWordsFile` import.
   - Outbound: skill-prompt construction, path-traversal validation, duplicate handling, structured draft + flags parsing, atomic write.
-- **Manual checks (reported explicitly as not done until run in the real app):**
+- **Tests of the real app (`just test-app`, in the test VM):** Ask across `Both`, and **Send to Knowledge Base** for a new page, with a made-up vault and a stand-in for the Ollama server. They prove the wiring, not the quality of an AI answer. [Testing layers](testing.md) lists what they check and what they leave out.
+- **Manual checks with a real AI tool (not done):**
   - Real local vault setup + **Detect Setup with AI** against a real provider.
   - Real summary with KB context enabled, real **Ask** across `Both` with clickable citations, and real **Send to Knowledge Base** approval + file write.

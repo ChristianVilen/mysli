@@ -205,6 +205,95 @@ final class RealAppTests: XCTestCase {
         }
     }
 
+    func testAskAcrossBothShowsAMeetingAndAVaultPage() async throws {
+        let question = "Where is the key of the shed, and what about the roof?"
+        let answer = "The key hangs behind the paddle, and the roof gets new felt."
+        // The order of the vault pages is a ranking, so the answer names each source that Mysli can send.
+        let ollama = try await useOllamaStandIn(answer: """
+            \(answer)
+
+            ```mysli-sources
+            [1, 2, 3, 4]
+            ```
+            """)
+        _ = try useNewVault()
+        try writeShedMeeting(in: try useNewMeetingsFolder())
+
+        mysli.launch()
+        let window = openTab("Ask")
+        let both = window.radioButtons["Both"]
+        XCTAssertTrue(waitForElement(both, timeout: 5), "Ask does not offer the scope Both")
+        both.click()
+        XCTAssertTrue(waitUntil(timeout: 3) { both.value as? Int == 1 }, "Both is not selected")
+        let field = window.textFields["Ask across meetings"]
+        field.click()
+        field.typeText(question + "\r")
+
+        let shown = window.textViews["Answer"]
+        XCTAssertTrue(waitForElement(shown, timeout: 10), "No answer came")
+        XCTAssertEqual(shown.value as? String, answer)
+        for title in [Self.shedMeetingTitle, "Shed handbook"] {
+            let source = window.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "] \(title). Read source inline.")).firstMatch
+            XCTAssertTrue(waitForElement(source, timeout: 3), "The answer does not show the source \(title)")
+        }
+        XCTAssertEqual(ollama.prompts.count, 1, "Mysli did not send one prompt")
+        assertPrompt(ollama.prompts.first, has: [question, Self.shedSummary, Self.handbookText])
+    }
+
+    func testSendToKnowledgeBaseWritesOnePageOnlyAfterSave() async throws {
+        let path = "Meetings/2026-10-22-boat-shed-repair.md"
+        let page = """
+            ---
+            title: Boat shed repair
+            mysli_meeting: \(Self.shedMeetingName)
+            ---
+
+            # Boat shed repair
+
+            - The roof gets new felt.
+            """
+        let ollama = try await useOllamaStandIn(answer: """
+            ```mysli-kb-filing-meta
+            {"relativePath": "\(path)", "mode": "create", "flags": []}
+            ```
+            \(page)
+            """)
+        let vault = try useNewVault()
+        try writeShedMeeting(in: try useNewMeetingsFolder())
+        let before = try files(in: vault)
+
+        mysli.launch()
+        let window = openTab("Meetings")
+        let row = window.descendants(matching: .any)["Meetings"].firstMatch.staticTexts[Self.shedMeetingTitle]
+        XCTAssertTrue(waitForElement(row, timeout: 5), "The meeting is not in the list")
+        row.click()
+        let send = window.buttons["Send to Knowledge Base"]
+        XCTAssertTrue(waitForElement(send, timeout: 5), "The meeting has no button to send it")
+        send.click()
+
+        let sheet = window.sheets.firstMatch
+        XCTAssertTrue(waitForElement(sheet, timeout: 3), "The sheet did not open")
+        sheet.buttons["Generate Draft"].click()
+        let draft = sheet.textViews["Draft Markdown"]
+        XCTAssertTrue(waitUntil(timeout: 10) { draft.value as? String == page }, "The sheet does not show the draft")
+        XCTAssertEqual(sheet.textFields["Target relative path"].value as? String, path)
+        XCTAssertEqual(ollama.prompts.count, 1, "Mysli did not send one prompt")
+        assertPrompt(ollama.prompts.first, has: [
+            Self.conventionsText, "Projects/Shed handbook.md", Self.shedMeetingName,
+            Self.shedSummary, Self.shedTranscript, "My note",
+        ])
+
+        // Directly before the click, so that a write that starts with the draft has had time to end.
+        XCTAssertEqual(try files(in: vault), before, "The vault changed before the user saved")
+        sheet.buttons["Save to Knowledge Base"].click()
+        let saved = sheet.staticTexts.matching(NSPredicate(format: "value == %@", "Saved to Test Vault: \(path)")).firstMatch
+        XCTAssertTrue(waitForElement(saved, timeout: 5), "The sheet does not say that it saved the page")
+
+        var expected = before
+        expected[path] = Data(page.utf8)
+        XCTAssertEqual(try files(in: vault), expected, "The vault did not get only the new page")
+    }
+
     func testClickOnTheStatusItemOpensTheMenu() {
         mysli.launch()
         openTextEditDocument()
@@ -310,24 +399,88 @@ final class RealAppTests: XCTestCase {
     }
 
     /// An empty folder directly in the home folder, because Documents, Desktop, and Downloads cause a macOS prompt.
-    private func useNewMeetingsFolder() throws -> URL {
+    private func makeHomeFolder(_ name: String) throws -> URL {
         let folder = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("mysli-test-meetings-\(UUID().uuidString)")
+            .appendingPathComponent("\(name)-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         addTeardownBlock { @MainActor in
             self.quit(Self.mysliIdentifier)
             try FileManager.default.removeItem(at: folder)
         }
-        var preferences = Self.approvedPreferences
-        preferences["meetingsFolder"] = folder.path
-        UserDefaults.standard.setPersistentDomain(preferences, forName: Self.mysliIdentifier)
         return folder
     }
 
-    private func writeMeeting(_ folder: URL, transcript: String, summary: String) throws {
+    /// Call it before Mysli starts. The teardown block of `setUpWithError` restores the preferences.
+    private func setPreferences(_ changes: [String: Any]) {
+        let current = UserDefaults.standard.persistentDomain(forName: Self.mysliIdentifier) ?? [:]
+        UserDefaults.standard.setPersistentDomain(current.merging(changes) { $1 }, forName: Self.mysliIdentifier)
+    }
+
+    private func useNewMeetingsFolder() throws -> URL {
+        let folder = try makeHomeFolder("mysli-test-meetings")
+        setPreferences(["meetingsFolder": folder.path])
+        return folder
+    }
+
+    private func useOllamaStandIn(answer: String) async throws -> OllamaStandIn {
+        let server = try OllamaStandIn(answer: answer)
+        addTeardownBlock { server.stop() }
+        let port = try await server.start()
+        setPreferences(["summaryTool": "ollama", "ollamaPort": port, "ollamaModel": OllamaStandIn.model])
+        return server
+    }
+
+    private static let handbookText = "The key hangs behind the blue paddle."
+    private static let conventionsText = "Start the name of each meeting page with its date."
+
+    /// A small vault with made-up pages, as the only knowledge base of Mysli.
+    private func useNewVault() throws -> URL {
+        let vault = try makeHomeFolder("mysli-test-vault")
+        for (path, text) in [
+            "Conventions.md": "# Conventions\n\n\(Self.conventionsText)\n",
+            "Projects/Shed handbook.md": "# Shed handbook\n\n\(Self.handbookText)\n",
+            "Meetings/2026-09-01-kickoff.md": "# Kickoff\n\nWe start in autumn.\n",
+            ".obsidian/app.json": "{}\n",
+        ] {
+            let url = vault.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url)
+        }
+        // The stored form of `KnowledgeBaseProfile`, which this target cannot import.
+        let profile: [String: Any] = [
+            "id": UUID().uuidString, "name": "Test Vault", "kind": ["localFolder": ["path": vault.path]],
+            "isEnabled": true, "isDefault": true, "instructionsFiles": ["Conventions.md"], "glossaryFiles": [String](),
+            "meetingsDestination": "Meetings", "dedupKey": "mysli_meeting", "excludeFolders": [".obsidian"],
+            "useForSummaryContext": false, "useForAsk": true,
+        ]
+        setPreferences(["knowledgeBases": try JSONSerialization.data(withJSONObject: [profile])])
+        return vault
+    }
+
+    private static let shedMeetingName = "2026-10-22_09-00"
+    private static let shedMeetingTitle = "Boat shed repair"
+    private static let shedSummary = "We patch the roof with new felt."
+    private static let shedTranscript = "The north corner leaks when it rains."
+
+    private func writeShedMeeting(in root: URL) throws {
+        try writeMeeting(root.appendingPathComponent(Self.shedMeetingName), title: Self.shedMeetingTitle,
+                         transcript: "**[00:00:01] Them:** \(Self.shedTranscript)", summary: "# Sync\n\n\(Self.shedSummary)")
+    }
+
+    private func assertPrompt(_ prompt: String?, has texts: [String], file: StaticString = #filePath, line: UInt = #line) {
+        for text in texts {
+            XCTAssertTrue(prompt?.contains(text) == true, "The prompt does not have: \(text)", file: file, line: line)
+        }
+    }
+
+    private func writeMeeting(_ folder: URL, title: String? = nil, transcript: String, summary: String) throws {
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("audio"), withIntermediateDirectories: true)
         for (name, text) in ["transcript.md": transcript, "summary.md": summary, "notes.md": "- My note"] {
             try Data(text.utf8).write(to: folder.appendingPathComponent(name))
+        }
+        if let title {
+            try JSONSerialization.data(withJSONObject: ["version": 1, "title": title])
+                .write(to: folder.appendingPathComponent("meeting.json"))
         }
         for track in ["me.caf", "them.caf"] {
             // Random, so that each track is different and takes blocks on disk. Mysli ignores a file without blocks.
@@ -361,11 +514,26 @@ final class RealAppTests: XCTestCase {
         return setting
     }
 
-    /// Opens Mysli again while it runs, as from Finder, which shows its window. The status menu also opens Settings,
-    /// but a click on the status item needs TextEdit in front. See `clickStatusItem()`.
-    private func openSettings(_ page: String) -> XCUIElement {
+    /// Opens Mysli again while it runs, as from Finder, which shows its window.
+    private func openWindow() -> XCUIElement {
         NSWorkspace.shared.openApplication(at: Self.mysliURL, configuration: NSWorkspace.OpenConfiguration())
-        XCTAssertTrue(waitForElement(mysli.windows["Mysli"], timeout: 5), "The Mysli window did not open")
+        let window = mysli.windows["Mysli"]
+        XCTAssertTrue(waitForElement(window, timeout: 5), "The Mysli window did not open")
+        return window
+    }
+
+    /// Returns the only window, because its title changes with the tab and the meeting.
+    private func openTab(_ tab: String) -> XCUIElement {
+        let row = openWindow().descendants(matching: .any)["Workspace navigation"].firstMatch.staticTexts[tab]
+        XCTAssertTrue(waitForElement(row, timeout: 3), "The sidebar has no tab with the name \(tab)")
+        row.click()
+        return mysli.windows.firstMatch
+    }
+
+    /// The status menu also opens Settings, but a click on the status item needs TextEdit in front.
+    /// See `clickStatusItem()`.
+    private func openSettings(_ page: String) -> XCUIElement {
+        _ = openWindow()
         mysli.typeKey(",", modifierFlags: .command)
         let window = mysli.windows["Settings"]
         XCTAssertTrue(waitForElement(window, timeout: 5), "The Settings window did not open")
