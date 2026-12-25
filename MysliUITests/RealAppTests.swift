@@ -168,6 +168,43 @@ final class RealAppTests: XCTestCase {
         XCTAssertEqual(openKeepScreenOnSetting().value as? Int, changed, "Mysli forgot the change")
     }
 
+    func testAudioCleanupMovesOnlyTheAudioOfAFinishedMeetingToTheTrash() throws {
+        let root = try useNewMeetingsFolder()
+        let finished = root.appendingPathComponent("2026-10-22_09-00")
+        let silent = root.appendingPathComponent("2026-10-22_10-00")
+        try writeMeeting(finished, transcript: "**[00:00:01] Them:** Hello", summary: "# Sync\n\nDone.")
+        // A finished meeting, because Mysli starts to process an unfinished one at launch.
+        try writeMeeting(silent, transcript: "No speech was detected.", summary: "# Sync\n\nNo speech was detected.")
+        let finishedBefore = try files(in: finished)
+        let silentBefore = try files(in: silent)
+        let trash = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
+        let tracks = try ["me.caf", "them.caf"].map { name in
+            (number: try fileNumber(finished.appendingPathComponent("audio/\(name)")),
+             inTrash: trash.appendingPathComponent("\(finished.lastPathComponent) \(name)"))
+        }
+
+        mysli.launch()
+        let window = openSettings("Meetings")
+        XCTAssertTrue(waitForElement(audioSize(endingWith: "in 1 finished meeting", in: window), timeout: 5),
+                      "Settings does not offer the audio of one meeting")
+        window.buttons["Move the audio of finished meetings to the Trash"].click()
+        let confirm = window.sheets.buttons["Move to Trash"]
+        XCTAssertTrue(waitForElement(confirm, timeout: 3), "Mysli did not ask before the move")
+        XCTAssertEqual(try files(in: finished), finishedBefore, "Files changed before the user confirmed")
+        confirm.click()
+        XCTAssertTrue(waitForElement(audioSize(endingWith: "none that can go to the Trash", in: window), timeout: 5),
+                      "Settings still offers audio after the cleanup")
+
+        var finishedAfter = try files(in: finished)
+        finishedAfter[".lock"] = nil
+        XCTAssertEqual(finishedAfter, finishedBefore.filter { !$0.key.hasPrefix("audio/") },
+                       "The finished meeting did not lose only its audio")
+        XCTAssertEqual(try files(in: silent), silentBefore, "The meeting without speech changed")
+        for track in tracks {
+            XCTAssertEqual(try fileNumber(track.inTrash), track.number, "\(track.inTrash.lastPathComponent) is not the recorded track")
+        }
+    }
+
     func testClickOnTheStatusItemOpensTheMenu() {
         mysli.launch()
         openTextEditDocument()
@@ -272,18 +309,71 @@ final class RealAppTests: XCTestCase {
         whileMysliTakesTheInput { window.coordinate(withNormalizedOffset: .zero).withOffset(offset).click() }
     }
 
+    /// An empty folder directly in the home folder, because Documents, Desktop, and Downloads cause a macOS prompt.
+    private func useNewMeetingsFolder() throws -> URL {
+        let folder = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("mysli-test-meetings-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        addTeardownBlock { @MainActor in
+            self.quit(Self.mysliIdentifier)
+            try FileManager.default.removeItem(at: folder)
+        }
+        var preferences = Self.approvedPreferences
+        preferences["meetingsFolder"] = folder.path
+        UserDefaults.standard.setPersistentDomain(preferences, forName: Self.mysliIdentifier)
+        return folder
+    }
+
+    private func writeMeeting(_ folder: URL, transcript: String, summary: String) throws {
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("audio"), withIntermediateDirectories: true)
+        for (name, text) in ["transcript.md": transcript, "summary.md": summary, "notes.md": "- My note"] {
+            try Data(text.utf8).write(to: folder.appendingPathComponent(name))
+        }
+        for track in ["me.caf", "them.caf"] {
+            // Random, so that each track is different and takes blocks on disk. Mysli ignores a file without blocks.
+            let audio = Data((0..<10_000).map { _ in UInt8.random(in: 1...255) })
+            try audio.write(to: folder.appendingPathComponent("audio/\(track)"))
+        }
+    }
+
+    /// The content of every file, also of hidden ones, by its path in the folder.
+    private func files(in folder: URL) throws -> [String: Data] {
+        try FileManager.default.subpathsOfDirectory(atPath: folder.path).reduce(into: [:]) { files, path in
+            let url = folder.appendingPathComponent(path)
+            guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { return }
+            files[path] = try Data(contentsOf: url)
+        }
+    }
+
+    /// A move on one volume keeps this number. macOS does not let the test runner read a file in the Trash
+    /// ("Operation not permitted", seen in the VM on 2026-12-25), but it gives the attributes of the file.
+    private func fileNumber(_ url: URL) throws -> Int {
+        try XCTUnwrap(FileManager.default.attributesOfItem(atPath: url.path)[.systemFileNumber] as? Int)
+    }
+
+    private func audioSize(endingWith text: String, in window: XCUIElement) -> XCUIElement {
+        window.staticTexts.matching(NSPredicate(format: "value ENDSWITH %@", text)).firstMatch
+    }
+
+    private func openKeepScreenOnSetting() -> XCUIElement {
+        let setting = openSettings("Keep Awake").switches["Keep screen on"]
+        XCTAssertTrue(waitForElement(setting, timeout: 3), "The Keep Awake page did not open")
+        return setting
+    }
+
     /// Opens Mysli again while it runs, as from Finder, which shows its window. The status menu also opens Settings,
     /// but a click on the status item needs TextEdit in front. See `clickStatusItem()`.
-    private func openKeepScreenOnSetting() -> XCUIElement {
+    private func openSettings(_ page: String) -> XCUIElement {
         NSWorkspace.shared.openApplication(at: Self.mysliURL, configuration: NSWorkspace.OpenConfiguration())
         XCTAssertTrue(waitForElement(mysli.windows["Mysli"], timeout: 5), "The Mysli window did not open")
         mysli.typeKey(",", modifierFlags: .command)
         let window = mysli.windows["Settings"]
         XCTAssertTrue(waitForElement(window, timeout: 5), "The Settings window did not open")
-        window.staticTexts["Keep Awake"].firstMatch.click()
-        let setting = window.switches["Keep screen on"]
-        XCTAssertTrue(waitForElement(setting, timeout: 3), "The Keep Awake page did not open")
-        return setting
+        // Only in this list, because the sidebar of the window also has a row with the name Meetings.
+        let row = window.descendants(matching: .any)["Settings pages"].firstMatch.staticTexts[page]
+        XCTAssertTrue(waitForElement(row, timeout: 3), "Settings has no page with the name \(page)")
+        row.click()
+        return window
     }
 
     /// The same 2 points as `TilingLayoutEngine`: macOS does not place a window more exactly.
