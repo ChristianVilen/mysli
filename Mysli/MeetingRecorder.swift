@@ -41,7 +41,7 @@ struct MeetingControls: Equatable {
     let status: Status
     /// Recorded seconds. Nil outside a meeting.
     let recordedTime: TimeInterval?
-    var hasSilentMicrophone = false
+    var microphoneWarning: MicrophoneWarning? = nil
     /// The meeting that ended waits, because its typed notes are not on disk.
     var hasUnsavedNotes = false
 }
@@ -53,24 +53,39 @@ enum RecordingCommandSource: String, PublicLogValue {
     var description: String { rawValue }
 }
 
-/// Why nothing useful comes from the microphone. `rawValue` is for the log.
-enum MicrophoneFault: String {
-    case noBuffers = "no buffers"
-    case digitalSilence = "digital silence"
+/// Why nothing useful comes from the microphone.
+struct MicrophoneFault {
+    /// `rawValue` is for the log.
+    enum Kind: String {
+        case noBuffers = "no buffers"
+        case digitalSilence = "digital silence"
+    }
 
     static let noBuffersLimit: TimeInterval = 10
     static let digitalSilenceLimit: TimeInterval = 30
 
-    /// `since` is the last start or resume: nothing is expected from before it.
+    let kind: Kind
+    /// When it became a fault. A change of `kind` during one fault does not move it.
+    let began: HostTime
+
+    /// `since` is the last start, resume, or change of microphone: nothing is expected from before it.
     init?(_ activity: MicrophoneActivity, since: HostTime, now: HostTime) {
-        if now - max(activity.lastBuffer ?? since, since) >= Self.noBuffersLimit {
-            self = .noBuffers
-        } else if now - max(activity.lastSound ?? since, since) >= Self.digitalSilenceLimit {
-            self = .digitalSilence
-        } else {
-            return nil
-        }
+        let noBuffersFrom = max(activity.lastBuffer ?? since, since) + Self.noBuffersLimit
+        let silenceFrom = max(activity.lastSound ?? since, since) + Self.digitalSilenceLimit
+        guard let began = [noBuffersFrom, silenceFrom].filter({ $0 <= now }).min() else { return nil }
+        self.began = began
+        kind = noBuffersFrom <= now ? .noBuffers : .digitalSilence
     }
+}
+
+/// Why the user's side is missing now, for the panel.
+struct MicrophoneWarning: Equatable {
+    /// Nil when the Mac has no input device.
+    let microphone: String?
+    let isLidClosed: Bool
+    /// True for the first seconds; after that only the mark shows.
+    let showsText: Bool
+    static let textDuration: TimeInterval = 10
 }
 
 /// One-shot requests from the recorder to the panel, for things that are not state.
@@ -127,8 +142,11 @@ final class MeetingRecorder {
         struct State: Equatable {
             /// The only clock that changes. `handle` gets a copy after each change.
             var clock: RecordingClock
-            /// When the recording started or resumed last.
+            /// When the recording started or resumed, or the microphone changed, last.
             var listeningSince: HostTime
+            /// The device in use. The warning takes its name from here, so CoreAudio is not polled.
+            var microphone: MicrophoneDevice?
+            var ignoresMicrophoneWarning = false
             var live = LiveTranscript()
             var liveEngine: LiveEngine?
             var isUserHidden = false
@@ -158,9 +176,9 @@ final class MeetingRecorder {
     private let permissions: PermissionsManager
     private let root: () -> URL
     private let language: () -> MeetingLanguage
-    /// The microphone to record now. Nil is the system default, also for a chosen microphone that is
-    /// not connected.
-    private let microphoneID: @MainActor () -> String?
+    /// The microphone to record now.
+    private let microphone: @MainActor () -> MicrophoneChoice
+    private let isLidClosed: () -> Bool
     private let capture: MeetingAudioCapturing
     private let liveTranscriber: LiveTranscribing
     private let automaticLiveTranscriber: (any AutomaticLiveTranscribing)?
@@ -200,7 +218,7 @@ final class MeetingRecorder {
     /// The meeting that the end notice is about.
     private var ended: (session: Session, folder: MeetingFolder)?
     /// The fault that the log already has.
-    private var loggedMicrophoneFault: MicrophoneFault?
+    private var loggedMicrophoneFault: MicrophoneFault.Kind?
     /// The last interruption or failed start, for a problem report. It stays until a recording starts,
     /// because the user can report the problem long after its notice or alert closed.
     private(set) var lastProblem: ReportedProblem?
@@ -348,7 +366,7 @@ final class MeetingRecorder {
             let clock = meeting.state.clock
             return MeetingControls(status: clock.isPaused ? .paused : .recording,
                                    recordedTime: clock.recordedTime(at: hostNow()),
-                                   hasSilentMicrophone: microphoneFault(in: meeting) != nil)
+                                   microphoneWarning: microphoneWarning(in: meeting))
         }
         return MeetingControls(status: status, recordedTime: nil, hasUnsavedNotes: endedMeetingWithUnsavedNotes != nil)
     }
@@ -358,10 +376,21 @@ final class MeetingRecorder {
         return MicrophoneFault(meeting.handle.microphoneActivity(), since: meeting.state.listeningSince, now: hostNow())
     }
 
+    private func microphoneWarning(in meeting: ActiveMeeting) -> MicrophoneWarning? {
+        guard !meeting.state.ignoresMicrophoneWarning, let fault = microphoneFault(in: meeting) else { return nil }
+        let device = meeting.state.microphone
+        return MicrophoneWarning(microphone: device?.name,
+                                 isLidClosed: device?.uid == MacLid.builtInMicrophoneUID && isLidClosed(),
+                                 showsText: hostNow() - fault.began < MicrophoneWarning.textDuration)
+    }
+
     init(permissions: PermissionsManager,
          root: @escaping () -> URL,
          language: @escaping () -> MeetingLanguage = { .default },
-         microphoneID: @escaping @MainActor () -> String? = { nil },
+         microphone: @escaping @MainActor () -> MicrophoneChoice = {
+             MicrophoneChoice(selected: nil, devices: MicrophoneDevices(all: [], systemDefault: nil))
+         },
+         isLidClosed: @escaping () -> Bool = { false },
          capture: MeetingAudioCapturing = ScreenCaptureMeetingAudio(),
          liveTranscriber: LiveTranscribing = AppleLiveTranscriber(),
          automaticLiveTranscriber: (any AutomaticLiveTranscribing)? = nil,
@@ -380,7 +409,8 @@ final class MeetingRecorder {
         self.permissions = permissions
         self.root = root
         self.language = language
-        self.microphoneID = microphoneID
+        self.microphone = microphone
+        self.isLidClosed = isLidClosed
         self.capture = capture
         self.liveTranscriber = liveTranscriber
         self.automaticLiveTranscriber = automaticLiveTranscriber
@@ -416,7 +446,21 @@ final class MeetingRecorder {
     /// Call after the user chooses a microphone, and after a device is connected or removed.
     func microphoneMayHaveChanged() {
         guard case .active(let meeting) = state else { return }
-        meeting.handle.useMicrophone(microphoneID())
+        let choice = microphone()
+        meeting.handle.useMicrophone(choice.deviceUID)
+        guard choice.device?.uid != meeting.state.microphone?.uid else { return }
+        let time = hostNow()
+        // As at a pause, so that the log does not say the audio is back before the new device sends any.
+        loggedMicrophoneFault = nil
+        updateActive {
+            $0.microphone = choice.device
+            $0.listeningSince = time
+        }
+    }
+
+    /// Hides the warning for this meeting. The recording and the log go on.
+    func ignoreMicrophoneWarning() {
+        updateActive { $0.ignoresMicrophoneWarning = true }
     }
 
     func toggleRecording() async {
@@ -471,12 +515,12 @@ final class MeetingRecorder {
                 if let seedNotes {
                     try meeting.write(seedNotes, to: .notes)
                 }
-                let microphone = microphoneID()
+                let choice = microphone()
                 // Read the origin just before starting capture to align both tracks and click times.
                 let clock = RecordingClock(origin: hostNow())
                 let handle: ActiveRecording
                 do {
-                    handle = try await startCapture(into: meeting, clock: clock, microphoneID: microphone)
+                    handle = try await startCapture(into: meeting, clock: clock, microphoneID: choice.deviceUID)
                 } catch {
                     // The capture never ran, so the track files that it made hold no audio. Without
                     // them the folder has no stage, and the catch below removes it before recovery sees it.
@@ -499,7 +543,7 @@ final class MeetingRecorder {
                     speakers?.resume(at: hostNow())
                     let meetingLanguage = language()
                     loggedMicrophoneFault = nil
-                    var activeState = ActiveMeeting.State(clock: clock, listeningSince: hostNow())
+                    var activeState = ActiveMeeting.State(clock: clock, listeningSince: hostNow(), microphone: choice.device)
                     let liveTask: Task<Void, Never>?
                     let liveOverride = OSAllocatedUnfairLock<String?>(initialState: nil)
                     let isAutoLive: Bool
@@ -818,7 +862,7 @@ final class MeetingRecorder {
 
     private func logMicrophoneFault() {
         guard case .active(let meeting) = state else { return }
-        let fault = microphoneFault(in: meeting)
+        let fault = microphoneFault(in: meeting)?.kind
         guard fault != loggedMicrophoneFault else { return }
         loggedMicrophoneFault = fault
         if let fault {

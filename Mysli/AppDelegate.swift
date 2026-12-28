@@ -116,9 +116,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         permissions: permissions,
         root: { [settings] in settings.meetingsFolder },
         language: { [settings] in settings.meetingLanguage },
-        microphoneID: { [settings, microphones] in
-            MicrophoneChoice(selected: settings.microphone, devices: microphones.inputDevices()).deviceUID
+        microphone: { [settings, microphones] in
+            MicrophoneChoice(selected: settings.microphone, devices: microphones.inputDevices())
         },
+        isLidClosed: MacLid.isClosed,
         liveTranscriber: FixedLanguageLiveTranscriber(whisper: whisperLiveTranscriber),
         automaticLiveTranscriber: whisperLiveTranscriber,
         teamsSpeakerNamesEnabled: { [settings] in settings.teamsSpeakerNamesEnabled },
@@ -1099,6 +1100,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         meetingControlsPanel.onSnapScreenshot = { [weak self] in self?.snapScreenshotToActiveMeeting() }
         meetingControlsPanel.onOpenUnsavedNotes = { [weak self] in self?.openTypedNotes($0) }
         meetingControlsPanel.onReportProblem = { [weak self] in self?.showProblemReport(from: .recordingInterrupted) }
+        meetingControlsPanel.hasOtherMicrophone = { [settings, microphones] in
+            let devices = microphones.inputDevices()
+            return devices.hasAlternative(to: MicrophoneChoice(selected: settings.microphone, devices: devices).device)
+        }
+        meetingControlsPanel.microphoneMenuItems = { [settings, microphones] target, action in
+            MicrophoneOption.menuItems(selected: settings.microphone, devices: microphones.inputDevices(),
+                                       target: target, action: action)
+        }
+        meetingControlsPanel.onSelectMicrophone = { [weak self] in self?.chooseMicrophone($0) }
         meetingControlsPanel.statusIconFrame = { [weak self] in self?.statusItem?.buttonScreenFrame }
         meetingControlsPanel.bindRecorder()
         wordReviewWindow.bindController()

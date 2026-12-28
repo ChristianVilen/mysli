@@ -1,7 +1,7 @@
 import Cocoa
 
 /// The microphone choices as menu items, for the menu bar submenu, the Settings pop-up, and the
-/// Switch button of the dictation pill.
+/// Switch buttons of the dictation pill and the meeting controls.
 extension MicrophoneOption {
     @MainActor
     static func menuItems(selected: MicrophoneDevice?, devices: MicrophoneDevices,

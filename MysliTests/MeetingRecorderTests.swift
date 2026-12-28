@@ -132,6 +132,8 @@ final class MeetingRecorderTests: XCTestCase {
     private var liveTranscriber: FakeLiveTranscriber!
     private var sleepPreventer: FakeSleepPreventer!
     private var hostTime = HostTime(seconds: 1_000)
+    private var microphones = TestMicrophones()
+    private var isLidClosed = false
     private var alerts: [String] = []
     private var startFailureAction = MeetingRecorder.StartFailureAction.dismiss
     private var permissionWindows = 0
@@ -163,6 +165,8 @@ final class MeetingRecorderTests: XCTestCase {
                 requestMicrophoneAccess: { [unowned self] in await answerMicrophonePrompt() }),
             root: { [unowned self] in root },
             language: { [unowned self] in meetingLanguage },
+            microphone: { [unowned self] in MicrophoneChoice(selected: nil, devices: microphones.inputDevices()) },
+            isLidClosed: { [unowned self] in isLidClosed },
             capture: capture,
             liveTranscriber: liveTranscriber,
             notifier: FakeNotifier(),
@@ -903,21 +907,21 @@ final class MeetingRecorderTests: XCTestCase {
         let recording = try XCTUnwrap(capture.recordings.last)
         recording.activity = MicrophoneActivity()
         hostTime = hostTime + 9
-        XCTAssertEqual(sut.controls?.hasSilentMicrophone, false)
+        XCTAssertNil(sut.controls?.microphoneWarning)
         hostTime = hostTime + 1
-        XCTAssertEqual(sut.controls?.hasSilentMicrophone, true)
+        XCTAssertNotNil(sut.controls?.microphoneWarning)
 
         sut.pause()
-        XCTAssertEqual(sut.controls?.hasSilentMicrophone, false)
+        XCTAssertNil(sut.controls?.microphoneWarning)
         hostTime = hostTime + 60
         sut.resume()
         hostTime = hostTime + 9
-        XCTAssertEqual(sut.controls?.hasSilentMicrophone, false, "The time starts again at a resume")
+        XCTAssertNil(sut.controls?.microphoneWarning, "The time starts again at a resume")
 
         hostTime = hostTime + 1
-        XCTAssertEqual(sut.controls?.hasSilentMicrophone, true)
+        XCTAssertNotNil(sut.controls?.microphoneWarning)
         recording.activity = MicrophoneActivity(lastBuffer: hostTime, lastSound: hostTime)
-        XCTAssertEqual(sut.controls?.hasSilentMicrophone, false)
+        XCTAssertNil(sut.controls?.microphoneWarning)
     }
 
     func testAMicrophoneAtDigitalSilenceIsReportedAfterThirtySeconds() async throws {
@@ -925,9 +929,79 @@ final class MeetingRecorderTests: XCTestCase {
         let recording = try XCTUnwrap(capture.recordings.last)
         recording.activity = MicrophoneActivity(lastBuffer: HostTime(seconds: .infinity), lastSound: hostTime + 5)
         hostTime = hostTime + 34
-        XCTAssertEqual(sut.controls?.hasSilentMicrophone, false)
+        XCTAssertNil(sut.controls?.microphoneWarning)
         hostTime = hostTime + 1
-        XCTAssertEqual(sut.controls?.hasSilentMicrophone, true)
+        XCTAssertNotNil(sut.controls?.microphoneWarning)
+    }
+
+    func testTheWarningTextShowsForTenSecondsAndDoesNotComeBackWhenTheFaultChangesKind() async throws {
+        await sut.toggleRecording()
+        let recording = try XCTUnwrap(capture.recordings.last)
+        let start = hostTime
+        recording.activity = MicrophoneActivity(lastBuffer: HostTime(seconds: .infinity), lastSound: start)
+        hostTime = start + 39
+        XCTAssertEqual(sut.controls?.microphoneWarning?.showsText, true)
+        hostTime = start + 40
+        XCTAssertEqual(sut.controls?.microphoneWarning?.showsText, false)
+
+        recording.activity = MicrophoneActivity(lastBuffer: hostTime, lastSound: start)
+        hostTime = hostTime + 10
+        XCTAssertEqual(sut.controls?.microphoneWarning?.showsText, false)
+    }
+
+    func testTheWarningNamesTheMicrophoneInUseAndOnlyAChangeOfItRestartsTheTime() async throws {
+        await sut.toggleRecording()
+        let recording = try XCTUnwrap(capture.recordings.last)
+        recording.activity = MicrophoneActivity()
+        hostTime = hostTime + 10
+        XCTAssertEqual(sut.controls?.microphoneWarning?.microphone, TestMicrophones.builtIn.name)
+
+        microphones.devices.all.append(MicrophoneDevice(uid: "other", name: "Other Mic"))
+        sut.microphoneMayHaveChanged()
+        XCTAssertNotNil(sut.controls?.microphoneWarning, "another device is not the one in use")
+
+        sut.pause()
+        microphones.devices.systemDefault = TestMicrophones.desk
+        sut.microphoneMayHaveChanged()
+        hostTime = hostTime + 1
+        sut.resume()
+        hostTime = hostTime + 10
+        XCTAssertEqual(sut.controls?.microphoneWarning?.microphone, TestMicrophones.desk.name)
+
+        microphones.devices.systemDefault = TestMicrophones.builtIn
+        sut.microphoneMayHaveChanged()
+        hostTime = hostTime + 9
+        XCTAssertNil(sut.controls?.microphoneWarning)
+    }
+
+    func testAClosedLidIsReportedOnlyForTheBuiltInMicrophone() async throws {
+        microphones.devices.systemDefault = MicrophoneDevice(uid: "BuiltInMicrophoneDevice", name: "Built-in")
+        await sut.toggleRecording()
+        let recording = try XCTUnwrap(capture.recordings.last)
+        recording.activity = MicrophoneActivity()
+        hostTime = hostTime + 10
+        XCTAssertEqual(sut.controls?.microphoneWarning?.isLidClosed, false)
+        isLidClosed = true
+        XCTAssertEqual(sut.controls?.microphoneWarning?.isLidClosed, true)
+
+        microphones.devices.systemDefault = TestMicrophones.desk
+        sut.microphoneMayHaveChanged()
+        hostTime = hostTime + 10
+        XCTAssertEqual(sut.controls?.microphoneWarning?.isLidClosed, false)
+    }
+
+    func testAnIgnoredWarningComesBackInTheNextMeeting() async throws {
+        await sut.toggleRecording()
+        try XCTUnwrap(capture.recordings.last).activity = MicrophoneActivity()
+        hostTime = hostTime + 10
+        sut.ignoreMicrophoneWarning()
+        XCTAssertNil(sut.controls?.microphoneWarning)
+
+        sut.stopRecording()
+        await sut.toggleRecording()
+        try XCTUnwrap(capture.recordings.last).activity = MicrophoneActivity()
+        hostTime = hostTime + 10
+        XCTAssertNotNil(sut.controls?.microphoneWarning)
     }
 
     /// The wiring only: `MicrophoneChoiceTests` has the rule for a microphone that is not connected.
@@ -938,7 +1012,7 @@ final class MeetingRecorderTests: XCTestCase {
             permissions: PermissionsManager(accessibilityTrust: { .wholeMac }, hasScreenCaptureAccess: { true },
                                             microphoneAccess: { .granted }),
             root: { self.root },
-            microphoneID: { MicrophoneChoice(selected: selected, devices: microphones.inputDevices()).deviceUID },
+            microphone: { MicrophoneChoice(selected: selected, devices: microphones.inputDevices()) },
             capture: capture, liveTranscriber: liveTranscriber,
             notifier: FakeNotifier(), sleepPreventer: sleepPreventer, hostNow: { self.hostTime },
             closeSavedNoticeLater: { _ in })

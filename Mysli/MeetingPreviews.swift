@@ -10,6 +10,16 @@ import SwiftUI
     MeetingPreviews.controls(.recording, recordedTime: 784)
 }
 
+#Preview("Meeting controls · No sound, text", traits: .fixedLayout(width: 380, height: 85)) {
+    MeetingPreviews.controls(.recording, recordedTime: 784, microphoneWarning: MicrophoneWarning(
+        microphone: "MacBook Pro Microphone", isLidClosed: true, showsText: true))
+}
+
+#Preview("Meeting controls · No sound, mark", traits: .fixedLayout(width: 292, height: 42)) {
+    MeetingPreviews.controls(.recording, recordedTime: 784, microphoneWarning: MicrophoneWarning(
+        microphone: "MacBook Pro Microphone", isLidClosed: true, showsText: false))
+}
+
 #Preview("Meeting controls · Paused", traits: .fixedLayout(width: 360, height: 42)) {
     MeetingPreviews.controls(.paused, recordedTime: 784, reduceTransparency: true)
 }
@@ -86,6 +96,7 @@ private enum MeetingPreviews {
 
     static func controls(_ status: MeetingControls.Status, recordedTime: TimeInterval? = nil,
                          transcript: LivePreview? = nil, reduceTransparency: Bool = false,
+                         microphoneWarning: MicrophoneWarning? = nil,
                          notes: (MeetingTypedNotesView, MeetingPreviewDirectory)? = nil) -> NSViewController {
         let defaults = PreviewDefaults()
         let services = InertMeetingServices()
@@ -103,7 +114,9 @@ private enum MeetingPreviews {
             screens: PreviewScreens(all: [ScreenGeometry(frame: screenFrame, visibleFrame: screenFrame)]),
             liveTranslator: FixedLiveTranslator.sample, announce: { _, _ in },
             displayOptions: { (true, reduceTransparency) }, mouseLocation: { .zero })
-        let view = panel.previewContent(status: status, recordedTime: recordedTime, transcript: transcript, notes: notes?.0)
+        panel.hasOtherMicrophone = { true }
+        let view = panel.previewContent(status: status, recordedTime: recordedTime, transcript: transcript, notes: notes?.0,
+                                        microphoneWarning: microphoneWarning)
         var owners: [AnyObject] = [panel, defaults]
         if let notes { owners.append(notes.1) }
         return AppKitPreview.host(view, retaining: owners as NSArray)

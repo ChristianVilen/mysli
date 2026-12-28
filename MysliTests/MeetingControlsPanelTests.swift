@@ -82,6 +82,11 @@ final class MeetingControlsPanelTests: XCTestCase {
     private var microphone = MicrophoneAccess.granted
     private var answerMicrophonePrompt: () async -> Bool = { true }
     private var hostTime = HostTime(seconds: 1_000)
+    private var microphones = TestMicrophones()
+    private var isLidClosed = false
+    /// Takes the place of the user in an open microphone menu. Nil closes the menu without a choice.
+    private var chooseInMenu: (NSMenu) -> NSMenuItem? = { _ in nil }
+    private var selectedMicrophones: [MicrophoneDevice?] = []
     private var defaults: UserDefaults!
     private var settings: Settings!
     private var screens: TestScreens!
@@ -115,6 +120,8 @@ final class MeetingControlsPanelTests: XCTestCase {
                 microphoneAccess: { [unowned self] in microphone },
                 requestMicrophoneAccess: { [unowned self] in await answerMicrophonePrompt() }),
             root: { [unowned self] in root },
+            microphone: { [unowned self] in MicrophoneChoice(selected: nil, devices: microphones.inputDevices()) },
+            isLidClosed: { [unowned self] in isLidClosed },
             capture: capture,
             liveTranscriber: liveTranscriber,
             notifier: FakeNotifier(),
@@ -128,7 +135,20 @@ final class MeetingControlsPanelTests: XCTestCase {
             displayOptions: { [unowned self] in (reduceMotion, reduceTransparency) },
             mouseLocation: { [unowned self] in mouseLocation },
             constrainFrame: { $0 },
-            runMotion: { [motions] in motions.run($0, $1, $2) })
+            runMotion: { [motions] in motions.run($0, $1, $2) },
+            presentMenu: { [unowned self] menu, _ in
+                // Not `performActionForItem(at:)`, which adds about 25 ms for each choice.
+                guard let item = chooseInMenu(menu), let action = item.action else { return }
+                NSApp.sendAction(action, to: item.target, from: item)
+            })
+        sut.hasOtherMicrophone = { [microphones] in
+            let devices = microphones.inputDevices()
+            return devices.hasAlternative(to: devices.systemDefault)
+        }
+        sut.microphoneMenuItems = { [microphones] in
+            MicrophoneOption.menuItems(selected: nil, devices: microphones.inputDevices(), target: $0, action: $1)
+        }
+        sut.onSelectMicrophone = { [unowned self] in selectedMicrophones.append($0) }
         sut.bindRecorder()
     }
 
@@ -456,22 +476,118 @@ final class MeetingControlsPanelTests: XCTestCase {
         XCTAssertEqual(sut.frame.height, pillHeight)
     }
 
-    func testTheMicrophoneWarningMakesRoomInThePillAndGoesAway() async throws {
-        await startMeeting()
-        let recording = try XCTUnwrap(capture.recordings.last)
-        recording.activity = MicrophoneActivity()
-        hostTime = hostTime + 10
-        recorder.onControlsChange?()
-        let warning = try XCTUnwrap(allViews.first {
-            ($0 as? NSTextField)?.stringValue == MeetingPanelCopy.silentMicrophone && !$0.isHiddenOrHasHiddenAncestor
-        })
-        XCTAssertGreaterThan(sut.frame.height, pillHeight)
-        XCTAssertTrue(sut.contentView!.bounds.contains(warning.convert(warning.bounds, to: sut.contentView)))
+    private func showsLabel(_ text: String) -> Bool {
+        allViews.contains { ($0 as? NSTextField)?.stringValue == text && !$0.isHiddenOrHasHiddenAncestor }
+    }
 
-        recording.activity = MicrophoneActivity(lastBuffer: hostTime, lastSound: hostTime)
+    /// The host time moves to the moment when the warning starts.
+    private func loseMicrophoneSound() {
+        returnMicrophoneSound()
+        tick(after: MicrophoneFault.noBuffersLimit)
+    }
+
+    private func returnMicrophoneSound() {
+        capture.recordings.last?.activity = MicrophoneActivity(lastBuffer: hostTime, lastSound: hostTime)
         recorder.onControlsChange?()
-        XCTAssertTrue(warning.isHiddenOrHasHiddenAncestor)
+    }
+
+    private func tick(after seconds: TimeInterval) {
+        hostTime = hostTime + seconds
+        recorder.onControlsChange?()
+    }
+
+    func testTheMicrophoneWarningIsTextFirstAndThenOnlyAMarkUntilTheSoundReturns() async throws {
+        await startMeeting()
+        let title = "No sound from \(TestMicrophones.builtIn.name)"
+        loseMicrophoneSound()
+        XCTAssertTrue(showsLabel(title))
+        XCTAssertGreaterThan(sut.frame.height, pillHeight)
+
+        tick(after: MicrophoneWarning.textDuration)
+        XCTAssertFalse(showsLabel(title))
+        XCTAssertNotNil(button(title))
+        XCTAssertEqual(sut.frame.size, CGSize(width: MeetingControlsPanel.Layout.recordingWidth, height: pillHeight))
+
+        returnMicrophoneSound()
+        XCTAssertNil(button(title))
+    }
+
+    func testTheMarkKeepsItsRoomWhenTheTimeGetsLonger() async throws {
+        await startMeeting()
+        loseMicrophoneSound()
+        tick(after: 3_500)
+        tick(after: 36_000)
+        sut.contentView?.layoutSubtreeIfNeeded()
+        // Without enough room, AppKit makes the last button narrower.
+        XCTAssertEqual(button("Hide panel")?.frame.width, MeetingControlsPanel.Layout.buttonSize)
+    }
+
+    private func useBuiltInMicrophoneWithClosedLid() {
+        let builtIn = MicrophoneDevice(uid: MacLid.builtInMicrophoneUID, name: TestMicrophones.builtIn.name)
+        microphones.devices = MicrophoneDevices(all: [builtIn, TestMicrophones.desk], systemDefault: builtIn)
+        isLidClosed = true
+    }
+
+    func testTheMicrophoneMenuSwitchesTheMicrophoneOrIgnoresTheWarning() async throws {
+        useBuiltInMicrophoneWithClosedLid()
+        await startMeeting()
+        loseMicrophoneSound()
+        let cause = "No sound from \(TestMicrophones.builtIn.name). \(MeetingPanelCopy.closedLid)."
+        var menus: [[String]] = []
+        chooseInMenu = { menu in
+            menus.append(menu.items.map(\.title))
+            return menu.items.first { MicrophoneOption(menuItem: $0)?.device == TestMicrophones.desk }
+        }
+        try XCTUnwrap(button("Switch microphone")).performClick(nil)
+        XCTAssertEqual(selectedMicrophones, [TestMicrophones.desk])
+
+        chooseInMenu = { menu in
+            menus.append(menu.items.map(\.title))
+            return menu.items.first { $0.title == MeetingPanelCopy.ignoreMicrophoneWarning }
+        }
+        try XCTUnwrap(button(cause)).performClick(nil)
+        XCTAssertNil(button(cause))
         XCTAssertEqual(sut.frame.height, pillHeight)
+        XCTAssertEqual(menus.count, 2)
+        XCTAssertEqual(menus.first, menus.last)
+        XCTAssertEqual(menus.first?.contains(MeetingPanelCopy.closedLid), true)
+    }
+
+    func testSwitchShowsOnlyWithAnotherMicrophoneAndATickDoesNotReadTheDevices() async throws {
+        microphones.devices.all = [TestMicrophones.builtIn]
+        await startMeeting()
+        loseMicrophoneSound()
+        XCTAssertNil(button("Switch microphone"))
+
+        microphones.devices.all.append(TestMicrophones.desk)
+        loseMicrophoneSound()
+        XCTAssertNotNil(button("Switch microphone"))
+
+        let reads = microphones.reads
+        tick(after: 1)
+        sut.openTranscript()
+        tick(after: MicrophoneWarning.textDuration)
+        XCTAssertEqual(microphones.reads, reads)
+    }
+
+    func testEachMicrophoneWarningIsAnnouncedOnce() async throws {
+        await startMeeting()
+        announcements = []
+        loseMicrophoneSound()
+        XCTAssertEqual(announcements.map(\.text), ["No sound from \(TestMicrophones.builtIn.name)"])
+        XCTAssertEqual(announcements.first?.priority, .high)
+
+        tick(after: 1)
+        tick(after: MicrophoneWarning.textDuration)
+        recorder.dismissControls()
+        recorder.showControls()
+        XCTAssertEqual(announcements.count, 1)
+
+        microphones.devices.systemDefault = TestMicrophones.desk
+        recorder.microphoneMayHaveChanged()
+        tick(after: MicrophoneFault.noBuffersLimit)
+        XCTAssertEqual(announcements.map(\.text).last, "No sound from \(TestMicrophones.desk.name)")
+        XCTAssertEqual(announcements.count, 2)
     }
 
     func testRecordTheRestInTheInterruptionNoticeStartsANewRecording() async throws {
@@ -775,16 +891,35 @@ final class MeetingControlsPanelTests: XCTestCase {
         sut.reload()
         try snap("12-interrupted-unsaved-notes")
 
+        useBuiltInMicrophoneWithClosedLid()
         await startMeeting()
-        capture.recordings.last?.activity = MicrophoneActivity()
-        hostTime = hostTime + 10
-        recorder.onControlsChange?()
-        try snap("13-no-microphone")
+        tick(after: 754)
+        loseMicrophoneSound()
+        try snap("13-no-sound-lid-closed")
         sut.openTranscript()
-        try snap("14-no-microphone-open")
+        try snap("14-no-sound-lid-closed-open")
+        tick(after: MicrophoneWarning.textDuration)
+        try snap("15-no-sound-mark-open")
+        sut.cancelOperation(nil)
+        try snap("16-no-sound-mark")
+        tick(after: 3_600)
+        try snap("17-no-sound-mark-after-an-hour")
+
+        func snapText(of microphone: String?, others: [MicrophoneDevice], _ name: String) throws {
+            let device = microphone.map { MicrophoneDevice(uid: name, name: $0) }
+            microphones.devices = MicrophoneDevices(all: others + [device].compactMap { $0 }, systemDefault: device)
+            recorder.microphoneMayHaveChanged()
+            loseMicrophoneSound()
+            try snap(name)
+        }
+        try snapText(of: "MacBook Pro Microphone", others: [], "18-no-sound-one-microphone")
+        try snapText(of: "MacBook Pro Microphone", others: [TestMicrophones.desk], "19-no-sound-lid-open")
+        try snapText(of: "Maikki's AirPods Pro with a Very Long Name That Nobody Would Ever Choose for a Headset",
+                     others: [TestMicrophones.desk], "20-no-sound-long-name")
+        try snapText(of: nil, others: [], "21-no-sound-no-microphone")
 
         recorder.stopRecording()
-        try snap("15-saved-unsaved-notes")
+        try snap("22-saved-unsaved-notes")
     }
 
     func testChoosingATranslationTargetTranslatesRemoteRowsInlineAndNextMeetingStartsClosed() async throws {

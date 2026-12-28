@@ -29,8 +29,10 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         let status: MeetingControls.Status
         let content: MeetingPanelContent
         let liveStatus: LiveTranscript.Status?
-        let hasSilentMicrophone: Bool
+        let microphoneWarning: MicrophoneWarning?
         let hasUnsavedNotes: Bool
+        /// A longer time can need a wider pill.
+        let timeLength: Int
 
         var isOpen: Bool { content != .none }
     }
@@ -40,6 +42,10 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     var onSnapScreenshot: (() -> Void)?
     var onOpenUnsavedNotes: ((MeetingFolder) -> Void)?
     var onReportProblem: (() -> Void)?
+    /// Both read the connected devices, which can block, so never call them at a tick.
+    var hasOtherMicrophone: () -> Bool = { false }
+    var microphoneMenuItems: (AnyObject, Selector) -> [NSMenuItem] = { _, _ in [] }
+    var onSelectMicrophone: ((MicrophoneDevice?) -> Void)?
     /// Where the menu bar icon of the app is, in screen coordinates. Nil when it is not on screen.
     var statusIconFrame: (() -> CGRect?)?
     /// Written only when a user drag, resize, or translation choice ends, or by Restore Default
@@ -50,10 +56,11 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private let announce: (String, NSAccessibilityPriorityLevel) -> Void
     private let displayOptions: () -> (reduceMotion: Bool, reduceTransparency: Bool)
     private let constrainFrame: ((NSRect) -> NSRect)?
+    private let presentMenu: (NSMenu, NSView) -> Void
 
     /// Used only to announce changes; button actions read the recorder.
     private var announcedStatus: MeetingControls.Status?
-    private var announcedSilentMicrophone = false
+    private var hasAnnouncedMicrophoneWarning = false
     private var sessionID: UUID?
     /// Reused during drag, resize, and screen changes to avoid rebuilding transcript rows.
     private var drawnShape: Shape?
@@ -72,6 +79,9 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     private let mark = MeetingStatusMark()
     private let timeLabel = NSTextField.makeLabel(size: 13, weight: .semibold, digits: true)
     private let wordLabel = NSTextField.makeLabel(size: 13, weight: .semibold)
+    private lazy var microphoneMark = MeetingPanelButton(fill: .clear, target: self, action: #selector(microphoneWarningClicked))
+    private lazy var microphoneNotice = MeetingMicrophoneNotice(target: self, switchAction: #selector(microphoneWarningClicked))
+    private var shownMicrophoneWarning: MicrophoneWarning?
     private let statusStack = NSStackView()
     private let buttonsStack = NSStackView()
     private lazy var pauseButton = MeetingPanelButton(target: self, action: #selector(pauseClicked))
@@ -172,7 +182,10 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
          mouseLocation: @escaping () -> CGPoint = { NSEvent.mouseLocation },
          constrainFrame: ((NSRect) -> NSRect)? = nil,
          runMotion: @escaping MeetingPanelMotion.Runner = MeetingPanelMotion.runAnimation,
-         runFlight: @escaping FlightPanel.Runner = { flight, completion in flight.animate(completion: completion) }) {
+         runFlight: @escaping FlightPanel.Runner = { flight, completion in flight.animate(completion: completion) },
+         presentMenu: @escaping (NSMenu, NSView) -> Void = { menu, anchor in
+             _ = menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.height + 4), in: anchor)
+         }) {
         self.recorder = recorder
         self.settings = settings
         self.screens = screens
@@ -182,6 +195,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         self.announce = announce
         self.displayOptions = displayOptions
         self.constrainFrame = constrainFrame
+        self.presentMenu = presentMenu
         savedPillFlight = SavedPillFlight(run: runFlight)
         drawer = MeetingTranscriptDrawer(mouseLocation: mouseLocation, reduceMotion: { displayOptions().reduceMotion })
         root = MeetingPanelView(pill: pill, body: MeetingPanelBody(drawer: drawer))
@@ -319,6 +333,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
             sessionID = activeSession
             showsTranscript = false
             showsNotes = false
+            hasAnnouncedMicrophoneWarning = false
             // The text of the meeting before leaves without a fade.
             motion.clear()
             notesCount.total = 0
@@ -331,9 +346,13 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
             announce(announcement.text, announcement.priority)
         }
         announcedStatus = controls?.status
-        let hasSilentMicrophone = controls?.hasSilentMicrophone == true
-        if hasSilentMicrophone, !announcedSilentMicrophone { announce(MeetingPanelCopy.silentMicrophone, .high) }
-        announcedSilentMicrophone = hasSilentMicrophone
+        // A hidden panel has no controls, and showing it again is not a new warning.
+        if let controls {
+            if let warning = controls.microphoneWarning, !hasAnnouncedMicrophoneWarning {
+                announce(MeetingPanelCopy.microphoneWarning(warning), .high)
+            }
+            hasAnnouncedMicrophoneWarning = controls.microphoneWarning != nil
+        }
         if controls == nil, recorder.activeSessionID != nil || recorder.hidesMeetingText {
             liveTranslation.cancelInFlight()
             return disappear()
@@ -361,9 +380,10 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 
     /// Only a new `Shape` needs layout; ticks and new text update their views directly.
     private func draw(_ controls: MeetingControls, preview: LivePreview?, isAppearing: Bool) {
-        let shape = Shape(status: controls.status, content: content(for: controls.status), liveStatus: preview?.status,
-                          hasSilentMicrophone: controls.hasSilentMicrophone, hasUnsavedNotes: controls.hasUnsavedNotes)
         renderTime(controls.recordedTime)
+        let shape = Shape(status: controls.status, content: content(for: controls.status), liveStatus: preview?.status,
+                          microphoneWarning: controls.microphoneWarning, hasUnsavedNotes: controls.hasUnsavedNotes,
+                          timeLength: timeLabel.stringValue.count)
         if shape.content.showsTranscript {
             drawer.showBehind(preview?.behind)
             drawer.showLiveLanguage(visible: recorder.isAutomaticLiveLanguage,
@@ -448,9 +468,8 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         // Open notes after Stop show their own save state.
         let isInterrupted = if case .interrupted = status { true } else { false }
         noteLabel.show(shape.isOpen && status == .saved ? nil
-            : MeetingPanelCopy.note(for: status, hasSilentMicrophone: shape.hasSilentMicrophone,
-                                    hasUnsavedNotes: shape.hasUnsavedNotes))
-        noteLabel.textColor = shape.hasSilentMicrophone ? .labelColor : .secondaryLabelColor
+            : MeetingPanelCopy.note(for: status, hasUnsavedNotes: shape.hasUnsavedNotes))
+        showMicrophoneWarning(shape.microphoneWarning)
         recordRestButton.isHidden = !isInterrupted
         openNotesButton.isHidden = !shape.hasUnsavedNotes || shape.isOpen
         // The notice has room for two buttons, and unsaved notes come first. The menu also has the report.
@@ -470,10 +489,25 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         if shape.content.showsTranscript { drawer.showMessage(for: shape.liveStatus) }
     }
 
+    private func showMicrophoneWarning(_ warning: MicrophoneWarning?) {
+        guard warning != shownMicrophoneWarning else { return }
+        shownMicrophoneWarning = warning
+        microphoneMark.isHidden = warning == nil
+        microphoneNotice.isHidden = warning?.showsText != true
+        statusStack.setCustomSpacing(warning == nil ? NSStackView.useDefaultSpacing : Layout.microphoneMarkSpacing, after: timeLabel)
+        guard let warning else { return }
+        microphoneMark.configure(symbol: MeetingPanelSymbol(name: "exclamationmark.triangle.fill", size: 14,
+                                                            color: .systemOrange, inner: .white),
+                                 copy: MeetingPanelCopy.microphoneMark(warning))
+        if warning.showsText { microphoneNotice.show(warning, canSwitch: hasOtherMicrophone()) }
+    }
+
     private func pillSize(for shape: Shape) -> CGSize {
         let baseWidth: CGFloat
         if shape.isOpen {
             baseWidth = shape.content.showsNotes ? notesWidth : Layout.openWidth
+        } else if !microphoneNotice.isHidden {
+            baseWidth = Layout.openWidth
         } else {
             switch shape.status {
             case .starting: baseWidth = Layout.startingWidth
@@ -483,6 +517,10 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
             }
         }
         let width = max(baseWidth, minimumCompactWidth())
+        if !microphoneNotice.isHidden {
+            return CGSize(width: width, height: Layout.microphoneNoticeTop + microphoneNotice.fit(pillWidth: width)
+                          + Layout.microphoneNoticeBottom)
+        }
         guard !noteLabel.isHidden else { return CGSize(width: width, height: Layout.pillHeight) }
         noteLabel.preferredMaxLayoutWidth = width - Layout.noteLeading - Layout.noteTrailing
         let noteHeight = ceil(noteLabel.intrinsicContentSize.height)
@@ -586,6 +624,38 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
     @objc private func openNotesClicked() {
         if let meeting = recorder.endedMeetingWithUnsavedNotes { onOpenUnsavedNotes?(meeting) }
     }
+
+    @objc private func microphoneWarningClicked(_ sender: NSButton) {
+        guard let warning = shownMicrophoneWarning else { return }
+        presentMenu(makeMicrophoneMenu(for: warning), sender)
+    }
+
+    private func makeMicrophoneMenu(for warning: MicrophoneWarning) -> NSMenu {
+        let menu = NSMenu(title: "Microphone")
+        // `microphoneMenuItems` turns off a choice that is not connected.
+        menu.autoenablesItems = false
+        menu.addItem(.sectionHeader(title: MeetingPanelCopy.noSound(from: warning.microphone)))
+        if warning.isLidClosed {
+            let cause = NSMenuItem(title: MeetingPanelCopy.closedLid, action: nil, keyEquivalent: "")
+            cause.isEnabled = false
+            menu.addItem(cause)
+            menu.addItem(.separator())
+        }
+        for item in microphoneMenuItems(self, #selector(microphoneChosen(_:))) { menu.addItem(item) }
+        menu.addItem(.separator())
+        let ignore = NSMenuItem(title: MeetingPanelCopy.ignoreMicrophoneWarning,
+                                action: #selector(ignoreMicrophoneWarningClicked), keyEquivalent: "")
+        ignore.target = self
+        menu.addItem(ignore)
+        return menu
+    }
+
+    @objc private func microphoneChosen(_ item: NSMenuItem) {
+        guard let option = MicrophoneOption(menuItem: item) else { return }
+        onSelectMicrophone?(option.device)
+    }
+
+    @objc private func ignoreMicrophoneWarningClicked() { recorder.ignoreMicrophoneWarning() }
 
     @objc private func transcriptClicked() {
         guard recorder.phase.isCapturing else { return }
@@ -716,7 +786,9 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         spinner.isDisplayedWhenStopped = true
         spinner.setAccessibilityElement(false)
         wordLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for view in [spinner, mark, timeLabel, wordLabel] { statusStack.addArrangedSubview(view) }
+        microphoneMark.isHidden = true
+        microphoneNotice.isHidden = true
+        for view in [spinner, mark, timeLabel, microphoneMark, wordLabel] { statusStack.addArrangedSubview(view) }
         statusStack.orientation = .horizontal
         statusStack.alignment = .centerY
         statusStack.spacing = Layout.statusSpacing
@@ -749,8 +821,11 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
         actionsStack.detachesHiddenViews = true
         actionsStack.translatesAutoresizingMaskIntoConstraints = false
 
-        for view in [statusStack, buttonsStack, noteLabel, actionsStack] { pill.addSubview(view) }
+        for view in [statusStack, buttonsStack, microphoneNotice, noteLabel, actionsStack] { pill.addSubview(view) }
         NSLayoutConstraint.activate([
+            // Its width is already the final one, so a pill that still grows to the left only uncovers it.
+            microphoneNotice.trailingAnchor.constraint(equalTo: pill.trailingAnchor),
+            microphoneNotice.topAnchor.constraint(equalTo: pill.topAnchor, constant: Layout.microphoneNoticeTop),
             statusStack.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: Layout.pillLeading),
             statusStack.centerYAnchor.constraint(equalTo: pill.topAnchor, constant: Layout.pillHeight / 2),
             statusStack.trailingAnchor.constraint(lessThanOrEqualTo: buttonsStack.leadingAnchor, constant: -Layout.buttonSpacing),
@@ -771,7 +846,7 @@ final class MeetingControlsPanel: FloatingPanel, MeetingNotesSlot {
 extension MeetingControlsPanel {
     func previewContent(status: MeetingControls.Status, recordedTime: TimeInterval? = nil,
                         transcript: LivePreview? = nil, notes: MeetingTypedNotesView? = nil,
-                        hasSilentMicrophone: Bool = false, hasUnsavedNotes: Bool = false) -> NSView {
+                        microphoneWarning: MicrophoneWarning? = nil, hasUnsavedNotes: Bool = false) -> NSView {
         if let notes {
             notesView = notes
             showsNotes = true
@@ -780,7 +855,7 @@ extension MeetingControlsPanel {
             showsTranscript = true
         }
         // The panel stays off screen like one that is about to appear: full layout, no animation.
-        draw(MeetingControls(status: status, recordedTime: recordedTime, hasSilentMicrophone: hasSilentMicrophone,
+        draw(MeetingControls(status: status, recordedTime: recordedTime, microphoneWarning: microphoneWarning,
                              hasUnsavedNotes: hasUnsavedNotes),
              preview: transcript, isAppearing: true)
         contentView = nil

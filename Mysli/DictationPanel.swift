@@ -164,16 +164,7 @@ final class DictationPanel: FloatingPanel {
         // A label that resists compression would make the window jump to its full width in the middle of a morph.
         message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         meterLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        switchButton.image = NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
-        switchButton.imagePosition = .imageTrailing
-        switchButton.contentTintColor = .labelColor
-        switchButton.attributedTitle = NSAttributedString(string: "Switch", attributes: [
-            .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold),
-            .foregroundColor: NSColor.labelColor,
-        ])
-        switchButton.setAccessibilityLabel("Switch microphone")
-        switchButton.toolTip = "Choose a different microphone for meetings and dictation"
+        switchButton.configureAsMicrophoneSwitch()
         switchButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         switchButton.setContentHuggingPriority(.required, for: .horizontal)
         for view in [shimmer, mark, checkmark, meter, meterLabel, message, switchButton] as [NSView] {

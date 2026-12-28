@@ -24,8 +24,7 @@ enum MeetingPanelCopy {
         "Recorded time \(RecordedTime.format(recorded))"
     }
 
-    static func note(for status: MeetingControls.Status, hasSilentMicrophone: Bool = false,
-                     hasUnsavedNotes: Bool = false) -> String? {
+    static func note(for status: MeetingControls.Status, hasUnsavedNotes: Bool = false) -> String? {
         let app = Bundle.main.appName
         switch status {
         case .saved:
@@ -33,14 +32,27 @@ enum MeetingPanelCopy {
                 : "\(app) is making the transcript and notes. You get a notification when they are ready."
         case .interrupted(let reason):
             return "\(reason) \(hasUnsavedNotes ? unsavedNotes : "\(app) makes notes from what it recorded.")"
-        case .recording:
-            return hasSilentMicrophone ? silentMicrophone : nil
-        case .starting, .paused:
+        case .starting, .recording, .paused:
             return nil
         }
     }
 
-    static let silentMicrophone = "No sound from the microphone"
+    static func noSound(from microphone: String?) -> String {
+        "No sound from \(microphone ?? "the microphone")"
+    }
+
+    static let closedLid = "The lid of your Mac is closed"
+    static let ignoreMicrophoneWarning = "Ignore for This Meeting"
+
+    static func microphoneWarning(_ warning: MicrophoneWarning) -> String {
+        let title = noSound(from: warning.microphone)
+        return warning.isLidClosed ? "\(title). \(closedLid)." : title
+    }
+
+    static func microphoneMark(_ warning: MicrophoneWarning) -> Button {
+        let cause = microphoneWarning(warning)
+        return Button(title: nil, label: cause, tooltip: cause)
+    }
 
     private static var unsavedNotes: String {
         "Your notes are not saved, so \(Bundle.main.appName) waits with the transcript. Open the notes to save them."

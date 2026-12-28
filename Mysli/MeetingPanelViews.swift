@@ -23,6 +23,11 @@ extension MeetingControlsPanel {
         static let noteTrailing: CGFloat = 14
         static let noteBottom: CGFloat = 12
         static let noteActionSpacing: CGFloat = 10
+        static let microphoneNoticeTop: CGFloat = 43
+        static let microphoneNoticeBottom: CGFloat = 12
+        static let microphoneNoticeGap: CGFloat = 10
+        /// The mark has no fill, so the empty edge of its button already gives most of the space.
+        static let microphoneMarkSpacing: CGFloat = 1
 
         static let headerHeight: CGFloat = 30
         static let gripHeight: CGFloat = 12
@@ -60,10 +65,11 @@ extension MeetingControlsPanel {
         }
     }
 
-    static func symbol(_ name: String, size: CGFloat, color: NSColor) -> NSImage? {
+    /// `inner` is for a symbol with a sign in a filled shape. With one color, the sign has the color of its shape.
+    static func symbol(_ name: String, size: CGFloat, color: NSColor, inner: NSColor? = nil) -> NSImage? {
         NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size, weight: .bold)
-                .applying(NSImage.SymbolConfiguration(paletteColors: [color])))
+                .applying(NSImage.SymbolConfiguration(paletteColors: [inner, color].compactMap { $0 })))
     }
 }
 
@@ -103,8 +109,9 @@ struct MeetingPanelSymbol: Equatable {
     let name: String
     let size: CGFloat
     var color: NSColor = .labelColor
+    var inner: NSColor? = nil
 
-    var image: NSImage? { MeetingControlsPanel.symbol(name, size: size, color: color) }
+    var image: NSImage? { MeetingControlsPanel.symbol(name, size: size, color: color, inner: inner) }
 }
 
 /// Lays the symbol out but leaves its drawing to the image view of the button, which can animate a change.
@@ -188,6 +195,20 @@ final class MeetingPanelButton: NSButton {
         toolTip = copy.tooltip
         invalidateIntrinsicContentSize()
         needsLayout = true
+    }
+
+    /// For a button that opens the list of microphones.
+    func configureAsMicrophoneSwitch() {
+        image = NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        imagePosition = .imageTrailing
+        contentTintColor = .labelColor
+        attributedTitle = NSAttributedString(string: "Switch", attributes: [
+            .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold),
+            .foregroundColor: NSColor.labelColor,
+        ])
+        setAccessibilityLabel("Switch microphone")
+        toolTip = "Choose a different microphone for meetings and dictation"
     }
 
     private func show(_ symbol: MeetingPanelSymbol?, _ change: SymbolChange) {
@@ -340,6 +361,64 @@ final class MeetingStatusMark: NSView {
         case .interrupted:
             MeetingControlsPanel.symbol("exclamationmark.triangle.fill", size: 12, color: .systemOrange)?.draw(in: box)
         }
+    }
+}
+
+/// Why the microphone gives no sound, below the time in the pill.
+final class MeetingMicrophoneNotice: NSView {
+    private typealias Layout = MeetingControlsPanel.Layout
+
+    private let switchButton: MeetingPanelButton
+    private let title = NSTextField.makeWrappingLabel(size: 12, weight: .semibold)
+    private let detail = NSTextField.makeLabel(size: 11, color: .secondaryLabelColor)
+    private let text = NSStackView()
+    private lazy var width = widthAnchor.constraint(equalToConstant: 0)
+    private lazy var height = heightAnchor.constraint(equalToConstant: 0)
+    private lazy var textWidth = text.widthAnchor.constraint(equalToConstant: 0)
+
+    init(target: AnyObject, switchAction: Selector) {
+        switchButton = MeetingPanelButton(target: target, action: switchAction)
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        switchButton.configureAsMicrophoneSwitch()
+        title.maximumNumberOfLines = 2
+        title.cell?.truncatesLastVisibleLine = true
+        for label in [title, detail] {
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            text.addArrangedSubview(label)
+        }
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 1
+        text.translatesAutoresizingMaskIntoConstraints = false
+        for view in [text, switchButton] { addSubview(view) }
+        NSLayoutConstraint.activate([
+            width, height, textWidth,
+            text.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Layout.noteLeading),
+            text.centerYAnchor.constraint(equalTo: centerYAnchor),
+            switchButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Layout.pillTrailing),
+            switchButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func show(_ warning: MicrophoneWarning, canSwitch: Bool) {
+        title.stringValue = MeetingPanelCopy.noSound(from: warning.microphone)
+        detail.show(warning.isLidClosed ? MeetingPanelCopy.closedLid : nil)
+        switchButton.isHidden = !canSwitch
+    }
+
+    /// Lays the notice out for a pill of this width, and returns the height that it needs.
+    func fit(pillWidth: CGFloat) -> CGFloat {
+        let trailing = switchButton.isHidden
+            ? Layout.noteTrailing
+            : Layout.microphoneNoticeGap + switchButton.intrinsicContentSize.width + Layout.pillTrailing
+        width.constant = pillWidth
+        textWidth.constant = pillWidth - Layout.noteLeading - trailing
+        title.preferredMaxLayoutWidth = textWidth.constant
+        height.constant = max(ceil(text.fittingSize.height), switchButton.isHidden ? 0 : Layout.buttonSize)
+        return height.constant
     }
 }
 
