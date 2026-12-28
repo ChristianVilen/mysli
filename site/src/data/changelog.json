@@ -1,6 +1,28 @@
 {
 	"releases": [
 		{
+			"version": "1.6.2",
+			"tag": "V1.6.2",
+			"date": "2026-12-28",
+			"title": "A clearer microphone warning",
+			"summary": "When your microphone gives no sound in a meeting, Mysli now tells you which microphone it is and helps you fix it. Then the warning gets out of your way.",
+			"sections": [
+				{
+					"heading": "Improved",
+					"items": [
+						{
+							"lead": "See why there is no sound",
+							"text": "The warning now names the microphone, and tells you when the closed lid of your Mac is the cause. Click Switch to choose another microphone while you record."
+						},
+						{
+							"lead": "A smaller warning",
+							"text": "After 10 seconds, the text becomes a small orange triangle next to the time. If you don't need your own side of the meeting, click it and choose Ignore for This Meeting."
+						}
+					]
+				}
+			]
+		},
+		{
 			"version": "1.6.1",
 			"tag": "V1.6.1",
 			"date": "2026-12-25",
