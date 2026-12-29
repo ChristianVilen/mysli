@@ -170,6 +170,40 @@ final class SettingsWindowControllerTests: XCTestCase {
                 }
             }
         }
+        let readyUpdater = FakeAppUpdater(
+            version: "1.2.0",
+            isAvailable: true,
+            installsAutomatically: true,
+            readyUpdate: .ready(version: "1.3.0")
+        )
+        let readySettings = SettingsWindowController(
+            settings: settings,
+            apiKeys: apiKeys,
+            ollamaModels: ollamaModels,
+            microphones: microphones,
+            meetingLanguages: FixedMeetingLanguages.sample,
+            updates: readyUpdater,
+            present: { _ in },
+            activation: .fake()
+        )
+        defer { readySettings.close() }
+        let readyWindow = try XCTUnwrap(readySettings.window)
+        readyWindow.orderFront(nil)
+        readySettings.show(.general)
+        for size in [NSSize(width: 760, height: 700), NSSize(width: 640, height: 420)] {
+            readyWindow.setContentSize(size)
+            for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                readyWindow.appearance = NSAppearance(named: appearance)
+                readySettings.applyDisplayOptions(.init(reduceTransparency: true, increaseContrast: false))
+                let view = try XCTUnwrap(readyWindow.contentView)
+                view.layoutSubtreeIfNeeded()
+                readyWindow.displayIfNeeded()
+                let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                try data.write(to: folder.appendingPathComponent("general-update-ready-\(Int(size.width))-\(theme).png"))
+            }
+        }
     }
 
     // Set TEST_RUNNER_MYSLI_PERMISSIONS_SNAPSHOTS for the Permissions page and the Teams row that needs a permission.
@@ -518,6 +552,43 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertTrue(section.move.isDescendant(of: section))
         section.move.performClick(nil)
         XCTAssertEqual(moves, 1)
+    }
+
+    func testTheUpdatesSectionSwitchesToRestartToUpdateAndWaitingForIdle() {
+        let updater = FakeAppUpdater(version: "1.2.0", isAvailable: true, installsAutomatically: true)
+        let section = SettingsUpdatesView(updates: updater)
+
+        XCTAssertTrue(section.versionStatus.isHidden)
+        XCTAssertEqual(section.checkForUpdates.title, "Check Now")
+        XCTAssertTrue(section.checkForUpdates.isEnabled)
+        section.checkForUpdates.performClick(nil)
+        XCTAssertEqual(updater.checks, 1)
+        XCTAssertEqual(updater.restarts, 0)
+
+        updater.readyUpdate = .ready(version: "1.3.0")
+        section.refreshUpdates()
+        XCTAssertFalse(section.versionStatus.isHidden)
+        XCTAssertEqual(section.versionStatus.stringValue, "\(Bundle.main.appName) 1.3.0 is ready to install")
+        XCTAssertEqual(section.checkForUpdates.title, "Restart to Update")
+        XCTAssertTrue(section.checkForUpdates.isEnabled)
+        XCTAssertEqual(section.checkForUpdates.accessibilityLabel(), "Restart to update to 1.3.0")
+        section.checkForUpdates.performClick(nil)
+        XCTAssertEqual(updater.checks, 1)
+        XCTAssertEqual(updater.restarts, 1)
+
+        updater.readyUpdate = .waitingForIdle(version: "1.3.0")
+        section.refreshUpdates()
+        XCTAssertFalse(section.versionStatus.isHidden)
+        XCTAssertEqual(section.versionStatus.stringValue, "Restarting to install \(Bundle.main.appName) 1.3.0 when idle")
+        XCTAssertEqual(section.checkForUpdates.title, "Restarting When Idle…")
+        XCTAssertFalse(section.checkForUpdates.isEnabled)
+        XCTAssertEqual(section.checkForUpdates.accessibilityLabel(), "Restarting to update to 1.3.0 when idle")
+
+        updater.readyUpdate = nil
+        section.refreshUpdates()
+        XCTAssertTrue(section.versionStatus.isHidden)
+        XCTAssertEqual(section.checkForUpdates.title, "Check Now")
+        XCTAssertTrue(section.checkForUpdates.isEnabled)
     }
 
     func testEveryPermanentThumbnailAndSummaryChoiceSavesThroughNativeActions() {
@@ -1208,4 +1279,25 @@ final class SettingsWindowControllerTests: XCTestCase {
     private func fire(_ control: NSControl) {
         _ = control.sendAction(control.action, to: control.target)
     }
+}
+
+@MainActor
+private final class FakeAppUpdater: AppUpdating {
+    let version: String
+    var isAvailable: Bool
+    var installsAutomatically: Bool
+    var readyUpdate: ReadyUpdate?
+    var onReadyUpdateChange: (() -> Void)?
+    private(set) var checks = 0
+    private(set) var restarts = 0
+
+    init(version: String = "1.2.0", isAvailable: Bool = true, installsAutomatically: Bool = true, readyUpdate: ReadyUpdate? = nil) {
+        self.version = version
+        self.isAvailable = isAvailable
+        self.installsAutomatically = installsAutomatically
+        self.readyUpdate = readyUpdate
+    }
+
+    func checkForUpdates() { checks += 1 }
+    func restartToInstallUpdate() { restarts += 1 }
 }

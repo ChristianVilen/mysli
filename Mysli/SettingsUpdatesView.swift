@@ -4,6 +4,7 @@ import Cocoa
 @MainActor
 final class SettingsUpdatesView: NSStackView {
     let checkForUpdates = NSButton(title: "Check Now", target: nil, action: nil)
+    let versionStatus = SettingsLayout.label("", size: 11, secondary: true)
     let installUpdates = NSSwitch()
     let move = NSButton(title: "Move…", target: nil, action: nil)
     private let updates: AppUpdating
@@ -33,8 +34,10 @@ final class SettingsUpdatesView: NSStackView {
         checkForUpdates.isEnabled = updates.isAvailable
         installUpdates.isEnabled = updates.isAvailable
         refreshUpdates()
-        func row(_ title: String, detail: String? = nil, control: NSControl, keywords: [String]) -> NSView {
-            let view = SettingsLayout.row(title, detail: detail, control: control)
+        func row(_ title: String, detail: String? = nil, secondLine: NSTextField? = nil,
+                 control: NSControl, keywords: [String]) -> NSView {
+            let view = secondLine.map { SettingsLayout.row(title, secondLine: $0, control: control) }
+                ?? SettingsLayout.row(title, detail: detail, control: control)
             let keywords = ((control as? NSButton).map { [$0.title] } ?? []) + keywords
             searchDestinations.append(.init(item: .init(page: .general, title: title, detail: detail ?? "", keywords: keywords),
                                             view: view, control: control))
@@ -47,8 +50,10 @@ final class SettingsUpdatesView: NSStackView {
                 control: move, keywords: ["updates fail location install"])
         }
         SettingsLayout.add(SettingsLayout.group([moveRow].compactMap { $0 } + [
-            row(updates.versionText, control: checkForUpdates, keywords: ["updates version upgrade"]),
-            row("Install updates automatically", detail: "Mysli checks once a day, downloads an update in the background, and installs it the next time you quit Mysli.",
+            row(updates.versionText, secondLine: versionStatus, control: checkForUpdates,
+                keywords: ["updates version upgrade restart"]),
+            row("Install updates automatically",
+                detail: "\(Bundle.main.appName) checks once a day, downloads updates in the background, and offers Restart to Update. It never restarts by itself.",
                 control: installUpdates, keywords: ["updates automatic download"])
         ]), to: self)
     }
@@ -57,11 +62,38 @@ final class SettingsUpdatesView: NSStackView {
 
     func refreshUpdates() {
         installUpdates.state = updates.installsAutomatically ? .on : .off
+        let appName = Bundle.main.appName
+        switch updates.readyUpdate {
+        case nil:
+            versionStatus.stringValue = ""
+            versionStatus.isHidden = true
+            checkForUpdates.title = "Check Now"
+            checkForUpdates.isEnabled = updates.isAvailable
+            checkForUpdates.setAccessibilityLabel("Check for updates now")
+        case .ready(let version):
+            versionStatus.stringValue = "\(appName) \(version) is ready to install"
+            versionStatus.isHidden = false
+            checkForUpdates.title = "Restart to Update"
+            checkForUpdates.isEnabled = true
+            checkForUpdates.setAccessibilityLabel("Restart to update to \(version)")
+        case .waitingForIdle(let version):
+            versionStatus.stringValue = "Restarting to install \(appName) \(version) when idle"
+            versionStatus.isHidden = false
+            checkForUpdates.title = "Restarting When Idle…"
+            checkForUpdates.isEnabled = false
+            checkForUpdates.setAccessibilityLabel("Restarting to update to \(version) when idle")
+        }
     }
 
     @objc private func moveClicked() { moveToApplications?() }
 
-    @objc private func checkForUpdatesClicked() { updates.checkForUpdates() }
+    @objc private func checkForUpdatesClicked() {
+        if updates.readyUpdate != nil {
+            updates.restartToInstallUpdate()
+        } else {
+            updates.checkForUpdates()
+        }
+    }
 
     @objc private func installUpdatesChanged() {
         updates.installsAutomatically = installUpdates.state == .on

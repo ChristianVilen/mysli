@@ -195,6 +195,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self, self.permissionHandlingEnabled else { return nil }
                 return self.permissions.snapshot
             },
+            readyUpdate: { [weak self] in self?.updates.readyUpdate },
+            restartToUpdate: { [weak self] in self?.updates.restartToInstallUpdate() },
             onDeviceAvailable: { [onDevicePolisher] in onDevicePolisher.isAvailable },
             keepAwakeRemaining: { [weak self] in self?.keepAwake.activeSessionLabel },
             liveRecording: { [weak self] in
@@ -300,7 +302,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                     hasUnsavedTypedNotes: meetingNotes.hasUnsavedTypedNotes,
                                     editorOpen: !editorWindows.isEmpty)
     })
-    private lazy var updates: AppUpdating = SparkleUpdater.start(relaunchGate: updateRelaunch) ?? UpdatesOff()
+    private lazy var updates: AppUpdating = SparkleUpdater.start(relaunchGate: updateRelaunch,
+                                                                 notifier: SystemNotifier.shared) ?? UpdatesOff()
     private lazy var permissionActions = PermissionActions(
         accessibility: { [weak self] in self?.permissions.requestAccessibility() },
         screenRecording: { [weak self] in self?.permissions.requestScreenRecording() },
@@ -458,6 +461,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         UNUserNotificationCenter.current().delegate = SystemNotifier.shared
         SystemNotifier.shared.onCheckWords = { [weak self] in self?.wordReviewWindow.show($0) }
         SystemNotifier.shared.onViewMeeting = { [weak self] in self?.viewMeeting($0) }
+        SystemNotifier.shared.onRestartToUpdate = { [weak self] in self?.updates.restartToInstallUpdate() }
         setupCalendarReminders()
         setupHotkey()
         apiKeys.addObserver { [weak self] in self?.stateLog.setupMayHaveChanged() }
@@ -687,6 +691,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.featureSpotlights.presentManual()
         }
         statusMenu.onCheckForUpdates = { [weak self] in self?.checkForUpdates() }
+        statusMenu.onRestartToUpdate = { [weak self] in self?.updates.restartToInstallUpdate() }
         statusItem.menu = statusMenu.menu
         NSApp.mainMenu = statusMenu.applicationMenu()
         tools.onChange = { [weak self] in
@@ -763,6 +768,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusMenu.onOpenKeyboardSettings = { [weak self] in self?.permissions.openSettings(.keyboardShortcuts) }
         statusMenu.onShowScreenshotShortcuts = { [weak self] in self?.settingsWindow.show(.screenshots) }
         statusMenu.onShowLauncherShortcuts = { [weak self] in self?.settingsWindow.show(.launcher) }
+        updates.onReadyUpdateChange = { [weak self] in self?.readyUpdateChanged() }
+        readyUpdateChanged()
+    }
+
+    private func readyUpdateChanged() {
+        statusMenu.showReadyUpdate(updates.readyUpdate)
+        settingsWindow.refreshUpdates()
+        homeCoordinator.renderSnapshot()
     }
 
     private func moveToApplications() {

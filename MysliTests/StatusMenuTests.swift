@@ -146,6 +146,33 @@ final class StatusMenuTests: XCTestCase {
         XCTAssertEqual(titles(), always)
     }
 
+    func testReadyUpdateItemShowsRoutesClickDisablesWhileWaitingAndHidesSeparatorOnClear() throws {
+        func visibleTitles() -> [String] {
+            menuItems.filter { !$0.isHidden }.map { $0.isSeparatorItem ? "-" : $0.title }
+        }
+        let baseline = visibleTitles()
+        var restarts = 0
+        sut.onRestartToUpdate = { restarts += 1 }
+
+        sut.showReadyUpdate(.ready(version: "1.3.0"))
+        let readyItem = try XCTUnwrap(item(titled: "Restart to Update (1.3.0)"))
+        XCTAssertFalse(readyItem.isHidden)
+        XCTAssertTrue(readyItem.isEnabled)
+        XCTAssertEqual(visibleTitles().suffix(6),
+                       ["Restart to Update (1.3.0)", "-", "Open Mysli", "Settings…", "Help", "Quit Mysli"])
+        click(readyItem)
+        XCTAssertEqual(restarts, 1)
+
+        sut.showReadyUpdate(.waitingForIdle(version: "1.3.0"))
+        let waitingItem = try XCTUnwrap(item(titled: "Restarting to Update (1.3.0) When Idle…"))
+        XCTAssertFalse(waitingItem.isHidden)
+        XCTAssertFalse(waitingItem.isEnabled)
+
+        sut.showReadyUpdate(nil)
+        XCTAssertTrue(waitingItem.isHidden)
+        XCTAssertEqual(visibleTitles(), baseline)
+    }
+
     func testCommandCommaInApplicationMenuOpensSettings() throws {
         var opened = 0
         sut.onShowSettings = { opened += 1 }

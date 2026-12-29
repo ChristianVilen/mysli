@@ -1776,7 +1776,7 @@ final class WorkspaceWindowTests: XCTestCase {
             videoLink: true,
             seriesID: nil
         )
-        controller.renderHome(HomeSnapshot(
+        let homeSnapshot = HomeSnapshot(
             now: baseNow,
             calendar: calendar,
             calendarAccess: .full,
@@ -1790,7 +1790,8 @@ final class WorkspaceWindowTests: XCTestCase {
             ],
             attentionItems: [HomeAttentionItem(kind: .wordsToCheck(count: 2))],
             lastDictationText: "Let's ship the unified Tahoe workspace window with Home, Meetings, and Ask."
-        ))
+        )
+        controller.renderHome(homeSnapshot)
 
         func writeWindowPictures(named name: String) throws {
             let root = try XCTUnwrap(window.contentView)
@@ -1800,6 +1801,15 @@ final class WorkspaceWindowTests: XCTestCase {
 
         controller.show(.home)
         try writeWindowPictures(named: "workspace-home")
+
+        var updateReadySnapshot = homeSnapshot
+        updateReadySnapshot.attentionItems = [
+            HomeAttentionItem(kind: .wordsToCheck(count: 2)),
+            HomeAttentionItem(kind: .updateReady(version: "1.3.0", waitingForIdle: false))
+        ]
+        controller.renderHome(updateReadySnapshot)
+        try writeWindowPictures(named: "home-update-ready")
+        controller.renderHome(homeSnapshot)
 
         controller.showMeeting(sample.selected, pane: .transcript)
         let split = try XCTUnwrap(controller.meetingsSplit)

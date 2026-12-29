@@ -359,6 +359,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, Wind
         if selectedPage == .meetings { audio.made?.refresh() }
     }
 
+    func refreshUpdates() {
+        updatesSection.refreshUpdates()
+    }
+
     /// The user can approve Mysli in System Settings, or remove it there, while this window stays open.
     private func refreshLogin() {
         let state: NSControl.StateValue = settings.launchAtLogin ? .on : .off

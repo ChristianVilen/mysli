@@ -6,17 +6,20 @@ enum NotificationClick: Equatable {
     case checkWords(MeetingFolder)
     /// Shows the meeting in the meeting viewer.
     case viewMeeting(MeetingFolder)
+    case restartToUpdate
 
     /// "url" is also the key of every notification before Check Words, so those still open.
     private static let openKey = "url"
     private static let checkWordsKey = "checkWords"
     private static let viewMeetingKey = "viewMeeting"
+    private static let restartToUpdateKey = "restartToUpdate"
 
     var userInfo: [String: String] {
         switch self {
         case .open(let url): return [Self.openKey: url.absoluteString]
         case .checkWords(let meeting): return [Self.checkWordsKey: meeting.url.absoluteString]
         case .viewMeeting(let meeting): return [Self.viewMeetingKey: meeting.url.absoluteString]
+        case .restartToUpdate: return [Self.restartToUpdateKey: "1"]
         }
     }
 
@@ -25,6 +28,8 @@ enum NotificationClick: Equatable {
             self = .checkWords(MeetingFolder(url: url))
         } else if let string = userInfo[Self.viewMeetingKey] as? String, let url = URL(string: string) {
             self = .viewMeeting(MeetingFolder(url: url))
+        } else if userInfo[Self.restartToUpdateKey] as? String == "1" {
+            self = .restartToUpdate
         } else if let string = userInfo[Self.openKey] as? String, let url = URL(string: string) {
             self = .open(url)
         } else {
@@ -49,6 +54,7 @@ final class SystemNotifier: NSObject, Notifying, UNUserNotificationCenterDelegat
 
     var onCheckWords: (@MainActor (MeetingFolder) -> Void)?
     var onViewMeeting: (@MainActor (MeetingFolder) -> Void)?
+    var onRestartToUpdate: (@MainActor () -> Void)?
     var onCalendarReminder: (@MainActor (CalendarReminderAction, UUID) async -> Void)?
 
     @MainActor
@@ -89,6 +95,7 @@ final class SystemNotifier: NSObject, Notifying, UNUserNotificationCenterDelegat
         case .open(let url): open(url)
         case .checkWords(let meeting): onCheckWords?(meeting)
         case .viewMeeting(let meeting): onViewMeeting?(meeting)
+        case .restartToUpdate: onRestartToUpdate?()
         }
     }
 

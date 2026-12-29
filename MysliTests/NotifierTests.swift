@@ -15,6 +15,7 @@ final class NotifierTests: XCTestCase {
         XCTAssertEqual(NotificationClick(userInfo: NotificationClick.open(meeting.url).userInfo), .open(meeting.url))
         XCTAssertEqual(NotificationClick(userInfo: NotificationClick.checkWords(meeting).userInfo), .checkWords(meeting))
         XCTAssertEqual(NotificationClick(userInfo: NotificationClick.viewMeeting(meeting).userInfo), .viewMeeting(meeting))
+        XCTAssertEqual(NotificationClick(userInfo: NotificationClick.restartToUpdate.userInfo), .restartToUpdate)
     }
 
     func testAViewerClickKeepsItsUserInfoKeyForNotificationsThatArePostedAlready() {
@@ -38,16 +39,20 @@ final class NotifierTests: XCTestCase {
         var opened: [URL] = []
         var checked: [MeetingFolder] = []
         var viewed: [MeetingFolder] = []
+        var restarts = 0
         let notifier = SystemNotifier(open: { opened.append($0) })
         notifier.onCheckWords = { checked.append($0) }
         notifier.onViewMeeting = { viewed.append($0) }
+        notifier.onRestartToUpdate = { restarts += 1 }
 
         notifier.perform(.open(meeting.url(for: .summary)))
         notifier.perform(.checkWords(meeting))
         notifier.perform(.viewMeeting(meeting))
+        notifier.perform(.restartToUpdate)
 
         XCTAssertEqual(opened, [meeting.url(for: .summary)])
         XCTAssertEqual(checked, [meeting])
         XCTAssertEqual(viewed, [meeting])
+        XCTAssertEqual(restarts, 1)
     }
 }

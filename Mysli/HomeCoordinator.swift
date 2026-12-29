@@ -4,6 +4,8 @@ import Cocoa
 final class HomeCoordinator {
     struct Services {
         var permissionSnapshot: () -> PermissionSnapshot?
+        var readyUpdate: () -> ReadyUpdate? = { nil }
+        var restartToUpdate: () -> Void = {}
         var onDeviceAvailable: () -> Bool
         var keepAwakeRemaining: () -> String?
         var liveRecording: () -> HomeLiveRecording?
@@ -133,6 +135,7 @@ final class HomeCoordinator {
             onOpenCalendarSettings: { [weak self] in self?.onOpenSettingsPage(.meetings) },
             onOpenMeetingsSettings: { [weak self] in self?.onOpenSettingsPage(.meetings) },
             onOpenWordReview: { [weak self] in self?.services.openWordReview() },
+            onRestartToUpdate: { [weak self] in self?.services.restartToUpdate() },
             onTurnOffKeepAwake: { [weak self] in self?.services.turnOffKeepAwake() },
             onToggleKeepAwake: { [weak self] in self?.services.toggleKeepAwake() },
             onStartAdHocRecording: { [weak self] in self?.services.startAdHocRecording() },
@@ -267,7 +270,8 @@ final class HomeCoordinator {
             shellPaths: shellPaths,
             onDeviceAvailable: services.onDeviceAvailable(),
             openWordReviewCount: openWordReviewCount,
-            keepAwakeRemaining: settings.keepAwakeEnabled ? nil : keepAwakeRemaining
+            keepAwakeRemaining: settings.keepAwakeEnabled ? nil : keepAwakeRemaining,
+            readyUpdate: services.readyUpdate()
         )
 
         let enabledKBs = settings.enabledKnowledgeBases

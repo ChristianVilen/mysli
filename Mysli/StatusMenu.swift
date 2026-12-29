@@ -81,6 +81,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var onShowSettings: (() -> Void)?
     var onShowWhatsNew: (() -> Void)?
     var onCheckForUpdates: (() -> Void)?
+    var onRestartToUpdate: (() -> Void)?
     var onShowLog: (() -> Void)?
     var onAllowPermission: ((MysliPermission) -> Void)?
     var onReportProblem: (() -> Void)?
@@ -98,6 +99,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private var permissionItems: [NSMenuItem] = []
     private var renderedPermissions: [MysliPermission] = []
     private let whatsNewItem = NSMenuItem(title: "What’s New…", action: #selector(showWhatsNew), keyEquivalent: "")
+    private let updateReadyItem = NSMenuItem(title: "", action: #selector(restartToUpdate), keyEquivalent: "")
 
     init(sections: [MenuSection]) {
         self.sections = sections
@@ -323,6 +325,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             menu.addItem(.separator())
         }
 
+        updateReadyItem.target = self
+        updateReadyItem.isHidden = true
+        menu.addItem(updateReadyItem)
+        menu.addItem(.separator())
+
         let openHomeItem = NSMenuItem(title: "Open \(Bundle.main.appName)", action: #selector(openHome), keyEquivalent: "")
         openHomeItem.target = self
         menu.addItem(openHomeItem)
@@ -366,6 +373,22 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func openHome() { onOpenHome?() }
 
     func setWhatsNewVisible(_ visible: Bool) { whatsNewItem.isHidden = !visible }
+    func showReadyUpdate(_ update: ReadyUpdate?) {
+        switch update {
+        case nil:
+            updateReadyItem.isHidden = true
+        case .ready(let version):
+            updateReadyItem.title = "Restart to Update (\(version))"
+            updateReadyItem.isEnabled = true
+            updateReadyItem.isHidden = false
+        case .waitingForIdle(let version):
+            updateReadyItem.title = "Restarting to Update (\(version)) When Idle…"
+            updateReadyItem.isEnabled = false
+            updateReadyItem.isHidden = false
+        }
+        updateSeparators()
+    }
+    @objc private func restartToUpdate() { onRestartToUpdate?() }
     @objc private func showSettings() { onShowSettings?() }
     @objc private func showWhatsNew() { onShowWhatsNew?() }
     @objc private func checkForUpdates() { onCheckForUpdates?() }

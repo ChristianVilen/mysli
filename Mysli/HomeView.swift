@@ -211,6 +211,7 @@ final class HomeView: NSView {
         case .missingPermissions, .missingAITool: .systemOrange
         case .wordsToCheck: .controlAccentColor
         case .keepAwakeActive: .systemTeal
+        case .updateReady: .controlAccentColor
         }
         let chip = HomeAttentionChipButton(title: item.title, symbolName: item.symbolName, tint: tint)
         chip.setAccessibilityLabel(item.accessibilityLabel)
@@ -219,6 +220,10 @@ final class HomeView: NSView {
         case .missingAITool: "AI tool"
         case .wordsToCheck: "words"
         case .keepAwakeActive: "stay awake"
+        case .updateReady: "update"
+        }
+        if case .updateReady(_, waitingForIdle: true) = item.kind {
+            chip.isEnabled = false
         }
         bind(chip, as: .named(id)) { [weak self] in
             guard let self else { return }
@@ -227,6 +232,8 @@ final class HomeView: NSView {
             case .missingAITool: self.actions.onOpenAI()
             case .wordsToCheck: self.actions.onOpenWordReview()
             case .keepAwakeActive: self.actions.onTurnOffKeepAwake()
+            case .updateReady(_, waitingForIdle: false): self.actions.onRestartToUpdate()
+            case .updateReady(_, waitingForIdle: true): break
             }
         }
         return chip

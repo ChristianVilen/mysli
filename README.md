@@ -56,7 +56,7 @@ Mysli's main workspace window hosts **Home**, **Meetings**, **Ask**, and **Setti
 
 **Home** opens when setup finishes, when you choose **Open Mysli** from the menu bar, or when you reopen Mysli from the Dock (if pinned). Opening Home never loads the meeting library or shows meeting summaries. It shows:
 
-- **Attention chips**, only when something needs action (missing permissions, missing AI tool setup, or open **Check Words** questions).
+- **Attention chips**, only when something needs action (missing permissions, missing AI tool setup, open **Check Words** questions, or a ready update).
 - **Quick Ask**, when Ask is available for your chosen AI tool: press Return or click **Ask** to jump to the **Ask** tab and search across past summaries and enabled knowledge bases (nothing is sent while you type).
 - **Quick Actions**, a compact row showing only tools you have turned on (ad-hoc **Record**, **Keep Awake**, **Screenshot**, **Clipboard**, and **Launcher**).
 - **Live Recording & Up Next**, showing live recording controls (**Pause / Resume**, **Show Controls**, **Stop**) above today's upcoming calendar meetings once Calendar access is granted, so you can still **Prep** or toggle **Auto-record** for upcoming calls while recording. Meetings starting within 15 minutes offer **Prep** and **Record** when idle; later meetings offer **Prep** and a per-meeting **Auto-record** toggle.
@@ -622,11 +622,11 @@ The **Speech models** section of the AI page shows the state of the models and t
 
 ## Updates
 
-Mysli looks for a new version once a day. It downloads the update in the background and installs it the next time you quit Mysli. Mysli never quits or restarts by itself for an update, because a restart erases the clipboard history.
+Mysli looks for a new version once a day and downloads it in the background. When the update is ready, Mysli shows **Restart to Update** in the menu, on **Home**, and on the General page in Settings, and posts a notification if you have allowed notifications. It also installs the next time you quit Mysli. Mysli never quits or restarts by itself for an update, because a restart erases the clipboard history.
 
 To look for an update now, choose **Help → Check for Updates…** in the menu, or click **Check Now** on the General page in Settings. The General page also shows the version of Mysli.
 
-If you choose to install an update now in an update window, Mysli restarts when it is idle. It waits while it records a meeting, while a recording is paused, while you dictate, while it makes meeting notes, and while typed notes are not saved.
+If you choose **Restart to Update** or install an update in an update window, Mysli restarts when it is idle. It waits while it records a meeting, while a recording is paused, while you dictate, while it makes meeting notes, while typed notes are not saved, and while a screenshot editor is open.
 
 To see each update before it installs, turn off **Install updates automatically** on the General page. Mysli then shows a window when it finds an update.
 

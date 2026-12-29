@@ -584,6 +584,71 @@ final class HomeViewTests: XCTestCase {
         XCTAssertTrue(turnedOffKeepAwake)
     }
 
+    func testUpdateReadyAttentionChipRoutesClickAndDisablesWhileWaitingForIdle() throws {
+        let healthy = PermissionSnapshot(
+            accessibility: true,
+            screenRecording: true,
+            microphone: .granted,
+            calendar: .full,
+            notifications: .granted,
+            inputMonitoring: true,
+            filesAndFolders: .notDetermined
+        )
+        let builtReady = HomeAttentionBuilder.build(
+            requiredPermissions: RequiredPermissions(tools: [], calendarReminders: false, dictationKeyMode: .fn),
+            permissionSnapshot: healthy,
+            meetingsEnabled: false,
+            dictationEnabled: false,
+            summaryTool: .automatic,
+            ollamaModel: nil,
+            dictationPolishTool: .localOnly,
+            hasKey: { _ in false },
+            keyRejected: { _ in false },
+            shellPaths: .inert,
+            onDeviceAvailable: false,
+            openWordReviewCount: 0,
+            keepAwakeRemaining: nil,
+            readyUpdate: .ready(version: "1.3.0")
+        )
+        XCTAssertEqual(builtReady, [HomeAttentionItem(kind: .updateReady(version: "1.3.0", waitingForIdle: false))])
+
+        let builtWaiting = HomeAttentionBuilder.build(
+            requiredPermissions: RequiredPermissions(tools: [], calendarReminders: false, dictationKeyMode: .fn),
+            permissionSnapshot: healthy,
+            meetingsEnabled: false,
+            dictationEnabled: false,
+            summaryTool: .automatic,
+            ollamaModel: nil,
+            dictationPolishTool: .localOnly,
+            hasKey: { _ in false },
+            keyRejected: { _ in false },
+            shellPaths: .inert,
+            onDeviceAvailable: false,
+            openWordReviewCount: 0,
+            keepAwakeRemaining: nil,
+            readyUpdate: .waitingForIdle(version: "1.3.0")
+        )
+        XCTAssertEqual(builtWaiting, [HomeAttentionItem(kind: .updateReady(version: "1.3.0", waitingForIdle: true))])
+
+        var restarts = 0
+        let view = HomeView(frame: NSRect(x: 0, y: 0, width: 640, height: 600))
+        view.actions.onRestartToUpdate = { restarts += 1 }
+        view.render(HomeSnapshot(now: baseNow, calendar: calendar, calendarAccess: .full, attentionItems: builtReady))
+
+        let readyChip = try XCTUnwrap(visibleButtons(in: view).first { $0.title == "Update 1.3.0 · Restart" })
+        XCTAssertTrue(readyChip.isEnabled)
+        XCTAssertEqual(readyChip.accessibilityLabel(), "Update 1.3.0 ready. Restart to update.")
+        readyChip.performClick(nil)
+        XCTAssertEqual(restarts, 1)
+
+        view.render(HomeSnapshot(now: baseNow, calendar: calendar, calendarAccess: .full, attentionItems: builtWaiting))
+        let waitingChip = try XCTUnwrap(visibleButtons(in: view).first { $0.title == "Updating when idle…" })
+        XCTAssertFalse(waitingChip.isEnabled)
+        XCTAssertEqual(waitingChip.accessibilityLabel(), "Update 1.3.0 waiting to restart when idle.")
+        waitingChip.performClick(nil)
+        XCTAssertEqual(restarts, 1)
+    }
+
     func testEmptyStatesCoverCalendarConnectNoMoreMeetingsMeetingsDisabledAndWhitespaceDictation() throws {
         var openedCalendar = 0
         var openedMeetings = 0

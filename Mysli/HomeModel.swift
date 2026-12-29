@@ -6,6 +6,7 @@ struct HomeAttentionItem: Equatable, Sendable {
         case missingAITool(title: String)
         case wordsToCheck(count: Int)
         case keepAwakeActive(remaining: String)
+        case updateReady(version: String, waitingForIdle: Bool)
     }
 
     let kind: Kind
@@ -18,6 +19,8 @@ struct HomeAttentionItem: Equatable, Sendable {
             return count == 1 ? "1 word to check" : "\(count) words to check"
         case .keepAwakeActive(let remaining):
             return "Awake · \(remaining)"
+        case .updateReady(let version, let waitingForIdle):
+            return waitingForIdle ? "Updating when idle…" : "Update \(version) · Restart"
         }
     }
 
@@ -27,6 +30,7 @@ struct HomeAttentionItem: Equatable, Sendable {
         case .missingAITool: return "sparkles"
         case .wordsToCheck: return "text.magnifyingglass"
         case .keepAwakeActive: return "cup.and.saucer.fill"
+        case .updateReady: return "arrow.down.circle.fill"
         }
     }
 
@@ -36,6 +40,10 @@ struct HomeAttentionItem: Equatable, Sendable {
         case .missingAITool(let title): return "\(title). Open AI settings."
         case .wordsToCheck: return "\(title). Open Word Review."
         case .keepAwakeActive: return "\(title). Turn off Keep Awake."
+        case .updateReady(let version, let waitingForIdle):
+            return waitingForIdle
+                ? "Update \(version) waiting to restart when idle."
+                : "Update \(version) ready. Restart to update."
         }
     }
 }
@@ -208,6 +216,7 @@ struct HomeActions {
     var onOpenCalendarSettings: () -> Void = {}
     var onOpenMeetingsSettings: () -> Void = {}
     var onOpenWordReview: () -> Void = {}
+    var onRestartToUpdate: () -> Void = {}
     var onTurnOffKeepAwake: () -> Void = {}
     var onToggleKeepAwake: () -> Void = {}
     var onStartAdHocRecording: () -> Void = {}
@@ -360,7 +369,8 @@ enum HomeAttentionBuilder {
                       shellPaths: ShellToolPaths,
                       onDeviceAvailable: Bool,
                       openWordReviewCount: Int,
-                      keepAwakeRemaining: String?) -> [HomeAttentionItem] {
+                      keepAwakeRemaining: String?,
+                      readyUpdate: ReadyUpdate? = nil) -> [HomeAttentionItem] {
         var items: [HomeAttentionItem] = []
 
         if let permissionSnapshot {
@@ -405,6 +415,13 @@ enum HomeAttentionBuilder {
 
         if let remaining = keepAwakeRemaining?.trimmingCharacters(in: .whitespacesAndNewlines), !remaining.isEmpty {
             items.append(HomeAttentionItem(kind: .keepAwakeActive(remaining: remaining)))
+        }
+
+        if let readyUpdate {
+            items.append(HomeAttentionItem(kind: .updateReady(
+                version: readyUpdate.version,
+                waitingForIdle: readyUpdate.isWaitingForIdle
+            )))
         }
 
         return items
