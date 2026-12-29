@@ -1,6 +1,28 @@
 {
 	"releases": [
 		{
+			"version": "1.6.3",
+			"tag": "V1.6.3",
+			"date": "2026-12-29",
+			"title": "One-click restart when an update is ready",
+			"summary": "Background updates no longer wait silently for you to quit Mysli or restart your Mac. When an update finishes downloading, Mysli now offers a Restart to Update button.",
+			"sections": [
+				{
+					"heading": "Improved",
+					"items": [
+						{
+							"lead": "Restart to Update right when it is ready",
+							"text": "When Mysli downloads an update in the background, you now see Restart to Update in the menu bar menu, on Home, and on the General page in Settings, plus a notification if notifications are allowed."
+						},
+						{
+							"lead": "Waits until you finish",
+							"text": "Mysli still never restarts by itself, so your clipboard history stays safe until you click. If you click Restart to Update while recording, dictating, or processing a meeting, Mysli waits until it is idle and then restarts."
+						}
+					]
+				}
+			]
+		},
+		{
 			"version": "1.6.2",
 			"tag": "V1.6.2",
 			"date": "2026-12-28",
