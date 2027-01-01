@@ -2,6 +2,7 @@ import Foundation
 
 protocol HTTPTransport: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
+    func sendWithoutRedirects(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
 }
 
 /// No cache, no cookies, and no stored credentials, so a request carries only what Mysli puts in it,
@@ -9,6 +10,7 @@ protocol HTTPTransport: Sendable {
 /// redirect, so a 3xx reply comes back as it is. Only that exact host gets this session, not "localhost".
 struct URLSessionTransport: HTTPTransport {
     private let session: URLSession
+    private static let direct = URLSession(configuration: configuration(), delegate: RedirectRefuser(), delegateQueue: nil)
     private let loopbackSession: URLSession
 
     init() {
@@ -21,6 +23,13 @@ struct URLSessionTransport: HTTPTransport {
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await session(for: request).data(for: request)
+        guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        return (data, response)
+    }
+
+    func sendWithoutRedirects(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let session = request.url?.host() == OllamaChoice.host ? loopbackSession : Self.direct
+        let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         return (data, response)
     }
@@ -47,14 +56,19 @@ final class RedirectRefuser: NSObject, URLSessionTaskDelegate {
 }
 
 extension HTTPTransport {
+    /// Test transports return the reply directly.
+    func sendWithoutRedirects(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try await send(request)
+    }
+
     /// The body of a 2xx reply. Throws `CancellationError` when the task is cancelled, and otherwise
     /// `LLMError`: `.timedOut` or `.network` when no reply came, and `failure(status, body)` for
     /// any other status.
-    func exchange(_ request: URLRequest, failure: (_ status: Int, _ body: Data) -> LLMError) async throws -> Data {
+    func exchange(_ request: URLRequest, followRedirects: Bool = true, failure: (_ status: Int, _ body: Data) -> LLMError) async throws -> Data {
         let data: Data
         let response: HTTPURLResponse
         do {
-            (data, response) = try await send(request)
+            (data, response) = try await (followRedirects ? send(request) : sendWithoutRedirects(request))
         } catch {
             // URLSession reports a cancelled task as URLError(.cancelled), not CancellationError.
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {

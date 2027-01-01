@@ -70,7 +70,7 @@ final class APIKeysTests: XCTestCase {
         XCTAssertTrue(keys.hasLoaded)
         XCTAssertEqual(keys.saved, [.anthropic])
         XCTAssertEqual(keys.keyState(for: .anthropic), .saved)
-        XCTAssertEqual(store.reads, [.anthropic: 1, .google: 1])
+        XCTAssertEqual(store.reads, [.anthropic: 1, .google: 1, .compatible: 1])
         XCTAssertEqual(changes, 1)
     }
 
@@ -82,7 +82,7 @@ final class APIKeysTests: XCTestCase {
         XCTAssertEqual(keys.saved, [.anthropic, .google])
         XCTAssertEqual(changes, 2)
         XCTAssertEqual(try keys.store.key(for: .google), "AIza-new")
-        XCTAssertEqual(store.reads, [.anthropic: 1, .google: 1])
+        XCTAssertEqual(store.reads, [.anthropic: 1, .google: 1, .compatible: 1])
     }
 
     func testAKeyThatIsNotSavedChangesNothing() async {
@@ -103,7 +103,7 @@ final class APIKeysTests: XCTestCase {
         XCTAssertEqual(keys.keyState(for: .anthropic), .missing)
         XCTAssertEqual(changes, 2)
         XCTAssertNil(try keys.store.key(for: .anthropic))
-        XCTAssertEqual(store.reads, [.anthropic: 1, .google: 1])
+        XCTAssertEqual(store.reads, [.anthropic: 1, .google: 1, .compatible: 1])
     }
 
     func testTheRejectedMarkLastsUntilTheAPIAcceptsTheKeyOrItIsSavedAgain() async {
@@ -134,7 +134,7 @@ final class APIKeysTests: XCTestCase {
 
         XCTAssertEqual(keys.unreadable, [.anthropic])
         XCTAssertEqual(keys.saved, [])
-        XCTAssertEqual(store.reads, [.anthropic: 1, .google: 1])
+        XCTAssertEqual(store.reads, [.anthropic: 1, .google: 1, .compatible: 1])
 
         store.failReads(of: [])
         await keys.retryUnreadable()
@@ -162,7 +162,7 @@ final class APIKeysTests: XCTestCase {
 
         XCTAssertNil(keys.cachedKey(for: .anthropic))
         XCTAssertNil(keys.cachedKey(for: .google))
-        XCTAssertEqual(store.reads, [.anthropic: 1, .google: 1])
+        XCTAssertEqual(store.reads, [.anthropic: 1, .google: 1, .compatible: 1])
     }
 
     func testABackgroundReadThatSucceedsClearsUnreadableAndUpdatesSaved() async throws {
@@ -190,7 +190,7 @@ final class APIKeysTests: XCTestCase {
         XCTAssertEqual(keys.saved, [.anthropic])
         XCTAssertEqual(keys.cachedKey(for: .anthropic), "sk-saved")
         XCTAssertEqual(changes, 3)
-        XCTAssertEqual(store.reads, [.anthropic: 2, .google: 2])
+        XCTAssertEqual(store.reads, [.anthropic: 2, .google: 2, .compatible: 1])
     }
 
     func testTrimmedKeyStripsInteriorLineBreaksAndControlCharacters() async throws {

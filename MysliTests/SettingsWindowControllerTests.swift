@@ -64,6 +64,7 @@ final class SettingsWindowControllerTests: XCTestCase {
             ("claude-code-unified", .claude, .claudeCode, false),
             ("antigravity-local-dictation", .antigravity, .localOnly, false),
             ("automatic-default", .automatic, nil, false),
+            ("compatible", .compatible, .localOnly, false),
             ("ollama-model-chosen", .ollama, .localOnly, false),
             ("ollama-long-model-name", .ollama, .localOnly, false),
             ("ollama-not-running", .ollama, .localOnly, false),

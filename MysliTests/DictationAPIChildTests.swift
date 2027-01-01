@@ -229,8 +229,8 @@ final class DictationAPIChildTests: XCTestCase {
         let backing = UnreadableStore()
         keys = APIKeys(store: backing, check: { _, _ in })
         await keys.load()
-        XCTAssertEqual(keys.unreadable, [.anthropic, .google])
-        XCTAssertEqual(backing.reads, [.anthropic: 1, .google: 1])
+        XCTAssertEqual(keys.unreadable, [.anthropic, .google, .compatible])
+        XCTAssertEqual(backing.reads, [.anthropic: 1, .google: 1, .compatible: 1])
 
         // Even after the Keychain would succeed, dictation must not call it.
         backing.allowReads()
@@ -238,7 +238,7 @@ final class DictationAPIChildTests: XCTestCase {
         let secondAttempt = await reply(of: geminiChild())
         XCTAssertThrowsError(try firstAttempt.get()) { XCTAssertEqual(DictationPolishFailure($0), .notReady) }
         XCTAssertThrowsError(try secondAttempt.get()) { XCTAssertEqual(DictationPolishFailure($0), .notReady) }
-        XCTAssertEqual(backing.reads, [.anthropic: 1, .google: 1])
+        XCTAssertEqual(backing.reads, [.anthropic: 1, .google: 1, .compatible: 1])
         XCTAssertTrue(transport.requests.isEmpty)
 
         // Once a summary job or window retry reads the store, dictation uses the cached key without re-reading.
@@ -251,7 +251,7 @@ final class DictationAPIChildTests: XCTestCase {
         let recovered = await reply(of: anthropicChild())
         XCTAssertEqual(try recovered.get(), "Please send the draft before lunch.")
         XCTAssertEqual(transport.requests.last.map(headers)?["x-api-key"], "sk-recovered")
-        XCTAssertEqual(backing.reads, [.anthropic: 2, .google: 1])
+        XCTAssertEqual(backing.reads, [.anthropic: 2, .google: 1, .compatible: 1])
     }
 }
 

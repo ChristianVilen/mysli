@@ -78,7 +78,7 @@ final class OnboardingAIStep: NSStackView {
         var result: [NSView] = []
         if hasMeetings {
             result += offeredSummaryOptions.compactMap { summaryOptionButtons[$0] }
-            if selectedSummaryTool?.provider != nil {
+            if selectedSummaryTool?.provider != nil && selectedSummaryTool != .compatible {
                 result += summaryAPIKeys.controls
                 result.append(summaryModel)
                 if summaryPolishesDictation {
@@ -225,6 +225,7 @@ final class OnboardingAIStep: NSStackView {
             case .geminiAPI: summaryGeminiAPIDetail
             case .claude: summaryClaudeCodeDetail
             case .antigravity: SettingsLayout.label("Use the agy CLI on this Mac.", size: 12, secondary: true)
+            case .compatible: SettingsLayout.label("Set the HTTPS server, model and key in \(SettingsPage.ai.settingsPath).", size: 12, secondary: true)
             case .ollama: SettingsLayout.label("Use an Ollama model on this Mac. Choose the model in \(SettingsPage.ai.settingsPath).", size: 12, secondary: true)
             case .appleOnDevice: summaryAppleOnDeviceDetail
             case .automatic: SettingsLayout.label("", size: 12, secondary: true)
@@ -232,7 +233,7 @@ final class OnboardingAIStep: NSStackView {
             let badge: NSTextField? = switch tool {
             case .claude: summaryCLIBadges[.claude]
             case .antigravity: summaryCLIBadges[.antigravity]
-            case .claudeAPI, .geminiAPI, .ollama, .appleOnDevice, .automatic: nil
+            case .claudeAPI, .geminiAPI, .compatible, .ollama, .appleOnDevice, .automatic: nil
             }
             return Self.radioRow(title: Self.optionTitle(for: tool), detail: detail, badge: badge, button: button)
         }
@@ -326,7 +327,7 @@ final class OnboardingAIStep: NSStackView {
         }
         summaryChooseHint.isHidden = chosen != nil
 
-        if let provider = chosen?.provider {
+        if let provider = chosen?.provider, provider != .compatible {
             summaryAPIKeys.setVisibleProviders([provider])
             summaryAPIKeys.isHidden = false
             summaryModel.removeAllItems()
@@ -437,7 +438,7 @@ final class OnboardingAIStep: NSStackView {
         case .geminiAPI: LLMProvider.google.title
         case .claude: SummaryCLI.claude.productName
         case .antigravity: SummaryCLI.antigravity.productName
-        case .ollama, .appleOnDevice, .automatic: tool.title
+        case .compatible, .ollama, .appleOnDevice, .automatic: tool.title
         }
     }
 

@@ -75,13 +75,14 @@ After an upgrade, opening **Home** or **Settings** may occasionally show a singl
 
 ## Meeting notes
 
-Mysli records a call, transcribes it on your Mac, and asks an AI tool for a summary. The AI tool is a command-line tool, the Claude API or the Gemini API with your own API key, a model in Ollama on your Mac, or Apple on-device when Apple Intelligence is available and turned on. Each meeting gets a folder, for example `~/mysli-meetings/2026-10-23_14-02/`, with `transcript.md` and `summary.md`.
+Mysli records a call, transcribes it on your Mac, and asks an AI tool for a summary. The AI tool is a command-line tool, the Claude, Gemini or OpenAI-compatible API with your own API key, a model in Ollama on your Mac, or Apple on-device when Apple Intelligence is available and turned on. Each meeting gets a folder, for example `~/mysli-meetings/2026-10-23_14-02/`, with `transcript.md` and `summary.md`.
 
 ### Before the first meeting
 
 - Give Mysli a summary tool in one of these ways:
   - Install Antigravity (`agy`), Claude Code (`claude`), or both in `/opt/homebrew/bin`, `/usr/local/bin`, or `~/.local/bin`, or in any folder on the PATH of your login shell. Log in to each tool once in Terminal.
   - [Save an API key](#use-an-api-key) for the Claude API or the Gemini API, and select that API under **Summary tool** on the AI page of Settings.
+  - [Connect an OpenAI-compatible API](#use-an-openai-compatible-api) with your own HTTPS base URL, model ID and key.
   - [Use Ollama](#use-ollama) to summarize meetings with a model that you downloaded to your Mac.
   - Choose **Apple on-device** on the AI page of Settings (shown only when Apple Intelligence is available and turned on) to summarize meetings on your Mac so nothing leaves your Mac.
 
@@ -274,6 +275,8 @@ Local **Meeting Prep** (the previous meeting's summary and open action items, re
 **Write Brief** never runs automatically and never reads or sends `transcript.md` or audio.
 
 When **Summary tool** is **Apple on-device**, meeting summaries run on your Mac with Apple Intelligence and nothing leaves your Mac (Mysli sends no HTTP request, reads no API key, and runs no CLI). **Ask**, **AI Prep Brief**, **Background generation**, **Detect Setup with AI**, and **Send to Knowledge Base** drafts are not available with **Apple on-device** and never fall back to another tool.
+
+When **Summary tool** is **OpenAI-compatible API**, Mysli sends the inputs listed above to the HTTPS server you saved. The server may forward the text to a model provider. Check both services’ retention policies before using meeting data. Saving a key sends a models request without any meeting text. Mysli follows no redirect for these requests.
 
 When **Summary tool** is **Ollama**, Mysli sends the input of every feature above only to the Ollama server at `127.0.0.1` on your Mac, over plain HTTP. Mysli follows no redirect and uses no proxy for these requests. It does not offer Ollama's cloud models, because Ollama sends their input to its own servers, and it checks the chosen model again before each request.
 
@@ -602,6 +605,16 @@ The **AI** page holds one key for the Claude API and one key for the Gemini API.
 Saving a key never switches a tool that you selected. Until you choose a polish tool, a saved Claude API key makes dictation use the Claude API. If you switch away from a provider while its key is still saved, it stays accessible under **Other saved API keys** so you can remove it.
 
 Mysli keeps each key in the macOS Keychain, sends it only to its provider, and never shows it again. Mysli reads each key one time and keeps it in memory until it quits. **Remove** deletes the key. After an update of Mysli, macOS can ask you to allow access to the key. If macOS does not let Mysli read a key, the page shows **Key not readable**. Open the Mysli window again to try again.
+
+### Use an OpenAI-compatible API
+
+Choose **OpenAI-compatible API** under **Summary tool** on the **AI** page. This option is for hosted services that accept Chat Completions and a bearer key. It does not change dictation. **Automatic** never selects it.
+
+1. Enter the HTTPS base URL, including the version path. For OpenAI that is `https://api.openai.com/v1`. For another service use its own base URL. Leave off `/chat/completions`.
+2. Enter the exact model ID from that service and its API key. Click **Save**. Mysli requests `GET /models` relative to the base URL to check the key. This does not check that the model is available.
+3. Check the saved address before you start a meeting. An edit takes effect only after you save it. Re-enter the key when you change the connection. A key saved for one base URL cannot be used at another, even on the same host.
+
+The key stays in the macOS Keychain. If the server rejects the key, the previous connection stays in place. Some servers do not offer a models list. In that case the key may be saved without verification. **Remove** clears the connection. To process text locally, use Ollama or Apple on-device.
 
 ### Use Ollama
 

@@ -163,15 +163,16 @@ enum SummaryTool: String, CaseIterable, Sendable {
     case claude = "claude"
     case claudeAPI = "claude-api"
     case geminiAPI = "gemini-api"
+    case compatible = "openai-compatible"
     case ollama = "ollama"
     case appleOnDevice = "apple-on-device"
 
     /// Explicit provider/CLI/on-device choices in user-facing order (excluding Automatic).
-    static let explicitChoices: [SummaryTool] = [.claudeAPI, .geminiAPI, .claude, .antigravity, .ollama, .appleOnDevice]
+    static let explicitChoices: [SummaryTool] = [.claudeAPI, .geminiAPI, .compatible, .claude, .antigravity, .ollama, .appleOnDevice]
 
     func isOffered(onDeviceAvailable: Bool) -> Bool {
         switch self {
-        case .automatic, .antigravity, .claude, .claudeAPI, .geminiAPI, .ollama: true
+        case .automatic, .antigravity, .claude, .claudeAPI, .geminiAPI, .compatible, .ollama: true
         case .appleOnDevice: onDeviceAvailable
         }
     }
@@ -183,7 +184,7 @@ enum SummaryTool: String, CaseIterable, Sendable {
         case .geminiAPI: .geminiAPI
         case .claude: .claudeCode
         case .appleOnDevice: .appleOnDevice
-        case .antigravity, .ollama, .automatic: nil
+        case .antigravity, .ollama, .compatible, .automatic: nil
         }
     }
 
@@ -194,6 +195,7 @@ enum SummaryTool: String, CaseIterable, Sendable {
         case .claude: SummaryCLI.claude.title
         case .claudeAPI: LLMProvider.anthropic.title
         case .geminiAPI: LLMProvider.google.title
+        case .compatible: LLMProvider.compatible.title
         case .ollama: "Ollama"
         case .appleOnDevice: "Apple on-device"
         }
@@ -205,7 +207,7 @@ enum SummaryTool: String, CaseIterable, Sendable {
         case .automatic: [.antigravity, .claude]
         case .antigravity: [.antigravity]
         case .claude: [.claude]
-        case .claudeAPI, .geminiAPI, .ollama, .appleOnDevice: []
+        case .claudeAPI, .geminiAPI, .compatible, .ollama, .appleOnDevice: []
         }
     }
 
@@ -213,6 +215,7 @@ enum SummaryTool: String, CaseIterable, Sendable {
         switch self {
         case .claudeAPI: .anthropic
         case .geminiAPI: .google
+        case .compatible: .compatible
         case .automatic, .antigravity, .claude, .ollama, .appleOnDevice: nil
         }
     }
@@ -250,6 +253,7 @@ enum SummaryTool: String, CaseIterable, Sendable {
             return SummaryEngine.api(.backgroundDefault(for: .anthropic), tier: .background).backgroundTitle
         case .geminiAPI:
             return SummaryEngine.api(.backgroundDefault(for: .google), tier: .background).backgroundTitle
+        case .compatible: return title
         case .ollama:
             return ollama.inWords
         case .appleOnDevice:

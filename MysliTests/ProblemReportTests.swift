@@ -27,7 +27,7 @@ final class ProblemReportTests: XCTestCase {
                 filesAndFolders: .notDetermined
             ),
             shortcutProblems: [],
-            apiKeyStates: [.anthropic: .saved, .google: .missing],
+            apiKeyStates: [.anthropic: .saved, .google: .missing, .compatible: .missing],
             summaryTool: .automatic,
             dictationPolishTool: .claudeAPI,
             dictationKeyMode: .fn,

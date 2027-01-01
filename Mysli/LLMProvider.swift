@@ -5,11 +5,13 @@ import Foundation
 enum LLMProvider: String, CaseIterable, Sendable {
     case anthropic
     case google
+    case compatible
 
     var title: String {
         switch self {
         case .anthropic: "Claude API"
         case .google: "Gemini API"
+        case .compatible: "OpenAI-compatible API"
         }
     }
 
@@ -17,6 +19,7 @@ enum LLMProvider: String, CaseIterable, Sendable {
         switch self {
         case .anthropic: "For meeting summaries when Summary tool is Claude API, and for dictation when Polish tool is Claude API."
         case .google: "For meeting summaries when Summary tool is Gemini API, and for dictation when Polish tool is Gemini API."
+        case .compatible: "For summaries with the HTTPS server you choose."
         }
     }
 
@@ -24,6 +27,7 @@ enum LLMProvider: String, CaseIterable, Sendable {
         switch self {
         case .anthropic: "api key anthropic claude token secret provider keychain"
         case .google: "api key google gemini token secret provider keychain"
+        case .compatible: "openai compatible base url endpoint api key model"
         }
     }
 
@@ -31,6 +35,7 @@ enum LLMProvider: String, CaseIterable, Sendable {
         switch self {
         case .anthropic: URL(string: "https://platform.claude.com/settings/keys")!
         case .google: URL(string: "https://aistudio.google.com/apikey")!
+        case .compatible: URL(string: "https://platform.openai.com/api-keys")!
         }
     }
 }
@@ -40,11 +45,13 @@ enum LLMProvider: String, CaseIterable, Sendable {
 enum LLMModel: Equatable, Sendable {
     case anthropic(AnthropicModel)
     case google(GeminiModel)
+    case compatible(CompatibleModel?)
 
     var provider: LLMProvider {
         switch self {
         case .anthropic: .anthropic
         case .google: .google
+        case .compatible: .compatible
         }
     }
 
@@ -53,6 +60,7 @@ enum LLMModel: Equatable, Sendable {
         switch self {
         case .anthropic(let model): model.rawValue
         case .google(let model): model.rawValue
+        case .compatible(let model): model?.id ?? ""
         }
     }
 
@@ -60,6 +68,7 @@ enum LLMModel: Equatable, Sendable {
         switch self {
         case .anthropic(let model): model.title
         case .google(let model): model.title
+        case .compatible(let model): model?.id ?? "No model"
         }
     }
 
@@ -67,6 +76,7 @@ enum LLMModel: Equatable, Sendable {
         switch provider {
         case .anthropic: AnthropicModel.allCases.map(LLMModel.anthropic)
         case .google: GeminiModel.allCases.map(LLMModel.google)
+        case .compatible: []
         }
     }
 
@@ -74,6 +84,7 @@ enum LLMModel: Equatable, Sendable {
         switch provider {
         case .anthropic: .anthropic(.sonnet)
         case .google: .google(.hydrogen)
+        case .compatible: .compatible(nil)
         }
     }
 
@@ -81,6 +92,7 @@ enum LLMModel: Equatable, Sendable {
         switch provider {
         case .anthropic: AnthropicModel.dictationChoices.map(LLMModel.anthropic)
         case .google: GeminiModel.dictationChoices.map(LLMModel.google)
+        case .compatible: []
         }
     }
 
@@ -88,6 +100,7 @@ enum LLMModel: Equatable, Sendable {
         switch provider {
         case .anthropic: .anthropic(.haiku)
         case .google: .google(.flashLite)
+        case .compatible: .compatible(nil)
         }
     }
 
@@ -95,6 +108,7 @@ enum LLMModel: Equatable, Sendable {
         switch provider {
         case .anthropic: AnthropicModel.backgroundChoices.map(LLMModel.anthropic)
         case .google: GeminiModel.backgroundChoices.map(LLMModel.google)
+        case .compatible: []
         }
     }
 
@@ -102,6 +116,7 @@ enum LLMModel: Equatable, Sendable {
         switch provider {
         case .anthropic: .anthropic(.opus)
         case .google: .google(.carbon)
+        case .compatible: .compatible(nil)
         }
     }
 }

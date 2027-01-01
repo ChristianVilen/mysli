@@ -144,6 +144,7 @@ final class AISettingsView: NSStackView {
     private let summaryCLISeparator = AISettingsView.separator()
 
     private let summaryAPIKeysSlot: LazyViewSlot<SettingsAPIKeysView>
+    private let compatibleSlot: LazyViewSlot<CompatibleSettingsView>
     private let ollamaSlot: LazyViewSlot<OllamaSettingsView>
     private let dictationAPIKeysSlot: LazyViewSlot<SettingsAPIKeysView>
     private let dictationCLISlot: LazyViewSlot<DictationCLICard>
@@ -183,6 +184,7 @@ final class AISettingsView: NSStackView {
             if !showsSeparateDictation { result.append(summaryDictationModel) }
             result += summaryAPIKeysSlot.made?.controls ?? []
         }
+        if settings.summaryTool == .compatible { result += compatibleSlot.content.controls }
         if settings.summaryTool == .ollama { result += ollamaSection.controls }
         if canUnifyDictation { result.append(useDifferentDictationTool) }
         if showsSeparateDictation {
@@ -194,7 +196,7 @@ final class AISettingsView: NSStackView {
         return result
     }
 
-    private var showsSummaryModel: Bool { settings.summaryTool.provider != nil }
+    private var showsSummaryModel: Bool { settings.summaryTool.provider != nil && settings.summaryTool != .compatible }
     private var showsDictationModel: Bool { polishTool.provider != nil }
     private var showsDictationCLI: Bool {
         showsSeparateDictation && polishTool == .claudeCode && !settings.summaryTool.clis.contains(.claude)
@@ -229,10 +231,15 @@ final class AISettingsView: NSStackView {
             view.setVisibleProviders([])
             return view
         }
-        var onOllamaChange: (() -> Void)?
+        var onConnectionChange: (() -> Void)?
+        compatibleSlot = LazyViewSlot {
+            let view = CompatibleSettingsView(settings: settings, keys: apiKeys)
+            view.onChange = { onConnectionChange?() }
+            return view
+        }
         ollamaSlot = LazyViewSlot {
             let view = OllamaSettingsView(settings: settings, models: ollamaModels)
-            view.onChange = { onOllamaChange?() }
+            view.onChange = { onConnectionChange?() }
             return view
         }
         dictationAPIKeysSlot = LazyViewSlot {
@@ -255,7 +262,7 @@ final class AISettingsView: NSStackView {
         alignment = .leading
         spacing = 8
 
-        onOllamaChange = { [weak self] in self?.onChange?() }
+        onConnectionChange = { [weak self] in self?.onChange?() }
         onOtherKeysChange = { [weak self] in self?.onChange?() }
         otherKeysFocusFallback = { [weak self] in
             self?.controls.first { !$0.isHiddenOrHasHiddenAncestor }
@@ -350,7 +357,7 @@ final class AISettingsView: NSStackView {
         }
 
         for view in [
-            SettingsLayout.group([summaryStack]), summaryToolMissing, summaryAPIKeysSlot, ollamaSlot, summaryCLISection,
+            SettingsLayout.group([summaryStack]), summaryToolMissing, summaryAPIKeysSlot, compatibleSlot, ollamaSlot, summaryCLISection,
             SettingsLayout.sectionTitle("Dictation"),
             SettingsLayout.group([dictationStack]), dictationToolMissing, dictationNote,
             dictationAPIKeysSlot, dictationCLISlot, otherSavedKeysSlot
@@ -475,7 +482,8 @@ final class AISettingsView: NSStackView {
         summaryModelRow.isHidden = !showsSummaryModel
         summaryDictationModelRow.isHidden = !(showsSummaryModel && unified)
         summaryModel.removeAllItems()
-        if let provider = summary.provider {
+        if summary == .compatible { compatibleSlot.show { $0.refresh() } } else { compatibleSlot.hide { $0.key.stringValue = "" } }
+        if let provider = summary.provider, provider != .compatible {
             let choices = LLMModel.summaryChoices(for: provider)
             summaryModel.addItems(withTitles: choices.map(\.title))
             summaryModel.selectItem(at: choices.firstIndex(of: settings.summaryModel(for: provider)) ?? -1)
@@ -593,6 +601,8 @@ final class AISettingsView: NSStackView {
             "For meeting summaries. Antigravity does not polish dictation."
         case .claude, .claudeAPI, .geminiAPI:
             unified ? "For meeting summaries and dictation polish." : "For meeting summaries."
+        case .compatible:
+            "Sends meeting text to the HTTPS server you save. Use a server you trust. Dictation stays separate."
         case .ollama:
             "For meeting summaries with a model that runs on this Mac. Ollama does not polish dictation."
         case .appleOnDevice:
@@ -608,7 +618,7 @@ final class AISettingsView: NSStackView {
         case .geminiAPI: "Currently uses Gemini API."
         case .claude: "Currently uses Claude Code with Haiku."
         case .appleOnDevice: "Currently uses Apple on-device."
-        case .antigravity, .ollama, .automatic: ""
+        case .antigravity, .ollama, .compatible, .automatic: ""
         }
     }
 
