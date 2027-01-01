@@ -222,13 +222,28 @@ final class Settings {
         }
     }
 
+    var compatibleModel: CompatibleModel? {
+        get {
+            guard let fields = defaults.stringArray(forKey: "compatibleSummary"), fields.count == 2 else { return nil }
+            return CompatibleModel(base: fields[0], id: fields[1])
+        }
+        set {
+            defaults.set(newValue.map { [$0.base.absoluteString, $0.id] }, forKey: "compatibleSummary")
+        }
+    }
+
     /// A stored model that is not one of the provider's summary choices reads as its default.
     func summaryModel(for provider: LLMProvider) -> LLMModel {
+        if provider == .compatible { return .compatible(compatibleModel) }
         let id = defaults.string(forKey: Self.summaryModelKey(provider))
         return LLMModel.summaryChoices(for: provider).first { $0.id == id } ?? .summaryDefault(for: provider)
     }
 
     func setSummaryModel(_ model: LLMModel) {
+        if case .compatible(let selected) = model {
+            compatibleModel = selected
+            return
+        }
         defaults.set(model.id, forKey: Self.summaryModelKey(model.provider))
     }
 
@@ -236,6 +251,7 @@ final class Settings {
         switch provider {
         case .anthropic: "summaryModelAnthropic"
         case .google: "summaryModelGoogle"
+        case .compatible: "compatibleSummary"
         }
     }
 
@@ -281,6 +297,7 @@ final class Settings {
         switch provider {
         case .anthropic: .anthropic(dictationAnthropicModel)
         case .google: .google(dictationGeminiModel)
+        case .compatible: .compatible(nil)
         }
     }
 
@@ -288,6 +305,7 @@ final class Settings {
         switch model {
         case .anthropic(let chosen): dictationAnthropicModel = chosen
         case .google(let chosen): dictationGeminiModel = chosen
+        case .compatible: break
         }
     }
 

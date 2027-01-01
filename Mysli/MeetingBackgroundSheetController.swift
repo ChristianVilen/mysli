@@ -171,6 +171,7 @@ final class MeetingBackgroundSheetController: NSWindowController, NSTextViewDele
         }
         let chosenModel = selectedAPIModel
         let engines = tool.backgroundEngines(model: { provider in
+            if provider == .compatible { return settings.summaryModel(for: provider) }
             if let chosenModel, chosenModel.provider == provider {
                 return chosenModel
             }
@@ -290,7 +291,7 @@ final class MeetingBackgroundSheetController: NSWindowController, NSTextViewDele
         let tool = settings.summaryTool
         toolLabel.stringValue = "Tool: \(tool.backgroundToolSummary(ollama: settings.ollamaChoice))"
         modelPopUp.removeAllItems()
-        if let provider = tool.provider {
+        if let provider = tool.provider, provider != .compatible {
             let choices = LLMModel.backgroundChoices(for: provider)
             let defaultModel = LLMModel.backgroundDefault(for: provider)
             selectedAPIModel = defaultModel
